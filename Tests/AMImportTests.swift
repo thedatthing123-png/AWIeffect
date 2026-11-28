@@ -19,6 +19,11 @@ final class AMImportTests: XCTestCase {
         XCTAssertTrue(ids.contains("source.unavailable.am.com.alightcreative.effects.shake2"), "source shake missing: \(ids)")
         XCTAssertTrue(ids.contains("source.am.v1.com.alightcreative.effects.oscillate3"))
         XCTAssertTrue(r.project.layers.contains { $0.motionBlur })
+        let first = try XCTUnwrap(r.project.layers.min(by: { $0.inPoint < $1.inPoint }))
+        let tile = try XCTUnwrap(first.effects.first { $0.typeID == "source.am.v1.com.alightcreative.effects.tile" && !$0.keyframeTimes.isEmpty })
+        XCTAssertEqual(tile.number("scale", 0), 1.015, accuracy: 1e-9)
+        XCTAssertTrue(tile.bool("mirror"))
+        XCTAssertEqual(tile.keyframeTimes.last ?? -1, 0.582 * 1.003239, accuracy: 1e-8)
         let shake = try XCTUnwrap(r.project.layers.flatMap(\.effects).first {
             $0.typeID == "source.unavailable.am.com.alightcreative.effects.shake2"
         })

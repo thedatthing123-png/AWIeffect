@@ -26,6 +26,10 @@ struct AEValue {
         var value: [Double]
         var interpolationOut: Int   // 1 linear, 2 bezier, 3 hold
         var inSpeed: Double, inInfluence: Double, outSpeed: Double, outInfluence: Double
+        var interpolationIn: Int = 1
+        var tangentIn: [Double]? = nil
+        var tangentOut: [Double]? = nil
+        var arcLength: Double? = nil
     }
     var staticValue: [Double]
     var keys: [Key]
@@ -305,23 +309,27 @@ enum AEPImporter {
     static func readValue(_ tdbs: RIFXChunk, timebase: Double, layerStart: Double) -> AEValue {
         let tdb4 = tdbs.child("tdb4")
         let dims = max(1, Int(tdb4?.u16(2) ?? 1))
-        let isColor = ((tdb4?.u8(0x3F) ?? 0) & 1) == 1
+        let isColor = ((tdb4?.u8(0x3B) ?? 0) & 1) == 1
+        let storedTimebase = Double(tdb4?.u32(0x0C) ?? 0)
+        let streamTimebase = storedTimebase > 0 ? storedTimebase : timebase
         var stat: [Double] = []
         if let cdat = tdbs.child("cdat") {
             let n = min(cdat.data.count / 8, isColor ? 4 : dims)
             stat = (0..<n).map { cdat.f64($0 * 8) }
         }
-        let expr = tdbs.children.first { $0.id == "Utf8" }?.string
+        let expr = (tdb4?.u8(0x77) ?? 0) & 1 == 0 ? tdbs.children.first { $0.id == "Utf8" }?.string : nil
         var keys: [AEValue.Key] = []
         if let list = tdbs.child("list"), let lhd3 = list.child("lhd3"), let ldat = list.child("ldat") {
             let count = Int(lhd3.u32(8)), size = Int(lhd3.u32(16))
             if size > 8, count > 0, count <= ldat.data.count / size {
                 for k in 0..<count {
                     let o = k * size
+                    guard ldat.s32(o) != Int32.min else { continue }
                     let units = Double(ldat.s32(o))
                     let interp = Int(ldat.u8(o + 5))
                     let p = o + 8
                     var value: [Double] = [], speeds = (0.0, 0.0, 0.0, 0.0)
+                    var tangentIn: [Double]?, tangentOut: [Double]?
                     switch size {
                     case 152: // color: ease block (after 16 bytes) + ARGB 0-255
                         speeds = (ldat.f64(p + 16), ldat.f64(p + 24), ldat.f64(p + 32), ldat.f64(p + 40))
@@ -331,6 +339,8 @@ enum AEPImporter {
                         let n = size == 104 ? 2 : 3
                         speeds = (ldat.f64(p + 16), ldat.f64(p + 24), ldat.f64(p + 32), ldat.f64(p + 40))
                         value = (0..<n).map { ldat.f64(p + 48 + $0 * 8) }
+                        tangentIn = (0..<n).map { ldat.f64(p + 48 + (n + $0) * 8) }
+                        tangentOut = (0..<n).map { ldat.f64(p + 48 + (2 * n + $0) * 8) }
                     case 48, 88, 128:
                         let n = size == 48 ? 1 : (size == 88 ? 2 : 3)
                         value = (0..<n).map { ldat.f64(p + $0 * 8) }
@@ -339,8 +349,12 @@ enum AEPImporter {
                     default:
                         continue
                     }
-                    keys.append(AEValue.Key(time: units / timebase + layerStart, value: value, interpolationOut: interp,
-                                            inSpeed: speeds.0, inInfluence: speeds.1, outSpeed: speeds.2, outInfluence: speeds.3))
+                    let time = units / streamTimebase + layerStart
+                    guard time.isFinite, value.allSatisfy(\.isFinite) else { continue }
+                    keys.append(AEValue.Key(time: time, value: value, interpolationOut: interp,
+                                            inSpeed: speeds.0, inInfluence: speeds.1, outSpeed: speeds.2, outInfluence: speeds.3,
+                                            interpolationIn: Int(ldat.u8(o + 4)), tangentIn: tangentIn, tangentOut: tangentOut,
+                                            arcLength: tangentOut == nil ? nil : ldat.f64(o + 16)))
                 }
             }
         }
@@ -352,23 +366,48 @@ enum AEPImporter {
 
     /// Converts an AEValue to an AWIeffect Animated with AE speed/influence easing mapped to bezier handles.
     static func animated<V: ExpressionValue>(_ v: AEValue, fallback: V, map: ([Double]) -> [Double] = { $0 }) -> Animated<V> {
-        var a = Animated(V(exprComponents: map(v.staticValue)) ?? fallback)
+        let staticValue = map(v.staticValue)
+        var a = Animated(staticValue.allSatisfy(\.isFinite) ? V(exprComponents: staticValue) ?? fallback : fallback)
+        var sourceKeys: [AEValue.Key] = []
         for k in v.keys {
-            guard let val = V(exprComponents: map(k.value)) else { continue }
-            let interp: Interpolation = k.interpolationOut == 3 ? .hold : (k.interpolationOut == 2 ? .bezier : .linear)
-            a.insertKeyframe(Keyframe(time: k.time, value: val, interpolation: interp))
+            let components = map(k.value)
+            guard components.allSatisfy(\.isFinite), let val = V(exprComponents: components) else { continue }
+            var key = Keyframe(time: k.time, value: val)
+            if val is Vec2 {
+                func tangent(_ raw: [Double]?) -> Vec2? {
+                    guard let raw else { return nil }
+                    let delta = zip(map(zip(k.value, raw).map { $0 + $1 }), components).map { $0 - $1 }
+                    guard delta.count == 2, delta.allSatisfy(\.isFinite), delta.contains(where: { $0 != 0 }) else { return nil }
+                    return Vec2(delta[0], delta[1])
+                }
+                key.spatialIn = tangent(k.tangentIn)
+                key.spatialOut = tangent(k.tangentOut)
+                if k.arcLength != nil { key.spatialDistancePacing = true }
+            }
+            if let last = sourceKeys.last, abs(last.time - k.time) < 1e-6 {
+                sourceKeys.removeLast()
+                a.keyframes.removeLast()
+            }
+            sourceKeys.append(k)
+            a.keyframes.append(key)
         }
-        // Speed/influence -> normalized handles, per segment.
-        for i in 0..<max(0, a.keyframes.count - 1) where a.keyframes[i].interpolation == .bezier {
-            guard i < v.keys.count - 1 else { break }
-            let k0 = v.keys[i], k1 = v.keys[i + 1]
+        for i in 0..<max(0, a.keyframes.count - 1) {
+            let k0 = sourceKeys[i], k1 = sourceKeys[i + 1]
+            if k0.interpolationOut == 3 {
+                a.keyframes[i].interpolation = .hold
+                continue
+            }
+            guard k0.interpolationOut == 2 || k1.interpolationIn == 2 else { continue }
+            a.keyframes[i].interpolation = .bezier
             let dt = max(1e-6, k1.time - k0.time)
-            let dv0 = zip(map(k1.value), map(k0.value)).map { $0 - $1 }
-            let dv = sqrt(dv0.reduce(0) { $0 + $1 * $1 })
-            let outX = min(max(k0.outInfluence / 100, 0.01), 1)
-            let inX = min(max(k1.inInfluence / 100, 0.01), 1)
-            let outY = dv > 1e-9 ? k0.outSpeed * outX * dt / dv : 0
-            let inY = dv > 1e-9 ? k1.inSpeed * inX * dt / dv : 0
+            // AE stores speed in the stream's original units, including fractions for opacity and scale.
+            let delta = zip(k1.value, k0.value).map { $0 - $1 }
+            let chord = delta.count == 1 ? delta[0] : sqrt(delta.reduce(0) { $0 + $1 * $1 })
+            let dv = k0.arcLength.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? chord
+            let outX = k0.interpolationOut == 2 ? min(max(k0.outInfluence, 0.01), 1) : 1 / 6.0
+            let inX = k1.interpolationIn == 2 ? min(max(k1.inInfluence, 0.01), 1) : 1 / 6.0
+            let outY = k0.interpolationOut == 2 ? (abs(dv) > 1e-9 ? k0.outSpeed * outX * dt / dv : 0) : outX
+            let inY = k1.interpolationIn == 2 ? (abs(dv) > 1e-9 ? k1.inSpeed * inX * dt / dv : 0) : inX
             a.keyframes[i].easeOut = EaseHandle(x: outX, y: outY.isFinite ? outY : 0)
             a.keyframes[i + 1].easeIn = EaseHandle(x: 1 - inX, y: 1 - (inY.isFinite ? inY : 0))
         }

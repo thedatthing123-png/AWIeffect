@@ -336,7 +336,7 @@ enum AMImporter {
                 report.add(label, "Layer timing", .missing, "The layer has an invalid time range.")
                 continue
             }
-            let length = max(end - start, 1 / fps)
+            let length = end - start
             let tr = node.child("transform")
             var l = project.makeLayer(name: label, content: .solid, size: Vec2(w, h))
             l.isVisible = node["hidden"] != "true"
@@ -351,15 +351,8 @@ enum AMImporter {
             if let r = double(tr?.child("rotation"), start, length) { l.transform.rotation = r }
             if let o = double(tr?.child("opacity"), start, length, scale: 100) { l.transform.opacity = o }
             if let pv = animated(tr?.child("pivot"), inPoint: start, length: length, { v in v.count >= 2 ? Vec2(v[0], v[1]) : nil }) { l.transform.anchor = pv }
-            if let fc = node.child("fillColor") {
-                if let c = color(fc["value"]) { l.fill = Animated(c) }
-                else if !fc.all("kf").isEmpty {
-                    // Animated color: keys carry hex values.
-                    var a = Animated(color(fc.all("kf").first?["v"]) ?? .white)
-                    for k in fc.all("kf") { if let tt = Double(k["t"] ?? ""), let c = color(k["v"]) {
-                        a.insertKeyframe(Keyframe(time: start + tt * length, value: c, interpolation: .linear)) } }
-                    l.fill = a
-                }
+            if let fill = animatedProperty(node.child("fillColor"), inPoint: start, length: length, color) {
+                l.fill = fill
             }
             l.blendMode = blend(node["blending"])
             if let size = animated(node.all("property").first { $0["name"] == "size" }, inPoint: start, length: length, { v in

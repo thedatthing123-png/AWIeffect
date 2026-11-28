@@ -103,9 +103,24 @@ final class AEPImportTests: XCTestCase {
         XCTAssertEqual(op.keyframes.first?.interpolation, .bezier)
         // Ease in/out: slow at the start of the segment.
         let k0 = op.keyframes[0], k1 = op.keyframes[1]
+        XCTAssertEqual(k0.easeOut.x, 0.75, accuracy: 1e-6)
+        XCTAssertEqual(k1.easeIn.x, 0.25, accuracy: 1e-6)
         let early = op.value(at: k0.time + (k1.time - k0.time) * 0.1)
         let linearEarly = k0.value + (k1.value - k0.value) * 0.1
         XCTAssertLessThan(abs(early - k0.value), abs(linearEarly - k0.value))
+    }
+
+    func testImportedSpatialArcMatchesAfterEffectsFrameSamples() throws {
+        let position = try load("keyframe_spatial_bezier_arc").project.layers[0].transform.position
+        XCTAssertEqual(position.keyframeTimes, [0, 5])
+        XCTAssertNotNil(position.keyframes.first?.spatialOut)
+        let samples = [(0.25, 7.5133, 90.5215), (1.0, 33.3771, 65.1496), (2.5, 100.0002, 40.0),
+                       (4.0, 166.6239, 65.1505), (4.75, 192.4862, 90.5208)]
+        for (time, x, y) in samples {
+            let p = position.value(at: time)
+            XCTAssertEqual(p.x, x, accuracy: 0.15, "X at \(time)s")
+            XCTAssertEqual(p.y, y, accuracy: 0.15, "Y at \(time)s")
+        }
     }
 
     func testExpressionImports() throws {

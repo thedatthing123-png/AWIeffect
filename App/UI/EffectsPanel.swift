@@ -489,7 +489,7 @@ struct EffectsPanel: View {
                     if version == 0 { return ["size", "angle", "color", "version"].contains(pd.id) }
                     return pd.id != (version == 2 ? "size" : "amount")
                 }) { pd in ParamRow(state: state, effect: e, def: pd) }
-                if def.id != EffectRegistry.grade.id { mixRow(e) }
+                if def.id != EffectRegistry.grade.id && (e.imported == nil || e.params[EffectStackR4.mixKey] != nil) { mixRow(e) }
             }
         }
         .padding(.horizontal, 8).padding(.vertical, 6)

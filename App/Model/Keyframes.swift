@@ -73,6 +73,8 @@ struct Keyframe<Value: Interpolatable>: Codable, Equatable, Identifiable {
     /// Spatial (motion path) bezier handles for position keys, relative to the key's value (R2). nil = straight path.
     var spatialIn: Vec2? = nil
     var spatialOut: Vec2? = nil
+    /// Imported AE position keys pace spatial motion by distance along the curve.
+    var spatialDistancePacing: Bool? = nil
 }
 
 /// Easing curves that a single bezier can't draw (Flow-style): real bounces, elastic wobbles, Penner families.
@@ -373,9 +375,30 @@ struct Animated<Value: Interpolatable>: Codable, Equatable {
     static func blend(_ a: Keyframe<Value>, _ b: Keyframe<Value>, _ f: Double) -> Value {
         if a.spatialOut != nil || b.spatialIn != nil, let pa = a.value as? Vec2, let pb = b.value as? Vec2 {
             let c1 = pa + (a.spatialOut ?? .zero), c2 = pb + (b.spatialIn ?? .zero)
-            let u = 1 - f
-            let q = pa * (u * u * u) + c1 * (3 * u * u * f) + c2 * (3 * u * f * f) + pb * (f * f * f)
-            if let v = q as? Value { return v }
+            func point(_ t: Double) -> Vec2 {
+                let u = 1 - t
+                return pa * (u * u * u) + c1 * (3 * u * u * t) + c2 * (3 * u * t * t) + pb * (t * t * t)
+            }
+            var t = f
+            if a.spatialDistancePacing == true, b.spatialDistancePacing == true, f > 0, f < 1 {
+                let steps = 48
+                var lengths = [0.0]
+                lengths.reserveCapacity(steps + 1)
+                var previous = pa
+                for i in 1...steps {
+                    let next = point(Double(i) / Double(steps))
+                    let delta = next - previous
+                    lengths.append(lengths[i - 1] + hypot(delta.x, delta.y))
+                    previous = next
+                }
+                let target = lengths[steps] * f
+                if let upper = lengths.firstIndex(where: { $0 >= target }), upper > 0 {
+                    let lower = upper - 1
+                    let width = lengths[upper] - lengths[lower]
+                    if width > 0 { t = (Double(lower) + (target - lengths[lower]) / width) / Double(steps) }
+                }
+            }
+            if let v = point(t) as? Value { return v }
         }
         return Value.lerp(a.value, b.value, f)
     }
