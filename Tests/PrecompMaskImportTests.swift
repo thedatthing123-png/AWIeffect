@@ -52,6 +52,26 @@ final class PrecompMaskImportTests: XCTestCase {
         XCTAssertNotNil(r.renderPixels(project: p, time: 0, renderScale: 0.25, mediaURL: { URL(fileURLWithPath: $0) }))
     }
 
+    func testLinkedMatteUsesNonAdjacentHiddenSourceAfterReload() throws {
+        var project = Project.new(name: "Linked Matte", width: 80, height: 80, fps: 30, duration: 2, background: .black)
+        var matte = project.makeLayer(name: "Matte", content: .solid, size: Vec2(24, 24))
+        matte.isVisible = false
+        var unrelated = project.makeLayer(name: "Unrelated", content: .solid, size: Vec2(1, 1))
+        unrelated.isNull = true
+        unrelated.isVisible = false
+        var art = project.makeLayer(name: "Artwork", content: .solid, size: Vec2(80, 80))
+        art.fill = Animated(.white)
+        art.trackMatte = .alpha
+        art.matteSourceID = matte.id
+        project.layers = [matte, unrelated, art]
+        let restored = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(project))
+        XCTAssertEqual(restored.layers.last?.matteSourceID, matte.id)
+        guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
+        let image = try XCTUnwrap(renderer.renderPixels(project: restored, time: 0.5, mediaURL: { URL(fileURLWithPath: $0) }))
+        XCTAssertGreaterThan(image.rgba[(40 * 80 + 40) * 4], 230)
+        XCTAssertLessThan(image.rgba[(5 * 80 + 5) * 4], 25)
+    }
+
     // MARK: Pre-comps
 
     @MainActor

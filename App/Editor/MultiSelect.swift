@@ -148,6 +148,7 @@ extension EditorState {
             guard let ti = p.layers.firstIndex(where: { $0.id == targetID }) else { p.layers.insert(matte, at: mi); return }
             p.layers.insert(matte, at: ti)          // directly above the target: the layer a track matte uses
             p.layers[ti + 1].trackMatte = inverted ? .alphaInverted : .alpha
+            p.layers[ti + 1].matteSourceID = nil
             p.layers[ti + 1].clipToBelow = false
         }
         // Keep the matte and its artwork editable together. Their container uses their

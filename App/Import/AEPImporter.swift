@@ -149,7 +149,7 @@ enum AEPImporter {
         var layers: [Layer] = []
         var idMap: [UInt32: Int] = [:]
         var parentIDs: [UInt32] = []
-        var matteIDs: [UInt32] = []
+        var matteIDs: [UInt32?] = []
         var modes: [UInt8] = []
         for lc in comp.chunk.children("Layr") {
             if let data = lc.child("ldta"),
@@ -157,7 +157,8 @@ enum AEPImporter {
                 let sourceID = data.u32(0)
                 if sourceID != 0 { idMap[sourceID] = layers.count }
                 parentIDs.append(data.u32(0x84))
-                matteIDs.append(data.u32(0xA0))
+                // Modern ldta records have a matte layer ID. Older records use adjacency.
+                matteIDs.append(data.data.count >= 0xA4 ? data.u32(0xA0) : nil)
                 modes.append(data.u8(0x6B))
                 layers.append(l)
             }
@@ -199,8 +200,8 @@ enum AEPImporter {
             case 4: mode = .lumaInverted
             default: continue
             }
-            let source = matteIDs[index]
-            if source != 0 {
+            if let source = matteIDs[index] {
+                guard source != 0 else { continue }
                 guard let matte = idMap[source], matte != index else {
                     report.add(layers[index].name, "Track Matte", .missing, "The linked source layer is unavailable.")
                     continue

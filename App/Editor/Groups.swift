@@ -149,6 +149,7 @@ extension EditorState {
                 if layer.id == gid { copy.name += " copy"; copy.tag = p.nextContainerTag() }
                 if let parent = layer.parentID, let mapped = remap[parent] { copy.parentID = mapped }
                 if let group = layer.groupID, let mapped = remap[group] { copy.groupID = mapped }
+                if let matte = layer.matteSourceID, let mapped = remap[matte] { copy.matteSourceID = mapped }
                 copy.remapRigReferences(remap)
                 return copy
             }

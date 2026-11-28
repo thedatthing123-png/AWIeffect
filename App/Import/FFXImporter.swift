@@ -36,7 +36,7 @@ enum FFXImporter {
                 addEffect(prop)
                 return
             }
-            if ImportedEffectRenderers.afterEffects(prop.matchName) != nil, !prop.children.isEmpty {
+            if prop.sourceChunk != nil || (ImportedEffectRenderers.afterEffects(prop.matchName) != nil && !prop.children.isEmpty) {
                 addEffect(prop)
                 return
             }
