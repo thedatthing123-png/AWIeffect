@@ -35,6 +35,7 @@ struct AEValue {
     var keys: [Key]
     var expression: String?
     var isColor: Bool
+    var expressionEnabled = true
 }
 
 // MARK: - Import report
@@ -317,7 +318,7 @@ enum AEPImporter {
             let n = min(cdat.data.count / 8, isColor ? 4 : dims)
             stat = (0..<n).map { cdat.f64($0 * 8) }
         }
-        let expr = (tdb4?.u8(0x77) ?? 0) & 1 == 0 ? tdbs.children.first { $0.id == "Utf8" }?.string : nil
+        let expr = tdbs.children.first { $0.id == "Utf8" }?.string
         var keys: [AEValue.Key] = []
         if let list = tdbs.child("list"), let lhd3 = list.child("lhd3"), let ldat = list.child("ldat") {
             let count = Int(lhd3.u32(8)), size = Int(lhd3.u32(16))
@@ -359,7 +360,8 @@ enum AEPImporter {
             }
         }
         if isColor, stat.count == 4 { stat = [stat[1] / 255, stat[2] / 255, stat[3] / 255, stat[0] / 255] }
-        return AEValue(staticValue: stat, keys: keys, expression: expr, isColor: isColor)
+        return AEValue(staticValue: stat, keys: keys, expression: expr, isColor: isColor,
+                       expressionEnabled: (tdb4?.u8(0x77) ?? 0) & 1 == 0)
     }
 
     private static func isSpatial(_ tdb4: RIFXChunk?) -> Bool { ((tdb4?.u8(5) ?? 0) >> 3) & 1 == 1 }
@@ -404,14 +406,17 @@ enum AEPImporter {
             let delta = zip(k1.value, k0.value).map { $0 - $1 }
             let chord = delta.count == 1 ? delta[0] : sqrt(delta.reduce(0) { $0 + $1 * $1 })
             let dv = k0.arcLength.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? chord
-            let outX = k0.interpolationOut == 2 ? min(max(k0.outInfluence, 0.01), 1) : 1 / 6.0
-            let inX = k1.interpolationIn == 2 ? min(max(k1.inInfluence, 0.01), 1) : 1 / 6.0
+            let outX = k0.interpolationOut == 2 ? min(max(k0.outInfluence, 0), 1) : 1 / 6.0
+            let inX = k1.interpolationIn == 2 ? min(max(k1.inInfluence, 0), 1) : 1 / 6.0
             let outY = k0.interpolationOut == 2 ? (abs(dv) > 1e-9 ? k0.outSpeed * outX * dt / dv : 0) : outX
             let inY = k1.interpolationIn == 2 ? (abs(dv) > 1e-9 ? k1.inSpeed * inX * dt / dv : 0) : inX
             a.keyframes[i].easeOut = EaseHandle(x: outX, y: outY.isFinite ? outY : 0)
             a.keyframes[i + 1].easeIn = EaseHandle(x: 1 - inX, y: 1 - (inY.isFinite ? inY : 0))
         }
-        if let e = v.expression, !e.isEmpty { a.expression = e }
+        if let e = v.expression, !e.isEmpty {
+            a.expression = e
+            a.expressionEnabled = v.expressionEnabled
+        }
         return a
     }
 

@@ -2,6 +2,23 @@ import XCTest
 @testable import AWIeffect
 
 final class SourceProjectImportTests: XCTestCase {
+    func testAlightMotionOscillateUsesSourceWaveSelector() throws {
+        let xml = """
+        <scene width="640" height="480" fps="30" totalTime="2000">
+          <shape s="rect">
+            <effect id="com.alightcreative.effects.oscillate3">
+              <property name="type" type="int" value="1"/>
+              <property name="angle" value="0"/><property name="freq" value="1"/><property name="mag" value="20"/>
+            </effect>
+          </shape>
+        </scene>
+        """
+        let project = try AMImporter.load(data: Data(xml.utf8), fallbackName: "Wave").project
+        let layer = try XCTUnwrap(project.layers.first)
+        XCTAssertEqual(layer.effects.first?.choice("wave"), 1)
+        XCTAssertEqual(Renderer.transformOffsets(layer, time: 0.125).dx, 10, accuracy: 1e-6)
+    }
+
     func testXMLRejectsUnsafeSceneSettingsAndSkipsInvalidLayerTiming() throws {
         let invalid = Data("<scene width=\"100000\" height=\"1080\" fps=\"60\"/>".utf8)
         XCTAssertThrowsError(try AMImporter.load(data: invalid, fallbackName: "Invalid"))

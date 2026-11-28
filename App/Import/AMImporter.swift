@@ -214,9 +214,25 @@ enum AMImporter {
         }
         switch base {
         case "oscillate":
-            let wave = props["wave"]?["value"]?.lowercased()
+            let direction = props["direction"]
+            let hasDepthMode = ((direction?["value"]).flatMap(Int.init) ?? 0) != 0
+                || (direction?.all("kf").contains { ($0["v"].flatMap(Int.init) ?? 0) != 0 } ?? false)
+            guard !hasDepthMode else {
+                report.add(name, "Oscillate", .missing, "Depth and orbit modes require a compatible 3D source renderer.")
+                return
+            }
             make(EffectRegistry.importedOscillate, ["distance": num("mag"), "frequency": num("freq"), "direction": num("angle"),
-                "phase": num("phase"), "wave": .choice(wave == "triangle" || wave == "1" ? 1 : 0)])
+                "phase": num("phase")])
+            if let type = props["type"] ?? props["wave"], var effect = layer.effects.last {
+                importDiscrete(type, key: "wave", inPoint: inPoint, length: length, into: &effect, value: ParamValue.choice) {
+                    switch $0.lowercased() {
+                    case "triangle", "1": return 1
+                    case "sine", "0": return 0
+                    default: return nil
+                    }
+                }
+                layer.effects[layer.effects.count - 1] = effect
+            }
             report.add(name, "Oscillate", .native, "Source frequency is cumulative over the layer clock.")
         case "motionblur":
             layer.motionBlur = true
