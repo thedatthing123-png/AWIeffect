@@ -1,7 +1,7 @@
 import Foundation
 
 /// Imports After Effects animation presets (.ffx). Presets are RIFX files holding property groups;
-/// every effect inside whose match name AWIeffect knows is rebuilt with its saved settings and keyframes.
+/// Effects use the same source identities, controls and renderer lookup as imported AEP projects.
 enum FFXImporter {
     struct Result {
         var effects: [EffectInstance]
@@ -32,7 +32,11 @@ enum FFXImporter {
                 for e in prop.children { addEffect(e) }
                 return
             }
-            if EffectRegistry.definition(aeMatchName: prop.matchName) != nil, !prop.children.isEmpty {
+            if case .effect = prop.kind {
+                addEffect(prop)
+                return
+            }
+            if ImportedEffectRenderers.afterEffects(prop.matchName) != nil, !prop.children.isEmpty {
                 addEffect(prop)
                 return
             }
@@ -40,12 +44,7 @@ enum FFXImporter {
         }
         func addEffect(_ e: AEProp) {
             report.effectUsage[e.matchName, default: 0] += 1
-            guard let def = EffectRegistry.definition(aeMatchName: e.matchName) else {
-                report.add(name, e.matchName, .missing, "Not built yet.")
-                return
-            }
-            effects.append(AEPImporter.effectInstance(def, from: e, timebase: 24576, layerStart: 0))
-            report.add(name, def.name, def.id.hasPrefix("awi.") ? .approximate : .native, e.matchName)
+            effects.append(AEPImporter.importEffect(e, timebase: 24576, layerStart: 0, layer: name, report: &report))
         }
         visit(root)
         var anims: [TextAnimator] = []

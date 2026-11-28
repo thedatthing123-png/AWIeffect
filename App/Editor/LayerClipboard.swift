@@ -76,6 +76,7 @@ enum LayerClipboardFiles {
             func remap(_ original: Layer) -> Layer {
                 var l = original; l.id = layerIDs[l.id]!
                 l.parentID = l.parentID.flatMap { layerIDs[$0] }; l.groupID = l.groupID.flatMap { layerIDs[$0] }
+                if let matte = l.matteSourceID { l.matteSourceID = layerIDs[matte] ?? matte }
                 l.drawingID = l.drawingID.flatMap { drawingIDs[$0] }
                 switch l.content {
                 case .image(let f, let w, let h): l.content = .image(fileName: mapping[f]!, pixelWidth: w, pixelHeight: h)
@@ -240,7 +241,7 @@ extension EditorState {
         }
         if parts.contains(.blending) {
             target.blendMode = source.blendMode; target.transform.opacity = source.transform.opacity
-            target.trackMatte = source.trackMatte; target.clipToBelow = source.clipToBelow
+            target.trackMatte = source.trackMatte; target.matteSourceID = source.matteSourceID; target.clipToBelow = source.clipToBelow
         }
         if parts.contains(.transform) {
             let opacity = target.transform.opacity; target.transform = source.transform

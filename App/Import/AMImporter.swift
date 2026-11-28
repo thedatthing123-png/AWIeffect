@@ -2,8 +2,7 @@ import Foundation
 import UIKit
 
 /// Imports Alight Motion project exports (.xml): scene settings, layers with timing, transforms, keyframes with
-/// AM bezier easing, and AM effects mapped onto this app's equivalents (shake, oscillate, swing, pulsate, spin,
-/// jitter, tile, ripple, pinch/bulge, blurs, exposure, hue, motion blur…). AM-internal media isn't inside the XML,
+/// AM bezier easing, and source-identified effects. AM-internal media isn't inside the XML,
 /// so media layers come in as placeholders to relink with Replace Media.
 enum AMImporter {
     // MARK: Tiny XML tree
@@ -22,6 +21,7 @@ enum AMImporter {
     private final class TreeBuilder: NSObject, XMLParserDelegate {
         var stack: [Node] = [Node("#root", [:])]
         func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String] = [:]) {
+            guard stack.count < 128 else { parser.abortParsing(); return }
             let n = Node(name, attributes)
             stack.last?.children.append(n)
             stack.append(n)
@@ -46,7 +46,11 @@ enum AMImporter {
 
     // MARK: Values
 
-    static func nums(_ s: String?) -> [Double] { (s ?? "").split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) } }
+    static func nums(_ s: String?) -> [Double] {
+        let fields = (s ?? "").split(separator: ",", omittingEmptySubsequences: false)
+        let values = fields.compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        return values.count == fields.count && values.allSatisfy(\.isFinite) ? values : []
+    }
     static func color(_ s: String?) -> RGBA? {
         guard var h = s?.trimmingCharacters(in: .whitespaces), h.hasPrefix("#") else { return nil }
         h.removeFirst()
@@ -72,7 +76,8 @@ enum AMImporter {
         }
         let parsed: [(t: Double, v: V, e: String?)] = kfs.compactMap { k in
             guard let tt = Double(k["t"] ?? ""), let v = convert(k["v"]) else { return nil }
-            return (inPoint + tt * length, v, k["e"])
+            let time = inPoint + tt * length
+            return time.isFinite ? (time, v, k["e"]) : nil
         }.sorted { $0.t < $1.t }
         guard let first = parsed.first else { return nil }
         var a = Animated(first.v)
@@ -101,31 +106,23 @@ enum AMImporter {
     }
 
     static func double(_ node: Node?, _ inPoint: Double, _ length: Double, scale: Double = 1, offset: Double = 0) -> Animated<Double>? {
-        animated(node, inPoint: inPoint, length: length) { $0.first.map { $0 * scale + offset } }
+        animated(node, inPoint: inPoint, length: length) {
+            guard let value = $0.first else { return nil }
+            let output = value * scale + offset
+            return output.isFinite ? output : nil
+        }
     }
 
     // MARK: Effects
 
-    /// Older source effects that need a host adapter. Register full IDs and
-    /// versions so an unrelated effect with the same suffix stays independent.
-    private static let legacyEffectIDs: [String: String] = {
-        let effects = [
-            "ripplelight", "time_slice_mask", "halftonedots", "drawing.progress", "shake", "shake2",
-            "oscillate", "oscillate2", "oscillate3", "swing", "pulsate", "spin", "jitter", "randomdisplace",
-            "tile", "circularripple", "circularripple2", "pinchbulge", "pinchbulge2", "zoomblur", "zoomblur3",
-            "gaussianblur", "blur", "exposure", "hueshift", "motionblur", "motionblur4",
-            "softglow", "glow", "edgeglow", "lift", "findedges", "invert", "blink", "blink2", "innerblur",
-            "chromakey", "dblur", "rgbsep", "vhs", "threshold", "sharpen", "pixelate", "pixelate2",
-            "fractalwarp", "fractalwarp4", "brightcont", "brightcont2", "colorize", "colorhot", "unmult", "fade",
-            "textprogress", "textspacing", "texttransform", "solidcolor", "replacecolor", "blackbars",
-            "boxblur", "boxblur3", "stretch", "stretch2", "scaleassist"
-        ]
-        var ids = Dictionary(uniqueKeysWithValues: effects.map { ("com.alightcreative.effects." + $0, $0) })
-        ids["com.alightcreative.solidcolor"] = "solidcolor"
-        ids["com.alightcreative.replacecolor"] = "replacecolor"
-        ids["com.customfx.effects.blackbars"] = "blackbars"
-        return ids
-    }()
+    private static let hostEffectIDs: [String: String] = [
+        "com.alightcreative.effects.oscillate3": "oscillate",
+        "com.alightcreative.effects.motionblur": "motionblur",
+        "com.alightcreative.effects.motionblur4": "motionblur",
+        "com.alightcreative.effects.textprogress": "textprogress",
+        "com.alightcreative.effects.textspacing": "textspacing",
+        "com.alightcreative.effects.texttransform": "texttransform"
+    ]
 
     /// Adds the source effect at its original stack position.
     static func applyEffect(_ fx: Node, to layer: inout Layer, project: inout Project, inPoint: Double, length: Double,
@@ -135,11 +132,10 @@ enum AMImporter {
         let stackStart = layer.effects.count
         let reportStart = report.entries.count
         let original = capture(fx)
-        let legacyID = legacyEffectIDs[full] ?? ""
-        let base = legacyID.trimmingCharacters(in: .decimalDigits)
+        let base = hostEffectIDs[full] ?? ""
         let reference = ImportedEffectRenderers.xmlFragments[full]
         let enabled = fx["hidden"] != "true" && fx["enabled"] != "false"
-        let layerSettings = ["motionblur", "fade", "textprogress", "textspacing", "texttransform", "stretch", "scaleassist"]
+        let layerSettings = ["motionblur", "textprogress", "textspacing", "texttransform"]
         defer {
             // Layer flags and text animators render through their existing editor controls.
             let entry = report.entries.count > reportStart ? report.entries.last : nil
@@ -152,18 +148,15 @@ enum AMImporter {
                 layer.effects.append(saved)
             } else {
                 for i in stackStart..<layer.effects.count {
-                    let typeID = layer.effects[i].typeID
-                    let verified = typeID == EffectRegistry.importedOscillate.id || typeID == reference?.id
-                    let dedicated = verified || typeID == EffectRegistry.importedRandomDisplacement.id
-                    layer.effects[i].typeID = ImportedEffectRenderers.alightMotionTypeID(full, adapterID: dedicated ? nil : typeID)
+                    layer.effects[i].typeID = ImportedEffectRenderers.alightMotionTypeID(full)
                     layer.effects[i].isEnabled = enabled
                     layer.effects[i].imported = ImportedEffect(format: .alightMotion, matchName: full,
-                        displayName: entry?.item ?? full, support: verified ? .nativeAdapter : .approximation,
-                        properties: [original], phaseOrigin: dedicated ? inPoint : nil)
+                        displayName: entry?.item ?? full, support: .nativeAdapter,
+                        properties: [original], phaseOrigin: inPoint)
                 }
             }
         }
-        if !enabled && (layerSettings.contains(base) || base == "swing") {
+        if !enabled && layerSettings.contains(base) {
             report.add(layer.name, full, .approximate, "Disabled in the source. Settings retained without changing the layer.")
             return
         }
@@ -172,7 +165,6 @@ enum AMImporter {
         func num(_ k: String, scale: Double = 1, offset: Double = 0) -> ParamValue? {
             double(props[k], inPoint, length, scale: scale, offset: offset).map { .number($0) }
         }
-        func bool(_ k: String) -> Bool? { props[k]?["value"].map { $0 == "true" } }
         func make(_ def: EffectDefinition, _ params: [String: ParamValue?]) {
             var e = def.makeInstance()
             for (k, v) in params { if let v { e.params[k] = v } }
@@ -221,151 +213,15 @@ enum AMImporter {
             return
         }
         switch base {
-        case "ripplelight":
-            make(EffectRegistry.litRipple23, ["strength": num("strength"), "frequency": num("frequency"), "speed": num("speed"),
-                "radius": num("radius"), "decay": num("decay"), "light": num("lightIntensity"), "sharpness": num("lightSharpness"),
-                "mix": num("blend", scale: 100)])
-            // Combine separately animated center coordinates without discarding either key track.
-            if let index = layer.effects.indices.last {
-                let x = double(props["centerX"], inPoint, length) ?? Animated(0.5)
-                let y = double(props["centerY"], inPoint, length) ?? Animated(0.5)
-                var center = Animated(Vec2(x.staticValue, y.staticValue))
-                let times = Set(x.keyframeTimes + y.keyframeTimes).sorted()
-                for t in times { center.insertKeyframe(Keyframe(time: t, value: Vec2(x.value(at: t), y.value(at: t)))) }
-                layer.effects[index].params["center"] = .point(center)
-            }
-            report.add(name, "BCC-style Lit Ripple", .approximate, "Reference controls retained; independent center easing is sampled at source key times.")
-        case "time_slice_mask":
-            make(EffectRegistry.timeSliceMask23, ["count": num("count"), "smoothness": num("smoothness"), "speed": num("speed"),
-                "angle": num("angle"), "feather": num("feather"), "output": .choice(1),
-                "reverse": .toggle((Double(props["reverse"]?["value"] ?? "0") ?? 0) >= 0.5)])
-            report.add(name, "Time Slice Mask", .approximate, "White mask output; Reverse is implemented rather than ignored.")
-        case "halftonedots":
-            make(EffectRegistry.halftone, ["version": .choice(2), "amount": num("amount"), "strength": num("strength", scale: 100),
-                "angle": num("angle"), "phase": num("phase"),
-                "ink": props["color1"]?["value"].flatMap(color).map { .color(Animated($0)) },
-                "paper": props["color2"]?["value"].flatMap(color).map { .color(Animated($0)) }])
-            report.add(name, "Halftone Dots", .approximate, "AM Dots mode; static colors and numeric keyframes retained.")
-        case "drawing.progress":
-            guard case .shape = layer.content else {
-                report.add(name, "Drawing Progress", .missing, "Requires vector geometry; raster/text outlines are not converted.")
-                return
-            }
-            make(EffectRegistry.drawingProgress23, ["start": num("start"), "end": num("end")])
-            report.add(name, "Drawing Progress", .native)
-        case "shake":
-            make(EffectRegistry.shake, ["amplitude": num("mag"), "frequency": num("freq"), "rotation": .number(Animated(0))])
-            report.add(name, "Shake", .approximate, "Source controls saved. Random motion uses a compatibility renderer.")
-        case "oscillate" where legacyID == "oscillate3":
+        case "oscillate":
             let wave = props["wave"]?["value"]?.lowercased()
             make(EffectRegistry.importedOscillate, ["distance": num("mag"), "frequency": num("freq"), "direction": num("angle"),
                 "phase": num("phase"), "wave": .choice(wave == "triangle" || wave == "1" ? 1 : 0)])
             report.add(name, "Oscillate", .native, "Source frequency is cumulative over the layer clock.")
-        case "oscillate":
-            make(EffectRegistry.oscillate, ["distance": num("mag"), "frequency": num("freq"), "direction": num("angle"), "phase": num("phase", scale: 360)])
-            report.add(name, "Oscillate", .approximate, "Legacy Oscillate version.")
-        case "swing":
-            let a1 = Double(props["a1"]?["value"] ?? "") ?? -30, a2 = Double(props["a2"]?["value"] ?? "") ?? 30
-            make(EffectRegistry.swing, ["angle": .number(Animated(abs(a2 - a1) / 2)), "frequency": num("freq"), "phase": num("phase", scale: 180)])
-            if abs(a1 + a2) > 0.01 { layer.transform.rotation = Animated(layer.transform.rotation.staticValue + (a1 + a2) / 2) }
-            report.add(name, "Swing", .native)
-        case "pulsate":
-            let mx = Double(props["maxsize"]?["value"] ?? "") ?? 1.1
-            make(EffectRegistry.pulse, ["amount": .number(Animated((mx - 1) * 100)), "bpm": num("freq", scale: 60)])
-            report.add(name, "Pulsate", .approximate, "Mapped to Pulse (beat-shaped).")
-        case "spin":
-            make(EffectRegistry.spin, ["speed": num("rpm", scale: 6)])
-            report.add(name, "Spin", .native)
-        case "randomdisplace":
-            make(EffectRegistry.importedRandomDisplacement, ["evolution": num("evolution"), "magnitude": num("mag"), "scatter": num("scatter")])
-            report.add(name, "Random Displacement", .approximate, "Uses source evolution, magnitude and scatter with an independent smooth displacement renderer.")
-        case "jitter":
-            make(EffectRegistry.jitter, ["amount": num("mag"), "rate": num("freq")])
-            report.add(name, base == "jitter" ? "Jitter" : "Random Displace", .approximate, "Mapped to Random Jitter.")
-        case "tile":
-            let s = Double(props["scale"]?["value"] ?? "") ?? 1
-            make(EffectRegistry.motionTile, ["tileW": .number(Animated(100 / max(s, 0.01))), "tileH": .number(Animated(100 / max(s, 0.01))),
-                                             "mirror": .toggle(bool("mirror") ?? false)])
-            if let ang = props["angle"], let rot = double(ang, inPoint, length) {
-                // AM rotates the tiled content inside the frame; the closest match is spinning the mirrored layer.
-                make(EffectRegistry.spin, ["speed": .number(Animated(0)), "offset": .number(rot)])
-            }
-            report.add(name, "Tile", .approximate, "Mapped to Motion Tile (mirror edges); content rotation via Spin.")
-        case "circularripple":
-            make(EffectRegistry.ripple, ["height": num("strength", scale: 400), "width": num("frequency", scale: 2), "speed": num("phase", scale: 0.2)])
-            report.add(name, "Circular Ripple", .approximate)
-        case "pinchbulge":
-            make(EffectRegistry.bulge, ["height": num("strength", scale: -2), "radius": num("radius", scale: Double(min(project.width, project.height)))])
-            report.add(name, "Pinch/Bulge", .native)
-        case "zoomblur":
-            make(EffectRegistry.radialBlur, ["amount": num("strength", scale: 100), "type": .choice(1)])
-            report.add(name, "Zoom Blur", .native)
-        case "gaussianblur", "blur":
-            make(EffectRegistry.gaussianBlur, ["blurriness": num("strength", scale: 100)])
-            report.add(name, "Blur", .native)
-        case "exposure":
-            make(EffectRegistry.exposure, ["exposure": num("exposure", scale: 2), "gamma": num("gamma"), "offset": num("offset")])
-            report.add(name, "Exposure", .native)
-        case "hueshift":
-            make(EffectRegistry.hueSaturation, ["hue": num("hue")])
-            report.add(name, "Hue Shift", .native)
         case "motionblur":
             layer.motionBlur = true
             project.motionBlurEnabled = true
-            if let t = Double(props["tune"]?["value"] ?? "") { project.shutterAngle = max(project.shutterAngle, 180 * max(t, 0.2)) }
-            report.add(name, "Motion Blur", .native, "Layer + scene motion blur switched on.")
-        case "softglow", "glow", "edgeglow":
-            make(EffectRegistry.glow, ["intensity": num("strength", scale: 8), "radius": .number(Animated(30))])
-            report.add(name, "Soft Glow", .approximate, "Mapped to Glow.")
-        case "lift":
-            make(EffectRegistry.exposure, ["offset": num("fill", scale: 0.5)])
-            report.add(name, "Lift", .approximate, "Mapped to Exposure offset.")
-        case "findedges":
-            make(EffectRegistry.findEdges, ["invert": bool("invert").map { .toggle($0) }])
-            report.add(name, "Find Edges", .native)
-        case "invert":
-            make(EffectRegistry.invert, [:]); report.add(name, "Invert", .native)
-        case "blink":
-            make(EffectRegistry.flicker, ["frequency": num("freq"), "amount": .number(Animated(1)), "smooth": .number(Animated(0))])
-            report.add(name, "Blink", .approximate, "Mapped to Flicker.")
-        case "innerblur":
-            if let d = EffectRegistry.definition("awi15.innerBlur") { make(d, [:]) } else { make(EffectRegistry.gaussianBlur, ["blurriness": num("strength", scale: 60)]) }
-            report.add(name, "Inner Blur", .approximate)
-        case "chromakey":
-            make(EffectRegistry.chromaKey, ["key": props["keyColor"]?["value"].flatMap(color).map { .color(Animated($0)) },
-                                            "tolerance": num("threshold", scale: 100)])
-            report.add(name, "Chroma Key", .native)
-        case "dblur":
-            make(EffectRegistry.directionalBlur, ["length": num("strength", scale: 120), "direction": num("angle")])
-            report.add(name, "Directional Blur", .native)
-        case "rgbsep":
-            make(EffectRegistry.rgbSplit, ["amount": num("strength", scale: 20)]); report.add(name, "RGB Split", .native)
-        case "vhs":
-            make(EffectRegistry.vhs, [:]); report.add(name, "VHS", .approximate)
-        case "threshold":
-            make(EffectRegistry.threshold, [:]); report.add(name, "Threshold", .approximate)
-        case "sharpen":
-            make(EffectRegistry.sharpen, [:]); report.add(name, "Sharpen", .approximate)
-        case "pixelate":
-            make(EffectRegistry.mosaic, [:]); report.add(name, "Pixelate", .approximate)
-        case "fractalwarp":
-            make(EffectRegistry.turbulentDisplace, ["amount": num("mag", scale: 150)]); report.add(name, "Fractal Warp", .approximate)
-        case "brightcont":
-            make(EffectRegistry.brightnessContrast, ["brightness": num("brightness", scale: 100), "contrast": num("contrast", scale: 50)])
-            report.add(name, "Brightness & Contrast", .native)
-        case "colorize", "colorhot":
-            make(EffectRegistry.tint, [:]); report.add(name, base, .approximate, "Mapped to Tint.")
-        case "unmult":
-            make(EffectRegistry.lumaKey, [:]); report.add(name, "Unmult", .approximate)
-        case "fade":
-            let fi = Double(props["inTime"]?["value"] ?? "") ?? 0.5, fo = Double(props["outTime"]?["value"] ?? "") ?? 0.5
-            var o = layer.transform.opacity
-            o.insertKeyframe(Keyframe(time: inPoint, value: 0, interpolation: .linear))
-            o.insertKeyframe(Keyframe(time: inPoint + min(fi, length / 2), value: 100, interpolation: .linear))
-            o.insertKeyframe(Keyframe(time: inPoint + length - min(fo, length / 2), value: 100, interpolation: .linear))
-            o.insertKeyframe(Keyframe(time: inPoint + length, value: 0, interpolation: .linear))
-            layer.transform.opacity = o
-            report.add(name, "Fade In/Out", .native)
+            report.add(name, "Motion Blur", .approximate, "Layer motion blur enabled. Source shutter tuning is retained with the slot.")
         case "textprogress":
             // Typewriter: reveal characters by the "end" amount.
             if layer.text != nil, let end = double(props["end"], inPoint, length, scale: 100) {
@@ -408,22 +264,6 @@ enum AMImporter {
             }
             layer.text?.animators.append(animator)
             report.add(name, "Text Transform", .approximate, "Range, offset, rotation and stretch use an editable text animator. Source overlap and range-easing settings are retained.")
-        case "solidcolor":
-            make(EffectRegistry.fill, ["color": props["color"]?["value"].flatMap(color).map { .color(Animated($0)) },
-                                       "opacity": num("alpha", scale: 100)])
-            report.add(name, "Solid Color", .native)
-        case "replacecolor":
-            if let d = EffectRegistry.definition("ae.changeToColor") { make(d, [:]) }
-            report.add(name, "Replace Color", .approximate)
-        case "blackbars":
-            make(EffectRegistry.cinematicBars, [:]); report.add(name, "Black Bars", .native)
-        case "boxblur":
-            make(EffectRegistry.gaussianBlur, ["blurriness": num("strength", scale: 60)]); report.add(name, "Box Blur", .native)
-        case "stretch", "scaleassist":
-            let s = Double(props["scale"]?["value"] ?? "") ?? 1
-            let sc = layer.transform.scale.staticValue
-            layer.transform.scale = Animated(Vec2(sc.x * s, sc.y))
-            report.add(name, base == "stretch" ? "Stretch" : "Scale Assist", .approximate, "Applied as a static scale.")
         default:
             report.add(name, full, .missing, "Source parameters retained. A compatible renderer is unavailable.")
         }
@@ -491,9 +331,13 @@ enum AMImporter {
             n += 1
             let start = (Double(node["startTime"] ?? "") ?? 0) / 1000
             let end = (Double(node["endTime"] ?? "") ?? project.duration * 1000) / 1000
+            let label = node["label"] ?? "\(node.name.capitalized) \(n)"
+            guard start.isFinite, end.isFinite, end > start else {
+                report.add(label, "Layer timing", .missing, "The layer has an invalid time range.")
+                continue
+            }
             let length = max(end - start, 1 / fps)
             let tr = node.child("transform")
-            let label = node["label"] ?? "\(node.name.capitalized) \(n)"
             var l = project.makeLayer(name: label, content: .solid, size: Vec2(w, h))
             l.isVisible = node["hidden"] != "true"
             l.inPoint = start; l.outPoint = end
@@ -613,8 +457,15 @@ enum AMImporter {
             case "embedScene":
                 if let inner = node.child("scene"), depth < 6 {
                     let iw = Int(inner["width"] ?? "") ?? project.width, ih = Int(inner["height"] ?? "") ?? project.height
-                    var comp = Project.new(name: label, width: iw, height: ih, fps: fps,
-                                           duration: max(length, (Double(inner["totalTime"] ?? "") ?? length * 1000) / 1000),
+                    let innerFPS = Double(inner["fps"] ?? "") ?? fps
+                    let innerDuration = (Double(inner["totalTime"] ?? "") ?? length * 1000) / 1000
+                    guard (1...8192).contains(iw), (1...8192).contains(ih), (1...240).contains(innerFPS),
+                          innerDuration.isFinite, innerDuration > 0 else {
+                        report.add(label, "Group", .missing, "The nested scene has invalid settings.")
+                        continue
+                    }
+                    var comp = Project.new(name: inner["title"] ?? label, width: iw, height: ih, fps: innerFPS,
+                                           duration: innerDuration,
                                            background: RGBA(0, 0, 0, 0))
                     comp.importedFormat = .alightMotion
                     comp.autoLength = false
@@ -625,6 +476,9 @@ enum AMImporter {
                     l.content = .precomp(id: comp.id)
                     l.size = Animated(Vec2(Double(iw), Double(ih)))
                     report.add(label, "Group", .native, "Became a pre-comp.")
+                } else {
+                    report.add(label, "Group", .missing, "The nested scene is unavailable or exceeds the playback depth.")
+                    continue
                 }
             case "audio":
                 report.add(label, "Audio", .missing, "Re-add your music (AM media isn't inside the XML).")
@@ -666,7 +520,11 @@ enum AMImporter {
         }
         let w = Int(scene["width"] ?? "") ?? 1080, h = Int(scene["height"] ?? "") ?? 1920
         let fps = Double(scene["fps"] ?? "") ?? 30
-        let duration = max(0.1, (Double(scene["totalTime"] ?? "") ?? 10_000) / 1000)
+        let seconds = (Double(scene["totalTime"] ?? "") ?? 10_000) / 1000
+        guard (1...8192).contains(w), (1...8192).contains(h), (1...240).contains(fps), seconds.isFinite, seconds > 0 else {
+            throw NSError(domain: "AM", code: 2, userInfo: [NSLocalizedDescriptionKey: "This XML has unsupported composition dimensions, duration or frame rate."])
+        }
+        let duration = max(0.1, seconds)
         var project = Project.new(name: scene["title"] ?? fallbackName, width: w, height: h, fps: fps, duration: duration,
                                   background: color(scene["bgcolor"]) ?? .black)
         var report = ImportReport()
@@ -677,7 +535,10 @@ enum AMImporter {
         project.autoLength = false
         project.smoothMotion = false
         project.layers = layers(of: scene, project: &project, media: media, report: &report)
-        project.markers = scene.all("bookmark").compactMap { Double($0["t"] ?? "").map { $0 / 1000 } }
+        project.markers = scene.all("bookmark").compactMap {
+            guard let time = Double($0["t"] ?? ""), time.isFinite else { return nil }
+            return time / 1000
+        }
         return AEPImportResult(project: project, report: report)
     }
 }

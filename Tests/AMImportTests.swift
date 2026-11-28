@@ -16,17 +16,16 @@ final class AMImportTests: XCTestCase {
         XCTAssertEqual(r.project.duration, 2.283, accuracy: 0.01)
         XCTAssertEqual(r.project.layers.count, 4)
         let ids = Set(r.project.layers.flatMap { $0.effects.map(\.typeID) })
-        XCTAssertTrue(ids.contains("source.am-adapter.v1.awi.shake|com.alightcreative.effects.shake2"), "shakes missing: \(ids)")
+        XCTAssertTrue(ids.contains("source.unavailable.am.com.alightcreative.effects.shake2"), "source shake missing: \(ids)")
         XCTAssertTrue(ids.contains("source.am.v1.com.alightcreative.effects.oscillate3"))
         XCTAssertTrue(r.project.layers.contains { $0.motionBlur })
-        // Keyframed shake magnitude survives with AM bezier easing.
-        let shake = try XCTUnwrap(r.project.layers.flatMap(\.effects).first { e in
-            if case .number(let a)? = e.params["amplitude"] { return a.isAnimated }; return false
+        let shake = try XCTUnwrap(r.project.layers.flatMap(\.effects).first {
+            $0.typeID == "source.unavailable.am.com.alightcreative.effects.shake2"
         })
-        if case .number(let a)? = shake.params["amplitude"] {
-            XCTAssertGreaterThanOrEqual(a.keyframes.count, 2)
-            XCTAssertTrue(a.keyframes.contains { $0.interpolation == .bezier })
-        }
+        let magnitudes = r.project.layers.flatMap(\.effects).filter { $0.typeID == shake.typeID }
+            .flatMap { $0.imported?.properties.flatMap(\.children) ?? [] }.filter { $0.attributes?["name"] == "mag" }
+        XCTAssertTrue(magnitudes.contains { $0.children.count >= 2 && $0.children.contains { $0.attributes?["e"]?.hasPrefix("cubicBezier") == true } })
+        XCTAssertNil(EffectRegistry.definition(shake.typeID))
         // Layers are back-to-back in time (AM startTime/endTime in ms).
         let sorted = r.project.layers.sorted { $0.inPoint < $1.inPoint }
         XCTAssertEqual(sorted.first?.inPoint ?? -1, 0, accuracy: 0.001)

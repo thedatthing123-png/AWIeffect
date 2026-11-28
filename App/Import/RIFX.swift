@@ -94,12 +94,12 @@ enum RIFXParser {
             guard bodyEnd >= bodyStart else { break }
             if id == "LIST", bodyEnd - bodyStart >= 4 {
                 let type = String(decoding: data[base + bodyStart ..< base + bodyStart + 4], as: UTF8.self)
-                let payload = data.subdata(in: base + bodyStart + 4 ..< base + bodyEnd)
+                let payload = data[base + bodyStart + 4 ..< base + bodyEnd]
                 let kids = (rawLists.contains(type) || depth > 64) ? [] : parseChunks(data, from: bodyStart + 4, to: bodyEnd, depth: depth + 1)
                 out.append(RIFXChunk(id: id, listType: type, data: payload, children: kids))
             } else {
-                let payload = data.subdata(in: base + bodyStart ..< base + bodyEnd)
-                let kids = containerIDs.contains(id) ? parseChunks(data, from: bodyStart, to: bodyEnd, depth: depth + 1) : []
+                let payload = data[base + bodyStart ..< base + bodyEnd]
+                let kids = depth <= 64 && containerIDs.contains(id) ? parseChunks(data, from: bodyStart, to: bodyEnd, depth: depth + 1) : []
                 out.append(RIFXChunk(id: id, listType: nil, data: payload, children: kids))
             }
             // Chunks are padded to even sizes.

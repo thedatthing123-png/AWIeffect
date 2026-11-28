@@ -286,7 +286,11 @@ final class Renderer {
             return mesh
         }
         // A layer used as a track matte by the layer below keeps its slot (no echo copies between them).
-        let matteSources = Set(p.layers.indices.compactMap { i in i > 0 && p.layers[i].trackMatte != .none ? p.layers[i - 1].id : nil })
+        let matteSources = Set(p.layers.indices.compactMap { i -> UUID? in
+            let layer = p.layers[i]
+            guard layer.trackMatte != .none else { return nil }
+            return layer.matteSourceID ?? (i > 0 ? p.layers[i - 1].id : nil)
+        })
         for l in p.layers {
             var current = l
             if l.boneMesh != nil,meshSource != nil { current.boneMesh = binding(l.id,at: time) }
@@ -717,11 +721,18 @@ final class Renderer {
         // Containers are one editing/render row. Their hidden descendants must not break adjacency between a
         // group/precomp and the layer above or below it.
         let matteRows = project.timelineLayers
-        for (i, l) in matteRows.enumerated() where l.trackMatte != .none && i > 0 {
-            let m = matteRows[i - 1]
+        let linkedMattes = matteRows.contains { $0.matteSourceID != nil }
+            ? Dictionary(matteRows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            : [:]
+        for (i, l) in matteRows.enumerated() where l.trackMatte != .none {
+            let source: Layer?
+            if let id = l.matteSourceID { source = linkedMattes[id] }
+            else { source = i > 0 ? matteRows[i - 1] : nil }
+            guard let m = source, m.id != l.id else { continue }
             // Only layers that draw pixels can be mattes (a camera / light / audio above means "no matte").
             if m.content == .camera || m.content == .light || m.isAudioOnly { continue }
-            matteSources[l.id] = m; hiddenMattes.insert(m.id)
+            matteSources[l.id] = m
+            if l.matteSourceID == nil { hiddenMattes.insert(m.id) }
         }
         // Clipping masks: the layer below cuts this one out and keeps drawing itself.
         for (i, l) in matteRows.enumerated() where l.clipToBelow && l.trackMatte == .none && i + 1 < matteRows.count {

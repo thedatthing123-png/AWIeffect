@@ -41,22 +41,78 @@ enum ImportedEffectRenderers {
         return String(id[id.index(id.startIndex, offsetBy: alightMotionAdapterPrefix.count)..<separator])
     }
 
-    private static let afterEffectsPrefix = "source.ae.v1."
+    private static let afterEffectsPrefix = "source.ae.v2."
+    private static let legacyAfterEffectsPrefix = "source.ae.v1."
 
     static func afterEffectsTypeID(_ matchName: String) -> String {
         afterEffectsPrefix + matchName
     }
 
     static func adapter(forTypeID id: String) -> EffectDefinition? {
-        guard id.hasPrefix(afterEffectsPrefix) else { return nil }
-        return afterEffects(String(id.dropFirst(afterEffectsPrefix.count)))
+        if id.hasPrefix(afterEffectsPrefix) {
+            return afterEffects(String(id.dropFirst(afterEffectsPrefix.count)))
+        }
+        // Previously saved projects keep the renderer that authored their editable values.
+        guard id.hasPrefix(legacyAfterEffectsPrefix) else { return nil }
+        let match = String(id.dropFirst(legacyAfterEffectsPrefix.count))
+        guard match.hasPrefix("ADBE ") || match.hasPrefix("CC ") else { return nil }
+        return EffectRegistry.definition(aeMatchName: match)
     }
 
     static func afterEffects(_ matchName: String) -> EffectDefinition? {
-        // Match-name aliases that were added for FFX compatibility do not
-        // establish renderer compatibility for a third-party desktop plugin.
-        guard matchName.hasPrefix("ADBE ") || matchName.hasPrefix("CC ") else { return nil }
-        return EffectRegistry.definition(aeMatchName: matchName)
+        aeDefinitions[matchName]
+    }
+
+    static func renderedAfterEffects(_ typeID: String) -> EffectDefinition? {
+        guard typeID.hasPrefix(afterEffectsPrefix) else { return nil }
+        return renderedAEDefinitions[String(typeID.dropFirst(afterEffectsPrefix.count))]
+    }
+
+    private static let renderedAEDefinitions = aeDefinitions.mapValues { EffectStackR4.wrap($0) }
+
+    // Entries are exact source IDs, with source defaults and units. Shared GPU
+    // primitives are independent of the AWI effect browser and its defaults.
+    private static let aeDefinitions: [String: EffectDefinition] = [
+        "ADBE Gaussian Blur": aeGaussian("ADBE Gaussian Blur"),
+        "ADBE Gaussian Blur 2": aeGaussian("ADBE Gaussian Blur 2"),
+        "ADBE Tritone": EffectDefinition(
+            id: afterEffectsTypeID("ADBE Tritone"), name: "Tritone", category: .color, aeMatchNames: [],
+            summary: "After Effects Tritone color mapping.",
+            params: [
+                .color("high", "Highlights", .white, ae: 1),
+                .color("mid", "Midtones", RGBA(0.5, 0.35, 0.2), ae: 2),
+                .color("shadow", "Shadows", .black, ae: 3),
+                .number("blend", "Blend With Original", 0, 0, 100, unit: "%", ae: 4)
+            ],
+            stage: .pixels { ctx in
+                let output = ctx.temp()
+                var p = EffectParams()
+                p.i.x = 4
+                p.a.w = Float(min(100, max(0, ctx.effect.number("blend", ctx.time))) / 100)
+                p.b = ctx.effect.color("high", ctx.time).simd
+                p.c = ctx.effect.color("mid", ctx.time).simd
+                p.d = ctx.effect.color("shadow", ctx.time).simd
+                ctx.gpu.run("fxColor3", ctx.cb, textures: [ctx.input, output], params: p, grid: output)
+                return output
+            })
+    ]
+
+    private static func aeGaussian(_ match: String) -> EffectDefinition {
+        EffectDefinition(
+        id: afterEffectsTypeID(match), name: "Gaussian Blur", category: .blur, aeMatchNames: [],
+        summary: "After Effects blur controls with a local Gaussian renderer.",
+        params: [
+            .number("blurriness", "Blurriness", 0, 0, 1000, unit: " px", ae: 1),
+            .choice("dimensions", "Blur Dimensions", ["Horizontal and Vertical", "Horizontal", "Vertical"], 0, ae: 2),
+            .toggle("repeatEdges", "Repeat Edge Pixels", false, ae: 3)
+        ],
+        margin: { e, t in e.bool("repeatEdges") ? 0 : min(1000, max(0, e.number("blurriness", t))) * 1.5 },
+        stage: .pixels { ctx in
+            let sigma = min(1000, max(0, ctx.effect.number("blurriness", ctx.time))) * ctx.unit / 2
+            let dimension = ctx.effect.choice("dimensions")
+            return ctx.gpu.gaussian(ctx, input: ctx.input, sigma: sigma, horizontal: dimension != 2,
+                                    vertical: dimension != 1, repeatEdges: ctx.effect.bool("repeatEdges"))
+        })
     }
 }
 

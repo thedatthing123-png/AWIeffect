@@ -16,6 +16,7 @@ struct HomeView: View {
     @State private var importURL: URL?
     @State private var importResult: AEPImportResult?
     @State private var importError: String?
+    @State private var importing = false
     /// A version waiting for the user to confirm the restore (project + version file).
     @State private var pendingRestore: (project: ProjectSummary, url: URL)?
     @State private var deleted: [DeletedProject] = []
@@ -73,7 +74,15 @@ struct HomeView: View {
             if selecting { selectionBar } else { dock }
           }
         }
+        .disabled(importing)
         .onAppear(perform: reload)
+        .overlay(alignment: .bottom) {
+            if importing {
+                ProgressView("Reading project…")
+                    .tint(Theme.accent).padding(14).glass()
+                    .padding(.bottom, 75).allowsHitTesting(false)
+            }
+        }
         .confirmationDialog("Delete \(selection.count) projects?", isPresented: $pendingBulkDelete, titleVisibility: .visible) {
             Button("Delete \(selection.count)", role: .destructive) {
                 for id in selection { ProjectStore.shared.delete(id) }
@@ -84,7 +93,7 @@ struct HomeView: View {
         .sheet(item: $shareFile) { f in ActivitySheet(items: [f.url]) }
         .sheet(isPresented: Binding(get: { !shareFiles.isEmpty }, set: { if !$0 { shareFiles = [] } })) { ActivitySheet(items: shareFiles) }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.aep, .xml, UTType(filenameExtension: "awi") ?? .data, .data]) { result in
-            guard case .success(let url) = result else { return }
+            guard !importing, case .success(let url) = result else { return }
             importURL = url
             runImport()
         }
@@ -426,44 +435,56 @@ struct HomeView: View {
     }
 
     private func runImport(compositionID: UInt32? = nil) {
-        guard let url = importURL else { return }
-        let access = url.startAccessingSecurityScopedResource()
-        defer { if access { url.stopAccessingSecurityScopedResource() } }
-        do {
-            let data = try Data(contentsOf: url, options: .mappedIfSafe)
-            if ProjectPackage.isPackage(data) {
-                // A project shared from AWIeffect: opens exactly as it was saved.
-                let p = try ProjectPackage.importPackage(data)
-                reload()
-                open(p)
-                return
-            }
-            let name = url.deletingPathExtension().lastPathComponent
-            if AMImporter.isAMProject(data) {
-                openImportedProject(try AMImporter.load(data: data, fallbackName: name).project)
-            } else {
-                let result = try AEPImporter.importData(data, projectName: name, compositionID: compositionID)
-                if compositionID == nil && result.report.compositions.count > 1 {
+        guard !importing, let url = importURL else { return }
+        importing = true
+        Task {
+            defer { importing = false }
+            do {
+                let worker = RenderStackExecutor(name: "AWIeffect Project Import")
+                let (result, alreadySaved) = try await Task.detached(executorPreference: worker) {
+                    let access = url.startAccessingSecurityScopedResource()
+                    defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    let data = try Data(contentsOf: url, options: .mappedIfSafe)
+                    if ProjectPackage.isPackage(data) {
+                        let project = try ProjectPackage.importPackage(data)
+                        return (AEPImportResult(project: project, report: ImportReport()), true)
+                    }
+                    let name = url.deletingPathExtension().lastPathComponent
+                    if AMImporter.isAMProject(data) { return (try AMImporter.load(data: data, fallbackName: name), false) }
+                    return (try AEPImporter.importData(data, projectName: name, compositionID: compositionID), false)
+                }.value
+                if alreadySaved {
+                    importResult = nil
+                    open(result.project)
+                } else if compositionID == nil && result.report.compositions.count > 1 {
                     importResult = result
                 } else {
-                    openImportedProject(result.project)
+                    try await saveImportedProject(result.project)
                 }
+            } catch {
+                importResult = nil
+                importError = error.localizedDescription
             }
-        } catch {
-            importResult = nil
-            importError = error.localizedDescription
         }
     }
 
     private func openImportedProject(_ project: Project) {
-        do {
-            try ProjectStore.shared.save(project)
-            importResult = nil
-            open(project)
-        } catch {
-            importResult = nil
-            importError = error.localizedDescription
+        guard !importing else { return }
+        importing = true
+        Task {
+            defer { importing = false }
+            do { try await saveImportedProject(project) }
+            catch {
+                importResult = nil
+                importError = error.localizedDescription
+            }
         }
+    }
+
+    private func saveImportedProject(_ project: Project) async throws {
+        try await Task.detached(priority: .userInitiated) { try ProjectStore.shared.save(project) }.value
+        importResult = nil
+        open(project)
     }
 }
 

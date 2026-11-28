@@ -2,6 +2,20 @@ import XCTest
 @testable import AWIeffect
 
 final class SourceProjectImportTests: XCTestCase {
+    func testXMLRejectsUnsafeSceneSettingsAndSkipsInvalidLayerTiming() throws {
+        let invalid = Data("<scene width=\"100000\" height=\"1080\" fps=\"60\"/>".utf8)
+        XCTAssertThrowsError(try AMImporter.load(data: invalid, fallbackName: "Invalid"))
+        let xml = """
+        <scene width="640" height="480" fps="30" totalTime="2000">
+          <shape label="Invalid" startTime="nan"/>
+          <shape label="Valid" s="rect"/>
+        </scene>
+        """
+        let result = try AMImporter.load(data: Data(xml.utf8), fallbackName: "Timing")
+        XCTAssertEqual(result.project.layers.map(\.name), ["Valid"])
+        XCTAssertEqual(result.report.missingCount, 1)
+    }
+
     func testXMLPreservesTextBoxDisabledEffectsAndCameraParent() throws {
         let xml = """
         <scene width="1440" height="1080" totalTime="2000" fps="60">
@@ -35,10 +49,12 @@ final class SourceProjectImportTests: XCTestCase {
         XCTAssertEqual(title.text?.animators.count, 0)
         XCTAssertEqual(title.effects.first?.isEnabled, false)
         let displacement = try XCTUnwrap(title.effects.last)
-        XCTAssertEqual(displacement.typeID, "source.am.v1.com.alightcreative.effects.randomdisplace")
-        XCTAssertNotNil(EffectRegistry.definition(displacement.typeID))
-        XCTAssertEqual(displacement.number("evolution", 2), 3.5)
-        XCTAssertNotEqual(Renderer.transformOffsets(title, time: 0).dx, Renderer.transformOffsets(title, time: 1).dx)
+        XCTAssertEqual(displacement.imported?.sourceID, "alightMotion:com.alightcreative.effects.randomdisplace")
+        XCTAssertEqual(displacement.imported?.support, .unavailable)
+        XCTAssertNil(EffectRegistry.definition(displacement.typeID))
+        let evolution = displacement.imported?.properties.flatMap(\.children).first { $0.attributes?["name"] == "evolution" }
+        XCTAssertEqual(evolution?.children.last?.attributes?["v"], "3.5")
+        XCTAssertNotNil(EffectRegistry.definition("source.am.v1.com.alightcreative.effects.randomdisplace"))
     }
 
     func testAEAttachmentsKeepOriginalMatchNamesAndUnresolvedPluginSlots() throws {
@@ -149,8 +165,9 @@ final class SourceProjectImportTests: XCTestCase {
         let ae = AEPImporter.importEffect(AEProp(matchName: "ADBE Tritone", kind: .group([])),
                                           timebase: 24576, layerStart: 0, layer: "Art", report: &report)
         XCTAssertEqual(ae.imported?.sourceID, "afterEffects:ADBE Tritone")
-        XCTAssertEqual(ae.typeID, "source.ae.v1.ADBE Tritone")
-        XCTAssertEqual(EffectRegistry.definition(ae.typeID)?.id, native.id)
+        XCTAssertEqual(ae.typeID, "source.ae.v2.ADBE Tritone")
+        XCTAssertEqual(EffectRegistry.definition(ae.typeID)?.id, ae.typeID)
+        XCTAssertEqual(EffectRegistry.definition("source.ae.v1.ADBE Tritone")?.id, native.id)
         XCTAssertNotEqual(ae.typeID, original.typeID)
         guard case .color(let colors)? = original.params["highlights"] else { return XCTFail("Missing source color track") }
         XCTAssertEqual(colors.keyframeTimes, [0, 1])

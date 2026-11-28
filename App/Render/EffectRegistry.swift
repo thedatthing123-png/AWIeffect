@@ -286,6 +286,7 @@ enum EffectRegistry {
 
     static func definition(_ id: String) -> EffectDefinition? {
         if let definition = byID[id] { return definition }
+        if let renderer = ImportedEffectRenderers.renderedAfterEffects(id) { return renderer }
         let rendererID = ImportedEffectRenderers.alightMotionRendererID(forTypeID: id)
             ?? ImportedEffectRenderers.adapter(forTypeID: id)?.id ?? id
         if rendererID != id, let definition = byID[rendererID] { return definition }

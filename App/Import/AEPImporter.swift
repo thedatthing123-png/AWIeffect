@@ -113,6 +113,9 @@ enum AEPImporter {
         // Pick the requested comp, else the one with the most layers (usually the main edit).
         let comp = compositionID.flatMap { compByID[$0] } ?? comps.first { $0.name == compName }
             ?? comps.max { $0.chunk.children("Layr").count < $1.chunk.children("Layr").count }!
+        guard (1...8192).contains(comp.width), (1...8192).contains(comp.height), (1...240).contains(comp.fps) else {
+            throw NSError(domain: "AEP", code: 2, userInfo: [NSLocalizedDescriptionKey: "This composition has unsupported dimensions or frame rate."])
+        }
         report.compName = comp.name
         report.selectedCompositionID = comp.id
 
@@ -135,23 +138,27 @@ enum AEPImporter {
         }
 
         var cache: [UInt32: Project] = [:]
-        project.layers = buildLayers(comp, footage: footage, comps: compByID, report: &report, cache: &cache, depth: 0)
+        project.layers = buildLayers(comp, footage: footage, comps: compByID, report: &report, cache: &cache, ancestors: [comp.id])
         project.precomps = Array(cache.values)
         return AEPImportResult(project: project, report: report)
     }
 
     /// Imports a comp's layers (AE order = top to bottom, same as AWIeffect), importing nested comps into `cache`.
     private static func buildLayers(_ comp: Comp, footage: [UInt32: Footage], comps: [UInt32: Comp], report: inout ImportReport,
-                                    cache: inout [UInt32: Project], depth: Int) -> [Layer] {
+                                    cache: inout [UInt32: Project], ancestors: Set<UInt32>) -> [Layer] {
         var layers: [Layer] = []
         var idMap: [UInt32: Int] = [:]
         var parentIDs: [UInt32] = []
+        var matteIDs: [UInt32] = []
+        var modes: [UInt8] = []
         for lc in comp.chunk.children("Layr") {
             if let data = lc.child("ldta"),
-               let l = importLayer(lc, comp: comp, footage: footage, comps: comps, report: &report, cache: &cache, depth: depth) {
+               let l = importLayer(lc, comp: comp, footage: footage, comps: comps, report: &report, cache: &cache, ancestors: ancestors) {
                 let sourceID = data.u32(0)
                 if sourceID != 0 { idMap[sourceID] = layers.count }
                 parentIDs.append(data.u32(0x84))
+                matteIDs.append(data.u32(0xA0))
+                modes.append(data.u8(0x6B))
                 layers.append(l)
             }
         }
@@ -182,6 +189,27 @@ enum AEPImporter {
             if let target = layers[index].camera?.pointOfInterest {
                 layers[index].camera?.pointOfInterest = relativeToAnchor(target)
             }
+        }
+        for index in layers.indices {
+            let mode: TrackMatte
+            switch modes[index] {
+            case 1: mode = .alpha
+            case 2: mode = .alphaInverted
+            case 3: mode = .luma
+            case 4: mode = .lumaInverted
+            default: continue
+            }
+            let source = matteIDs[index]
+            if source != 0 {
+                guard let matte = idMap[source], matte != index else {
+                    report.add(layers[index].name, "Track Matte", .missing, "The linked source layer is unavailable.")
+                    continue
+                }
+                layers[index].matteSourceID = layers[matte].id
+            } else if index == 0 {
+                continue
+            }
+            layers[index].trackMatte = mode
         }
         return layers
     }
@@ -286,7 +314,7 @@ enum AEPImporter {
         var keys: [AEValue.Key] = []
         if let list = tdbs.child("list"), let lhd3 = list.child("lhd3"), let ldat = list.child("ldat") {
             let count = Int(lhd3.u32(8)), size = Int(lhd3.u32(16))
-            if size > 8, count > 0, ldat.data.count >= count * size {
+            if size > 8, count > 0, count <= ldat.data.count / size {
                 for k in 0..<count {
                     let o = k * size
                     let units = Double(ldat.s32(o))
@@ -371,7 +399,7 @@ enum AEPImporter {
     }
 
     private static func importLayer(_ lc: RIFXChunk, comp: Comp, footage: [UInt32: Footage], comps: [UInt32: Comp],
-                                    report: inout ImportReport, cache: inout [UInt32: Project], depth: Int) -> Layer? {
+                                    report: inout ImportReport, cache: inout [UInt32: Project], ancestors: Set<UInt32>) -> Layer? {
         guard let ldta = lc.child("ldta") else { return nil }
         let rawName = lc.children.first { $0.id == "Utf8" }?.string ?? ""
         let sourceName = footage[ldta.u32(40)]?.name ?? comps[ldta.u32(40)]?.name ?? ""
@@ -453,7 +481,8 @@ enum AEPImporter {
                 }
             } else if let c = comps[sourceID] {
                 size = Vec2(Double(c.width), Double(c.height))
-                if depth < 5 {
+                if ancestors.count <= 5, !ancestors.contains(sourceID),
+                   (1...8192).contains(c.width), (1...8192).contains(c.height), (1...240).contains(c.fps) {
                     let nested: Project
                     if let cached = cache[sourceID] {
                         nested = cached
@@ -463,8 +492,8 @@ enum AEPImporter {
                         np.importedFormat = .afterEffects
                         np.autoLength = false
                         np.smoothMotion = false
-                        cache[sourceID] = np   // placeholder first, guards against cycles
-                        np.layers = buildLayers(c, footage: footage, comps: comps, report: &report, cache: &cache, depth: depth + 1)
+                        np.layers = buildLayers(c, footage: footage, comps: comps, report: &report, cache: &cache,
+                                                ancestors: ancestors.union([sourceID]))
                         cache[sourceID] = np
                         nested = np
                     }
@@ -472,8 +501,8 @@ enum AEPImporter {
                     precompStart = start
                     report.add(name, "Pre-comp “\(c.name)”", .native, "\(nested.layers.count) layers imported as a nested comp.")
                 } else {
-                    fill = RGBA(0.2, 0.15, 0.3)
-                    report.add(name, "Pre-comp “\(c.name)”", .missing, "Nested too deep (more than 5 levels).")
+                    fill = RGBA(0, 0, 0, 0)
+                    report.add(name, "Pre-comp “\(c.name)”", .missing, "The nested composition exceeds playback limits or refers to an ancestor.")
                 }
             }
         }
@@ -621,12 +650,12 @@ enum AEPImporter {
         let displayName = adapter?.name ?? PluginSwap.lookup(match)?.plugin ?? match
         var instance = adapter.map { effectInstance($0, from: effect, timebase: timebase, layerStart: layerStart) }
             ?? EffectInstance(typeID: ImportedEffectRenderers.afterEffectsTypeID(match), params: [:])
-        if adapter != nil { instance.typeID = ImportedEffectRenderers.afterEffectsTypeID(match) }
-        let support: ImportedEffect.Support = adapter == nil ? .unavailable : (match.hasPrefix("CC ") ? .approximation : .nativeAdapter)
+        instance.typeID = ImportedEffectRenderers.afterEffectsTypeID(match)
+        let support: ImportedEffect.Support = adapter == nil ? .unavailable : .approximation
         instance.imported = ImportedEffect(format: .afterEffects, matchName: match, displayName: displayName,
-                                           support: support, properties: [capture(effect)])
-        report.add(layer, displayName, adapter == nil ? .missing : (support == .approximation ? .approximate : .native),
-                   adapter == nil ? "Source parameters retained. A compatible renderer is unavailable." : match)
+                                           support: support, version: 2, properties: [capture(effect)])
+        report.add(layer, displayName, adapter == nil ? .missing : .approximate,
+                   adapter == nil ? "Source parameters retained. A compatible renderer is unavailable." : "Source controls loaded. Pixel parity is unverified.")
         return instance
     }
 
