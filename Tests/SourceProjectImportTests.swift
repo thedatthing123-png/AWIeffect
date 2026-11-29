@@ -19,6 +19,28 @@ final class SourceProjectImportTests: XCTestCase {
         XCTAssertEqual(Renderer.transformOffsets(layer, time: 0.125).dx, 10, accuracy: 1e-6)
     }
 
+    func testAlightMotionTilesFillsShakeEdges() throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
+        let xml = """
+        <scene width="64" height="64" fps="30" totalTime="2000" bgcolor="#FF000000">
+          <shape s="rect">
+            <transform><location value="32,32,0"/></transform>
+            <fillColor value="#FFFFFFFF"/>
+            <property name="size" type="vec2" value="32,32"/>
+            <effect id="com.alightcreative.effects.tile"><property name="mirror" value="true"/></effect>
+            <effect id="com.alightcreative.effects.oscillate3">
+              <property name="angle" value="0"/><property name="freq" value="1"/><property name="mag" value="16"/>
+            </effect>
+          </shape>
+        </scene>
+        """
+        let project = try AMImporter.load(data: Data(xml.utf8), fallbackName: "Tiles").project
+        let layer = try XCTUnwrap(project.layers.first)
+        XCTAssertEqual(Renderer.transformOffsets(layer, time: 0.25).dx, 16, accuracy: 1e-6)
+        let pixels = try XCTUnwrap(renderer.renderPixels(project: project, time: 0.25, mediaURL: { URL(fileURLWithPath: $0) })).rgba
+        XCTAssertGreaterThan(pixels[(32 * 64 + 6) * 4], 230)
+    }
+
     func testXMLRejectsUnsafeSceneSettingsAndSkipsInvalidLayerTiming() throws {
         let invalid = Data("<scene width=\"100000\" height=\"1080\" fps=\"60\"/>".utf8)
         XCTAssertThrowsError(try AMImporter.load(data: invalid, fallbackName: "Invalid"))

@@ -21,6 +21,14 @@ enum ImportedEffectRenderers {
 
     static let importOnlyByID = Dictionary(uniqueKeysWithValues: importOnlyDefinitions.map { ($0.id, $0) })
 
+    static let tilesSourceID = "com.alightcreative.effects.tile"
+    static let sourceTiles: EffectDefinition? = xmlFragments[tilesSourceID].map { fragment in
+        var definition = fragment.definition
+        // The source Tiles definition declares overdraw up to half the layer extent.
+        definition.expandedMargin = { _, _, size in max(size.x, size.y) * 0.5 }
+        return EffectStackR4.wrap(definition)
+    }
+
     private static let alightMotionPrefix = "source.am.v1."
     private static let alightMotionAdapterPrefix = "source.am-adapter.v1."
 
