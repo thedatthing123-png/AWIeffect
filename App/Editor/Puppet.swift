@@ -228,11 +228,8 @@ struct PuppetPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             PanelHeader(state: state, title: "Puppet Studio", showKeyNav: false)
-            Picker("Puppet Workspace", selection: $state.puppetPlace) {
-                Text("Place Pins").tag(true)
-                Text("Pose").tag(false)
-            }
-            .pickerStyle(.segmented)
+            TSSegmented(options: [(true, "Place Pins"), (false, "Pose")],
+                        selection: state.puppetPlace, label: "Puppet Workspace") { state.puppetPlace = $0 }
             .padding(.horizontal, 12)
             .padding(.bottom, 5)
             ScrollView {
@@ -256,6 +253,7 @@ struct PuppetPanel: View {
                     .padding(.horizontal, 12).padding(.bottom, 14)
                 }
             }
+            .id(state.puppetPlace)
             .accessibilityIdentifier("puppet-studio-scroll")
             .disabled(state.selectedLayer?.isLocked != false)
         }

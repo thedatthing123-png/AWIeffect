@@ -24,6 +24,7 @@ struct CCStudioPanel: View {
     @State private var confirmLook: String?
     @State private var picking = false
     @State private var showWheelNumbers = false
+    @State private var showScopes = false
 
     private var gradeIndex: Int? { state.selectedLayer?.effects.firstIndex { $0.typeID == EffectRegistry.grade.id } }
     private var grade: EffectInstance? { gradeIndex.flatMap { state.selectedLayer?.effects[$0] } }
@@ -49,12 +50,27 @@ struct CCStudioPanel: View {
                 }
                 .padding(14)
             } else if let g = grade {
-                chips(Self.sections, selection: $section)
+                HStack(spacing: 4) {
+                    chips(Self.sections, selection: $section)
+                    Button {
+                        showScopes.toggle()
+                        if showScopes { refreshScopes() }
+                    } label: {
+                        Image(systemName: "waveform")
+                            .foregroundStyle(showScopes ? Theme.playhead : Theme.textDim)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(showScopes ? "Hide scopes" : "Show scopes")
+                }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         if section != 4 {
                             toolsRow(g)
                             if picking { pickerFrame(g) }
+                        }
+                        if showScopes && section != 4 {
                             CCScopeView(scopes: scopes, kind: $scopeKind)
                         }
                         switch section {
@@ -69,13 +85,14 @@ struct CCStudioPanel: View {
                             qualifierSection(g)
                         case 4:
                             lutSection(g)
-                            CCScopeView(scopes: scopes, kind: $scopeKind)
+                            if showScopes { CCScopeView(scopes: scopes, kind: $scopeKind) }
                         default:
                             looksSection(g)
                         }
                     }
                     .padding(.horizontal, 12).padding(.bottom, 14)
                 }
+                .id(section)
             }
         }
         .fileImporter(isPresented: $importLUT, allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data, .data], allowsMultipleSelection: true) { r in
@@ -462,7 +479,7 @@ struct CCStudioPanel: View {
     /// Scopes of the frame at the playhead (rendered small, analysed off the main thread). Follows scrubbing and
     /// edits; one render at a time (latest request wins) and waits while a live gesture drives the preview.
     private func refreshScopes() {
-        guard !state.isLiveGesture else { return }   // the gesture's end changes modifiedAt and refreshes
+        guard showScopes, !state.isLiveGesture else { return }
         let p = state.project, t = state.currentTime, pid = p.id, store = state.store
         let token = "\(p.modifiedAt.timeIntervalSince1970)|\(t)"
         guard token != scopeToken else { return }

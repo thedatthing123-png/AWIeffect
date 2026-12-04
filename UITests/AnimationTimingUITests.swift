@@ -7,6 +7,23 @@ final class AnimationTimingUITests: XCTestCase {
         app.launch(); return app
     }
 
+    func testMotionPathDrawCommitsEditablePositionKeys() {
+        let app = launch()
+        let tool = app.buttons["Motion Path"].firstMatch
+        XCTAssertTrue(tool.waitForExistence(timeout: 15))
+        tool.tap()
+        let draw = app.buttons["Draw"].firstMatch
+        XCTAssertTrue(draw.waitForExistence(timeout: 5))
+        draw.tap()
+        XCTAssertTrue(app.staticTexts["Draw on the canvas"].waitForExistence(timeout: 5))
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.44, dy: 0.2))
+        let end = start.withOffset(CGVector(dx: 46, dy: 12))
+        start.press(forDuration: 0.06, thenDragTo: end)
+        let keys = app.staticTexts["motion-path-key-count"].firstMatch
+        XCTAssertTrue(keys.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(Int(keys.label.split(separator: " ").first ?? "") ?? 0, 2)
+    }
+
     func testTimeRemapEditorEditsSourceAndUsesSharedGraph() {
         let app = launch()
         let remap = app.buttons["Time Remap"].firstMatch

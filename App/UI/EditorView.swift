@@ -1162,16 +1162,7 @@ struct TransportBar: View {
             button("arrow.uturn.forward", enabled: state.canRedo) { state.redo() }.accessibilityLabel("Redo")
             ViewMenuButton(state: state, viewZoom: $viewZoom, zoomBase: $zoomBase, viewPan: $viewPan)
             Spacer()
-            button("backward.end.fill") { state.pause(); state.seek(0) }.accessibilityLabel("Go to Start")
-            button("chevron.left") { state.stepFrame(-1) }.accessibilityLabel("Previous Frame")
-            Button { state.togglePlay() } label: {
-                Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 20, weight: .bold))
-                    .frame(width: 38, height: 44)
-            }
-            .accessibilityLabel(state.isPlaying ? "Pause" : "Play")
-            button("chevron.right") { state.stepFrame(1) }.accessibilityLabel("Next Frame")
-            button("forward.end.fill") { state.pause(); state.seek(state.project.duration) }.accessibilityLabel("Go to End")
+            playbackControls
             Spacer()
             button("diamond.fill", enabled: state.selectedLayer != nil, tint: state.selectedLayer != nil ? Theme.keyframe : nil) { state.keyAllTransform() }
                 .accessibilityLabel("Key All")
@@ -1201,7 +1192,30 @@ struct TransportBar: View {
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity)
         .frame(height: 44)
+        .padding(.horizontal, 4)
+        .background(Theme.stage)
         .awiSheet(isPresented: $showStylePaste) { PasteLayerStyleSheet(state: state).presentationDetents([.medium, .large]) }
+    }
+
+    private var playbackControls: some View {
+        HStack(spacing: 0) {
+            button("backward.end.fill") { state.pause(); state.seek(0) }.accessibilityLabel("Go to Start")
+            button("chevron.left") { state.stepFrame(-1) }.accessibilityLabel("Previous Frame")
+            Button { state.togglePlay() } label: {
+                Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(state.isPlaying ? Theme.playhead : Theme.text)
+                    .frame(width: 36, height: 32)
+                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: 8))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(state.isPlaying ? "Pause" : "Play")
+            button("chevron.right") { state.stepFrame(1) }.accessibilityLabel("Next Frame")
+            button("forward.end.fill") { state.pause(); state.seek(state.project.duration) }.accessibilityLabel("Go to End")
+        }
+        .background(Theme.surface.opacity(0.75), in: RoundedRectangle(cornerRadius: 11))
     }
 
     private func clipboardAction(_ title: String, disabled: Bool, _ action: @escaping () -> Void) -> some View {

@@ -16,8 +16,8 @@ struct DrawerChrome<Content: View>: View {
                     .ignoresSafeArea()
                     .onTapGesture { close() }
                 VStack(spacing: 0) {
-                    Capsule().fill(Theme.textDim.opacity(0.6)).frame(width: 42, height: 5)
-                        .frame(maxWidth: .infinity).frame(height: 22)
+                    Capsule().fill(Theme.textDim.opacity(0.6)).frame(width: 42, height: 4)
+                        .frame(maxWidth: .infinity).frame(height: 32)
                         .contentShape(Rectangle())
                         .gesture(DragGesture(coordinateSpace: .global)
                             .onChanged { drag = max(0, $0.translation.height) }
@@ -34,8 +34,9 @@ struct DrawerChrome<Content: View>: View {
                 .frame(height: geo.size.height * heightFraction)
                 .background(
                     UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22, style: .continuous)
-                        .fill(Theme.background)
-                        .overlay(UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22, style: .continuous).stroke(Theme.stroke, lineWidth: 1))
+                        .fill(Theme.panel)
+                        .overlay(UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22, style: .continuous)
+                            .strokeBorder(Theme.stroke).allowsHitTesting(false))
                         .shadow(color: .black.opacity(0.5), radius: 20, y: -4)
                         .ignoresSafeArea(edges: .bottom)
                 )

@@ -241,36 +241,12 @@ struct EffectsPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             PanelHeader(state: state, title: "Effects", effectTools: true)
+            let effects = state.selectedLayer?.effects.filter { !EffectsPresentation.studioIDs.contains($0.typeID) } ?? []
+            stackToolbar(effects)
             ScrollView {
-                VStack(spacing: 8) {
+                LazyVStack(spacing: 8) {
                     if let layer = state.selectedLayer, layer.content == .adjustment {
                         SmoothSceneControls(state: state, layer: layer)
-                    }
-                    Button { showBrowser = true } label: {
-                        Label("Add Effect", systemImage: "plus")
-                            .font(.system(size: 14, weight: .semibold))
-                            .frame(maxWidth: .infinity).padding(.vertical, 11)
-                            .background(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.accent.opacity(0.7), style: StrokeStyle(lineWidth: 1.2, dash: [5, 4])))
-                            .foregroundStyle(Theme.accentGlow)
-                    }
-                    let effects = state.selectedLayer?.effects.filter { !EffectsPresentation.studioIDs.contains($0.typeID) } ?? []
-                    if !effects.isEmpty {
-                        // Stack tools: one row, two controls (the AE preset import lives in the menu).
-                        HStack(spacing: 8) {
-                            Button {
-                                let ids = Set(effects.map(\.id))
-                                if ids.isSubset(of: expanded) { expanded.subtract(ids) } else { expanded.formUnion(ids) }
-                            } label: {
-                                let allOpen = Set(effects.map(\.id)).isSubset(of: expanded)
-                                Label(allOpen ? "Collapse All" : "Expand All", systemImage: allOpen ? "rectangle.compress.vertical" : "rectangle.expand.vertical")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .frame(maxWidth: .infinity, minHeight: 44).glass(radius: 12)
-                            }
-                            .buttonStyle(.plain).foregroundStyle(Theme.text)
-                            stackMenu
-                        }
-                    } else {
-                        HStack { Spacer(); stackMenu.frame(width: 120) }
                     }
                     if let m = ffxMessage { Text(m).font(.caption).foregroundStyle(Theme.textDim) }
                     if let layer = state.selectedLayer {
@@ -293,6 +269,7 @@ struct EffectsPanel: View {
                     }
                 }
                 .padding(.horizontal, 12)
+                .padding(.top, 4)
                 .padding(.bottom, 16)
             }
         }
@@ -319,6 +296,33 @@ struct EffectsPanel: View {
             }
             .presentationDetents([.large])
         }
+    }
+
+    private func stackToolbar(_ effects: [EffectInstance]) -> some View {
+        let ids = Set(effects.map(\.id))
+        let allOpen = ids.isSubset(of: expanded)
+        return HStack(spacing: 8) {
+            Button { showBrowser = true } label: {
+                Label("Add Effect", systemImage: "plus")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            if !ids.isEmpty {
+                Button {
+                    if allOpen { expanded.subtract(ids) } else { expanded.formUnion(ids) }
+                } label: {
+                    Image(systemName: allOpen ? "rectangle.compress.vertical" : "rectangle.expand.vertical")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .glass(radius: 8)
+                .accessibilityLabel(allOpen ? "Collapse All" : "Expand All")
+            }
+            stackMenu.frame(width: 70)
+        }
+        .foregroundStyle(Theme.text)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
     }
 
     /// How much of the effect shows over its input (keyframable; 100 % = the effect as it is).
@@ -894,38 +898,37 @@ struct EffectTile: View {
 
 /// Settings sheet for app-wide options (preview image).
 struct SettingsSheet: View {
+    private enum Tab: String, CaseIterable {
+        case projects = "Projects", appearance = "Appearance", connections = "Connections"
+    }
+
+    @State private var tab: Tab = .projects
     @State private var item: PhotosPickerItem?
     @State private var preview: UIImage?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    HStack(spacing: 14) {
-                        Image(uiImage: preview ?? UIImage()).resizable().scaledToFill()
-                            .frame(width: 72, height: 72).clipShape(RoundedRectangle(cornerRadius: 10))
-                            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.raised))
-                        VStack(alignment: .leading, spacing: 8) {
-                            PhotosPicker("Choose Image", selection: $item, matching: .images)
-                            Button("Use Built-in Test Image", role: .destructive) {
-                                PreviewImage.resetToBuiltin(); load()
-                            }
-                        }
+            VStack(spacing: 0) {
+                TSSegmented(options: Tab.allCases.map { ($0, $0.rawValue) },
+                            selection: tab, label: "Settings") { tab = $0 }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 4)
+                List {
+                    switch tab {
+                    case .projects:
+                        ProjectSettingsSections()
+                    case .appearance:
+                        appearanceSettings
+                    case .connections:
+                        AILinkRelaySettings()
+                        AILinkSettings()
                     }
-                } header: { Text("Effect preview image") } footer: {
-                    Text("Every effect, preset and transition thumbnail renders on this image.")
                 }
-                ProjectSettingsSections()
-                AILinkRelaySettings()
-                AILinkSettings()
-                Section("About") {
-                    LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")
-                    LabeledContent("Effects", value: "\(EffectRegistry.all.count)")
-                }
+                .id(tab)
+                .scrollContentBackground(.hidden)
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
+            .background(Theme.shell)
             .navigationTitle("Settings")
             .toolbarBackground(Theme.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
@@ -938,6 +941,31 @@ struct SettingsSheet: View {
             Task {
                 if let data = try? await it.loadTransferable(type: Data.self) { PreviewImage.setUserImage(data) }
                 await MainActor.run { load() }
+            }
+        }
+    }
+
+    private var appearanceSettings: some View {
+        Group {
+            Section {
+                HStack(spacing: 14) {
+                    Image(uiImage: preview ?? UIImage()).resizable().scaledToFill()
+                        .frame(width: 72, height: 72).clipShape(RoundedRectangle(cornerRadius: 10))
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.raised))
+                    VStack(alignment: .leading, spacing: 8) {
+                        PhotosPicker("Choose Image", selection: $item, matching: .images)
+                        Button("Use Built-in Test Image", role: .destructive) {
+                            PreviewImage.resetToBuiltin()
+                            load()
+                        }
+                    }
+                }
+            } header: { Text("Effect preview image") } footer: {
+                Text("Every effect, preset and transition thumbnail renders on this image.")
+            }
+            Section("About") {
+                LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")
+                LabeledContent("Effects", value: "\(EffectRegistry.all.count)")
             }
         }
     }

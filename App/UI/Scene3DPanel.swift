@@ -55,14 +55,16 @@ struct Scene3DPanel: View {
             .padding(.horizontal, 10).frame(minHeight: 44)
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
 
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+            HStack(spacing: 6) {
                 tile("Camera", "video.fill") { state.addCamera(spatial: true); state.panel = .scene3D }
                     .accessibilityIdentifier("scene-add-camera")
+                tile("More Lights", "plus.circle.fill") { state.showLightBrowser = true }
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
                 tile("Spot Light", "light.cylindrical.ceiling") { addLight(.spot) }
                 tile("Point Light", "lightbulb.fill") { addLight(.point) }
                 tile("Sun Light", "sun.max.fill") { addLight(.parallel) }
                 tile("Ambient", "circle.hexagongrid.fill") { addLight(.ambient) }
-                tile("More Lights", "plus.circle.fill") { state.showLightBrowser = true }
             }
 
             ForEach(subjects) { layer in

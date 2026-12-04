@@ -151,7 +151,7 @@ final class AWIeffectUITests: XCTestCase {
         canvas.tap()
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.17)).tap()
         snap("new-puppet")
-        app.segmentedControls.buttons["Pose"].firstMatch.tap()
+        app.buttons["Puppet Workspace Pose"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Swipe to move the selected pin"].firstMatch.waitForExistence(timeout: 5))
         snap("puppet-pose")
 

@@ -71,15 +71,11 @@ struct ExportSheet: View {
 
     var body: some View {
         NavigationStack {
+          VStack(spacing: 0) {
+            outputSummary
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     let root = state.rootProject
-                    let (w, h) = outputDims(root)
-                    HStack {
-                        stat("Output", settings.format.isAudioOnly ? "Sound only" : "\(w)×\(h)")
-                        stat("Frame rate", settings.format.isAudioOnly ? "—" : "\(Int(settings.format == .gif ? Exporter.gifOutput(root, settings: settings).fps : (settings.fps ?? root.fps))) fps")
-                        stat("Est. size", estimatedSize)
-                    }
                     section("Presets") {
                         chips(ExportPreset.all, selected: ExportPreset.all.first { $0.name == preset }, title: { $0.name }) { p in
                             settings = p.apply(to: settings, project: root); preset = p.name
@@ -162,23 +158,11 @@ struct ExportSheet: View {
                         }
                     }
 
-                    if exporting {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ProgressView(value: progress).tint(Theme.accent)
-                            Text("Rendering \(Int(progress * 100))%").font(.caption).foregroundStyle(Theme.textDim)
-                            Button("Cancel", role: .destructive) { exporter?.cancel() }.frame(minHeight: 44)
-                        }
-                    } else {
-                        Button("Export \(settings.format.rawValue)") { start() }.buttonStyle(PrimaryButtonStyle())
-                        section("Current Frame") {
-                            chips(FrameFormat.allCases, selected: frameFormat, title: { $0.rawValue }) { frameFormat = $0 }
-                            Button("Save Current Frame as \(frameFormat == .jpg ? "JPG" : "PNG")") { saveFrame() }
-                                .frame(maxWidth: .infinity, minHeight: 44).glass(radius: 12)
-                                .foregroundStyle(Theme.text)
-                        }
-                    }
-                    if let message {
-                        Text(message).font(.footnote).foregroundStyle(Theme.textDim)
+                    section("Current Frame") {
+                        chips(FrameFormat.allCases, selected: frameFormat, title: { $0.rawValue }) { frameFormat = $0 }
+                        Button("Save Current Frame as \(frameFormat == .jpg ? "JPG" : "PNG")") { saveFrame() }
+                            .frame(maxWidth: .infinity, minHeight: 44).glass(radius: 12)
+                            .foregroundStyle(Theme.text)
                     }
                     if let resultURL {
                         HStack(spacing: 10) {
@@ -193,9 +177,13 @@ struct ExportSheet: View {
                         .foregroundStyle(Theme.text)
                     }
                 }
-                .padding(20)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
             }
-            .background(Theme.background)
+            .disabled(exporting)
+            exportControls
+          }
+            .background(Theme.shell)
             .fullScreenCover(isPresented: $showPreview) {
                 if let resultURL {
                     ExportPreview(url: resultURL, onSave: { saveToPhotos(resultURL) },
@@ -208,6 +196,44 @@ struct ExportSheet: View {
             .toolbarBackground(.visible, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
         }
+    }
+
+    private var outputSummary: some View {
+        let project = state.rootProject
+        let (width, height) = outputDims(project)
+        let fps = settings.format == .gif ? Exporter.gifOutput(project, settings: settings).fps : (settings.fps ?? project.fps)
+        return HStack(spacing: 6) {
+            stat("Output", settings.format.isAudioOnly ? "Sound only" : "\(width)×\(height)")
+            if !settings.format.isAudioOnly { stat("Frame rate", "\(Int(fps)) fps") }
+            stat("Est. size", estimatedSize)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Theme.surface)
+    }
+
+    private var exportControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let message {
+                Text(message).font(.footnote).foregroundStyle(Theme.textDim)
+            }
+            if exporting {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ProgressView(value: progress).tint(Theme.playhead)
+                        Text("Rendering \(Int(progress * 100))%").font(.caption).foregroundStyle(Theme.textDim)
+                    }
+                    Button("Cancel", role: .destructive) { exporter?.cancel() }
+                        .frame(minHeight: 44)
+                }
+            } else {
+                Button("Export \(settings.format.rawValue)") { start() }.buttonStyle(PrimaryButtonStyle())
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 7)
+        .background(Theme.panel)
+        .overlay(alignment: .top) { Divider().overlay(Theme.stroke) }
     }
 
     private var qualityName: String {

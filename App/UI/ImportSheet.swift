@@ -38,13 +38,14 @@ struct ImportCompositionSheet: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(selectedID == composition.id ? .isSelected : [])
+                        .listRowBackground(selectedID == composition.id ? Theme.raised : Theme.surface)
                     }
                 } header: {
                     Text(result.project.name)
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Theme.background)
+            .background(Theme.shell)
             .navigationTitle("Choose Composition")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find composition")
@@ -55,7 +56,7 @@ struct ImportCompositionSheet: View {
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(selectedID == nil)
                 .padding(16)
-                .background(Theme.background)
+                .background(Theme.panel)
             }
         }
         .onAppear { selectedID = result.report.selectedCompositionID }

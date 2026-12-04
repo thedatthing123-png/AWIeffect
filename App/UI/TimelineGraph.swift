@@ -129,9 +129,12 @@ struct TimelineGraphSheet: View {
                         }
                     }
                     .frame(minHeight: 44)
+                    .padding(.horizontal, 8)
+                    .glass(radius: 10)
                     graph(l, lane, ch)
                         .frame(maxWidth: .infinity)
                         .frame(height: 300)
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.stroke).allowsHitTesting(false))
                     keyFields(lane, ch)
                     Text(speedMode
                          ? "Speed in units per second. Flat at a key = the motion stops there; switch to Value to shape it."
@@ -145,7 +148,7 @@ struct TimelineGraphSheet: View {
                 Spacer(minLength: 0)
             }
             .padding(16)
-            .background(Theme.background)
+            .background(Theme.shell)
             .navigationTitle(lane.map { "\($0.title)" } ?? "Graph")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
@@ -205,7 +208,7 @@ struct TimelineGraphSheet: View {
                     }
                     // Playhead.
                     let px = toX(state.currentTime)
-                    ctx.fill(Path(CGRect(x: px - 0.75, y: 0, width: 1.5, height: size.height)), with: .color(.white.opacity(0.5)))
+                    ctx.fill(Path(CGRect(x: px - 0.75, y: 0, width: 1.5, height: size.height)), with: .color(Theme.playhead.opacity(0.65)))
                     // Curve.
                     var curve = Path()
                     for i in 0...160 {
@@ -223,7 +226,7 @@ struct TimelineGraphSheet: View {
                         }
                     }
                 }
-                .background(RoundedRectangle(cornerRadius: 12).fill(Theme.surface))
+                .background(RoundedRectangle(cornerRadius: 12).fill(Theme.stage))
                 .allowsHitTesting(false)
 
                 // Keys.

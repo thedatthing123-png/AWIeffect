@@ -26,6 +26,7 @@ struct ArtworkRigStudio: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 7) {
                     TSSegmented(options: Mode.allCases.map { ($0, $0.rawValue) }, selection: mode, label: "Rig Studio") { mode = $0 }
+                    if !rig.bones.isEmpty { boneRail }
                     switch mode {
                     case .setup:
                         Text("Place a start and end on the artwork, then bind it to the bones.")
@@ -33,38 +34,10 @@ struct ArtworkRigStudio: View {
                         setupControls
                     case .weights: weightControls
                     case .animate:
-                        if rig.bones.count > 1 {
-                            ScrollView(.horizontal) {
-                                HStack(spacing: 6) {
-                                    ForEach(rig.bones) { bone in
-                                        Button { select(bone, atStart: false) } label: {
-                                            Text(bone.name).font(.caption.weight(.semibold))
-                                                .padding(.horizontal, 12).frame(minHeight: 44)
-                                                .background(bone.id == selectedID ? Theme.accent.opacity(0.24) : Theme.surface,
-                                                            in: RoundedRectangle(cornerRadius: 8))
-                                        }
-                                        .buttonStyle(.plain)
-                                        .accessibilityAddTraits(bone.id == selectedID ? .isSelected : [])
-                                    }
-                                }
-                            }
-                            .scrollIndicators(.hidden)
-                        }
                         LiveReader(live: state.live) { live in
                             let poseRig = live?.layers.first(where: { $0.id == layer.id })?.artworkRig ?? rig
                             poseControls(poseRig)
                         }
-                    }
-                    ForEach(mode == .animate ? [] : rig.bones) { bone in
-                        Button { select(bone, atStart: false) } label: {
-                            HStack {
-                                Text(bone.name).foregroundStyle(bone.id == selectedID ? Theme.accentGlow : Theme.text)
-                                Spacer()
-                                Text(rig.bones.first { $0.id == bone.parentID }?.name ?? "Root")
-                                    .font(.caption).foregroundStyle(Theme.textDim)
-                            }
-                            .frame(minHeight: 44).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
                     }
                 }.padding(.horizontal, 12).padding(.vertical, 6)
             }
@@ -90,6 +63,37 @@ struct ArtworkRigStudio: View {
         }
         .alert("Rig Studio", isPresented: $showMessage) { Button("OK", role: .cancel) {} } message: { Text(message) }
         .sheet(item: $graphTarget) { target in TimelineGraphSheet(state: state, target: target) }
+    }
+
+    private var boneRail: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(rig.bones) { bone in
+                    let active = bone.id == selectedID
+                    let parent = rig.bones.first { $0.id == bone.parentID }?.name
+                    Button { select(bone, atStart: false) } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: bone.parentID == nil ? "scope" : "link")
+                                .foregroundStyle(active ? Theme.playhead : Theme.textDim)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(bone.name).font(.caption.weight(.semibold))
+                                Text(parent ?? "Root").font(.caption2).foregroundStyle(Theme.textDim)
+                            }
+                        }
+                        .foregroundStyle(Theme.text)
+                        .padding(.horizontal, 9)
+                        .frame(minHeight: 44)
+                        .background(active ? Theme.raised : Theme.surface, in: RoundedRectangle(cornerRadius: 8))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(bone.name)
+                    .accessibilityValue(parent ?? "Root")
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
     }
 
     private var setupControls: some View {

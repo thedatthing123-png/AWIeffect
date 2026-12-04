@@ -52,6 +52,11 @@ struct MotionPathPanel: View {
                             launch("Draw", icon: "pencil.tip", mode: .draw(duration), layer: layer)
                             launch("Record", icon: "record.circle", mode: .record, layer: layer)
                         }
+                        if state.motionPathCapture == nil, layer.transform.position.isAnimated {
+                            Label("\(layer.transform.position.keyframes.count) Position Keys", systemImage: "diamond")
+                                .font(.caption.monospacedDigit()).foregroundStyle(Theme.textDim)
+                                .accessibilityIdentifier("motion-path-key-count")
+                        }
                         if let capture = state.motionPathCapture {
                             HStack {
                                 Label(capture.title, systemImage: "hand.draw")
@@ -131,14 +136,22 @@ struct MotionPathCaptureOverlay: View {
                 guard let started, points.count < 1200 else { return }
                 let elapsed = gesture.time.timeIntervalSince(started)
                 if let last = points.last, elapsed - last.elapsed < 1 / 120.0 { return }
-                points.append((gesture.location, elapsed))
+                append(gesture.location, elapsed: elapsed)
             }
             .onEnded { gesture in
                 guard let started else { return }
-                points.append((gesture.location, gesture.time.timeIntervalSince(started)))
+                append(gesture.location, elapsed: gesture.time.timeIntervalSince(started))
                 finish()
             })
         .accessibilityHidden(true)
+    }
+
+    private func append(_ point: CGPoint, elapsed: Double) {
+        if mode == .record, let last = points.last, elapsed - last.elapsed > 0.06 {
+            let frameDuration = 1 / max(1, state.project.fps)
+            points.append((last.point, max(last.elapsed, elapsed - frameDuration)))
+        }
+        points.append((point, elapsed))
     }
 
     private func finish() {

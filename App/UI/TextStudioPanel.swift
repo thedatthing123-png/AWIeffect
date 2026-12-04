@@ -115,10 +115,10 @@ struct TextPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-                .background(Theme.background)
+                .background(Theme.panel)
             if state.selectedLayer?.text != nil {
                 tabBar
-                Divider().overlay(Theme.surface)
+                Divider().overlay(Theme.stroke)
                 ScrollViewReader { scroll in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 10) {
@@ -211,6 +211,7 @@ struct TextPanel: View {
             }
         }
         .padding(.horizontal, 10).padding(.bottom, 4)
+        .background(Theme.stage.opacity(0.65))
     }
 }
 
