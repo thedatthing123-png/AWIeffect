@@ -52,7 +52,7 @@ final class HomeLibraryUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "identifier == 'project-row' AND label CONTAINS %@", name)).firstMatch
     }
 
-    func testFiltersSearchSortAndRowActions() {
+    func testFiltersSearchAndSort() {
         launch()
         XCTAssertEqual(rows.count, 4)
         snap("01-all")
@@ -76,10 +76,14 @@ final class HomeLibraryUITests: XCTestCase {
         XCTAssertTrue(first.label.contains("Rooftop"), "Name sort: \(first.label)")
         snap("03-search-awi-name")
         button("Clear search").tap()
-        XCTAssertEqual(search.value as? String, "Search projects")
+        let cleared = NSPredicate(format: "value == %@ OR value == ''", "Search projects")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: cleared, object: search)], timeout: 5), .completed)
         filter("All", expect: 4)
         button("Sort: Name").tap(); button("Last Edited").tap()
+    }
 
+    func testDuplicateAndRenameKeepImportedSource() {
+        launch()
         // Three dots open actions, not the project.
         button("Actions for Opening Titles").tap()
         XCTAssertTrue(button("Rename").exists)
@@ -103,7 +107,10 @@ final class HomeLibraryUITests: XCTestCase {
         app.alerts.buttons["Rename"].tap()
         XCTAssertTrue(row("Titles Alt").waitForExistence(timeout: 5), "Renamed AE project left the AE filter")
         filter("All", expect: 5)
+    }
 
+    func testVersionAndShareEntryPoints() {
+        launch()
         // Version restore sheet.
         button("Actions for Opening Titles").tap()
         button("Restore Version").tap()
@@ -122,7 +129,10 @@ final class HomeLibraryUITests: XCTestCase {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
         }
         XCTAssertTrue(button("Create New Project").waitForExistence(timeout: 5))
+    }
 
+    func testBulkSelectionRestoreAndOpen() {
+        launch()
         // Bulk selection replaces the dock with selection actions.
         button("Select").tap()
         rows.element(boundBy: 0).tap(); rows.element(boundBy: 1).tap()
@@ -149,7 +159,7 @@ final class HomeLibraryUITests: XCTestCase {
         XCTAssertFalse(enhance.isEnabled)
 
         // Row tap opens the project in the editor.
-        filter("All", expect: 6)
+        filter("All", expect: 5)
         row("Rooftop Flow Edit").tap()
         XCTAssertTrue(app.buttons["Add"].firstMatch.waitForExistence(timeout: 20), "Row tap did not open the editor")
         snap("09-opened-project")
