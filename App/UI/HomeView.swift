@@ -317,6 +317,22 @@ struct HomeView: View {
     }
 
     private func projectRow(_ p: ProjectSummary) -> some View {
+        HStack(spacing: 4) {
+            projectOpenButton(p)
+            if !selecting {
+                Menu { cardActions(p) } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                        .frame(width: 44, height: 48).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Actions for \(p.name)")
+            }
+        }
+        .padding(.vertical, 12)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.stroke).frame(height: 1).allowsHitTesting(false) }
+    }
+
+    private func projectOpenButton(_ p: ProjectSummary) -> some View {
         Button {
             if selecting {
                 if selection.contains(p.id) { selection.remove(p.id) } else { selection.insert(p.id) }
@@ -362,17 +378,8 @@ struct HomeView: View {
                 }
                 .font(.system(size: 13)).foregroundStyle(Theme.textDim)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if !selecting {
-                    Menu { cardActions(p) } label: {
-                        Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.text)
-                            .frame(width: 36, height: 48).contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("Actions for \(p.name)")
-                }
             }
-            .padding(.vertical, 12)
             .contentShape(Rectangle())
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.stroke).frame(height: 1) }
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("project-row")
@@ -414,7 +421,12 @@ struct HomeView: View {
                         .focused($searchFocused)
                         .onSubmit { searchFocused = false }
                     if !search.isEmpty {
-                        Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.textDim).frame(width: 32, height: 40) }
+                        Button {
+                            search = ""
+                            searchFocused = false
+                        } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.textDim).frame(width: 32, height: 40)
+                        }
                             .accessibilityLabel("Clear search")
                     }
                 }

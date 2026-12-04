@@ -76,7 +76,7 @@ final class HomeLibraryUITests: XCTestCase {
         XCTAssertTrue(first.label.contains("Rooftop"), "Name sort: \(first.label)")
         snap("03-search-awi-name")
         button("Clear search").tap()
-        search.typeText(XCUIKeyboardKey.return.rawValue)   // dismiss the keyboard before the next screenshots
+        XCTAssertEqual(search.value as? String, "Search projects")
         filter("All", expect: 4)
         button("Sort: Name").tap(); button("Last Edited").tap()
 
