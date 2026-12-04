@@ -49,6 +49,7 @@ struct NavStrip: View {
                     }
                 }
             }
+            .accessibilityIdentifier("editor-tool-strip")
             if items.count > 1 {
                 Button {
                     toolSearch = ""

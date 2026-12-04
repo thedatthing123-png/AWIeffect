@@ -22,6 +22,7 @@ struct HomeView: View {
     @State private var deleted: [DeletedProject] = []
     @State private var showDeleted = false
     @State private var search = ""
+    @FocusState private var searchFocused: Bool
     @State private var source = ProjectSource.all
     @AppStorage("awi.homeSort") private var sortRaw = ProjectSort.modified.rawValue
     @State private var selecting = false
@@ -41,6 +42,7 @@ struct HomeView: View {
             RecentlyDeletedView(items: deleted, close: { showDeleted = false; reload() }, changed: reload)
           } else {
             header
+            listControls.padding(.horizontal, 16)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if !selecting, search.isEmpty, source == .all,
@@ -48,7 +50,6 @@ struct HomeView: View {
                        recent.thumbnail != nil {
                         resumeCard(recent)
                     }
-                    listControls
                     if projects.isEmpty {
                         emptyState
                     } else if shown.isEmpty {
@@ -75,6 +76,7 @@ struct HomeView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
             }
+            .accessibilityIdentifier("home-project-list")
             .scrollDismissesKeyboard(.immediately)
             if selecting { selectionBar } else { dock }
           }
@@ -407,7 +409,10 @@ struct HomeView: View {
             HStack(spacing: 8) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(Theme.textDim)
-                    TextField("Search projects", text: $search).foregroundStyle(Theme.text).submitLabel(.search)
+                    TextField("Search projects", text: $search)
+                        .foregroundStyle(Theme.text).submitLabel(.search)
+                        .focused($searchFocused)
+                        .onSubmit { searchFocused = false }
                     if !search.isEmpty {
                         Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.textDim).frame(width: 32, height: 40) }
                             .accessibilityLabel("Clear search")
@@ -429,20 +434,9 @@ struct HomeView: View {
                 .fixedSize()
                 .accessibilityLabel("Sort: \(ProjectSort(rawValue: sortRaw)?.title ?? "")")
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(ProjectSource.allCases) { s in
-                        Button { source = s } label: {
-                            Text(s.title).font(.system(size: 14, weight: source == s ? .semibold : .medium))
-                                .foregroundStyle(source == s ? .white : Theme.textDim)
-                                .padding(.horizontal, 14).frame(minHeight: 34)
-                                .background(Capsule().fill(source == s ? Theme.accent : .clear))
-                                .frame(minHeight: 44).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(source == s ? .isSelected : [])
-                    }
-                }
+            TSSegmented(options: ProjectSource.allCases.map { ($0, $0.title) }, selection: source) {
+                source = $0
+                searchFocused = false
             }
         }
         .padding(.top, 14).padding(.bottom, 4)

@@ -30,6 +30,13 @@ final class HomeLibraryUITests: XCTestCase {
     private func button(_ label: String) -> XCUIElement {
         let b = app.buttons[label].firstMatch
         XCTAssertTrue(b.waitForExistence(timeout: 10), "Missing button: \(label)")
+        if label.hasPrefix("Actions for ") || label == "Recently Deleted" {
+            let list = app.scrollViews["home-project-list"].firstMatch
+            for _ in 0..<5 where list.exists && !b.isHittable {
+                if b.frame.midY < list.frame.midY { list.swipeDown() }
+                else { list.swipeUp() }
+            }
+        }
         return b
     }
 

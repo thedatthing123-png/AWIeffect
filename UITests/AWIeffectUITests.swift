@@ -34,11 +34,11 @@ final class AWIeffectUITests: XCTestCase {
         let e = app.buttons[label].firstMatch
         if e.waitForExistence(timeout: timeout) {
             var tries = 0
-            while !onScreen(e) && tries < 6 {
-                let goLeft = e.frame.midX > app.windows.firstMatch.frame.midX
-                let y = min(0.985, max(0.5, (e.frame.midY) / app.windows.firstMatch.frame.height))
-                let a = app.coordinate(withNormalizedOffset: CGVector(dx: goLeft ? 0.85 : 0.15, dy: y))
-                let b = app.coordinate(withNormalizedOffset: CGVector(dx: goLeft ? 0.25 : 0.75, dy: y))
+            let strip = app.scrollViews["editor-tool-strip"].firstMatch
+            while strip.exists && (!onScreen(e) || !e.isHittable) && tries < 6 {
+                let goLeft = e.frame.midX > strip.frame.midX
+                let a = strip.coordinate(withNormalizedOffset: CGVector(dx: goLeft ? 0.85 : 0.15, dy: 0.5))
+                let b = strip.coordinate(withNormalizedOffset: CGVector(dx: goLeft ? 0.25 : 0.75, dy: 0.5))
                 a.press(forDuration: 0.05, thenDragTo: b)
                 tries += 1
             }

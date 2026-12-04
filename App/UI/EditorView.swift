@@ -663,8 +663,13 @@ struct EditorView: View {
                     MotionPathOverlay(state: state, fit: fit)
                 }
                 if state.panel == .motionPath, state.canvasMode == .comp, let mode = state.motionPathCapture {
-                    MotionPathCaptureOverlay(state: state, fit: fit, mode: mode)
-                        .zIndex(50)
+                    let drawable = fit.intersection(CGRect(origin: .zero, size: geo.size))
+                    if !drawable.isEmpty {
+                        MotionPathCaptureOverlay(state: state, fit: fit, origin: drawable.origin, mode: mode)
+                            .frame(width: drawable.width, height: drawable.height)
+                            .position(x: drawable.midX, y: drawable.midY)
+                            .zIndex(50)
+                    }
                 }
                 if state.canvasMode == .comp, pen == nil, state.panel == .transform || state.panel == .threeD || state.panel == .layerHome || state.panel == .scene3D {
                     ClockReader(clock: state.clock) { _ in AimGizmoOverlay(state: state, fit: fit) }
@@ -952,7 +957,7 @@ struct EditorView: View {
         DragGesture(minimumDistance: 4)
             .updating($puppetTouchActive) { _, active, _ in active = state.panel == .puppet }
             .onChanged { v in
-                guard !canvasToolActive else { return }
+                guard !canvasToolActive, state.motionPathCapture == nil else { return }
                 // Puppet: drag the nearest pin.
                 // Masks panel: drag a mask point.
                 if state.panel == .masks, canvasDragState == nil, panBase == nil {

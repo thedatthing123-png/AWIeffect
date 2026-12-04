@@ -116,7 +116,7 @@ final class EditorPolishUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTesting", "-uiTesting-sourceImport"]
         app.launch()
-        let expand = app.buttons["effect-expand-source.unavailable"].firstMatch
+        let expand = app.buttons["effect-expand-source.unavailable.am.com.customfx.effects.sourceExample"].firstMatch
         XCTAssertTrue(expand.waitForExistence(timeout: 15))
         XCTAssertTrue(expand.isHittable)
         expand.tap()

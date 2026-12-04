@@ -53,7 +53,7 @@ struct MotionPathPanel: View {
                             launch("Record", icon: "record.circle", mode: .record, layer: layer)
                         }
                         if state.motionPathCapture == nil, layer.transform.position.isAnimated {
-                            Label("\(layer.transform.position.keyframes.count) Position Keys", systemImage: "diamond")
+                            Text("\(layer.transform.position.keyframes.count) Position Keys")
                                 .font(.caption.monospacedDigit()).foregroundStyle(Theme.textDim)
                                 .accessibilityIdentifier("motion-path-key-count")
                         }
@@ -111,6 +111,7 @@ struct MotionPathPanel: View {
 struct MotionPathCaptureOverlay: View {
     @ObservedObject var state: EditorState
     let fit: CGRect
+    let origin: CGPoint
     let mode: MotionPathCaptureMode
     @State private var points: [(point: CGPoint, elapsed: Double)] = []
     @State private var started: Date?
@@ -129,7 +130,6 @@ struct MotionPathCaptureOverlay: View {
         .gesture(DragGesture(minimumDistance: 0)
             .onChanged { gesture in
                 if started == nil {
-                    guard fit.contains(gesture.startLocation) else { return }
                     started = gesture.time
                     points = [(gesture.startLocation, 0)]
                 }
@@ -143,7 +143,9 @@ struct MotionPathCaptureOverlay: View {
                 append(gesture.location, elapsed: gesture.time.timeIntervalSince(started))
                 finish()
             })
-        .accessibilityHidden(true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(mode.title)
+        .accessibilityIdentifier("motion-path-capture")
     }
 
     private func append(_ point: CGPoint, elapsed: Double) {
@@ -195,7 +197,8 @@ struct MotionPathCaptureOverlay: View {
                 }
             }
             let frame = MotionPathTake.frameTime(time, from: start, through: end, fps: fps)
-            let comp = Vec2(Double(point.x - fit.minX) * scale, Double(point.y - fit.minY) * scale)
+            let comp = Vec2(Double(point.x + origin.x - fit.minX) * scale,
+                            Double(point.y + origin.y - fit.minY) * scale)
             return MotionPathMath.value(layer, at: comp, project: project, time: frame).map { (frame, $0) }
         }
         let track = MotionPathTake.replacing(layer.transform.position, with: samples, from: start, through: end, fps: fps)

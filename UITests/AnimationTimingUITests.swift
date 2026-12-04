@@ -16,9 +16,12 @@ final class AnimationTimingUITests: XCTestCase {
         XCTAssertTrue(draw.waitForExistence(timeout: 5))
         draw.tap()
         XCTAssertTrue(app.staticTexts["Draw on the canvas"].waitForExistence(timeout: 5))
-        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.44, dy: 0.2))
-        let end = start.withOffset(CGVector(dx: 46, dy: 12))
+        let capture = app.descendants(matching: .any)["motion-path-capture"].firstMatch
+        XCTAssertTrue(capture.waitForExistence(timeout: 5))
+        let start = capture.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.35))
+        let end = capture.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.58))
         start.press(forDuration: 0.06, thenDragTo: end)
+        XCTAssertTrue(capture.waitForNonExistence(timeout: 5), "Drawing should commit and exit capture mode")
         let keys = app.staticTexts["motion-path-key-count"].firstMatch
         XCTAssertTrue(keys.waitForExistence(timeout: 5))
         XCTAssertGreaterThan(Int(keys.label.split(separator: " ").first ?? "") ?? 0, 2)
@@ -86,6 +89,14 @@ final class AnimationTimingUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Time Remap"].firstMatch.exists)
         save("remap-easing")
         let graph = app.descendants(matching: .any)["bezier-editor"].firstMatch
+        if !graph.exists {
+            let custom = app.buttons["Edit Bézier Handles"].firstMatch
+            let graphScroll = app.scrollViews["graph-scroll"].firstMatch
+            for _ in 0..<8 where !custom.isHittable { scrollPanel(graphScroll, up: true) }
+            XCTAssertTrue(custom.isHittable, "Custom easing should be reachable for a linear segment")
+            custom.tap()
+            for _ in 0..<8 where !graph.isHittable { scrollPanel(graphScroll, up: false) }
+        }
         XCTAssertTrue(graph.waitForExistence(timeout: 5))
         for label in ["Outgoing easing handle", "Incoming easing handle"] {
             let handle = app.descendants(matching: .any)[label].firstMatch

@@ -64,6 +64,20 @@ struct FlowGraphPanel: View {
                         let families = state.graphTimeRemap ? ["Easing", "Motion"] : ["Easing", "Motion", "Loops"]
                         TSSegmented(options: families.map { ($0, $0) }, selection: family) { family = $0 }
                         graph.frame(height: min(240, max(104, available.size.height - 54)))
+                        if let e = current, !speedView, e.interpolation != .bezier || e.curve != nil {
+                            Button("Edit Bézier Handles") {
+                                var custom = e
+                                custom.interpolation = .bezier
+                                custom.curve = nil
+                                custom.reversedSegment = nil
+                                if e.interpolation == .linear {
+                                    custom.out = .linearOut
+                                    custom.into = .linearIn
+                                }
+                                apply(custom)
+                            }
+                            .frame(minHeight: 44)
+                        }
                         if let c = current?.curve, let a = c.kind.paramA {
                             Text("Bottom: " + a.0 + (c.kind.paramB.map { " · Top: " + $0.0 } ?? ""))
                                 .font(.caption).foregroundStyle(Theme.textDim)
