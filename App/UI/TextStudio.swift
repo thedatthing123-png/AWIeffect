@@ -145,7 +145,7 @@ struct FontPicker: View {
                 }
                 .scrollContentBackground(.hidden)
             }
-            .background(Theme.background)
+            .background(Theme.shell)
             .searchable(text: $query, prompt: "Search fonts")
             .navigationTitle("Fonts")
             .onDisappear { pendingFont = nil }

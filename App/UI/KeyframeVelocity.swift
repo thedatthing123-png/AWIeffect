@@ -38,6 +38,8 @@ struct KeyframeVelocitySheet: View {
                     .buttonStyle(.borderless)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.shell)
             .navigationTitle("Keyframe Velocity")
             .toolbarBackground(Theme.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
@@ -69,6 +71,7 @@ struct KeyframeVelocitySheet: View {
             Text(t).frame(width: 80, alignment: .leading)
             ValueScrubber(value: v.wrappedValue, range: r, step: 0.01, unit: unit, onChange: { v.wrappedValue = $0 })
         }
+        .frame(minHeight: 44)
     }
 }
 

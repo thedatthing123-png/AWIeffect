@@ -56,11 +56,43 @@ struct DrawerChrome<Content: View>: View {
 }
 
 extension View {
+    func awiPopoverSurface() -> some View {
+        foregroundStyle(Theme.text)
+            .tint(Theme.accentGlow)
+            .presentationBackground(Theme.raised)
+            .presentationCompactAdaptation(.popover)
+            .background(Theme.panel)
+    }
+
     /// Custom drawer instead of a system sheet.
     func awiSheet<C: View>(isPresented: Binding<Bool>, heightFraction: CGFloat = 0.82, @ViewBuilder content: @escaping () -> C) -> some View {
         fullScreenCover(isPresented: isPresented) {
             DrawerChrome(isPresented: isPresented, heightFraction: heightFraction, content: content)
                 .presentationBackground(.clear)
+        }
+    }
+}
+
+struct PopoverHeading: View {
+    let title: String
+    let icon: String
+    let close: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .foregroundStyle(Theme.accentGlow)
+                .accessibilityHidden(true)
+            Text(title).font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 4)
+            Button(action: close) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close \(title)")
         }
     }
 }

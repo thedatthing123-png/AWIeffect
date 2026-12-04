@@ -1359,35 +1359,58 @@ struct SelectionRefineSheet: View {
     @State private var smooth = 0.0
     var body: some View {
         NavigationStack {
-            Form {
-                Section("View") {
-                    Picker("Show selection as", selection: $session.selectionView) {
-                        Text("Dim outside").tag(0)
-                        Text("Red overlay").tag(1)
-                        Text("Outline only").tag(2)
-                    }
-                    .pickerStyle(.segmented)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    TSSegmented(options: [(0, "Dim outside"), (1, "Red overlay"), (2, "Outline only")],
+                                selection: session.selectionView, label: "Selection preview") { session.selectionView = $0 }
+                    edgeControls
+                    output
                 }
-                Section("Edge") {
-                    HStack { Text("Smooth"); Slider(value: $smooth, in: 0...6, step: 1); Text("\(Int(smooth))").monospacedDigit() }
-                    HStack { Text("Feather"); Slider(value: $feather, in: 0...12, step: 1); Text("\(Int(feather))").monospacedDigit() }
-                    HStack { Text("Shift Edge"); Slider(value: $shift, in: -12...12, step: 1); Text("\(Int(shift))").monospacedDigit() }
-                    Text("Smooth rounds the boundary. Feather softens transparency. Positive Shift Edge includes more of the outline; negative values trim it. Apply commits one undoable change.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Button("Apply to Selection") {
-                        session.engine.refineSelection(feather: Int(feather), shift: Int(shift), smooth: Int(smooth))
-                        feather = 0; shift = 0; smooth = 0
-                    }
-                }
-                Section("Output") {
-                    Button("To New Layer (cutout)") { session.engine.liftSelectionToLayer(); dismiss() }
-                    Button("Remove Background on This Layer") { session.engine.deleteOutsideSelection(); dismiss() }
-                    Button("Delete Selected") { session.engine.deleteSelection(); dismiss() }
-                    Button("Invert Selection") { session.engine.invertSelection() }
-                }
+                .padding(14)
             }
+            .background(Theme.shell)
+            .foregroundStyle(Theme.text)
             .navigationTitle("Refine Edge")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+    }
+
+    private var edgeControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            adjustment("Smooth", $smooth, 0...6)
+            adjustment("Feather", $feather, 0...12)
+            adjustment("Shift Edge", $shift, -12...12)
+            Text("Positive Shift Edge expands the selection. Negative values trim it.")
+                .font(.caption).foregroundStyle(Theme.textDim)
+            Button("Apply to Selection") {
+                session.engine.refineSelection(feather: Int(feather), shift: Int(shift), smooth: Int(smooth))
+                feather = 0; shift = 0; smooth = 0
+            }
+            .buttonStyle(PrimaryButtonStyle())
+        }
+        .padding(10).glass()
+    }
+
+    private func adjustment(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View {
+        HStack {
+            Text(title).font(.subheadline).frame(width: 80, alignment: .leading)
+            ValueScrubber(value: value.wrappedValue, range: range, step: 1, unit: " px",
+                          onChange: { value.wrappedValue = $0 })
+                .accessibilityLabel(title)
+        }
+        .frame(minHeight: 44)
+    }
+
+    private var output: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Output").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textDim)
+            Button("To New Layer (cutout)") { session.engine.liftSelectionToLayer(); dismiss() }.frame(minHeight: 44)
+            Button("Remove Background on This Layer") { session.engine.deleteOutsideSelection(); dismiss() }.frame(minHeight: 44)
+            Button("Invert Selection") { session.engine.invertSelection() }.frame(minHeight: 44)
+            Button("Delete Selected", role: .destructive) { session.engine.deleteSelection(); dismiss() }.frame(minHeight: 44)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10).glass()
     }
 }

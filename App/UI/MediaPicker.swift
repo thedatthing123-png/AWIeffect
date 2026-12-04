@@ -76,10 +76,16 @@ struct MediaPickerView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(libraryOnly ? "Import to My Library" : "Add Media").font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.text)
+                Label(libraryOnly ? "Import to My Library" : "Add Media", systemImage: "photo.on.rectangle")
+                    .font(.headline).foregroundStyle(Theme.text).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if busy { ProgressView().tint(Theme.accent) }
-                else { Button("\(libraryOnly ? "Import" : "Add") (\(selected.count)/20)") { beginImport() }.disabled(selected.isEmpty) }
+                Button { isPresented = false } label: {
+                    Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close Media Picker")
+                .disabled(busy)
             }
             .padding(.horizontal, 16).padding(.bottom, 8)
             if lib.allowed {
@@ -91,6 +97,12 @@ struct MediaPickerView: View {
                 tabs
                 if failed > 0 { Text("\(failed) items could not be imported. Check that they are downloaded from iCloud and try again.").font(.caption).foregroundStyle(Theme.danger) }
                 grid
+                Button("\(libraryOnly ? "Import" : "Add") (\(selected.count)/20)") { beginImport() }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(selected.isEmpty || busy)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Theme.panel)
             } else if lib.status == .notDetermined {
                 Spacer(); ProgressView().tint(Theme.accent); Spacer()
             } else {
@@ -105,6 +117,7 @@ struct MediaPickerView: View {
                 .padding()
             }
         }
+        .foregroundStyle(Theme.text)
         .onAppear { lib.start() }
         .onChange(of: scenePhase) { _, phase in if phase == .active { lib.start() } }
     }
@@ -122,7 +135,7 @@ struct MediaPickerView: View {
             }
             .padding(.horizontal, 12)
         }
-        .frame(height: 40)
+        .frame(height: 44)
     }
 
     private func chip(_ title: String, _ s: PhotoLibraryModel.Source, _ icon: String) -> some View {
@@ -131,8 +144,10 @@ struct MediaPickerView: View {
                 .padding(.horizontal, 11).padding(.vertical, 7)
                 .background(Capsule().fill(lib.source == s ? Theme.accent : Theme.raised))
                 .foregroundStyle(lib.source == s ? .white : Theme.text)
+                .frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(lib.source == s ? .isSelected : [])
     }
 
     private var grid: some View {

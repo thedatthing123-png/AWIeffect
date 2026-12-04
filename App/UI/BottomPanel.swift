@@ -292,7 +292,7 @@ struct NumberField: View {
             Text(label).font(.system(size: 10, weight: .bold)).foregroundStyle(active == true ? Theme.accentGlow : Theme.textDim)
             if editing {
                 TextField("", text: $text, onCommit: {
-                    if let v = Double(text) { onCommit(v) }
+                    if let v = Double(text.replacingOccurrences(of: ",", with: ".")), v.isFinite { onCommit(v) }
                     editing = false
                 })
                 .keyboardType(.numbersAndPunctuation)
@@ -323,13 +323,14 @@ struct NumberField: View {
             }
         }
         .padding(.horizontal, 8).frame(minWidth: 0).frame(height: controlHeight)
-        .background(RoundedRectangle(cornerRadius: 9).fill(active == true ? Theme.accent.opacity(0.16) : Theme.surface))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(active == true ? Theme.accent.opacity(0.7) : .clear, lineWidth: 1).allowsHitTesting(false))
+        .background(active == true ? Theme.accent.opacity(0.18) : Theme.stage.opacity(0.70), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(active == true ? Theme.accent : Theme.stroke).allowsHitTesting(false))
         .contentShape(Rectangle())
         .simultaneousGesture(TapGesture().onEnded { onActivate?() })
         .onChange(of: value) { _, _ in
             if followsExternalEdits && editing { text = formattedValue }
         }
+        .onDisappear { finishDrag() }
     }
     private var formattedValue: String { String(format: "%.*f", max(0, min(6, precision)), dragValue ?? value) }
 
@@ -358,7 +359,8 @@ struct FillPanel: View {
             } else if let layer = state.selectedLayer {
                 let t = state.currentTime
                 let c = layer.text?.fill.value(at: t) ?? layer.fill.value(at: t)
-                VStack(spacing: 12) {
+                ScrollView {
+                VStack(spacing: 8) {
                     PropertyRow(state: state, key: .fill) {
                         AWIColorWell("", selection: Binding(get: { Color(c) }, set: { col in
                             state.coalescedEdit("Edit Fill") { l in
@@ -371,15 +373,20 @@ struct FillPanel: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 10) {
                             ForEach(swatches, id: \.self) { hex in
-                                Circle().fill(Color(hex: hex)).frame(width: 34, height: 34)
-                                    .overlay(Circle().stroke(Color.white.opacity(0.2)))
-                                    .onTapGesture {
+                                Button {
                                         state.beginEdit("Edit Fill")
                                         state.mutateLayer { l in
                                             if l.text != nil { l.text?.fill.set(RGBA(hex: hex, alpha: c.a), at: t) } else { l.fill.set(RGBA(hex: hex, alpha: c.a), at: t) }
                                         }
                                         state.endEdit()
-                                    }
+                                } label: {
+                                    RoundedRectangle(cornerRadius: 8).fill(Color(hex: hex)).frame(width: 30, height: 30)
+                                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.25)))
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(String(format: "Fill #%06X", hex))
                             }
                         }
                         .padding(.horizontal, 4)
@@ -391,7 +398,8 @@ struct FillPanel: View {
                     FillGradientSection(state: state, layer: layer)
                 }
                 .padding(.horizontal, 12)
-                Spacer()
+                .padding(.bottom, 10)
+                }
             }
         }
     }

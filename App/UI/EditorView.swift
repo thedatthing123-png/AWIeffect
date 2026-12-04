@@ -92,6 +92,10 @@ struct EditorView: View {
         if ProcessInfo.processInfo.arguments.contains("-uiTesting-shapeContents") {
             state.select(state.project.layers.first?.id); state.panel = .shape
         }
+        if ProcessInfo.processInfo.arguments.contains("-uiTesting-colorWorkspace") {
+            state.select(state.project.layers.first?.id)
+            state.panel = .fill
+        }
         if ProcessInfo.processInfo.arguments.contains("-uiTesting-animationTiming") {
             state.select(state.project.layers.first?.id); state.currentTime = 1; state.panel = .clip
         }
@@ -477,7 +481,9 @@ struct EditorView: View {
     }
 
     private func layerOptions(_ l: Layer) -> AnyView {
-        AnyView(ScrollView {
+        AnyView(VStack(spacing: 4) {
+            PopoverHeading(title: "Layer Options", icon: "square.3.layers.3d") { layerOptionsOpen = false }
+            ScrollView {
             VStack(alignment: .leading, spacing: 2) {
                 Button { renameText = l.name; showLayerRename = true } label: { Label("Rename", systemImage: "character.cursor.ibeam") }
                 Button { state.sizeToComposition(.fit) } label: {
@@ -528,8 +534,9 @@ struct EditorView: View {
                 Button(role: .destructive) { state.deleteSelected() } label: { Label("Delete", systemImage: "trash") }
 
             }.buttonStyle(OpaqueMenuActionStyle { layerOptionsOpen = false })
-        }.padding(12).frame(width: 290, height: 440).foregroundStyle(Theme.text).background(Theme.background)
-            .presentationBackground(Theme.background).presentationCompactAdaptation(.popover))
+            }
+        }.padding(10).frame(idealWidth: 298, maxWidth: 298, idealHeight: 440, maxHeight: 440)
+            .awiPopoverSurface())
     }
 
     private var projectBar: some View {
@@ -1176,6 +1183,7 @@ struct TransportBar: View {
                 .accessibilityLabel("Layer Clipboard")
                 .popover(isPresented: $clipboardOpen) {
                     VStack(alignment: .leading, spacing: 0) {
+                        PopoverHeading(title: "Layer Clipboard", icon: "doc.on.clipboard") { clipboardOpen = false }
                         clipboardAction("Copy Layer", disabled: state.selectedLayer == nil || clipboard.busy) { state.copyLayer() }
                         clipboardAction("Paste Layer", disabled: clipboard.payload == nil || clipboard.busy) { state.pasteLayer() }
                         clipboardAction("Paste Style…", disabled: state.selectedLayer == nil || clipboard.payload == nil || clipboard.busy) { showStylePaste = true }
@@ -1183,8 +1191,8 @@ struct TransportBar: View {
                         Divider()
                         clipboardAction("Ripple Delete", disabled: state.selectedLayer == nil || state.selectedLayer?.isLocked == true) { state.rippleDeleteSelected() }
                         clipboardAction("Close Gap at Playhead", disabled: state.gapAtPlayhead() == nil) { state.closeGapAtPlayhead() }
-                    }.padding(12).frame(width: 280).foregroundStyle(Theme.text).background(Theme.background)
-                        .presentationBackground(Theme.background).presentationCompactAdaptation(.popover)
+                    }.padding(10).frame(width: 280)
+                        .awiPopoverSurface()
                 }
             button("clock.arrow.circlepath") { showHistory = true }.accessibilityLabel("History")
         }

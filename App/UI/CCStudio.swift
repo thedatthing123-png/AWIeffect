@@ -507,7 +507,7 @@ private enum LUTPreviewImages {
             let stride = Float(side - 1)
             var rgba: [Float] = []
             rgba.reserveCapacity(side * side * side * 4)
-            for index in 0..<(rgb.count / 3) {
+            for index in 0..<(side * side * side) {
                 let original = SIMD3(Float(index % side), Float(index / side % side), Float(index / (side * side))) / stride
                 let sample = original * Float(sourceSide - 1)
                 let r = Int(sample.x.rounded()), g = Int(sample.y.rounded()), b = Int(sample.z.rounded())

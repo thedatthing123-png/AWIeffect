@@ -254,7 +254,7 @@ struct ParentPicker: View {
                     }
                 }
             }
-            .scrollContentBackground(.hidden).background(Theme.background)
+            .scrollContentBackground(.hidden).background(Theme.shell)
             .navigationTitle("Parent To").navigationBarTitleDisplayMode(.inline)
         }
         .presentationDetents([.medium])

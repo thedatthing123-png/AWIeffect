@@ -66,21 +66,31 @@ struct BrushPicker: View {
     @ObservedObject var session: DrawSession
     @Environment(\.dismiss) private var dismiss
     @State private var showSettings = false
+    @State private var filter = ""
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     ForEach(BrushPreset.groups, id: \.self) { group in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(group).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.textDim)
-                            ForEach(BrushPreset.all.filter { $0.group == group }) { preset in row(preset) }
+                        let matches = BrushPreset.all.filter {
+                            $0.group == group && (filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter) ||
+                                                  group.localizedCaseInsensitiveContains(filter))
+                        }
+                        if !matches.isEmpty {
+                            Section {
+                                ForEach(matches) { preset in row(preset) }
+                            } header: {
+                                Label(group, systemImage: "paintbrush.pointed").font(.caption.weight(.semibold))
+                                    .foregroundStyle(Theme.textDim).accessibilityAddTraits(.isHeader)
+                            }
                         }
                     }
                 }
                 .padding(14)
             }
-            .background(Theme.background)
+            .background(Theme.shell)
+            .searchable(text: $filter, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find a brush")
             .navigationTitle("Brushes").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Settings") { showSettings = true } }

@@ -28,13 +28,14 @@ struct KeyframeMoverSheet: View {
                                 message = nil
                             } label: {
                                 Image(systemName: selection.contains(marker.id) ? "checkmark.circle.fill" : "circle")
-                                    .frame(width: 36, height: 36)
+                                    .foregroundStyle(selection.contains(marker.id) ? Theme.playhead : Theme.textDim)
+                                    .frame(width: 44, height: 44)
                             }.accessibilityLabel("Select keyframe at \(marker.time)")
                             Button { state.seek(marker.time) } label: {
                                 Text(String(format: "%.3f s", marker.time)).monospacedDigit()
                             }
                             Spacer()
-                        }.buttonStyle(.borderless)
+                        }.buttonStyle(.borderless).listRowBackground(Theme.surface)
                     }
                     Section {
                         let times = layer.keyframeMarkers.filter { selection.contains($0.id) }.map(\.time)
@@ -51,7 +52,10 @@ struct KeyframeMoverSheet: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
         }
+        .foregroundStyle(Theme.text)
+        .background(Theme.shell)
     }
 
     private func move(_ layer: Layer, times: [Double], delta: Double) {

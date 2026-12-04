@@ -53,7 +53,7 @@ struct LightBrowser: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Theme.background)
+            .background(Theme.shell)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search lights, glows, flares, rays…")
             .navigationTitle("Add Light")
             .navigationBarTitleDisplayMode(.inline)
@@ -63,12 +63,16 @@ struct LightBrowser: View {
 
     private func row(_ t: String, _ note: String, _ icon: String) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.accentGlow).frame(width: 28)
+            Image(systemName: icon).font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Theme.warning)
+                .frame(width: 36, height: 36)
+                .background(Theme.stage, in: RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 2) {
                 Text(t).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
                 Text(note).font(.caption).foregroundStyle(Theme.textDim).lineLimit(2)
             }
         }
+        .frame(minHeight: 44)
         .padding(.vertical, 2)
     }
 }

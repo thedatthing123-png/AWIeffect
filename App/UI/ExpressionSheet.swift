@@ -103,7 +103,7 @@ struct ExpressionSheet: View {
                 }
             }
             .padding(16)
-            .background(Theme.background)
+            .background(Theme.shell)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

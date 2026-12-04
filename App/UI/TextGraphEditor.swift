@@ -164,7 +164,7 @@ struct TextGraphEditorSheet: View {
                 Spacer()
             }
             .padding(16)
-            .background(Theme.background)
+            .background(Theme.shell)
             .navigationTitle("\(key.title) Easing")
             .toolbarBackground(Theme.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)

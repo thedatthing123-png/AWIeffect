@@ -66,7 +66,7 @@ struct ViewMenuButton: View {
         .accessibilityLabel("View options")
         .popover(isPresented: $open) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("VIEW").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textDim)
+                PopoverHeading(title: "View Options", icon: "viewfinder") { open = false }
                 HStack(spacing: 6) {
                     pick("Camera View", "video.fill", state.cameraView) { state.cameraView = true }
                     pick("Free View", "video.slash.fill", !state.cameraView) { state.cameraView = false }
@@ -77,19 +77,20 @@ struct ViewMenuButton: View {
                 HStack(spacing: 8) {
                     Text("Zoom").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
                     Spacer()
-                    Button { setZoom(viewZoom / 1.25) } label: { Image(systemName: "minus").frame(width: 34, height: 30) }
+                    Button { setZoom(viewZoom / 1.25) } label: { Image(systemName: "minus").frame(width: 44, height: 44) }
+                        .accessibilityLabel("Zoom Out")
                     Button { setZoom(1); viewPan = .zero } label: {
                         Text("\(Int((viewZoom * 100).rounded()))%").font(.system(size: 12, weight: .bold, design: .monospaced)).frame(width: 52, height: 30)
                     }
-                    Button { setZoom(viewZoom * 1.25) } label: { Image(systemName: "plus").frame(width: 34, height: 30) }
+                    .accessibilityLabel("Reset Zoom")
+                    Button { setZoom(viewZoom * 1.25) } label: { Image(systemName: "plus").frame(width: 44, height: 44) }
+                        .accessibilityLabel("Zoom In")
                 }
                 .foregroundStyle(Theme.text)
             }
             .padding(14)
             .frame(width: 290)
-            .background(Theme.background)
-            .presentationBackground(Theme.background)
-            .presentationCompactAdaptation(.popover)
+            .awiPopoverSurface()
         }
     }
 

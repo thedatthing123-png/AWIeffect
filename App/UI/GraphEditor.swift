@@ -194,7 +194,7 @@ struct GraphEditorSheet: View {
                 Spacer()
             }
             .padding(16)
-            .background(Theme.background)
+            .background(Theme.shell)
             .navigationTitle("Graph Editor")
             .toolbarBackground(Theme.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)

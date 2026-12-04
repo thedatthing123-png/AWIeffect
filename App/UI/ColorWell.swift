@@ -46,7 +46,7 @@ struct AWIColorWell: View {
             .buttonStyle(.plain)
             .accessibilityLabel(title.isEmpty ? "Color" : title)
             .popover(isPresented: $open) {
-                ColorEditor(color: $selection, supportsOpacity: supportsOpacity, onEyedropper: {
+                ColorEditor(title: title.isEmpty ? "Color" : title, color: $selection, supportsOpacity: supportsOpacity, onClose: { open = false }, onEyedropper: {
                     // The picker steps out of the way first, so you pick from the real screen (canvas, clips…).
                     open = false
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
@@ -58,7 +58,7 @@ struct AWIColorWell: View {
                         else { shot = ScreenEyedropper.capture(); picking = true }
                     }
                 })
-                .presentationCompactAdaptation(.popover)
+                .awiPopoverSurface()
             }
             .fullScreenCover(isPresented: $picking) {
                 ScreenEyedropper(snapshot: shot) { c in
@@ -138,14 +138,19 @@ struct HSBA: Equatable {
 }
 
 struct ColorEditor: View {
+    let title: String
     @Binding var color: Color
     var supportsOpacity = true
     @State private var hsb = HSBA(h: 0, s: 0, b: 1, a: 1)
     @State private var hexText = ""
+    private enum Tab: String, CaseIterable { case spectrum = "Spectrum", values = "Values", palette = "Swatches" }
+    @State private var tab = Tab.spectrum
     @State private var mode = 0
+    @State private var recent = ColorSwatches.recent
     @State private var saved = ColorSwatches.saved
     @State private var picking = false
     @State private var shot: UIImage?
+    let onClose: () -> Void
     /// Set by the color well: closes the picker, then picks from the live screen.
     var onEyedropper: (() -> Void)? = nil
 
@@ -156,7 +161,42 @@ struct ColorEditor: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(spacing: 6) {
+            PopoverHeading(title: title, icon: "paintpalette") {
+                commitHex()
+                onClose()
+            }
+            hexControl
+            TSSegmented(options: Tab.allCases.map { ($0, $0.rawValue) }, selection: tab,
+                        label: "Color editor") { tab = $0 }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    switch tab {
+                    case .spectrum: spectrum
+                    case .values: values
+                    case .palette: palette
+                    }
+                }
+                .padding(1)
+            }
+            .id(tab)
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .padding(12)
+        .frame(idealWidth: 320, maxWidth: 320, idealHeight: 357, maxHeight: 382)
+        .foregroundStyle(Theme.text)
+        .onAppear { hsb = HSBA(color); hexText = hsb.hex }
+        .fullScreenCover(isPresented: $picking) {
+            ScreenEyedropper(snapshot: shot) { picked in
+                picking = false
+                if let picked { var n = HSBA(picked); n.a = hsb.a; push(n); ColorSwatches.pushRecent(n.hex) }
+            }
+            .presentationBackground(.clear)
+        }
+    }
+
+    private var spectrum: some View {
+        VStack(spacing: 7) {
             // Saturation (x) / brightness (y) square for the current hue.
             GeometryReader { g in
                 ZStack(alignment: .topLeading) {
@@ -164,39 +204,52 @@ struct ColorEditor: View {
                     Rectangle().fill(LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom))
                     Circle().strokeBorder(.white, lineWidth: 2).background(Circle().strokeBorder(.black.opacity(0.5), lineWidth: 3))
                         .frame(width: 20, height: 20)
-                        .offset(x: g.size.width * hsb.s - 10, y: g.size.height * (1 - hsb.b) - 10)
+                        .position(x: min(max(10, g.size.width * hsb.s), max(10, g.size.width - 10)),
+                                  y: min(max(10, g.size.height * (1 - hsb.b)), max(10, g.size.height - 10)))
+                        .allowsHitTesting(false)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0).onChanged { v in
                     var n = hsb
-                    n.s = min(max(v.location.x / g.size.width, 0), 1)
-                    n.b = 1 - min(max(v.location.y / g.size.height, 0), 1)
+                    n.s = min(max(v.location.x / max(g.size.width, 1), 0), 1)
+                    n.b = 1 - min(max(v.location.y / max(g.size.height, 1), 0), 1)
                     push(n)
-                }.onEnded { _ in ColorSwatches.pushRecent(hsb.hex) })
+                }.onEnded { _ in remember() })
             }
-            .frame(height: 170)
+            .frame(height: 142)
             bar(LinearGradient(colors: (0...6).map { Color(hue: Double($0) / 6, saturation: 1, brightness: 1) }, startPoint: .leading, endPoint: .trailing),
                 value: hsb.h) { var n = hsb; n.h = min($0, 0.9999); push(n) }
             if supportsOpacity {
                 bar(LinearGradient(colors: [hsb.color.opacity(0), hsb.color.opacity(1)], startPoint: .leading, endPoint: .trailing),
                     value: hsb.a, checker: true) { var n = hsb; n.a = $0; push(n) }
             }
+        }
+    }
+
+    private var hexControl: some View {
             HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 8).fill(hsb.color).frame(width: 40, height: 32)
+                CheckerBoard().overlay { hsb.color }.clipShape(RoundedRectangle(cornerRadius: 8)).frame(width: 40, height: 38)
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.3)))
                 Text("#").foregroundStyle(Theme.textDim)
                 TextField("HEX", text: $hexText)
                     .font(.system(size: 14, weight: .semibold, design: .monospaced))
                     .textInputAutocapitalization(.characters).autocorrectionDisabled()
                     .submitLabel(.done)
-                    .onSubmit { if let v = HSBA.fromHex(hexText, alpha: hsb.a) { push(v); ColorSwatches.pushRecent(v.hex) } else { hexText = hsb.hex } }
-                    .padding(.horizontal, 8).frame(height: 32).background(RoundedRectangle(cornerRadius: 8).fill(Theme.surface))
-                Button { if let f = onEyedropper { f() } else { shot = ScreenEyedropper.capture(); picking = true } } label: { Image(systemName: "eyedropper").frame(width: 34, height: 32) }
+                    .onSubmit(commitHex)
+                    .accessibilityIdentifier("color-field-hex")
+                    .padding(.horizontal, 8).frame(height: 44).background(RoundedRectangle(cornerRadius: 8).fill(Theme.surface))
+                Button { if let f = onEyedropper { f() } else { shot = ScreenEyedropper.capture(); picking = true } } label: {
+                    Image(systemName: "eyedropper").frame(width: 44, height: 44).contentShape(Rectangle())
+                }
                     .background(RoundedRectangle(cornerRadius: 8).fill(Theme.surface))
                     .accessibilityLabel("Pick color from screen")
             }
-            Picker("", selection: $mode) { Text("RGB").tag(0); Text("HSB").tag(1) }.pickerStyle(.segmented)
+    }
+
+    private var values: some View {
+        VStack(spacing: 7) {
+            TSSegmented(options: [(0, "RGB"), (1, "HSB")], selection: mode, label: "Color format") { mode = $0 }
             if mode == 0 {
                 let (r, g, b) = hsb.rgb
                 numberRow("R", r * 255, 0...255) { v in setRGB(v / 255, g, b) }
@@ -208,26 +261,32 @@ struct ColorEditor: View {
                 numberRow("B", hsb.b * 100, 0...100) { v in var n = hsb; n.b = v / 100; push(n) }
             }
             if supportsOpacity { numberRow("Opacity", hsb.a * 100, 0...100) { v in var n = hsb; n.a = v / 100; push(n) } }
-            swatches("RECENT", ColorSwatches.recent, removable: false)
+        }
+    }
+
+    private var palette: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            swatches("Recent", recent, removable: false)
             HStack {
-                Text("SAVED").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.textDim)
+                Text("Saved").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.textDim)
                 Spacer()
                 Button { ColorSwatches.save(hsb.hex); saved = ColorSwatches.saved } label: { Label("Save Color", systemImage: "plus") }
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold)).frame(minHeight: 44)
             }
             swatches(nil, saved, removable: true)
         }
-        .padding(14)
-        .frame(width: 320)
-        .background(Theme.background)
-        .onAppear { hsb = HSBA(color); hexText = hsb.hex }
-        .fullScreenCover(isPresented: $picking) {
-            ScreenEyedropper(snapshot: shot) { picked in
-                picking = false
-                if let picked { var n = HSBA(picked); n.a = hsb.a; push(n); ColorSwatches.pushRecent(n.hex) }
-            }
-            .presentationBackground(.clear)
-        }
+    }
+
+    private func remember() {
+        ColorSwatches.pushRecent(hsb.hex)
+        recent = ColorSwatches.recent
+    }
+
+    private func commitHex() {
+        guard hexText != hsb.hex else { return }
+        guard let value = HSBA.fromHex(hexText, alpha: hsb.a) else { hexText = hsb.hex; return }
+        push(value)
+        remember()
     }
 
     private func setRGB(_ r: Double, _ g: Double, _ b: Double) {
@@ -241,13 +300,13 @@ struct ColorEditor: View {
             ZStack(alignment: .leading) {
                 if checker { CheckerBoard() }
                 Rectangle().fill(fill)
-                Capsule().fill(.white).frame(width: 6, height: 26).shadow(radius: 1)
-                    .offset(x: g.size.width * value - 3)
+                Capsule().fill(.white).frame(width: 6, height: 16).shadow(radius: 1)
+                    .offset(x: max(0, g.size.width - 6) * value)
             }
             .clipShape(RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { v in set(min(max(v.location.x / g.size.width, 0), 1)) }
-                .onEnded { _ in ColorSwatches.pushRecent(hsb.hex) })
+            .gesture(DragGesture(minimumDistance: 0).onChanged { v in set(min(max(v.location.x / max(g.size.width, 1), 0), 1)) }
+                .onEnded { _ in remember() })
         }
         .frame(height: 22)
     }
@@ -265,13 +324,20 @@ struct ColorEditor: View {
             Text(removable ? "Tap Save Color to keep colors for every project." : "Colors you use show up here.")
                 .font(.caption).foregroundStyle(Theme.textDim)
         } else {
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(28), spacing: 6), count: 8), alignment: .leading, spacing: 6) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 4)], alignment: .leading, spacing: 6) {
                 ForEach(list, id: \.self) { hex in
-                    Button { if let v = HSBA.fromHex(hex, alpha: hsb.a) { push(v) } } label: {
+                    Button { if let v = HSBA.fromHex(hex, alpha: hsb.a) { push(v); remember() } } label: {
                         RoundedRectangle(cornerRadius: 6).fill(HSBA.fromHex(hex, alpha: 1)?.color ?? .clear).frame(width: 28, height: 28)
                             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.white.opacity(0.25)))
+                            .overlay {
+                                if hex == hsb.hex { Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(.white).shadow(radius: 2) }
+                            }
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Color #\(hex)")
+                    .accessibilityAddTraits(hex == hsb.hex ? .isSelected : [])
                     .contextMenu { if removable { Button(role: .destructive) { ColorSwatches.remove(hex); saved = ColorSwatches.saved } label: { Label("Remove", systemImage: "trash") } } }
                 }
             }

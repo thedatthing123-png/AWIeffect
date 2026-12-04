@@ -63,9 +63,14 @@ struct ValueScrubber: View {
         GeometryReader { geo in
             let frac = CGFloat(min(max((shown - range.lowerBound) / span, 0), 1))
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 9).fill(Theme.surface)
-                RoundedRectangle(cornerRadius: 9).fill(Theme.accent.opacity(dragBase == nil ? 0.32 : 0.5))
-                    .frame(width: max(0, geo.size.width * frac))
+                RoundedRectangle(cornerRadius: 8).fill(Theme.stage.opacity(0.68))
+                if !editing {
+                    RoundedRectangle(cornerRadius: 2).fill(dragBase == nil ? Theme.accent : Theme.accentGlow)
+                        .frame(width: max(0, (geo.size.width - 12) * frac), height: 2)
+                        .padding(.leading, 6)
+                        .padding(.bottom, 4)
+                        .frame(maxHeight: .infinity, alignment: .bottomLeading)
+                }
                 if editing {
                     TextField("", text: $text)
                         .keyboardType(.numbersAndPunctuation)
@@ -84,6 +89,8 @@ struct ValueScrubber: View {
                         .frame(maxWidth: .infinity)
                 }
             }
+            .overlay(RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(editing ? Theme.accentGlow : Theme.stroke).allowsHitTesting(false))
             .contentShape(Rectangle())
             .onTapGesture {
                 guard !editing else { return }

@@ -11,26 +11,13 @@ struct FillGradientSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("FILL STYLE").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textDim)
-            HStack(spacing: 8) {
-                chip("Solid", 0); chip("Linear", 1); chip("Radial", 2)
-            }
+            TSSegmented(options: [(0, "Solid"), (1, "Linear"), (2, "Radial")], selection: style) { pick($0) }
             if style > 0, let g = gradient {
                 ForEach(EffectRegistry.gradientR4.params.filter { $0.id != "type" }) { pd in ParamRow(state: state, effect: g, def: pd) }
                 Text("Blend Normal = gradient fill; other blends = gradient overlay.").font(.caption).foregroundStyle(Theme.textDim)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func chip(_ title: String, _ v: Int) -> some View {
-        Button { pick(v) } label: {
-            Text(title).font(.system(size: 13, weight: .semibold))
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(RoundedRectangle(cornerRadius: 10).fill(style == v ? Theme.accent.opacity(0.85) : Theme.surface))
-                .foregroundStyle(style == v ? Color.white : Theme.text)
-        }
-        .buttonStyle(.plain)
     }
 
     private func pick(_ v: Int) {

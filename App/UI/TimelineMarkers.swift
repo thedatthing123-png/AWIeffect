@@ -111,7 +111,7 @@ struct TimelineMarkersSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Theme.background)
+            .background(Theme.shell)
             .navigationTitle("Markers")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
@@ -137,7 +137,9 @@ private struct MarkerRow: View {
                 }
             } label: {
                 Image(systemName: "flag.fill").font(.system(size: 16)).foregroundStyle(Theme.tagColor(marker.tag))
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                    .frame(width: 44, height: 44)
+                    .background(Theme.stage, in: RoundedRectangle(cornerRadius: 8))
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Marker color")
             VStack(alignment: .leading, spacing: 2) {

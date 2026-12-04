@@ -228,6 +228,11 @@ struct RootView: View {
             p.layers = [lower, upper]
             _openProject = State(initialValue: p)
         }
+        if ProcessInfo.processInfo.arguments.contains("-uiTesting-colorWorkspace") {
+            var p = Project.new(name: "Color Workspace Test", width: 160, height: 160, fps: 30, duration: 3)
+            p.layers = [p.makeLayer(name: "Test Solid", content: .solid, size: Vec2(100, 100))]
+            _openProject = State(initialValue: p)
+        }
         if ProcessInfo.processInfo.arguments.contains("-uiTesting-animationTiming") {
             var p = Project.new(name: "Timing Interaction Test", width: 128, height: 128, fps: 30, duration: 4)
             var nested = Project.new(name: "Source", width: 128, height: 128, fps: 30, duration: 4, background: RGBA(0,0,0,0))

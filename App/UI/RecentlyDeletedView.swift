@@ -55,7 +55,7 @@ struct RecentlyDeletedView: View {
             }
             if !items.isEmpty { actionBar }
         }
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.shell.ignoresSafeArea())
         .confirmationDialog(pendingDelete.count == 1 ? "Delete this project permanently?" : "Delete \(pendingDelete.count) projects permanently?",
                             isPresented: Binding(get: { !pendingDelete.isEmpty }, set: { if !$0 { pendingDelete = [] } }),
                             titleVisibility: .visible) {

@@ -1,6 +1,24 @@
 import XCTest
 
 final class EditorPolishUITests: XCTestCase {
+    func testColorWorkspaceKeepsHexAndPaletteAccessible() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTesting", "-uiTesting-colorWorkspace"]
+        app.launch()
+        let well = app.buttons["Color"].firstMatch
+        XCTAssertTrue(well.waitForExistence(timeout: 15))
+        well.tap()
+        let hex = app.textFields["color-field-hex"]
+        XCTAssertTrue(hex.waitForExistence(timeout: 5))
+        app.buttons["Color editor Values"].tap()
+        XCTAssertTrue(app.buttons["Color format HSB"].isHittable)
+        app.buttons["Color editor Swatches"].tap()
+        XCTAssertTrue(app.buttons["Save Color"].isHittable)
+        XCTAssertTrue(hex.isHittable)
+        app.buttons["Close Color"].tap()
+        XCTAssertTrue(well.isHittable)
+    }
+
     func testLUTThumbnailsUseThreeColumnsAndApplyInOneTap() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTesting", "-uiTesting-ccLUTGrid"]
