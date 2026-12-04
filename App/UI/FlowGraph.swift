@@ -61,11 +61,8 @@ struct FlowGraphPanel: View {
                 GeometryReader { available in
                 ScrollView {
                     VStack(spacing: 10) {
-                        Picker("Curve section", selection: $family) {
-                            Text("Easing").tag("Easing")
-                            Text("Motion").tag("Motion")
-                            if !state.graphTimeRemap { Text("Loops").tag("Loops") }
-                        }.pickerStyle(.segmented).frame(minHeight: 44)
+                        let families = state.graphTimeRemap ? ["Easing", "Motion"] : ["Easing", "Motion", "Loops"]
+                        TSSegmented(options: families.map { ($0, $0) }, selection: family) { family = $0 }
                         graph.frame(height: min(240, max(104, available.size.height - 54)))
                         if let c = current?.curve, let a = c.kind.paramA {
                             Text("Bottom: " + a.0 + (c.kind.paramB.map { " · Top: " + $0.0 } ?? ""))
@@ -230,9 +227,7 @@ struct FlowGraphPanel: View {
     @ViewBuilder private var controls: some View {
         if let e = current {
             VStack(spacing: 6) {
-                Picker("Graph view", selection: $speedView) {
-                    Text("Value").tag(false); Text("Speed").tag(true)
-                }.pickerStyle(.segmented).frame(minHeight: 44)
+                TSSegmented(options: [(false, "Value"), (true, "Speed")], selection: speedView) { speedView = $0 }
                 if e.curve == nil && e.interpolation == .bezier {
                     handleFields(e, outgoing: true)
                     handleFields(e, outgoing: false)

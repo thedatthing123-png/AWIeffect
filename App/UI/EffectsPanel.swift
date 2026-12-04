@@ -771,7 +771,7 @@ struct EffectBrowser: View {
                                             Text("\(n)").font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.textDim)
                                         }
                                         .frame(maxWidth: .infinity, minHeight: 74)
-                                        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.raised))
+                                        .glass(radius: 10)
                                     }
                                     .buttonStyle(.plain)
                                     .accessibilityLabel(sec.rawValue)
@@ -807,7 +807,7 @@ struct EffectBrowser: View {
                 }
                 .padding(16)
             }
-            .background(Theme.background)
+            .background(Theme.shell)
             .searchable(text: $query, prompt: "Search \(EffectsPresentation.browseable.count) effects")
             .navigationTitle("Add Effect")
             .toolbarBackground(Theme.background, for: .navigationBar)

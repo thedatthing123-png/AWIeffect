@@ -18,18 +18,18 @@ extension EditorState {
 
 struct InlineCutoutControls: View {
     @ObservedObject var model: CutoutStudioModel
+    @GestureState private var peeking = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button { model.automatic() } label: {
                 Label("Auto Remove Background", systemImage: "person.crop.rectangle.badge.minus")
-                    .font(.system(size: 14, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 44)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Theme.accent)).foregroundStyle(.white)
-            }.buttonStyle(.plain).disabled(model.autoProgress != nil)
-            Picker("Subject", selection: Binding(get: { model.settings.mode }, set: { mode in model.edge("Cutout Subject") { $0.mode = mode } })) {
-                Text("People").tag(CutoutMode.realistic)
-                Text("Object").tag(CutoutMode.object)
-                Text("Anime").tag(CutoutMode.drawn)
-            }.pickerStyle(.segmented).frame(minHeight: 44).disabled(model.autoProgress != nil)
+            }.buttonStyle(PrimaryButtonStyle()).disabled(model.autoProgress != nil)
+            TSSegmented(options: [(CutoutMode.realistic, "People"), (.object, "Object"), (.drawn, "Anime")],
+                        selection: model.settings.mode, label: "Subject") { mode in
+                model.edge("Cutout Subject") { $0.mode = mode }
+            }
+            .disabled(model.autoProgress != nil)
             if model.state.selectedLayer?.cutout != nil {
                 Button("Restore Original") { model.restoreOriginal() }.frame(maxWidth: .infinity, minHeight: 44).buttonStyle(.bordered)
             }
@@ -53,17 +53,10 @@ struct InlineCutoutControls: View {
             }.frame(minHeight: 44)
             HStack(spacing: 8) {
                 Toggle("Smart Edges", isOn: $model.snapEdges).toggleStyle(.button).frame(maxWidth: .infinity, minHeight: 44)
-                Text("Hold Original").font(.caption.bold()).frame(maxWidth: .infinity, minHeight: 44)
-                    .background(RoundedRectangle(cornerRadius: 9).fill(Theme.raised)).contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0).onChanged { _ in model.state.cutoutPeekOriginal = model.layer.id }
-                        .onEnded { _ in model.state.cutoutPeekOriginal = nil })
-                    .accessibilityLabel("Hold Original")
+                compare
             }
             } else {
-                Text("Hold Original").font(.caption.bold()).frame(maxWidth: .infinity, minHeight: 44)
-                    .background(RoundedRectangle(cornerRadius: 9).fill(Theme.raised)).contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0).onChanged { _ in model.state.cutoutPeekOriginal = model.layer.id }
-                        .onEnded { _ in model.state.cutoutPeekOriginal = nil })
+                compare
             }
             Text(model.tool == .none ? "Tap Auto Remove Background. Use Keep, Cut or Auto Box only when you want to refine the result." : model.tool == .box ? "Drag a box around the subject. Video adapts across frames and keeps your manual fixes." : "Paint to \(model.keepBrush ? "keep" : "remove"). The canvas shows the cut result as you work.")
                 .font(.caption).foregroundStyle(Theme.textDim)
@@ -91,6 +84,25 @@ struct InlineCutoutControls: View {
             }
         }.foregroundStyle(Theme.text).tint(Theme.accent).disabled(model.autoProgress != nil && model.tool == .box)
             .accessibilityIdentifier("remove-bg-tools")
+            .onChange(of: peeking) { _, active in model.state.cutoutPeekOriginal = active ? model.layer.id : nil }
+            .onDisappear {
+                if model.state.cutoutPeekOriginal == model.layer.id { model.state.cutoutPeekOriginal = nil }
+            }
+    }
+
+    private var compare: some View {
+        Label("Hold Original", systemImage: "square.on.square")
+            .font(.caption.weight(.semibold))
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .foregroundStyle(model.state.cutoutPeekOriginal == model.layer.id ? Theme.playhead : Theme.text)
+            .glass(radius: 8)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).updating($peeking) { _, active, _ in active = true })
+            .accessibilityAddTraits(.isButton)
+            .accessibilityValue(model.state.cutoutPeekOriginal == model.layer.id ? "Showing original" : "Showing cutout")
+            .accessibilityAction {
+                model.state.cutoutPeekOriginal = model.state.cutoutPeekOriginal == model.layer.id ? nil : model.layer.id
+            }
     }
     private func mode(_ title: String, icon: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {

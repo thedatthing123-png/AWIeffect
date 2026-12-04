@@ -93,9 +93,8 @@ struct ShapeContentsSection: View {
                             ForEach(ShapeTrimMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
                         }.pickerStyle(.menu).frame(minHeight: 44)
                     }
-                    Picker("Operators", selection: $wholeLayerOps) {
-                        Text("Selected Path").tag(false); Text("Whole Layer").tag(true)
-                    }.pickerStyle(.segmented).frame(minHeight: 44)
+                    TSSegmented(options: [(false, "Selected Path"), (true, "Whole Layer")],
+                                selection: wholeLayerOps, label: "Operators") { wholeLayerOps = $0 }
                     if wholeLayerOps || item.component != nil {
                         ShapeOpsSection(state: state, contentID: wholeLayerOps ? nil : item.id)
                     }
@@ -189,13 +188,15 @@ struct ShapeGradientControls: View {
     private var t: Double { state.currentTime }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Picker(stroke ? "Stroke Style" : "Fill Style", selection: Binding(get: { gradient.map { $0.radial ? 2 : 1 } ?? 0 }, set: { mode in
+            TSSegmented(options: [(0, "Solid"), (1, "Linear"), (2, "Radial")],
+                        selection: gradient.map { $0.radial ? 2 : 1 } ?? 0,
+                        label: stroke ? "Stroke Style" : "Fill Style") { mode in
                 state.editShapeContent(id, "Gradient Style") { item in
                     var g = gradient ?? ShapeGradient(); g.radial = mode == 2
                     if stroke { item.component?.strokeGradient = mode == 0 ? nil : g }
                     else { item.component?.fillGradient = mode == 0 ? nil : g }
                 }
-            })) { Text("Solid").tag(0); Text("Linear").tag(1); Text("Radial").tag(2) }.pickerStyle(.segmented).frame(minHeight: 44)
+            }
             if let g = gradient {
                 color("First Color", g.first, \.first)
                 color("Last Color", g.last, \.last)

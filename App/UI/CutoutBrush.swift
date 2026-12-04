@@ -118,11 +118,8 @@ struct CutoutRefineControls: View {
                 }
             }
             if state.cutoutTool == .brush {
-                Picker("", selection: $state.cutoutBrushSubtract) {
-                    Text("Keep (+)").tag(false)
-                    Text("Remove (−)").tag(true)
-                }
-                .pickerStyle(.segmented)
+                TSSegmented(options: [(false, "Keep (+)"), (true, "Remove (−)")],
+                            selection: state.cutoutBrushSubtract) { state.cutoutBrushSubtract = $0 }
                 Toggle("Smart edges (snaps to the part you paint: eye, arm…)", isOn: $state.cutoutSmart)
                     .tint(Theme.accent).foregroundStyle(Theme.text).font(.system(size: 12))
                 HStack {
@@ -130,11 +127,8 @@ struct CutoutRefineControls: View {
                     ValueScrubber(value: state.cutoutBrushSize, range: 6...160, step: 1, unit: "pt", onChange: { state.cutoutBrushSize = $0 })
                 }
                 if isVideo {
-                    Picker("", selection: $state.cutoutWholeClip) {
-                        Text("Fix this moment").tag(false)
-                        Text("Whole clip").tag(true)
-                    }
-                    .pickerStyle(.segmented)
+                    TSSegmented(options: [(false, "Fix this moment"), (true, "Whole clip")],
+                                selection: state.cutoutWholeClip) { state.cutoutWholeClip = $0 }
                     if !state.cutoutWholeClip {
                         HStack {
                             Text("Fix reaches").font(.system(size: 12)).foregroundStyle(Theme.text).frame(width: 96, alignment: .leading)

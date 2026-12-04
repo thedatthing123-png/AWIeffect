@@ -55,9 +55,8 @@ struct TimeRemapEditor: View {
                     }
                 }
                 presetButtons
-                Picker("Graph", selection: $speedGraph) {
-                    Text("Source Time").tag(false); Text("Playback Speed").tag(true)
-                }.pickerStyle(.segmented).frame(minHeight: 44)
+                TSSegmented(options: [(false, "Source Time"), (true, "Playback Speed")],
+                            selection: speedGraph) { speedGraph = $0 }
                 plot(layer, remap: remap).frame(height: 180)
                 Text(speedGraph ? "Speed in ×. Drag a key up/down for speed and sideways for timing; smooth both sides with segment easing."
                      : "Source time in seconds. Drag a key to choose its timing and source frame.")

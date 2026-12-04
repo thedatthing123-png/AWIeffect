@@ -30,11 +30,7 @@ struct TextPresetBrowser: View {
         VStack(alignment: .leading, spacing: 12) {
             // Looks come back with the post-expansion preset pass; until then only animations show.
             if !TextPresetLibrary.looks.isEmpty {
-                Picker("Kind", selection: $kind) {
-                    ForEach(TextPresetKind.allCases) { k in Text(k.title).tag(k) }
-                }
-                .pickerStyle(.segmented)
-                .frame(minHeight: 44)
+                TSSegmented(options: TextPresetKind.allCases.map { ($0, $0.title) }, selection: kind) { kind = $0 }
             }
 
             chips
