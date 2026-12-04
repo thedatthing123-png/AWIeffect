@@ -3,6 +3,23 @@ import simd
 @testable import AWIeffect
 
 final class AnimationTimingTests: XCTestCase {
+    func testMotionPathTakeQuantizesFramesAndPreservesSurroundingAnimation() {
+        var original = Animated(Vec2.zero)
+        for time in [0.0, 1.5, 3.0] {
+            original.insertKeyframe(Keyframe(time: time, value: Vec2(time, 10)))
+        }
+        let take = MotionPathTake.replacing(original, with: [
+            (1.0, Vec2(50, 20)), (1.02, Vec2(65, 22)),
+            (1.55, Vec2(140, 38)), (2.0, Vec2(180, 75))
+        ], from: 1, through: 2, fps: 24)
+        XCTAssertEqual(take.keyframeTimes, [0, 1, 37.0 / 24, 2, 3])
+        XCTAssertEqual(take.value(at: 1), Vec2(65, 22))
+        XCTAssertEqual(take.keyframes.first, original.keyframes.first)
+        XCTAssertEqual(take.keyframes.last, original.keyframes.last)
+        XCTAssertEqual(MotionPathTake.replacing(original, with: [(1, .zero)],
+                                                from: 1, through: 2, fps: 24), original)
+    }
+
     private func scene() -> Project {
         var p = Project.new(name: "timing", width: 128, height: 128, fps: 30, duration: 6, background: RGBA(0,0,0,0))
         var l = p.makeLayer(name: "clip", content: .video(fileName: "test.mov", pixelWidth: 128, pixelHeight: 128, hasAudio: false), size: Vec2(20,20))

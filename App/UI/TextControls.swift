@@ -242,7 +242,11 @@ struct TSSegmented<V: Hashable>: View {
                 Button { set(o.0) } label: {
                     Text(o.1).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
                         .frame(maxWidth: .infinity, minHeight: 32)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(o.0 == selection ? Theme.accent.opacity(0.85) : Theme.surface))
+                        .background {
+                            if o.0 == selection {
+                                RoundedRectangle(cornerRadius: 7).fill(Theme.action)
+                            }
+                        }
                         .foregroundStyle(o.0 == selection ? Color.white : Theme.text)
                         .frame(minHeight: TS.tap)
                         .contentShape(Rectangle())
@@ -252,6 +256,8 @@ struct TSSegmented<V: Hashable>: View {
                 .accessibilityAddTraits(o.0 == selection ? .isSelected : [])
             }
         }
+        .padding(.horizontal, 4)
+        .background(Theme.stage.opacity(0.55), in: RoundedRectangle(cornerRadius: 9))
     }
 }
 

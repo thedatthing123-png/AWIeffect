@@ -154,7 +154,7 @@ struct TimelineView: View, Equatable {
                     .accessibilityHidden(true)
                 }
                 // Playhead.
-                Rectangle().fill(.white).frame(width: 1.5)
+                Rectangle().fill(Theme.playhead).frame(width: 1.5)
                     .offset(x: headerWidth + playheadX - 0.75)
                     .allowsHitTesting(false)
                 // Tap the playhead head to drop / remove a beat marker (works while playing: tap along to the music).
@@ -163,7 +163,7 @@ struct TimelineView: View, Equatable {
                     let onBeat = state.project.markers.contains { abs($0 - time) < state.project.frameDuration * 1.5 }
                     Image(systemName: onBeat ? "diamond.fill" : "plus.diamond.fill")
                         .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(onBeat ? Theme.warning : .white)
+                        .foregroundStyle(onBeat ? Theme.warning : Theme.playhead)
                         .frame(width: 44, height: rulerHeight)
                         .contentShape(Rectangle())
                     }
@@ -182,7 +182,7 @@ struct TimelineView: View, Equatable {
                     .onEnded { _ in zoomBase = zoom }
             )
         }
-        .background(Theme.surface)
+        .background(Theme.panel)
         .onChange(of: directDragActive) { _, active in
             if !active, liftLayer == nil { finishDirectDrag() }
         }
@@ -472,8 +472,12 @@ struct TimelineView: View, Equatable {
         return ZStack(alignment: .topLeading) {
             Color.clear
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(color.opacity(layer.isVisible ? (selected ? 0.95 : 0.6) : 0.25))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(selected ? Color.white : .clear, lineWidth: 1.5))
+                .fill(LinearGradient(colors: [
+                    color.opacity(layer.isVisible ? (selected ? 0.58 : 0.42) : 0.20),
+                    color.opacity(layer.isVisible ? (selected ? 0.38 : 0.24) : 0.10)
+                ], startPoint: .top, endPoint: .bottom))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(selected ? Theme.keyframe : color.opacity(0.35), lineWidth: selected ? 1.5 : 1))
                 .overlay(alignment: .leading) {
                     HStack(spacing: 4) {
                         Image(systemName: state.multiSelection?.contains(layer.id) == true ? "checkmark.circle.fill" : (layer.isGroup ? "folder.fill" : layer.content.symbol))

@@ -10,6 +10,8 @@ struct NavStrip: View {
     @EnvironmentObject private var drawLauncher: DrawLauncher
     @EnvironmentObject private var mediaLauncher: MediaLauncher
     @State private var showGraph = false
+    @State private var showTools = false
+    @State private var toolSearch = ""
 
     struct Item: Identifiable {
         let id: String
@@ -19,34 +21,89 @@ struct NavStrip: View {
     }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 2) {
-                ForEach(items) { it in
-                    let active = it.panel != nil && it.panel == state.panel
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        if let p = it.panel { state.panel = active ? .none : p }
-                        it.action?()
-                    } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: it.icon).font(.system(size: 16, weight: .medium))
-                            Text(it.id).font(.system(size: 10, weight: .semibold)).lineLimit(1)
+        HStack(spacing: 4) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    ForEach(items) { item in
+                        let active = item.panel != nil && item.panel == state.panel
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            if let panel = item.panel { state.panel = active ? .none : panel }
+                            item.action?()
+                        } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: item.icon).font(.system(size: 16, weight: .medium))
+                                Text(item.id).font(.system(size: 10, weight: .semibold)).lineLimit(1)
+                            }
+                            .foregroundStyle(active ? Theme.accentGlow : Theme.text)
+                            .padding(.horizontal, 6)
+                            .frame(minWidth: 53, minHeight: 44)
+                            .background {
+                                if active { RoundedRectangle(cornerRadius: 8).fill(Theme.action).opacity(0.5) }
+                            }
+                            .contentShape(Rectangle())
                         }
-                        .foregroundStyle(active ? Theme.accentGlow : Theme.text)
-                        .padding(.horizontal, 6)
-                        .frame(minWidth: 53, minHeight: 44)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(active ? Theme.accent.opacity(0.18) : .clear))
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(item.id)
+                        .accessibilityAddTraits(active ? .isSelected : [])
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(it.id)
                 }
             }
-            .padding(.horizontal, 6)
+            if items.count > 1 {
+                Button {
+                    toolSearch = ""
+                    showTools = true
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.accentGlow)
+                .accessibilityLabel("Browse tool panels")
+            }
         }
+        .padding(.horizontal, 6)
         .frame(height: 48)
-        .background(Theme.surface)
+        .background(Theme.panel)
+        .awiSheet(isPresented: $showTools) { toolBrowser.presentationDetents([.medium, .large]) }
         .awiSheet(isPresented: $showGraph) { GraphEditorSheet(state: state).presentationDetents([.large]) }
+    }
+
+    private var toolBrowser: some View {
+        let panels = items.filter {
+            $0.panel != nil && (toolSearch.isEmpty || $0.id.localizedCaseInsensitiveContains(toolSearch))
+        }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Tool panels").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("Done") { showTools = false }.frame(minHeight: 44)
+            }
+            TextField("Find a panel", text: $toolSearch)
+                .padding(.horizontal, 10).frame(minHeight: 44).glass(radius: 8)
+            if panels.isEmpty {
+                Text("No matching panels").foregroundStyle(Theme.textDim)
+                Spacer()
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 108), spacing: 8)], spacing: 8) {
+                        ForEach(panels) { item in
+                            ToolTile(icon: item.icon, title: item.id, active: item.panel == state.panel) {
+                                if let panel = item.panel { state.panel = panel }
+                                showTools = false
+                            }
+                            .glass(radius: 8)
+                        }
+                    }
+                }
+                .scrollDismissesKeyboard(.interactively)
+            }
+        }
+        .foregroundStyle(Theme.text)
+        .padding(14)
+        .background(Theme.shell.ignoresSafeArea())
     }
 
     private var items: [Item] {
@@ -58,6 +115,7 @@ struct NavStrip: View {
         let c = l.content
         let visual = c != .camera && c != .light && !l.isAudioOnly
         out.append(Item(id: c == .camera ? "Camera" : "Transform", icon: "arrow.up.and.down.and.arrow.left.and.right", panel: .transform))
+        if visual && c != .adjustment { out.append(Item(id: "Motion Path", icon: "point.topleft.down.to.point.bottomright.curvepath", panel: .motionPath)) }
         switch c {
         case .text: out.append(Item(id: "Text", icon: "textformat", panel: .text))
         case .shape: out.append(Item(id: "Edit Shape", icon: "skew", panel: .shape))

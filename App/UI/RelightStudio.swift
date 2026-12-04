@@ -18,11 +18,9 @@ struct RelightStudio: View {
     var body: some View {
         VStack(spacing: 5) {
             PanelHeader(state: state, title: "Relight Studio", showKeyNav: false)
-            Picker("Relight controls", selection: $tab) {
-                ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 12)
+            TSSegmented(options: Tab.allCases.map { ($0, $0.rawValue) }, selection: tab,
+                        label: "Relight controls") { tab = $0 }
+                .padding(.horizontal, 12)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
@@ -33,6 +31,7 @@ struct RelightStudio: View {
                 .padding(.vertical, 6)
                 .foregroundStyle(Theme.text)
             }
+            .id(tab)
             .accessibilityIdentifier("relight-studio-scroll")
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: layer.isImage ? [.image] : [.image, .movie]) { result in

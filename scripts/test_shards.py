@@ -23,6 +23,8 @@ SCOPES = {
     'text-studio': ['TextStudioTests', 'TextStudioEngineTests', 'TextGraphEditorTests', 'TextTests',
                     'Text3DTests', 'TextPresetLibraryTests', 'TextWorkspaceUITests', 'RenewCanvasTests'],
     'home': ['RenewMediaTests', 'HomeLibraryUITests', 'SourceProjectImportTests'],
+    'ui-remaster': ['HomeLibraryUITests', 'EditorPolishUITests', 'AnimationTimingTests',
+                    'InlineToolsUITests', 'DrawStudioTests', 'RigAuthoringUITests', 'TextWorkspaceUITests'],
     'source-import': ['AEPImportTests', 'AMImportTests', 'SourceProjectImportTests', 'EffectsPhaseOneTests',
                       'PrecompMaskImportTests', 'RenderSpeedTests', 'ExportTests', 'MotionTrailTests'],
     'reference-controls': ['EffectTests', 'ReviewedReferenceEffectsTests', 'ReferenceFragmentAuditTests'],

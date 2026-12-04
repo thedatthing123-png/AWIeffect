@@ -43,6 +43,11 @@ struct HomeView: View {
             header
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    if !selecting, search.isEmpty, source == .all,
+                       let recent = projects.max(by: { $0.modifiedAt < $1.modifiedAt }),
+                       recent.thumbnail != nil {
+                        resumeCard(recent)
+                    }
                     listControls
                     if projects.isEmpty {
                         emptyState
@@ -74,6 +79,7 @@ struct HomeView: View {
             if selecting { selectionBar } else { dock }
           }
         }
+        .background(Theme.shell.ignoresSafeArea())
         .disabled(importing)
         .onAppear(perform: reload)
         .overlay(alignment: .bottom) {
@@ -271,6 +277,41 @@ struct HomeView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 60)
+    }
+
+    private func resumeCard(_ project: ProjectSummary) -> some View {
+        Button {
+            if let existing = try? ProjectStore.shared.load(project.id) { open(existing) }
+        } label: {
+            ProjectThumbnail(image: project.thumbnail)
+                .frame(maxWidth: .infinity)
+                .frame(height: 172)
+                .overlay {
+                    LinearGradient(colors: [.clear, .black.opacity(0.82)], startPoint: .center, endPoint: .bottom)
+                }
+                .overlay(alignment: .bottomLeading) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Continue editing").font(.caption.weight(.medium)).foregroundStyle(Theme.textDim)
+                            Text(project.name).font(.title3.weight(.semibold)).lineLimit(1)
+                        }
+                        Spacer()
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 14, weight: .semibold))
+                            .frame(width: 38, height: 38)
+                            .background(.white.opacity(0.13), in: Circle())
+                    }
+                    .foregroundStyle(.white)
+                    .padding(14)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 13))
+                .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Theme.stroke).allowsHitTesting(false))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Continue editing \(project.name)")
+        .padding(.top, 6)
+        .padding(.bottom, 16)
     }
 
     private func projectRow(_ p: ProjectSummary) -> some View {

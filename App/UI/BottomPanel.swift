@@ -29,7 +29,7 @@ struct BottomPanel: View {
             }
             NavStrip(state: state, showPhotoPicker: $showPhotoPicker, startPen: startPen)
         }
-        .background(Theme.background)
+        .background(Theme.panel)
         .animation(.spring(response: 0.2, dampingFraction: 0.9), value: state.panel == .none)
     }
 
@@ -64,6 +64,7 @@ struct BottomPanel: View {
                 switch state.panel {
                 case .add: AddPanel(state: state, showPhotoPicker: $showPhotoPicker, startPen: startPen)
                 case .transform: TransformPanel(state: state)
+                case .motionPath: MotionPathPanel(state: state)
                 case .fill: FillPanel(state: state)
                 case .blending: BlendingPanel(state: state)
                 case .shape: ShapePanel(state: state, startPen: startPen)
@@ -122,7 +123,7 @@ struct PanelHeader: View {
     var body: some View {
         HStack(spacing: 4) {
             Button { state.panel = .none } label: {
-                Image(systemName: "chevron.down").font(.system(size: 15, weight: .semibold)).frame(width: 34, height: 34)
+                Image(systemName: "chevron.down").font(.system(size: 15, weight: .semibold)).frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("Panel Back")
             Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
@@ -146,13 +147,14 @@ struct PanelHeader: View {
                 Button { state.jumpKeyframe(forward: false) } label: { Image(systemName: "chevron.left.to.line").frame(width: 32, height: 32) }
                 Button { state.jumpKeyframe(forward: true) } label: { Image(systemName: "chevron.right.to.line").frame(width: 32, height: 32) }
             }
-            Button { state.select(nil) } label: { Image(systemName: "xmark").frame(width: 32, height: 32) }
+            Button { state.select(nil) } label: { Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle()) }
                 .accessibilityLabel("Deselect")
         }
         .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(Theme.text)
         .padding(.horizontal, 8)
-        .frame(height: 40)
+        .frame(height: 44)
+        .background(Theme.surface)
     }
 }
 

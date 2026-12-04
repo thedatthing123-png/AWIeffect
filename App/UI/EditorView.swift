@@ -142,6 +142,7 @@ struct EditorView: View {
             topBar
             preview
                 .frame(maxWidth: .infinity)
+                .background(Theme.stage)
                 .layoutPriority(1)
             if state.textTyping {
                 // Typing: the timeline and panels step aside so the canvas (your text) stays above the keyboard.
@@ -157,9 +158,8 @@ struct EditorView: View {
                 TransportBar(state: state, showHistory: $showHistory, viewZoom: $viewZoom, zoomBase: $zoomBase, viewPan: $viewPan)
                     // Tap the empty bar to get out of a selection.
                     .background(Color.black.opacity(0.001).onTapGesture { if state.isMultiSelecting { state.endMultiSelect() } else { state.select(nil) } })
-                timelineGrip
-                // A panel open on a layer: the timeline shows just that layer's row, so the canvas stays big.
-                let compact = state.panel != .none && state.panel != .add && state.selectedLayerID != nil && !state.isMultiSelecting
+                timelineControls
+                let compact = focusTimeline && canFocusTimeline
                 TimelineView(state: state, compact: compact).equatable()
                     .frame(height: compact ? 88 : timelineHeight)
                 TrimStrip(state: state, clock: state.clock)
@@ -175,7 +175,9 @@ struct EditorView: View {
                 }
             }
         }
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.shell.ignoresSafeArea())
+        .onChange(of: state.panel) { _, _ in state.motionPathCapture = nil }
+        .onChange(of: state.selectedLayerID) { _, _ in state.motionPathCapture = nil }
     }
 
     // Bound the size of each SwiftUI value during construction. The presentation
@@ -352,26 +354,75 @@ struct EditorView: View {
     /// Alight Motion-style: the timeline gets a real share of the screen (≈30%, less while a panel is open),
     /// and the user can drag its top edge to make it taller or shorter.
     @AppStorage("awi.timelineShare") private var timelineShare: Double = 0.30
+    @AppStorage("awi.timelineFocus") private var focusTimeline = false
+    @State private var liveTimelineShare: Double?
     @State private var timelineDragBase: Double?
+    @GestureState private var resizingTimeline = false
+
+    private var canFocusTimeline: Bool {
+        state.panel != .none && state.panel != .add && state.selectedLayerID != nil && !state.isMultiSelecting
+    }
+
     private var timelineHeight: CGFloat {
         let screen = UIScreen.main.bounds.height
-        let share = state.panel == .none ? timelineShare : max(0.16, timelineShare * 0.62)
-        return CGFloat(max(150, min(Double(screen) * 0.5, Double(screen) * share)))
+        let requested = liveTimelineShare ?? timelineShare
+        let isInspecting = state.panel != .none
+        let share = isInspecting ? requested * 0.46 : requested
+        return CGFloat(max(isInspecting ? 106 : 150, min(Double(screen) * 0.5, Double(screen) * share)))
+    }
+
+    private var timelineControls: some View {
+        HStack(spacing: 0) {
+            Label("Timeline", systemImage: "film")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.text)
+                .padding(.leading, 12)
+            timelineGrip
+            if canFocusTimeline {
+                Button { focusTimeline.toggle() } label: {
+                    Image(systemName: focusTimeline ? "rectangle.stack" : "scope")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(focusTimeline ? Theme.playhead : Theme.textDim)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(focusTimeline ? "Show all layers" : "Focus timeline on selected layer")
+            }
+        }
+        .padding(.trailing, 4)
+        .background(Theme.panel)
     }
 
     private var timelineGrip: some View {
         Capsule().fill(Theme.textDim.opacity(0.35)).frame(width: 36, height: 4)
-            .frame(maxWidth: .infinity).frame(height: 12)
-            .background(Theme.surface)
+            .frame(maxWidth: .infinity).frame(height: 28)
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .global)
+                .updating($resizingTimeline) { _, resizing, _ in resizing = true }
                 .onChanged { g in
                     if timelineDragBase == nil { timelineDragBase = timelineShare }
                     let screen = Double(UIScreen.main.bounds.height)
-                    timelineShare = min(0.5, max(0.18, (timelineDragBase ?? 0.3) - Double(g.translation.height) / screen))
+                    let sensitivity = state.panel == .none ? 1.0 : 0.46
+                    liveTimelineShare = min(0.5, max(0.18, (timelineDragBase ?? 0.3) - Double(g.translation.height) / (screen * sensitivity)))
                 }
-                .onEnded { _ in timelineDragBase = nil })
+                .onEnded { _ in finishTimelineResize() })
+            .onChange(of: resizingTimeline) { _, resizing in if !resizing { finishTimelineResize() } }
+            .accessibilityElement()
             .accessibilityLabel("Resize timeline")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: timelineShare = min(0.5, timelineShare + 0.04)
+                case .decrement: timelineShare = max(0.18, timelineShare - 0.04)
+                @unknown default: break
+                }
+            }
+    }
+
+    private func finishTimelineResize() {
+        if let liveTimelineShare { timelineShare = liveTimelineShare }
+        liveTimelineShare = nil
+        timelineDragBase = nil
     }
 
     /// Alight Motion-style: with a layer selected the top bar becomes that layer's bar (name, duplicate, delete, ⋯).
@@ -600,8 +651,13 @@ struct EditorView: View {
                 if trackLauncher.active {
                     TrackOverlay(state: state, fit: fit) { trackLauncher.active = false }
                 }
-                if state.showMotionPath, state.canvasMode == .comp, state.panel == .transform || state.panel == .layerHome {
+                if state.showMotionPath, state.canvasMode == .comp, state.motionPathCapture == nil,
+                   state.panel == .transform || state.panel == .layerHome || state.panel == .motionPath {
                     MotionPathOverlay(state: state, fit: fit)
+                }
+                if state.panel == .motionPath, state.canvasMode == .comp, let mode = state.motionPathCapture {
+                    MotionPathCaptureOverlay(state: state, fit: fit, mode: mode)
+                        .zIndex(50)
                 }
                 if state.canvasMode == .comp, pen == nil, state.panel == .transform || state.panel == .threeD || state.panel == .layerHome || state.panel == .scene3D {
                     ClockReader(clock: state.clock) { _ in AimGizmoOverlay(state: state, fit: fit) }
@@ -707,13 +763,15 @@ struct EditorView: View {
             }
             .clipped()
             .contentShape(Rectangle())
-            .gesture(canvasDrag(fit: fit), including: pen == nil && !canvasToolActive && state.canvasMode == .comp && state.panel != .rig && state.panel != .boneWeight ? .all : .subviews)
+            .gesture(canvasDrag(fit: fit), including: pen == nil && !canvasToolActive && state.motionPathCapture == nil && state.canvasMode == .comp && state.panel != .rig && state.panel != .boneWeight && (state.panel != .motionPath || state.motionSketch) ? .all : .subviews)
             .onChange(of: puppetTouchActive) { _, active in if !active { finishPuppetDrag() } }
             // Two fingers, like Alight Motion: with a layer selected, pinch scales it and twisting rotates it (both at
             // once); with nothing selected the pinch zooms the canvas view.
             .simultaneousGesture(MagnificationGesture()
                 .onChanged { m in
                     guard state.canvasMode == .comp else { return }
+                    guard state.motionPathCapture == nil else { return }
+                    if state.panel == .motionPath { viewZoom = min(8, max(0.25, zoomBase * m)); return }
                     if state.panel == .rig || state.panel == .boneWeight {
                         state.boneViewportGesture = true; state.finishBoneWeightStroke(commit: false)
                         viewZoom = min(8,max(0.25,zoomBase*m)); return
@@ -726,6 +784,7 @@ struct EditorView: View {
                     updatePinch()
                 }
                 .onEnded { _ in
+                    if state.panel == .motionPath { zoomBase = viewZoom; return }
                     if state.panel == .rig || state.panel == .boneWeight { zoomBase = viewZoom; state.boneViewportGesture = false; return }
                     if TextStudioSession.shared.isPinching { TextStudioSession.shared.endPinch(state); return }
                     magActive = false; finishPinch()
@@ -733,7 +792,7 @@ struct EditorView: View {
             .simultaneousGesture(RotationGesture()
                 .onChanged { a in
                     guard state.canvasMode == .comp else { return }
-                    guard state.panel != .rig && state.panel != .boneWeight else { return }
+                    guard state.panel != .rig && state.panel != .boneWeight && state.panel != .motionPath else { return }
                     pinchAngle = a.degrees; rotActive = true
                     updatePinch()
                 }
@@ -746,7 +805,7 @@ struct EditorView: View {
                 // Link mode: the tapped layer becomes the parent.
                 if state.linkPicking { state.endLinkPick(parent: layerAt(v.location, fit: fit)); return }
                 // Rig handles own the canvas: a target/rest-joint gesture must not deselect the limb.
-                if state.panel == .rig || state.panel == .boneWeight { return }
+                if state.panel == .rig || state.panel == .boneWeight || state.panel == .motionPath { return }
                 // Puppet panel open: taps drop pins instead of selecting layers.
                 if state.panel == .puppet, state.selectedLayerID != nil {
                     // Place on: a tap drops a pin (unless it lands on one). Place off: taps never add pins.

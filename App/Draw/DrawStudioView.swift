@@ -71,6 +71,7 @@ enum DrawShapeKind: String, CaseIterable, Identifiable {
 final class DrawSession: ObservableObject {
     let engine: DrawEngine
     @Published var selectionLayer = false
+    @Published var holdToPickColor = false
     @Published var tool: DrawTool = .brush {
         didSet {
             if oldValue == .move, tool != .move { engine.commitFloating() }
@@ -288,7 +289,7 @@ final class DrawCanvasView: MTKView, MTKViewDelegate {
         cursorPoint = t.location(in: self)
         let p = toCanvas(t.location(in: self))
         let e = session.engine
-        if (session.tool == .brush || session.tool == .eraser), !session.selectionLayer {
+        if session.holdToPickColor, t.type == .direct, session.tool == .brush, !session.selectionLayer {
             holdOrigin = t.location(in: self)
             let work = DispatchWorkItem { [weak self] in
                 guard let self, self.drawingTouch != nil else { return }
@@ -682,11 +683,14 @@ struct DrawStudioView: View {
                 if session.selectionLayer { selectionLayerBadge }
                 if showLayers { HStack { Spacer(); LayersPanel(session: session, engine: engine).frame(width: 270).padding(8) }.transition(.move(edge: .trailing)) }
             }
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.stroke).allowsHitTesting(false))
+            .padding(.horizontal, 8)
             if engine.animating { animationBar }
             contextPanel
             dock
         }
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.shell.ignoresSafeArea())
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: showLayers)
         .awiSheet(isPresented: $showBrushes) { BrushPicker(session: session).presentationDetents([.medium, .large]) }
         .awiSheet(isPresented: $showRefine) { SelectionRefineSheet(session: session).presentationDetents([.medium, .large]) }
@@ -724,6 +728,12 @@ struct DrawStudioView: View {
             iconButton("arrow.uturn.backward", enabled: engine.canUndo) { engine.undo() }.accessibilityLabel("Undo")
             iconButton("arrow.uturn.forward", enabled: engine.canRedo) { engine.redo() }.accessibilityLabel("Redo")
             Spacer(minLength: 2)
+            Text("Art Studio")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 2)
             iconButton("square.3.layers.3d", active: showLayers) { engine.commitFloating(); showLayers.toggle() }.accessibilityLabel("Layers")
             moreMenu
             Menu {
@@ -753,6 +763,7 @@ struct DrawStudioView: View {
         Menu {
             Button { showPhotos = true } label: { Label("Import Photo", systemImage: "photo.badge.plus") }
             Button { session.fitRequested = true } label: { Label("Fit Canvas to Screen", systemImage: "arrow.up.left.and.down.right.magnifyingglass") }
+            Toggle("Hold Brush to Pick Color", isOn: $session.holdToPickColor)
             Toggle(isOn: Binding(get: { engine.animating }, set: { engine.commitFloating(); engine.animating = $0; engine.touch() })) { Label("Frame Animation", systemImage: "film.stack") }
             Menu {
                 Picker("Symmetry", selection: Binding(get: { engine.symmetry }, set: { engine.symmetry = $0; engine.touch() })) {
@@ -797,9 +808,11 @@ struct DrawStudioView: View {
             if engine.hasSelection || engine.isSelectingSubject || session.tool.isSelection { selectionBar }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 5)
         .frame(maxWidth: .infinity)
-        .background(Theme.background)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 11))
+        .padding(.horizontal, 8)
+        .padding(.top, 5)
     }
 
     private func startFilter() {
@@ -950,7 +963,7 @@ struct DrawStudioView: View {
         case .move:
             transformBar
         case .eyedropper:
-            Text("Tap the canvas to pick a color. You can also hold still on the canvas with the brush.")
+            Text("Tap the canvas to pick a color.")
                 .font(.system(size: 12)).foregroundStyle(Theme.textDim).padding(.horizontal, 10)
         }
     }
@@ -1129,12 +1142,15 @@ struct DrawStudioView: View {
                 .labelsHidden().frame(width: 44)
         }
         .padding(.horizontal, 6).padding(.vertical, 4)
-        .background(Theme.surface)
+        .glass(radius: 12)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
     }
 
     private func iconButton(_ s: String, enabled: Bool = true, active: Bool = false, _ a: @escaping () -> Void) -> some View {
         Button(action: a) {
-            Image(systemName: s).font(.system(size: 15, weight: .semibold)).frame(width: 32, height: 36)
+            Image(systemName: s).font(.system(size: 15, weight: .semibold)).frame(width: 39, height: 44)
+                .contentShape(Rectangle())
                 .foregroundStyle(active ? Theme.accentGlow : (enabled ? Theme.text : Theme.textDim.opacity(0.4)))
         }
         .disabled(!enabled)

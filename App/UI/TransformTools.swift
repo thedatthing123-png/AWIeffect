@@ -58,15 +58,15 @@ struct TransformPanel: View {
                 CameraModeSwitch(state: state, layer: sel).padding(.horizontal, 12).padding(.bottom, 4)
             }
             if state.selectedLayer != nil {
+                transformTools
                 HStack(spacing: 0) {
-                    leftRail
+                    keyTools
                     LiveReader(live: state.live) { lp in
                         if let l = (lp ?? state.project).layers.first(where: { $0.id == state.selectedLayerID }) {
                             TransformToolBody(state: state, layer: l, tool: tool, positionAxisZ: $positionAxisZ)
                         }
                     }
                     .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-                    rightRail
                 }
                 .padding(.bottom, 6)
             }
@@ -76,7 +76,7 @@ struct TransformPanel: View {
     }
 
     /// Keyframe + graph, always in the same spot.
-    private var leftRail: some View {
+    private var keyTools: some View {
         VStack(spacing: 10) {
             if let key = Self.diamondKey(tool: tool, axisZ: positionAxisZ) {
                 KeyframeDiamond(filled: state.hasKeyframe(key), animated: state.isAnimated(key)) { state.toggleKeyframe(key) }
@@ -97,9 +97,9 @@ struct TransformPanel: View {
         .frame(width: 46)
     }
 
-    private var rightRail: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 4) {
+    private var transformTools: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
                 ForEach(tools) { t in
                     Button {
                         toolRaw = t.rawValue
@@ -118,8 +118,9 @@ struct TransformPanel: View {
                     .accessibilityLabel("\(t.rawValue) tool")
                 }
             }
+            .padding(.horizontal, 12)
         }
-        .frame(width: 60)
+        .padding(.bottom, 5)
     }
 
     private var tools: [Tool] {
@@ -138,7 +139,6 @@ struct TransformToolBody: View {
     @State private var rawRulerScale: Vec2?
     @State private var padDepth: Double?
     @Binding var positionAxisZ: Bool
-    @AppStorage("awi.simplifyTolerance") private var simplifyTolerance = 6.0
 
     private var t: Double { state.currentTime }
     private var compW: Double { Double(state.project.width) }
@@ -152,7 +152,7 @@ struct TransformToolBody: View {
                           ("Y", p.y, { v in edit("Move") { $0.transform.position.set(Vec2(p.x, v), at: t) } }),
                           ("Z", padDepth ?? layer.transform.positionZ.value(at: t), { v in edit("Depth") { $0.transform.positionZ.set(v, at: t) } })])
                 if positionAxisZ {
-                    SwipePad(hint: "Swipe to adjust Z position", gain: compW * 2, vertical: true, steady: true) { delta in
+                    SwipePad(hint: "Swipe to adjust Z position", gain: compW * 2, vertical: true, steady: true, minimumHeight: 60) { delta in
                         let next = (padDepth ?? layer.transform.positionZ.value(at: t)) + delta.height
                         padDepth = next
                         state.mutateLayer { $0.transform.positionZ.set(next, at: t) }
@@ -165,7 +165,7 @@ struct TransformToolBody: View {
                     }
                     .accessibilityIdentifier("position-z-swipe-pad")
                 } else {
-                SwipePad(hint: "Swipe here to move the layer", gain: compW) { d in
+                SwipePad(hint: "Swipe here to move the layer", gain: compW, minimumHeight: 60) { d in
                     let raw = (rawPadPosition ?? layer.transform.position.value(at: t)) + Vec2(d.width, d.height)
                     rawPadPosition = raw
                     let snapped = state.snapPositionOnCanvas(raw, layer: layer)
@@ -211,31 +211,6 @@ struct TransformToolBody: View {
                         Button { state.centerAnchor() } label: { Label("Center Anchor in Layer", systemImage: "scope") }
                         Button(role: .destructive) { state.resetTransform() } label: { Label("Reset Transform", systemImage: "arrow.counterclockwise") }
                     } label: { menuLabel("Layout", "rectangle.dashed", on: false) }
-                }
-                HStack(spacing: 6) {
-                    Toggle(isOn: $state.motionSketch) { toggleLabel("Sketch", "record.circle") }
-                        .toggleStyle(.button).tint(.red)
-                    Toggle(isOn: $state.showMotionPath) { toggleLabel("Path", "point.topleft.down.to.point.bottomright.curvepath") }
-                        .toggleStyle(.button).tint(Theme.accent)
-                    Toggle(isOn: Binding(get: { layer.transform.autoOrient }, set: { state.setAutoOrient($0) })) { toggleLabel("Orient", "location.north.line") }
-                        .toggleStyle(.button).tint(Theme.accent)
-                        .accessibilityLabel("Orient along path")
-                }
-                if layer.transform.position.keyframes.count >= 4 {
-                    // Simplify: one tolerance (px the path may move), then Apply.
-                    HStack(spacing: 8) {
-                        Text("Simplify").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text).fixedSize()
-                        ValueScrubber(value: simplifyTolerance, range: 0.5...40, step: 0.5, unit: " px",
-                                      onChange: { simplifyTolerance = $0 })
-                        Button("Apply") { state.simplifyPositionKeys(tolerance: simplifyTolerance) }
-                            .font(.system(size: 13, weight: .semibold)).frame(minWidth: 64, minHeight: 44)
-                            .background(RoundedRectangle(cornerRadius: 9).fill(Theme.accent.opacity(0.28)))
-                            .foregroundStyle(Theme.accentGlow)
-                    }
-                }
-                if state.motionSketch {
-                    Text("Drag the layer on the canvas: the playhead runs and your exact motion is recorded as keyframes.")
-                        .font(.caption2).foregroundStyle(Theme.textDim)
                 }
             case .depth:
                 valueRow([("Z", layer.transform.positionZ.value(at: t), { v in edit("Depth") { $0.transform.positionZ.set(v, at: t) } })])
@@ -312,11 +287,6 @@ struct TransformToolBody: View {
             .frame(maxWidth: .infinity, minHeight: 44)
             .background(RoundedRectangle(cornerRadius: 9).fill(on ? Theme.accent.opacity(0.28) : Theme.surface))
             .foregroundStyle(on ? Theme.accentGlow : Theme.text)
-    }
-
-    private func toggleLabel(_ title: String, _ icon: String) -> some View {
-        Label(title, systemImage: icon).font(.system(size: 12, weight: .semibold)).lineLimit(1).fixedSize()
-            .frame(maxWidth: .infinity, minHeight: 32)
     }
 
     private func beginScale() {
@@ -419,6 +389,7 @@ struct SwipePad: View {
     var vertical = false
     /// Precision authoring uses constant gain, independent of input event timing.
     var steady = false
+    var minimumHeight: CGFloat = 90
     let onDelta: (CGSize) -> Void
     var begin: () -> Void = {}
     var end: () -> Void = {}
@@ -456,7 +427,7 @@ struct SwipePad: View {
             .onChange(of: touching) { _, active in if !active { finish() } }
             .onDisappear { finish() }
         }
-        .frame(minHeight: 90)
+        .frame(minHeight: minimumHeight)
     }
 
     private func finish() {

@@ -72,7 +72,7 @@ final class EditorPolishUITests: XCTestCase {
         let output = URL(fileURLWithPath: "/tmp/awi-ui")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         for title in ["Light", "Placement", "Layers"] {
-            let tab = app.segmentedControls.buttons[title].firstMatch
+            let tab = app.buttons["Lighting controls \(title)"].firstMatch
             XCTAssertTrue(tab.isHittable, title)
             tab.tap()
             try XCUIScreen.main.screenshot().pngRepresentation.write(to: output.appendingPathComponent("lighting-studio-\(title).png"))
@@ -83,7 +83,7 @@ final class EditorPolishUITests: XCTestCase {
         XCTAssertTrue(app.switches["Receive Shadows"].firstMatch.isHittable)
         response.tap()
         XCTAssertEqual(response.value as? String, "0")
-        app.segmentedControls.buttons["Light"].firstMatch.tap()
+        app.buttons["Lighting controls Light"].firstMatch.tap()
         let spread = app.descendants(matching: .any).matching(identifier: "shadow-distance-spread").firstMatch
         let panel = app.scrollViews["lighting-studio-scroll"].firstMatch
         // Start in the scroll gutter so the swipe doesn't land on a horizontal numeric scrubber.
@@ -122,7 +122,7 @@ final class EditorPolishUITests: XCTestCase {
         let output = URL(fileURLWithPath: "/tmp/awi-ui", isDirectory: true)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         try XCUIScreen.main.screenshot().pngRepresentation.write(to: output.appendingPathComponent("relight-passes.png"))
-        app.segmentedControls.buttons["Surface"].firstMatch.tap()
+        app.buttons["Relight controls Surface"].firstMatch.tap()
         let enabled = app.switches["Relight Surface"].firstMatch
         XCTAssertTrue(enabled.isHittable)
         XCTAssertEqual(enabled.value as? String, "1")

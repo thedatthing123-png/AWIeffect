@@ -1,15 +1,22 @@
 import SwiftUI
 
 enum Theme {
-    static let background = Color(hex: 0x0E0B14)
-    static let surface = Color(hex: 0x17121F)
-    static let raised = Color(hex: 0x211A2D)
-    static let stroke = Color.white.opacity(0.07)
-    static let accent = Color(hex: 0x9B5CFF)
-    static let accentGlow = Color(hex: 0xB98CFF)
-    static let keyframe = Color(hex: 0xC9A2FF)
-    static let text = Color(hex: 0xF2EEF8)
-    static let textDim = Color(hex: 0xA69DB5)
+    static let background = Color(hex: 0x101116)
+    static let surface = Color(hex: 0x191B23)
+    static let raised = Color(hex: 0x242632)
+    static let stage = Color(hex: 0x090A0E)
+    static let stroke = Color(hex: 0xB6B6DA, opacity: 0.19)
+    static let accent = Color(hex: 0x7667BA)
+    static let accentGlow = Color(hex: 0xC5B9F4)
+    static let keyframe = Color(hex: 0xD1C6FE)
+    static let playhead = Color(hex: 0x7EE7CB)
+    static let text = Color(hex: 0xF2F0F7)
+    static let textDim = Color(hex: 0xABAFC0)
+    static let shell = LinearGradient(colors: [Color(hex: 0x1C1C29), background, stage],
+                                      startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let panel = LinearGradient(colors: [raised, surface], startPoint: .top, endPoint: .bottom)
+    static let action = LinearGradient(colors: [Color(hex: 0x7971C4), Color(hex: 0x54477F)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
     static let danger = Color(hex: 0xFF5C7A)
     static let warning = Color(hex: 0xFFC75C)
     static let ok = Color(hex: 0x5CFFB0)
@@ -47,17 +54,16 @@ extension Color {
     }
 }
 
-/// Glassy raised panel.
+/// Satin panel surface with a crisp edge and predictable contrast against the canvas.
 struct GlassPanel: ViewModifier {
     var radius: CGFloat = Theme.corner
     func body(content: Content) -> some View {
         content
             .background(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(Theme.raised.opacity(0.85))
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                    .fill(Theme.panel)
             )
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(Theme.stroke))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Theme.stroke).allowsHitTesting(false))
     }
 }
 
@@ -74,7 +80,8 @@ struct PrimaryButtonStyle: ButtonStyle {
             .padding(.vertical, 8)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Theme.accent.opacity(configuration.isPressed ? 0.78 : 1))
+                    .fill(Theme.action)
+                    .opacity(configuration.isPressed ? 0.78 : 1)
             )
             .frame(minHeight: 44)
             .contentShape(Rectangle())
