@@ -660,12 +660,16 @@ struct EditorView: View {
                 }
                 if state.showMotionPath, state.canvasMode == .comp, state.motionPathCapture == nil,
                    state.panel == .transform || state.panel == .layerHome || state.panel == .motionPath {
-                    MotionPathOverlay(state: state, fit: fit)
+                    if state.panel == .motionPath, let camera = state.selectedLayer, camera.content == .camera, !state.cameraView {
+                        CameraPathOverlay(state: state, layer: camera, fit: fit)
+                    } else {
+                        MotionPathOverlay(state: state, fit: fit)
+                    }
                 }
                 if state.panel == .motionPath, state.canvasMode == .comp, let mode = state.motionPathCapture {
                     let drawable = fit.intersection(CGRect(origin: .zero, size: geo.size))
                     if !drawable.isEmpty {
-                        MotionPathCaptureOverlay(state: state, fit: fit, origin: drawable.origin, mode: mode)
+                        MotionPathCaptureOverlay(state: state, fit: fit, origin: drawable.origin, shot: mode)
                             .frame(width: drawable.width, height: drawable.height)
                             .position(x: drawable.midX, y: drawable.midY)
                             .zIndex(50)

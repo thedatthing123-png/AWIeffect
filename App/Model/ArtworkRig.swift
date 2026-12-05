@@ -9,6 +9,8 @@ struct ArtworkBone: Identifiable, Codable, Equatable {
     var parentID: UUID?
     var rotation: Animated<Double>? = nil
     var offset: Animated<Vec2>? = nil
+    var follow: FollowMotion? = nil
+    var controllerBinding: ArtworkRigBinding? = nil
 
     var length: Double { hypot(end.x - start.x, end.y - start.y) }
 }
@@ -22,10 +24,42 @@ struct ArtworkIK: Codable, Equatable {
     var stretchLimit = 1.0
 }
 
+struct ArtworkRigController: Codable, Equatable {
+    var name = "Look"
+    var position = Animated(Vec2.zero)
+}
+
+struct ArtworkRigBinding: Codable, Equatable {
+    var turnX = 0.0
+    var turnY = 0.0
+    var moveX = 0.0
+    var moveY = 0.0
+    var ease = false
+
+    func response(_ point: Vec2) -> Vec2 {
+        func axis(_ value: Double) -> Double {
+            let x = min(1, max(-1, value.isFinite ? value / 100 : 0))
+            return ease ? x * abs(x) * (3 - 2 * abs(x)) : x
+        }
+        return Vec2(axis(point.x), axis(point.y))
+    }
+
+    func rotation(_ point: Vec2) -> Double {
+        let value = response(point)
+        return value.x * turnX + value.y * turnY
+    }
+
+    func offset(_ point: Vec2) -> Vec2 {
+        let value = response(point)
+        return Vec2(value.x * moveX, value.y * moveY)
+    }
+}
+
 struct ArtworkRig: Codable, Equatable {
     var bones: [ArtworkBone] = []
     var mesh: BoneMeshBinding? = nil
     var constraints: [ArtworkIK]? = nil
+    var controller: ArtworkRigController? = nil
 
     func constraint(on bone: UUID) -> ArtworkIK? {
         constraints?.first { $0.tipBoneID == bone }
@@ -58,8 +92,9 @@ struct ArtworkRig: Codable, Equatable {
         let parent = parentID.flatMap { oldPose[$0]?.matrix } ?? matrix_identity_double3x3
         let local = parent.inverse * old
         let start = bones[index].start
-        let position = RigAffine(local).apply(start) - start
-        let rotation = atan2(local[0].y, local[0].x) * 180 / .pi
+        let drivenOffset = bones[index].controllerBinding?.offset(controller?.position.value(at: time) ?? .zero) ?? .zero
+        let position = RigAffine(local).apply(start) - start - drivenOffset
+        let rotation = atan2(local[0].y, local[0].x) * 180 / .pi - controllerTurn(bones[index], at: time)
         bones[index].parentID = parentID
         constraints?.removeAll { $0.tipBoneID == boneID }
         constraints = constraints?.filter { item in
@@ -165,10 +200,31 @@ struct ArtworkRig: Codable, Equatable {
         }
     }
 
+    func controllerTurn(_ bone: ArtworkBone, at time: Double) -> Double {
+        guard let controller, let binding = bone.controllerBinding else { return 0 }
+        return binding.rotation(controller.position.value(at: time))
+    }
+
+    func authoredRotation(_ bone: ArtworkBone, at time: Double) -> Double {
+        let rotation = bone.rotation?.value(at: time) ?? 0
+        guard let follow = bone.follow else { return rotation }
+        let parent = bones.first { $0.id == bone.parentID }
+        let own = bone.rotation
+        let starts = [own?.keyframes.first?.time, parent?.rotation?.keyframes.first?.time,
+                      controller?.position.keyframes.first?.time].compactMap { $0 }
+        guard let start = starts.min() else { return rotation }
+        return rotation + follow.offset(at: time, from: start) { t in
+            let parentTurn = parent.map { ($0.rotation?.value(at: t) ?? 0) + controllerTurn($0, at: t) } ?? 0
+            return Vec2((own?.value(at: t) ?? 0) + parentTurn + controllerTurn(bone, at: t), 0)
+        }.x
+    }
+
     /// Parent-relative pose deltas, expressed as matrices acting on artwork-local rest points.
     func pose(at time: Double, solveIK: Bool = true) -> [UUID: RigAffine] {
         guard bones.count <= 128 else { return [:] }
         let nodes = Dictionary(bones.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let rotations = nodes.mapValues { authoredRotation($0, at: time) + controllerTurn($0, at: time) }
+        let controllerPoint = controller?.position.value(at: time) ?? .zero
         func evaluate(_ turns: [UUID: Double] = [:], stretch: [UUID: Double] = [:]) -> [UUID: RigAffine] {
             var results: [UUID: RigAffine] = [:]
             var visiting = Set<UUID>()
@@ -177,7 +233,7 @@ struct ArtworkRig: Codable, Equatable {
                 guard let bone = nodes[id], visiting.insert(id).inserted else { return .identity }
                 defer { visiting.remove(id) }
                 let parent = bone.parentID.map(world) ?? .identity
-                let degrees = (bone.rotation?.value(at: time) ?? 0) + (turns[id] ?? 0)
+                let degrees = (rotations[id] ?? 0) + (turns[id] ?? 0)
                 let offset = bone.offset?.value(at: time) ?? .zero
                 let angle = degrees * .pi / 180
                 let factor = stretch[id] ?? 1

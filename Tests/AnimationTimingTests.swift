@@ -20,6 +20,38 @@ final class AnimationTimingTests: XCTestCase {
                                                 from: 1, through: 2, fps: 24), original)
     }
 
+    func testScopedPathPreservesOutsideFrameValues() {
+        var base = Animated(Vec2.zero)
+        base.insertKeyframe(Keyframe(time: 0, value: .zero))
+        base.insertKeyframe(Keyframe(time: 4, value: Vec2(40, 80)))
+        let take = MotionPathTake.replacing(base, with: [(1, Vec2(60, 50)), (2, Vec2(100, 0)), (3, .zero)],
+                                            from: 1, through: 3, fps: 24, range: MotionPathRange(start: 1, end: 3))
+        for frame in 0...96 where frame < 24 || frame > 72 {
+            let time = Double(frame) / 24
+            XCTAssertEqual(take.value(at: time).x, base.value(at: time).x, accuracy: 1e-8)
+            XCTAssertEqual(take.value(at: time).y, base.value(at: time).y, accuracy: 1e-8)
+        }
+        XCTAssertEqual(take.value(at: 1), base.value(at: 1))
+        XCTAssertEqual(take.value(at: 2), Vec2(100, 0))
+        XCTAssertEqual(take.value(at: 3), base.value(at: 3))
+    }
+
+    func testSpringFollowBakesSameFramesInEitherScrubOrder() throws {
+        var track = Animated(Vec2.zero)
+        track.insertKeyframe(Keyframe(time: 0, value: .zero))
+        track.insertKeyframe(Keyframe(time: 1, value: Vec2(200, 0)))
+        let spring = FollowMotion(limit: 12)
+        let frames = (0...60).map { Double($0) / 30 }
+        let expected = frames.map { spring.position(track, at: $0) }
+        XCTAssertLessThan(spring.position(track, at: 0.5).x, track.value(at: 0.5).x)
+        XCTAssertLessThanOrEqual(abs(spring.position(track, at: 0.5).x - track.value(at: 0.5).x), 12.000001)
+        let baked = try XCTUnwrap(FollowMotion.bake(track, from: 0, to: 2, fps: 30) { spring.position(track, at: $0) })
+        for (time, expectedValue) in zip(frames.reversed(), expected.reversed()) {
+            XCTAssertEqual(spring.position(track, at: time), expectedValue)
+            XCTAssertEqual(baked.value(at: time).x, expectedValue.x, accuracy: 1e-8)
+        }
+    }
+
     private func scene() -> Project {
         var p = Project.new(name: "timing", width: 128, height: 128, fps: 30, duration: 6, background: RGBA(0,0,0,0))
         var l = p.makeLayer(name: "clip", content: .video(fileName: "test.mov", pixelWidth: 128, pixelHeight: 128, hasAudio: false), size: Vec2(20,20))

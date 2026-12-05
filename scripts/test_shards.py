@@ -22,6 +22,8 @@ TEXT = {'CraftPresets33Tests', 'TextPresetLibraryTests', 'TextStudioTests',
 SCOPES = {
     'text-studio': ['TextStudioTests', 'TextStudioEngineTests', 'TextGraphEditorTests', 'TextTests',
                     'Text3DTests', 'TextPresetLibraryTests', 'TextWorkspaceUITests', 'RenewCanvasTests'],
+    'motion-rig': ['AnimationTimingTests', 'AnimationTimingUITests', 'ArtworkRigTests', 'RigOverhaulTests',
+                   'RigAuthoringUITests', 'PhysicsModelTests', 'ThreeDTests'],
     'home': ['RenewMediaTests', 'HomeLibraryUITests', 'SourceProjectImportTests'],
     'ui-remaster': ['HomeLibraryUITests', 'EditorPolishUITests', 'AnimationTimingTests',
                     'AnimationTimingUITests', 'InlineToolsUITests', 'DrawStudioTests', 'RigAuthoringUITests',

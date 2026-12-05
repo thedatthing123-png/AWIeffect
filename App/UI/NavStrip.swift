@@ -116,7 +116,7 @@ struct NavStrip: View {
         let c = l.content
         let visual = c != .camera && c != .light && !l.isAudioOnly
         out.append(Item(id: c == .camera ? "Camera" : "Transform", icon: "arrow.up.and.down.and.arrow.left.and.right", panel: .transform))
-        if visual && c != .adjustment { out.append(Item(id: "Motion Path", icon: "point.topleft.down.to.point.bottomright.curvepath", panel: .motionPath)) }
+        if (visual && c != .adjustment) || c == .camera { out.append(Item(id: "Motion Path", icon: "point.topleft.down.to.point.bottomright.curvepath", panel: .motionPath)) }
         switch c {
         case .text: out.append(Item(id: "Text", icon: "textformat", panel: .text))
         case .shape: out.append(Item(id: "Edit Shape", icon: "skew", panel: .shape))

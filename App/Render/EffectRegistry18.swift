@@ -222,11 +222,23 @@ extension EffectRegistry {
     }
 
     /// Pins stored in the instance: "pinR<i>" rest point and "pinD<i>" (animatable) dragged point, layer px.
-    static func puppetPins(_ e: EffectInstance, _ t: Double) -> [SIMD4<Float>] {
+    static func puppetFollow(_ effect: EffectInstance, _ index: Int, at time: Double) -> FollowMotion? {
+        guard let strengthAndFrequency = effect.params["pinSpring\(index)"]?.point(at: time),
+              let dampingAndLimit = effect.params["pinSpringShape\(index)"]?.point(at: time) else { return nil }
+        return FollowMotion(mix: strengthAndFrequency.x, frequency: strengthAndFrequency.y,
+                            damping: dampingAndLimit.x, limit: dampingAndLimit.y)
+    }
+
+    static func puppetPins(_ e: EffectInstance, _ t: Double, useFollow: Bool = true) -> [SIMD4<Float>] {
         var out: [SIMD4<Float>] = []
         var i = 0
         while let r = e.params["pinR\(i)"], out.count < 32 {
-            let rest = r.point(at: t), def = e.params["pinD\(i)"]?.point(at: t) ?? rest
+            let rest = r.point(at: t)
+            var def = e.params["pinD\(i)"]?.point(at: t) ?? rest
+            if useFollow, case .point(let track)? = e.params["pinD\(i)"],
+               let follow = puppetFollow(e, i, at: t) {
+                def = follow.position(track, at: t)
+            }
             out.append(SIMD4(Float(rest.x), Float(rest.y), Float(def.x), Float(def.y)))
             i += 1
         }

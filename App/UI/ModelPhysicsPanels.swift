@@ -88,9 +88,11 @@ struct ModelPanel: View {
 }
 
 /// Physics Studio: pick what falls and what's solid, set up the world, throw, then bake to normal keyframes.
-/// Grouped into Bodies · World · Throw & Wind · Bake, all in one scroll.
+/// Separates deformation from rigid body setup and baking.
 struct PhysicsPanel: View {
     @ObservedObject var state: EditorState
+    private enum Page: String, CaseIterable { case bodies = "Bodies", forces = "Forces", soft = "Soft Body", bake = "Bake" }
+    @State private var page = Page.bodies
     @State private var settings = PhysicsSettings()
     @State private var dynamic: Set<UUID> = []
     @State private var obstacles: Set<UUID> = []
@@ -98,11 +100,14 @@ struct PhysicsPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             PanelHeader(state: state, title: "Physics Studio", showKeyNav: false)
+            TSSegmented(options: Page.allCases.map { ($0, $0.rawValue) }, selection: page, label: "Physics Studio") { page = $0 }
+                .padding(.horizontal, 12).padding(.bottom, 6)
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    SoftPhysicsSection(state: state)
-                    Divider().overlay(Theme.stroke)
-                    Text("RIGID BODIES").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.accentGlow)
+                    switch page {
+                    case .soft:
+                        SoftPhysicsSection(state: state)
+                    case .bodies:
                     group("Bodies", "Tap a layer to switch it: Falls → Solid → Off. Colliders from Rig are solid automatically.") {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 2), spacing: 6) {
                             ForEach(state.project.layers.filter { l in
@@ -132,6 +137,7 @@ struct PhysicsPanel: View {
                         slider("Friction", $settings.friction, 0...1)
                         slider("Air Drag", $settings.airDrag, 0...0.5)
                     }
+                    case .forces:
                     group("World", nil) {
                         slider("Gravity", $settings.gravity, -3000...5000)
                         HStack(spacing: 6) {
@@ -149,7 +155,10 @@ struct PhysicsPanel: View {
                         Toggle("Keep current motion (keyframed speed carries on)", isOn: $settings.keepMotion)
                             .tint(Theme.accent).foregroundStyle(Theme.text).font(.system(size: 13))
                     }
-                    group("Bake", "Results become normal keyframes from the playhead: ease them with Graph, edit or delete them.") {
+                    case .bake:
+                    group("Bake", "Writes position and rotation keys from the playhead so you can edit them in Graph.") {
+                        Text("\(dynamic.count) moving  ·  \(obstacles.count) solid")
+                            .font(.caption.monospacedDigit()).foregroundStyle(Theme.textDim)
                         slider("Duration s", $settings.duration, 0.5...10)
                         slider("Accuracy", Binding(get: { Double(settings.substeps) }, set: { settings.substeps = Int($0.rounded()) }), 1...32)
                         Button {
@@ -164,6 +173,7 @@ struct PhysicsPanel: View {
                         .buttonStyle(.plain)
                         .disabled(dynamic.isEmpty)
                     }
+                    }
                 }
                 .padding(.horizontal, 12).padding(.bottom, 14)
             }
@@ -173,7 +183,7 @@ struct PhysicsPanel: View {
 
     private func group<C: View>(_ title: String, _ hint: String?, @ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title.uppercased()).font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.accentGlow)
+            TSSection(title: title)
             if let hint { Text(hint).font(.caption).foregroundStyle(Theme.textDim) }
             content()
         }

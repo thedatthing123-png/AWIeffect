@@ -98,7 +98,8 @@ final class EditorState: ObservableObject {
     @Published var motionSketch = false
     /// Show the selected layer's motion path on the canvas.
     @Published var showMotionPath = true
-    @Published var motionPathCapture: MotionPathCaptureMode?
+    @Published var motionPathCapture: MotionPathShot?
+    @Published var motionPathPlane = MotionPathPlane.front
     @Published var relightComparisonLayer: UUID?
     @Published var snappingEnabled = true
     /// R2 snapping options: grid lines (when the grid is shown), rotation in 15 degree steps, user guides.

@@ -133,6 +133,15 @@ struct MotionPathOverlay: View {
                     }
                     let path = ViewportStroke.path(points, in: size)
                     ctx.stroke(path, with: .color(.white.opacity(0.85)), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                    if let follow = l.transform.positionFollow, state.panel == .motionPath {
+                        let count = min(100, n)
+                        let evaluated = (0...count).map { k in
+                            let t = t0 + (t1 - t0) * Double(k) / Double(count)
+                            return MotionPathMath.screenPoint(l, value: follow.position(l.transform.position, at: t),
+                                                              project: view, time: t).map(screen)
+                        }
+                        ctx.stroke(ViewportStroke.path(evaluated, in: size), with: .color(Theme.playhead), lineWidth: 2)
+                    }
                     // Ticks every frame show speed (close together = slow).
                     let step = max(1 / fps, (t1 - t0) / 360)
                     var t = t0
@@ -188,9 +197,11 @@ struct MotionPathOverlay: View {
         if let c = MotionPathMath.screenPoint(l, value: key.value, project: view, time: key.time) {
             ForEach([true, false], id: \.self) { out in
                 if let h = MotionPathMath.screenPoint(l, value: key.value + (out ? outT : inT), project: view, time: key.time) {
-                    Path { p in p.move(to: screen(c)); p.addLine(to: screen(h)) }
-                        .stroke(Theme.accentGlow.opacity(curved ? 0.9 : 0.45), style: StrokeStyle(lineWidth: 1, dash: curved ? [] : [3, 3]))
-                        .allowsHitTesting(false)
+                    Canvas { context, size in
+                        context.stroke(ViewportStroke.path([screen(c), screen(h)], in: size),
+                                       with: .color(Theme.accentGlow.opacity(curved ? 0.9 : 0.45)),
+                                       style: StrokeStyle(lineWidth: 1, dash: curved ? [] : [3, 3]))
+                    }.allowsHitTesting(false)
                     Circle()
                         .fill(curved ? Theme.accent : Color.clear)
                         .overlay(Circle().stroke(Theme.accentGlow, lineWidth: 1.5))

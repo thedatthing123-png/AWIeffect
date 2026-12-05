@@ -4,7 +4,7 @@ import simd
 struct ArtworkRigStudio: View {
     @ObservedObject var state: EditorState
     let layer: Layer
-    private enum Mode: String, CaseIterable { case setup = "Setup", weights = "Weights", animate = "Animate" }
+    private enum Mode: String, CaseIterable { case setup = "Setup", weights = "Weights", animate = "Animate", controls = "Controls", dynamics = "Dynamics" }
     @State private var mode: Mode = .setup
     @State private var brush: BoneWeightBrush = .paint
     @State private var weightRadius = 40.0
@@ -13,6 +13,10 @@ struct ArtworkRigStudio: View {
     @State private var showMessage = false
     @State private var message = ""
     @State private var editingStart = false
+    @State private var recordPad = false
+    @State private var padTake: MotionPadTake?
+    @State private var controllerTake: MotionPadTake?
+    @State private var recordControl = false
     @State private var graphTarget: GraphTarget?
 
     private var rig: ArtworkRig { layer.artworkRig ?? ArtworkRig() }
@@ -33,6 +37,12 @@ struct ArtworkRigStudio: View {
                             .font(.caption).foregroundStyle(Theme.textDim)
                         setupControls
                     case .weights: weightControls
+                    case .dynamics: dynamicsControls
+                    case .controls:
+                        LiveReader(live: state.live) { live in
+                            let liveRig = live?.layers.first(where: { $0.id == layer.id })?.artworkRig ?? rig
+                            controllerControls(liveRig)
+                        }
                     case .animate:
                         LiveReader(live: state.live) { live in
                             let poseRig = live?.layers.first(where: { $0.id == layer.id })?.artworkRig ?? rig
@@ -51,7 +61,7 @@ struct ArtworkRigStudio: View {
         .onChange(of: mode) { _, value in
             state.artworkRigDraftStart = nil
             state.artworkRigWeightBone = value == .weights ? selectedID : nil
-            state.artworkRigAnimating = value == .animate
+            state.artworkRigAnimating = value == .animate || value == .dynamics || value == .controls
             state.artworkRigSettingUp = value == .setup
         }
         .onDisappear {
@@ -63,6 +73,103 @@ struct ArtworkRigStudio: View {
         }
         .alert("Rig Studio", isPresented: $showMessage) { Button("OK", role: .cancel) {} } message: { Text(message) }
         .sheet(item: $graphTarget) { target in TimelineGraphSheet(state: state, target: target) }
+    }
+
+    @ViewBuilder private func controllerControls(_ rig: ArtworkRig) -> some View {
+        if let controller = rig.controller {
+            let time = state.currentTime
+            let point = controller.position.value(at: time)
+            HStack(spacing: 6) {
+                TextField("Control Name", text: Binding(get: { controller.name }, set: { name in
+                    update("Rename Rig Control") { $0.controller?.name = String(name.prefix(48)) }
+                })).font(.subheadline.weight(.semibold)).padding(8)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
+                KeyframeDiamond(filled: controller.position.hasKeyframe(at: time), animated: controller.position.isAnimated) {
+                    update("Key Rig Control") { $0.controller?.position.toggleKeyframe(at: time) }
+                }.accessibilityLabel("Key Rig Control X/Y")
+                Button("Center") { setControllerPoint(.zero) }.frame(minHeight: 44)
+            }
+            HStack {
+                NumberField(value: point.x, label: "X", step: 1) { setControllerPoint(Vec2($0, point.y)) }
+                NumberField(value: point.y, label: "Y", step: 1) { setControllerPoint(Vec2(point.x, $0)) }
+            }
+            SwipePad(hint: recordControl ? "Record both axes from the playhead" : "Swipe to drive bound bones",
+                     gain: 200, steady: true, minimumHeight: 66) { delta in
+                let live = state.live.project ?? state.project
+                let old = live.layers.first(where: { $0.id == layer.id })?.artworkRig?.controller?.position.value(at: time) ?? point
+                let next = limitedControlPoint(old + Vec2(Double(delta.width), Double(delta.height)))
+                controllerTake?.add(next)
+                setControllerPoint(next)
+            } begin: {
+                if recordControl { controllerTake = MotionPadTake(track: controller.position, start: time) }
+                state.beginPanelGesture(recordControl ? "Record Rig Control" : "Move Rig Control")
+            } end: {
+                if let take = controllerTake {
+                    let keys = take.keys(through: layer.outPoint, fps: state.project.fps) ?? take.track
+                    update("Record Rig Control") { $0.controller?.position = keys }
+                }
+                controllerTake = nil
+                state.endPanelGesture()
+            }
+            Toggle("Record Control Motion", isOn: $recordControl).tint(Theme.accent)
+            if let bone = rig.bones.first(where: { $0.id == selectedID }) {
+                TSSection(title: bone.name)
+                TSToggleRow(title: "Bind Selected Bone", isOn: bone.controllerBinding != nil) { enabled in
+                    changeBone(bone.id, "Bind Rig Control") { $0.controllerBinding = enabled ? ArtworkRigBinding(turnX: 25) : nil }
+                }
+                if let binding = bone.controllerBinding {
+                    bindingRow("Turn at X", value: binding.turnX, unit: "°", range: -180...180, bone: bone.id, path: \.turnX)
+                    bindingRow("Turn at Y", value: binding.turnY, unit: "°", range: -180...180, bone: bone.id, path: \.turnY)
+                    bindingRow("Travel X", value: binding.moveX, unit: "px", range: -500...500, bone: bone.id, path: \.moveX)
+                    bindingRow("Travel Y", value: binding.moveY, unit: "px", range: -500...500, bone: bone.id, path: \.moveY)
+                    TSToggleRow(title: "Gentle Response at Center", isOn: binding.ease) { enabled in
+                        changeBone(bone.id, "Rig Control Response") { $0.controllerBinding?.ease = enabled }
+                    }
+                }
+            }
+        } else {
+            TSButton(title: "Add X/Y Control", icon: "dot.scope", filled: true) {
+                update("Add Rig Control") { $0.controller = ArtworkRigController() }
+            }.disabled(rig.bones.isEmpty || layer.isLocked)
+            Text("Bind multiple bones to one pad and set how far each bone moves or turns.")
+                .font(.caption).foregroundStyle(Theme.textDim)
+        }
+    }
+
+    private func bindingRow(_ title: String, value: Double, unit: String, range: ClosedRange<Double>,
+                            bone: UUID, path: WritableKeyPath<ArtworkRigBinding, Double>) -> some View {
+        TSNumberRow(title: title, value: value, range: range, step: 0.1, unit: unit,
+                    onBegin: { state.beginEdit("Rig Control Binding") },
+                    onChange: { value in changeBone(bone, "Rig Control Binding") { $0.controllerBinding?[keyPath: path] = value } },
+                    onEnd: state.endEdit)
+    }
+
+    private func limitedControlPoint(_ point: Vec2) -> Vec2 {
+        Vec2(min(100, max(-100, point.x)), min(100, max(-100, point.y)))
+    }
+
+    private func setControllerPoint(_ point: Vec2) {
+        let time = state.currentTime
+        update("Move Rig Control") { $0.controller?.position.set(limitedControlPoint(point), at: time) }
+    }
+
+    @ViewBuilder private var dynamicsControls: some View {
+        if let bone = selected {
+            let start = layer.inPoint, end = layer.outPoint, fps = state.project.fps
+            let bake: (() -> Void)? = bone.follow != nil && end > start && (end - start) * fps <= 3600 ? {
+                guard let keys = FollowMotion.bake(bone.rotation ?? Animated(0), from: start, to: end, fps: fps,
+                                                   value: { rig.authoredRotation(bone, at: $0) }) else { return }
+                changeBone(bone.id, "Bake Bone Spring") { $0.rotation = keys; $0.follow = nil }
+            } : nil
+            TSSection(title: bone.name)
+            FollowMotionControls(settings: bone.follow, unit: "°", update: { value in
+                changeBone(bone.id, "Bone Spring Follow") { $0.follow = value }
+            }, bake: bake, begin: { state.beginEdit("Bone Spring Follow") }, end: state.endEdit)
+            Text("Responds to the rotation keys on this bone and its parent.")
+                .font(.caption).foregroundStyle(Theme.textDim)
+        } else {
+            Text("Select a bone to tune follow-through.").font(.caption).foregroundStyle(Theme.textDim)
+        }
     }
 
     private var boneRail: some View {
@@ -265,7 +372,9 @@ struct ArtworkRigStudio: View {
 
     private func posePad(_ id: UUID, movesIK: Bool) -> some View {
         let title = movesIK ? "Move IK Target" : "Move Bone"
-        return SwipePad(hint: movesIK ? "Swipe to move the IK target" : "Swipe to move the selected bone",
+        return VStack(alignment: .leading, spacing: 4) {
+        Toggle("Record Pad Motion", isOn: $recordPad).tint(Theme.accent)
+        SwipePad(hint: recordPad ? "Swipe to record X/Y from the playhead" : (movesIK ? "Swipe to move the IK target" : "Swipe to move the selected bone"),
                         gain: max(1, layer.size.value(at: state.currentTime).x), steady: true) { delta in
             let time = state.currentTime
             guard let projection = state.displayPlacement(of: layer.id),
@@ -274,6 +383,7 @@ struct ArtworkRigStudio: View {
             if movesIK, let ik = current.constraint(on: id) {
                 let point = ik.target.value(at: time)
                 guard let next = nudged(point, by: delta, projection: projection, artworkProjection: projection) else { return }
+                padTake?.add(next)
                 state.moveArtworkIK(layer.id, bone: id, x: next.x, y: next.y)
             } else if !movesIK {
                 let frames = current.pose(at: time)
@@ -281,12 +391,31 @@ struct ArtworkRigStudio: View {
                 let origin = bone.start + (bone.offset?.value(at: time) ?? .zero)
                 guard let next = nudged(origin, by: delta, projection: projection * parent, artworkProjection: projection) else { return }
                 let offset = next - bone.start
+                padTake?.add(offset)
                 setOffset(id, x: offset.x, y: offset.y)
             }
-        } begin: { state.beginPanelGesture(title) } end: { state.endPanelGesture() }
+        } begin: {
+            if recordPad, let bone = rig.bones.first(where: { $0.id == id }) {
+                let track = movesIK ? rig.constraint(on: id)?.target : (bone.offset ?? Animated(.zero))
+                if let track { padTake = MotionPadTake(track: track, start: state.currentTime) }
+            }
+            state.beginPanelGesture(recordPad ? "Record Rig Motion" : title)
+        } end: {
+            if let take = padTake {
+                let keys = take.keys(through: layer.outPoint, fps: state.project.fps) ?? take.track
+                if movesIK {
+                    update("Record IK Target") { $0.editIK(on: id) { $0.target = keys } }
+                } else {
+                    changeBone(id, "Record Bone Offset") { $0.offset = keys }
+                }
+            }
+            padTake = nil
+            state.endPanelGesture()
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityIdentifier(movesIK ? "artwork-rig-ik-pad" : "artwork-rig-bone-pad")
+        }
         .disabled(layer.isLocked)
     }
 

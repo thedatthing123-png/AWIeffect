@@ -1,0 +1,36 @@
+import SwiftUI
+
+struct FollowMotionControls: View {
+    let settings: FollowMotion?
+    var unit = "px"
+    let update: (FollowMotion?) -> Void
+    var bake: (() -> Void)? = nil
+    var begin: () -> Void = {}
+    var end: () -> Void = {}
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            TSToggleRow(title: "Spring Follow", isOn: settings != nil) { enabled in
+                update(enabled ? FollowMotion(limit: unit == "°" ? 45 : 100) : nil)
+            }
+            if let settings {
+                row("Strength", settings.mix * 100, 0...100, "%") { $0.mix = $1 / 100 }
+                row("Frequency", settings.frequency, 0.75...8, "Hz") { $0.frequency = $1 }
+                row("Damping", settings.damping * 100, 10...200, "%") { $0.damping = $1 / 100 }
+                row("Max Offset", settings.limit, unit == "°" ? 0...180 : 0...1000, unit) { $0.limit = $1 }
+                if let bake { TSButton(title: "Bake to Keys", icon: "square.stack", action: bake) }
+            }
+        }
+        .padding(10)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func row(_ title: String, _ value: Double, _ range: ClosedRange<Double>, _ unit: String,
+                     _ apply: @escaping (inout FollowMotion, Double) -> Void) -> some View {
+        TSNumberRow(title: title, value: value, range: range, step: 0.1, unit: unit, onBegin: begin, onChange: { value in
+            var next = settings ?? FollowMotion()
+            apply(&next, value)
+            update(next)
+        }, onEnd: end)
+    }
+}

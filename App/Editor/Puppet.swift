@@ -26,7 +26,7 @@ extension EditorState {
         guard let id = selectedLayerID,
               let l = (live.project ?? project).layers.first(where: { $0.id == id }),
               let j = l.effects.firstIndex(where: { $0.typeID == EffectRegistry.puppet18.id }) else { return [] }
-        return EffectRegistry.puppetPins(l.effects[j], currentTime).map { (Vec2(Double($0.x), Double($0.y)), Vec2(Double($0.z), Double($0.w))) }
+        return EffectRegistry.puppetPins(l.effects[j], currentTime, useFollow: false).map { (Vec2(Double($0.x), Double($0.y)), Vec2(Double($0.z), Double($0.w))) }
     }
 
     var puppetDisplayPoints: [Vec2] {
@@ -171,11 +171,25 @@ extension EditorState {
         }
     }
 
+    func setPuppetFollow(_ index: Int, settings: FollowMotion?, baked: Animated<Vec2>? = nil) {
+        guard let effect = puppetEffectIndex, selectedLayer?.isLocked == false else { return }
+        let id = selectedLayerID
+        mutate("Puppet Spring Follow") { project in
+            guard let i = project.layers.firstIndex(where: { $0.id == id }) else { return }
+            var layer = project.layers[i]
+            guard layer.effects.indices.contains(effect), layer.effects[effect].params["pinR\(index)"] != nil else { return }
+            layer.effects[effect].params["pinSpring\(index)"] = settings.map { .point(Animated(Vec2($0.mix, $0.frequency))) }
+            layer.effects[effect].params["pinSpringShape\(index)"] = settings.map { .point(Animated(Vec2($0.damping, $0.limit))) }
+            if let baked { layer.effects[effect].params["pinD\(index)"] = .point(baked) }
+            project.layers[i] = layer
+        }
+    }
+
     func removePuppetPin(_ k: Int) {
         guard let i = selectedIndex, let j = puppetEffectIndex else { return }
         let pins = project.layers[i].effects[j].params
         mutate("Remove Pin") { p in
-            let prefixes = ["pinR", "pinD", "pinS", "pinK", "pinF", "pinA", "pinZ"]
+            let prefixes = ["pinR", "pinD", "pinS", "pinK", "pinF", "pinA", "pinZ", "pinSpring", "pinSpringShape"]
             var params = pins.filter { entry in !prefixes.contains { entry.key.hasPrefix($0) } }
             var n = 0, src = 0
             while pins["pinR\(src)"] != nil {
@@ -222,14 +236,21 @@ extension EditorState {
 struct PuppetPanel: View {
     @ObservedObject var state: EditorState
     @State private var fine = false
+    @State private var dynamics = false
+    @State private var recordPad = false
+    @State private var padTake: MotionPadTake?
     @State private var pinInput: (origin: Vec2, inverse: simd_double3x3)?
     @State private var pinDelta = Vec2.zero
 
     var body: some View {
         VStack(spacing: 0) {
             PanelHeader(state: state, title: "Puppet Studio", showKeyNav: false)
-            TSSegmented(options: [(true, "Place Pins"), (false, "Pose")],
-                        selection: state.puppetPlace, label: "Puppet Workspace") { state.puppetPlace = $0 }
+            TSSegmented(options: ["Place Pins", "Pose", "Dynamics"].map { ($0, $0) },
+                        selection: state.puppetPlace ? "Place Pins" : (dynamics ? "Dynamics" : "Pose"),
+                        label: "Puppet Workspace") { page in
+                state.puppetPlace = page == "Place Pins"
+                dynamics = page == "Dynamics"
+            }
             .padding(.horizontal, 12)
             .padding(.bottom, 5)
             ScrollView {
@@ -331,6 +352,9 @@ struct PuppetPanel: View {
             if let k = state.selectedPuppetPin, pins.indices.contains(k), let effect = state.puppetEffect {
                 let kind = state.puppetKind(k)
                 let point = pins[k].current
+                if dynamics {
+                    pinDynamics(k, effect: effect)
+                } else {
                 if !state.puppetUsesLocalDeformation || kind.moves {
                     HStack(spacing: 6) {
                         NumberField(value: point.x, label: "X", step: 0.1) { move(k, to: Vec2($0, point.y)) }
@@ -359,19 +383,44 @@ struct PuppetPanel: View {
                         Label("Delete Pin", systemImage: "trash").frame(minHeight: 44)
                     }
                 }.font(.subheadline)
+                }
             }
+            if !dynamics {
             Toggle("Keyframe Pin Moves", isOn: $state.puppetAnimate).tint(Theme.accent)
+            Toggle("Record Pad Motion", isOn: $recordPad).tint(Theme.accent)
             Toggle("Fine Positioning", isOn: $fine).tint(Theme.accent)
             Button("Reset Pose") { state.resetPuppetPose() }.frame(minHeight: 44)
+            }
+        }
+    }
+
+    @ViewBuilder private func pinDynamics(_ index: Int, effect: EffectInstance) -> some View {
+        if let layer = state.selectedLayer, state.puppetKind(index).moves,
+           case .point(let track)? = effect.params["pinD\(index)"] {
+            let settings = EffectRegistry.puppetFollow(effect, index, at: state.currentTime)
+            let start = layer.inPoint, end = layer.outPoint, fps = state.project.fps
+            let bake: (() -> Void)? = settings != nil && track.keyframes.count > 1 && (end - start) * fps <= 3600 ? {
+                guard let settings, let keys = FollowMotion.bake(track, from: start, to: end, fps: fps,
+                                                                 value: { settings.position(track, at: $0) }) else { return }
+                state.setPuppetFollow(index, settings: nil, baked: keys)
+            } : nil
+            FollowMotionControls(settings: settings, update: { state.setPuppetFollow(index, settings: $0) },
+                                 bake: bake, begin: { state.beginEdit("Puppet Spring Follow") }, end: state.endEdit)
+                .disabled(layer.isLocked)
+            Text("Animate the pin position to add lag and settle to its motion.")
+                .font(.caption).foregroundStyle(Theme.textDim)
+        } else {
+            Text("Select a movable pin to tune follow-through.").font(.caption).foregroundStyle(Theme.textDim)
         }
     }
 
     private func positionPad(_ index: Int) -> some View {
-        SwipePad(hint: "Swipe to move the selected pin",
+        SwipePad(hint: recordPad ? "Swipe to record pin motion from the playhead" : "Swipe to move the selected pin",
                  gain: Double(state.project.width) * (fine ? 0.18 : 0.8), steady: true) { delta in
             guard let input = pinInput else { return }
             pinDelta = pinDelta + Vec2(Double(delta.width), Double(delta.height))
             if let local = LayerPlacement.projected(input.origin + pinDelta, by: input.inverse) {
+                padTake?.add(local)
                 state.setPuppetPin(index, local: local)
             }
         } begin: {
@@ -379,8 +428,18 @@ struct PuppetPanel: View {
                   abs(matrix.determinant) > 1e-10, state.puppetPins.indices.contains(index),
                   let origin = LayerPlacement.projected(state.puppetPins[index].current, by: matrix) else { return }
             pinInput = (origin, matrix.inverse); pinDelta = .zero
-            state.beginPanelGesture("Move Puppet Pin")
+            if recordPad, case .point(let track)? = state.puppetEffect?.params["pinD\(index)"] {
+                padTake = MotionPadTake(track: track, start: state.currentTime)
+            }
+            state.beginPanelGesture(recordPad ? "Record Puppet Motion" : "Move Puppet Pin")
         } end: {
+            if let take = padTake, let layer = state.selectedLayer {
+                let track = take.keys(through: layer.outPoint, fps: state.project.fps) ?? take.track
+                state.setPuppetFollow(index, settings: state.puppetEffect.flatMap {
+                    EffectRegistry.puppetFollow($0, index, at: state.currentTime)
+                }, baked: track)
+            }
+            padTake = nil
             if pinInput != nil { state.endPanelGesture() }
             pinInput = nil; pinDelta = .zero
         }

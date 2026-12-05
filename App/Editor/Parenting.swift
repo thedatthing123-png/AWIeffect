@@ -85,7 +85,19 @@ extension Renderer {
         // IK poses limbs first; parenting then carries the lower limbs along.
         // Pose all bones before generating skin deformation from their evaluated joints.
         // The skin lives only in this render snapshot; original animation keys stay untouched.
-        var p = BoneSkinRuntime.apply(to: AutoOrient.apply(IKSolver.apply(raw, time: time), time: time), at: time)
+        var driven = raw
+        for index in driven.layers.indices {
+            let transform = driven.layers[index].transform
+            guard let follow = transform.positionFollow else { continue }
+            var resolved = transform.position
+            resolved.set(follow.position(transform.position, at: time), at: time)
+            driven.layers[index].transform.position = resolved
+            if driven.layers[index].content == .camera, transform.positionZ.keyframes.count > 1 {
+                driven.layers[index].transform.positionZ.set(follow.depth(transform.positionZ, at: time), at: time)
+            }
+            driven.layers[index].transform.positionFollow = nil
+        }
+        var p = BoneSkinRuntime.apply(to: AutoOrient.apply(IKSolver.apply(driven, time: time), time: time), at: time)
         ArtworkRigAttachments.apply(to: &p, time: time)
         BoneMeshEvaluation.prepare(&p,source: meshSource ?? raw,time: time)
         // This is a frame snapshot. Nested groups/mattes encode it again; retaining live IK constraints would
