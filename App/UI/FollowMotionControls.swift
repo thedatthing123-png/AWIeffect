@@ -18,6 +18,15 @@ struct FollowMotionControls: View {
                 row("Frequency", settings.frequency, 0.75...8, "Hz") { $0.frequency = $1 }
                 row("Damping", settings.damping * 100, 10...200, "%") { $0.damping = $1 / 100 }
                 row("Max Offset", settings.limit, unit == "°" ? 0...180 : 0...1000, unit) { $0.limit = $1 }
+                TSToggleRow(title: "Continuous Sway", isOn: settings.hasSway) { on in
+                    var next = settings
+                    next.sway = on ? (unit == "°" ? 8 : 12) : nil
+                    update(next)
+                }
+                if settings.hasSway {
+                    row("Sway Amount", settings.sway ?? 0, unit == "°" ? 0.1...45 : 0.1...200, unit) { $0.sway = $1 }
+                    row("Sway Rate", settings.swayFrequency ?? 0.75, 0.1...4, "Hz") { $0.swayFrequency = $1 }
+                }
                 if let bake { TSButton(title: "Bake to Keys", icon: "square.stack", action: bake) }
             }
         }

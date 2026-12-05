@@ -137,7 +137,7 @@ struct MotionPathOverlay: View {
                         let count = min(100, n)
                         let evaluated = (0...count).map { k in
                             let t = t0 + (t1 - t0) * Double(k) / Double(count)
-                            return MotionPathMath.screenPoint(l, value: follow.position(l.transform.position, at: t),
+                            return MotionPathMath.screenPoint(l, value: follow.position(l.transform.position, at: t, anchor: l.inPoint),
                                                               project: view, time: t).map(screen)
                         }
                         ctx.stroke(ViewportStroke.path(evaluated, in: size), with: .color(Theme.playhead), lineWidth: 2)

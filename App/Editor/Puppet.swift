@@ -180,6 +180,10 @@ extension EditorState {
             guard layer.effects.indices.contains(effect), layer.effects[effect].params["pinR\(index)"] != nil else { return }
             layer.effects[effect].params["pinSpring\(index)"] = settings.map { .point(Animated(Vec2($0.mix, $0.frequency))) }
             layer.effects[effect].params["pinSpringShape\(index)"] = settings.map { .point(Animated(Vec2($0.damping, $0.limit))) }
+            layer.effects[effect].params["pinSpringSway\(index)"] = settings.flatMap { value in
+                guard let amplitude = value.sway else { return nil }
+                return .point(Animated(Vec2(amplitude, value.swayFrequency ?? 0.75)))
+            }
             if let baked { layer.effects[effect].params["pinD\(index)"] = .point(baked) }
             project.layers[i] = layer
         }
@@ -189,7 +193,7 @@ extension EditorState {
         guard let i = selectedIndex, let j = puppetEffectIndex else { return }
         let pins = project.layers[i].effects[j].params
         mutate("Remove Pin") { p in
-            let prefixes = ["pinR", "pinD", "pinS", "pinK", "pinF", "pinA", "pinZ", "pinSpring", "pinSpringShape"]
+            let prefixes = ["pinR", "pinD", "pinS", "pinK", "pinF", "pinA", "pinZ", "pinSpring", "pinSpringShape", "pinSpringSway"]
             var params = pins.filter { entry in !prefixes.contains { entry.key.hasPrefix($0) } }
             var n = 0, src = 0
             while pins["pinR\(src)"] != nil {
@@ -399,7 +403,7 @@ struct PuppetPanel: View {
            case .point(let track)? = effect.params["pinD\(index)"] {
             let settings = EffectRegistry.puppetFollow(effect, index, at: state.currentTime)
             let start = layer.inPoint, end = layer.outPoint, fps = state.project.fps
-            let bake: (() -> Void)? = settings != nil && track.keyframes.count > 1 && (end - start) * fps <= 3600 ? {
+            let bake: (() -> Void)? = settings != nil && (track.keyframes.count > 1 || settings?.hasSway == true) && (end - start) * fps <= 3600 ? {
                 guard let settings, let keys = FollowMotion.bake(track, from: start, to: end, fps: fps,
                                                                  value: { settings.position(track, at: $0) }) else { return }
                 state.setPuppetFollow(index, settings: nil, baked: keys)

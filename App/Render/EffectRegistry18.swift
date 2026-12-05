@@ -225,8 +225,9 @@ extension EffectRegistry {
     static func puppetFollow(_ effect: EffectInstance, _ index: Int, at time: Double) -> FollowMotion? {
         guard let strengthAndFrequency = effect.params["pinSpring\(index)"]?.point(at: time),
               let dampingAndLimit = effect.params["pinSpringShape\(index)"]?.point(at: time) else { return nil }
+        let sway = effect.params["pinSpringSway\(index)"]?.point(at: time)
         return FollowMotion(mix: strengthAndFrequency.x, frequency: strengthAndFrequency.y,
-                            damping: dampingAndLimit.x, limit: dampingAndLimit.y)
+                            damping: dampingAndLimit.x, limit: dampingAndLimit.y, sway: sway?.x, swayFrequency: sway?.y)
     }
 
     static func puppetPins(_ e: EffectInstance, _ t: Double, useFollow: Bool = true) -> [SIMD4<Float>] {

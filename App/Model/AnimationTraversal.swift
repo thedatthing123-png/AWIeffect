@@ -61,6 +61,7 @@ extension Layer {
         }
         visit.apply(&transform.anchor)
         visit.apply(&transform.position)
+        transform.motionPathSource = transform.motionPathSource?.retimed(visit.operation)
         visit.apply(&transform.scale)
         visit.apply(&transform.rotation)
         visit.apply(&transform.opacity)

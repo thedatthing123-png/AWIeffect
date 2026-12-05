@@ -5,6 +5,22 @@ struct FollowMotion: Codable, Equatable {
     var frequency = 3.0
     var damping = 0.65
     var limit = 100.0
+    var sway: Double? = nil
+    var swayFrequency: Double? = nil
+
+    var hasSway: Bool { (sway ?? 0) > 0 }
+
+    private func wave(at time: Double, from start: Double) -> Double {
+        guard let sway, sway.isFinite, sway > 0, time >= start,
+              time.isFinite, start.isFinite else { return 0 }
+        let hz = min(4, max(0.1, swayFrequency ?? 0.75))
+        let elapsed = time - start
+        return sway * sin(elapsed * hz * 2 * .pi)
+    }
+
+    func rotationOffset(at time: Double, from start: Double, target: (Double) -> Double) -> Double {
+        offset(at: time, from: start) { Vec2(target($0), 0) }.x + wave(at: time, from: start)
+    }
 
     /// A bounded, fixed-step history keeps the result independent of scrub order.
     func offset(at time: Double, from start: Double, target: (Double) -> Vec2) -> Vec2 {
@@ -27,10 +43,12 @@ struct FollowMotion: Codable, Equatable {
         return delta * min(1, (limit.isFinite ? max(0, limit) : 100) / magnitude)
     }
 
-    func position(_ track: Animated<Vec2>, at time: Double) -> Vec2 {
+    func position(_ track: Animated<Vec2>, at time: Double, anchor: Double = 0) -> Vec2 {
         let value = track.value(at: time)
-        guard track.keyframes.count > 1, let start = track.keyframes.first?.time else { return value }
-        return value + offset(at: time, from: start) { track.value(at: $0) }
+        let lag = track.keyframes.count > 1
+            ? offset(at: time, from: max(anchor, track.keyframes.first?.time ?? anchor)) { track.value(at: $0) }
+            : .zero
+        return value + lag + Vec2(0, wave(at: time, from: anchor))
     }
 
     func depth(_ track: Animated<Double>, at time: Double) -> Double {

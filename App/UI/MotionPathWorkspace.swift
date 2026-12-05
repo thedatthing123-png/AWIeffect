@@ -13,22 +13,22 @@ enum MotionPathCaptureMode: Equatable {
     }
 }
 
-enum MotionPathPlane: String, CaseIterable {
+enum MotionPathPlane: String, CaseIterable, Codable {
     case front = "XY", top = "XZ", side = "ZY"
 
-    func project(_ xy: Vec2, depth: Double, referenceZ: Double, height: Double) -> Vec2 {
+    func project(_ xy: Vec2, depth: Double, referenceZ: Double, size: Vec2) -> Vec2 {
         switch self {
         case .front: return xy
-        case .top: return Vec2(xy.x, depth - referenceZ + height / 2)
-        case .side: return Vec2(depth - referenceZ + height / 2, xy.y)
+        case .top: return Vec2(xy.x, depth - referenceZ + size.y / 2)
+        case .side: return Vec2(depth - referenceZ + size.x / 2, xy.y)
         }
     }
 
-    func unproject(_ point: Vec2, xy: Vec2, depth: Double, referenceZ: Double, height: Double) -> (Vec2, Double) {
+    func unproject(_ point: Vec2, xy: Vec2, depth: Double, referenceZ: Double, size: Vec2) -> (Vec2, Double) {
         switch self {
         case .front: return (point, depth)
-        case .top: return (Vec2(point.x, xy.y), point.y + referenceZ - height / 2)
-        case .side: return (Vec2(xy.x, point.y), point.x + referenceZ - height / 2)
+        case .top: return (Vec2(point.x, xy.y), point.y + referenceZ - size.y / 2)
+        case .side: return (Vec2(xy.x, point.y), point.x + referenceZ - size.x / 2)
         }
     }
 }
@@ -48,11 +48,11 @@ struct CameraPathCoordinates {
     func point(at time: Double, evaluated: Bool = false) -> Vec2? {
         let transform = layer.transform
         let follow = evaluated ? transform.positionFollow : nil
-        let local = follow?.position(transform.position, at: time) ?? transform.position.value(at: time)
+        let local = follow?.position(transform.position, at: time, anchor: layer.inPoint) ?? transform.position.value(at: time)
         guard let xy = LayerPlacement.projected(local, by: parent(at: time)) else { return nil }
         let z = (follow?.depth(transform.positionZ, at: time) ?? transform.positionZ.value(at: time))
             + Renderer.chainZ(layer.parentID, in: project, time: time)
-        return plane.project(xy, depth: z, referenceZ: referenceZ, height: Double(project.height))
+        return plane.project(xy, depth: z, referenceZ: referenceZ, size: Vec2(Double(project.width), Double(project.height)))
     }
 
     func values(at point: Vec2, time: Double) -> (Vec2, Double)? {
@@ -61,7 +61,7 @@ struct CameraPathCoordinates {
               let xy = LayerPlacement.projected(layer.transform.position.value(at: time), by: matrix) else { return nil }
         let parentZ = Renderer.chainZ(layer.parentID, in: project, time: time)
         let mapped = plane.unproject(point, xy: xy, depth: layer.transform.positionZ.value(at: time) + parentZ,
-                                     referenceZ: referenceZ, height: Double(project.height))
+                                     referenceZ: referenceZ, size: Vec2(Double(project.width), Double(project.height)))
         guard let local = LayerPlacement.projected(mapped.0, by: matrix.inverse) else { return nil }
         return (local, mapped.1 - parentZ)
     }
@@ -143,10 +143,48 @@ struct CameraPathOverlay: View {
     }
 }
 
-struct MotionPathRange: Equatable {
+struct MotionPathRange: Codable, Equatable {
     var start: Double
     var end: Double
     var matchEnds = true
+}
+
+struct MotionPathSource: Codable, Equatable {
+    struct Sample: Codable, Equatable {
+        let time: Double
+        let position: Vec2
+        let depth: Double
+    }
+
+    let samples: [Sample]
+    let start: Double
+    let end: Double
+    let plane: MotionPathPlane
+    let scope: MotionPathRange?
+
+    func retimed(_ operation: AnimationTraversal.Operation) -> Self {
+        let map: (Double) -> Double
+        switch operation {
+        case .shift(let delta): map = { $0 + delta }
+        case .scaleTime(let origin, let scale): map = { origin + ($0 - origin) * scale }
+        case .reverse(let sum): map = { sum - $0 }
+        default: return self
+        }
+        let mapped = samples.map { Sample(time: map($0.time), position: $0.position, depth: $0.depth) }
+        let lower = min(map(start), map(end)), upper = max(map(start), map(end))
+        let scope = scope.map { MotionPathRange(start: min(map($0.start), map($0.end)),
+                                                end: max(map($0.start), map($0.end)), matchEnds: $0.matchEnds) }
+        return Self(samples: mapped.sorted { $0.time < $1.time }, start: lower, end: upper, plane: plane, scope: scope)
+    }
+
+    func apply(to transform: inout LayerTransform, fps: Double, smoothing: Double, ease: Bool = false) {
+        transform.position = MotionPathTake.replacing(transform.position, with: samples.map { ($0.time, $0.position) },
+                                                       from: start, through: end, fps: fps, range: scope, smooth: smoothing, ease: ease)
+        if plane != .front {
+            transform.positionZ = MotionPathTake.replacing(transform.positionZ, with: samples.map { ($0.time, $0.depth) },
+                                                            from: start, through: end, fps: fps, range: scope, smooth: smoothing, ease: ease)
+        }
+    }
 }
 
 struct MotionPathShot: Equatable {
@@ -337,11 +375,12 @@ struct MotionPathPanel: View {
         let settings = layer.transform.positionFollow
         let depth = layer.transform.positionZ
         let followsDepth = layer.content == .camera && depth.keyframes.count > 1
-        let canBake = settings != nil && (track.keyframes.count > 1 || followsDepth) && end > start && (end - start) * fps <= 3600
+        let followsXY = track.keyframes.count > 1 || settings?.hasSway == true
+        let canBake = settings != nil && (followsXY || followsDepth) && end > start && (end - start) * fps <= 3600
         let bake: (() -> Void)? = canBake ? {
             guard let settings else { return }
-            let xyKeys = track.keyframes.count > 1
-                ? FollowMotion.bake(track, from: start, to: end, fps: fps, value: { settings.position(track, at: $0) }) : nil
+            let xyKeys = followsXY
+                ? FollowMotion.bake(track, from: start, to: end, fps: fps, value: { settings.position(track, at: $0, anchor: start) }) : nil
             let depthKeys = followsDepth
                 ? FollowMotion.bake(depth, from: start, to: end, fps: fps, value: { settings.depth(depth, at: $0) }) : nil
             guard xyKeys != nil || depthKeys != nil else { return }
@@ -385,6 +424,15 @@ struct MotionPathPanel: View {
             Toggle("Ease Draw Timing", isOn: $ease)
             TSNumberRow(title: "Smooth Shape", value: smoothing, range: 0...100, step: 1, unit: "%",
                         onBegin: {}, onChange: { smoothing = $0 }, onEnd: {})
+            if let source = layer.transform.motionPathSource, source.start >= layer.inPoint, source.end <= layer.outPoint {
+                TSButton(title: "Resmooth Recorded Path", icon: "point.topleft.down.to.point.bottomright.curvepath") {
+                    let fps = state.project.fps
+                    state.mutate("Resmooth Motion Path") { project in
+                        guard let i = project.layers.firstIndex(where: { $0.id == layer.id }), !project.layers[i].isLocked else { return }
+                        source.apply(to: &project.layers[i].transform, fps: fps, smoothing: smoothing / 100)
+                    }
+                }.disabled(layer.isLocked)
+            }
         }
     }
 
@@ -442,6 +490,25 @@ struct MotionPathPanel: View {
                             }
                         }.accessibilityLabel("Key Camera Aim")
                     }
+                    let depth = camera.pointOfInterestZ ?? Animated(0)
+                    TSNumberRow(title: "Aim Depth", value: depth.value(at: time), range: -6000...6000,
+                                step: 0.1, unit: "px", allowBeyond: true,
+                                key: (depth.hasKeyframe(at: time), depth.isAnimated, {
+                                    state.mutate("Key Camera Aim Depth") { p in
+                                        guard let i = p.layers.firstIndex(where: { $0.id == layer.id }), !p.layers[i].isLocked else { return }
+                                        var track = p.layers[i].camera?.pointOfInterestZ ?? Animated(0)
+                                        track.toggleKeyframe(at: time)
+                                        p.layers[i].camera?.pointOfInterestZ = track
+                                    }
+                                }), onBegin: { state.beginEdit("Camera Aim Depth") }, onChange: { value in
+                                    state.mutate("Camera Aim Depth") { p in
+                                        guard let i = p.layers.firstIndex(where: { $0.id == layer.id }), !p.layers[i].isLocked else { return }
+                                        var track = p.layers[i].camera?.pointOfInterestZ ?? Animated(0)
+                                        track.set(value, at: time)
+                                        p.layers[i].camera?.pointOfInterestZ = track
+                                    }
+                                }, onEnd: state.endEdit)
+                    .disabled(layer.isLocked)
                 }
             }
         }
@@ -574,17 +641,15 @@ struct MotionPathCaptureOverlay: View {
                 $0.x.isFinite && $0.y.isFinite ? (frame, $0, z) : nil
             }
         }
-        let track = MotionPathTake.replacing(layer.transform.position, with: samples.map { ($0.time, $0.xy) },
-                                              from: start, through: end, fps: fps, range: shot.range, smooth: shot.smooth, ease: shot.ease)
-        let depth = camera && shot.plane != .front
-            ? MotionPathTake.replacing(layer.transform.positionZ, with: samples.map { ($0.time, $0.depth) },
-                                       from: start, through: end, fps: fps, range: shot.range, smooth: shot.smooth, ease: shot.ease)
-            : layer.transform.positionZ
-        guard track != layer.transform.position || depth != layer.transform.positionZ else { return }
+        let source = MotionPathSource(samples: samples.map { .init(time: $0.time, position: $0.xy, depth: $0.depth) },
+                                      start: start, end: end, plane: shot.plane, scope: shot.range)
+        var transform = layer.transform
+        source.apply(to: &transform, fps: fps, smoothing: shot.smooth, ease: shot.ease)
+        guard transform != layer.transform else { return }
+        transform.motionPathSource = source
         state.mutate("Motion Path") { project in
-            guard let index = project.layers.firstIndex(where: { $0.id == layer.id }) else { return }
-            project.layers[index].transform.position = track
-            project.layers[index].transform.positionZ = depth
+            guard let index = project.layers.firstIndex(where: { $0.id == layer.id }), !project.layers[index].isLocked else { return }
+            project.layers[index].transform = transform
         }
     }
 }

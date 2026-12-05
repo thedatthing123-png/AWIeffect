@@ -52,6 +52,30 @@ final class AnimationTimingTests: XCTestCase {
         }
     }
 
+    func testCameraPathPlanesPreserveUneditedAxisOnWideComposition() {
+        let xy = Vec2(1024, 300)
+        let size = Vec2(1920, 1080)
+        let depth = 500.0
+        let origin = 250.0
+        for plane in MotionPathPlane.allCases {
+            let projected = plane.project(xy, depth: depth, referenceZ: origin, size: size)
+            let restored = plane.unproject(projected, xy: xy, depth: depth, referenceZ: origin, size: size)
+            XCTAssertEqual(restored.0, xy)
+            XCTAssertEqual(restored.1, depth)
+        }
+        XCTAssertEqual(MotionPathPlane.side.project(xy, depth: origin, referenceZ: origin, size: size).x, 960)
+    }
+
+    func testRigControllerUsesIndependentBoneRanges() {
+        let point = Vec2(50, -100)
+        let head = ArtworkRigBinding(turnX: 40, turnY: 0, moveX: 0, moveY: 10)
+        let eyes = ArtworkRigBinding(turnX: 0, turnY: 5, moveX: 30, moveY: 20)
+        XCTAssertEqual(head.rotation(point), 20)
+        XCTAssertEqual(head.offset(point), Vec2(0, -10))
+        XCTAssertEqual(eyes.rotation(point), -5)
+        XCTAssertEqual(eyes.offset(point), Vec2(15, -20))
+    }
+
     private func scene() -> Project {
         var p = Project.new(name: "timing", width: 128, height: 128, fps: 30, duration: 6, background: RGBA(0,0,0,0))
         var l = p.makeLayer(name: "clip", content: .video(fileName: "test.mov", pixelWidth: 128, pixelHeight: 128, hasAudio: false), size: Vec2(20,20))

@@ -195,10 +195,11 @@ struct LayerTransform: Codable, Equatable {
 
     /// Orient Along Path (AE Auto-Orient): rotation follows the motion path's direction on top of Rotation. nil = off.
     var positionFollow: FollowMotion? = nil
+    var motionPathSource: MotionPathSource? = nil
     var autoOrientStore: Bool? = nil
     var autoOrient: Bool { get { autoOrientStore ?? false } set { autoOrientStore = newValue ? true : nil } }
 
-    private enum CodingKeys: String, CodingKey { case anchor, position, scale, rotation, opacity, positionZ, rotationX, rotationY, autoOrientStore, positionFollow }
+    private enum CodingKeys: String, CodingKey { case anchor, position, scale, rotation, opacity, positionZ, rotationX, rotationY, autoOrientStore, positionFollow, motionPathSource }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -212,6 +213,7 @@ struct LayerTransform: Codable, Equatable {
         rotationY = try c.decodeIfPresent(Animated<Double>.self, forKey: .rotationY) ?? Animated(0)
         autoOrientStore = try c.decodeIfPresent(Bool.self, forKey: .autoOrientStore)
         positionFollow = try c.decodeIfPresent(FollowMotion.self, forKey: .positionFollow)
+        motionPathSource = try c.decodeIfPresent(MotionPathSource.self, forKey: .motionPathSource)
     }
 }
 

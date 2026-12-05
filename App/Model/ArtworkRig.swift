@@ -212,11 +212,11 @@ struct ArtworkRig: Codable, Equatable {
         let own = bone.rotation
         let starts = [own?.keyframes.first?.time, parent?.rotation?.keyframes.first?.time,
                       controller?.position.keyframes.first?.time].compactMap { $0 }
-        guard let start = starts.min() else { return rotation }
-        return rotation + follow.offset(at: time, from: start) { t in
+        guard follow.hasSway || !starts.isEmpty else { return rotation }
+        return rotation + follow.rotationOffset(at: time, from: starts.min() ?? 0) { t in
             let parentTurn = parent.map { ($0.rotation?.value(at: t) ?? 0) + controllerTurn($0, at: t) } ?? 0
-            return Vec2((own?.value(at: t) ?? 0) + parentTurn + controllerTurn(bone, at: t), 0)
-        }.x
+            return (own?.value(at: t) ?? 0) + parentTurn + controllerTurn(bone, at: t)
+        }
     }
 
     /// Parent-relative pose deltas, expressed as matrices acting on artwork-local rest points.
@@ -373,6 +373,10 @@ struct ArtworkRig: Codable, Equatable {
     }
 
     mutating func traverse(_ visitor: inout AnimationTraversal) {
+        if var control = controller {
+            visitor.apply(&control.position)
+            controller = control
+        }
         for i in bones.indices {
             visitor.apply(&bones[i].rotation)
             visitor.apply(&bones[i].offset)

@@ -90,7 +90,7 @@ extension Renderer {
             let transform = driven.layers[index].transform
             guard let follow = transform.positionFollow else { continue }
             var resolved = transform.position
-            resolved.set(follow.position(transform.position, at: time), at: time)
+            resolved.set(follow.position(transform.position, at: time, anchor: driven.layers[index].inPoint), at: time)
             driven.layers[index].transform.position = resolved
             if driven.layers[index].content == .camera, transform.positionZ.keyframes.count > 1 {
                 driven.layers[index].transform.positionZ.set(follow.depth(transform.positionZ, at: time), at: time)
