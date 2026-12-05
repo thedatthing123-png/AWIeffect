@@ -105,6 +105,15 @@ kernel void fillCanvas(texture2d<float, access::write> canvas [[texture(0)]],
     canvas.write(float4(color.rgb * color.a, color.a), gid);
 }
 
+kernel void drawLayerThumbnail(texture2d<float, access::sample> layer [[texture(0)]],
+                               texture2d<float, access::write> thumbnail [[texture(1)]],
+                               uint2 pixel [[thread_position_in_grid]]) {
+    if (pixel.x >= thumbnail.get_width() || pixel.y >= thumbnail.get_height()) return;
+    constexpr sampler linearClamp(coord::normalized, address::clamp_to_edge, filter::linear);
+    float2 uv = (float2(pixel) + 0.5) / float2(thumbnail.get_width(), thumbnail.get_height());
+    thumbnail.write(layer.sample(linearClamp, uv), pixel);
+}
+
 // Display: canvas over a transparency checkerboard with the selection outline tinted.
 struct DrawVOut { float4 pos [[position]]; float2 uv; };
 

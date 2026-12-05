@@ -157,6 +157,7 @@ final class DrawEngine: ObservableObject {
     private(set) var selection: MTLTexture
     var strokeMode: StrokeMode = .paint
     private let stampPSO, compositePSO, fillPSO: MTLComputePipelineState
+    private let thumbnailPSO: MTLComputePipelineState?
     private let mergePSO, clearWetPSO, smudgePSO, carryPSO: MTLComputePipelineState
     private lazy var smudgeTip: MTLTexture? = Self.makeTexture(device, 256, 256, .rgba8Unorm)
     private var tipFresh = true
@@ -202,6 +203,7 @@ final class DrawEngine: ObservableObject {
         func pso(_ n: String) -> MTLComputePipelineState? { lib.makeFunction(name: n).flatMap { try? r.device.makeComputePipelineState(function: $0) } }
         guard let s = pso("stampWet"), let mg = pso("mergeStroke"), let cw = pso("clearWet"), let sm = pso("smudgeDab"), let fl = pso("composeFloating"), let ca = pso("smudgeCarry"),
               let c = pso("compositeDrawLayer"), let f = pso("fillCanvas") else { return nil }
+        thumbnailPSO = pso("drawLayerThumbnail")
         stampPSO = s; compositePSO = c; fillPSO = f; mergePSO = mg; clearWetPSO = cw; smudgePSO = sm; floatPSO = fl; carryPSO = ca
         let rp = MTLRenderPipelineDescriptor()
         rp.vertexFunction = lib.makeFunction(name: "drawDisplayVertex")
@@ -1355,15 +1357,28 @@ final class DrawEngine: ObservableObject {
     }
 
     /// Small preview of a layer for the layer panel.
-    func thumbnail(of l: DrawLayer, side: Int = 64) -> UIImage? {
-        guard let cg = cgImage(bytes(of: l)) else { return nil }
-        let s = Double(side) / Double(max(width, height))
-        let tw = max(1, Int(Double(width) * s)), th = max(1, Int(Double(height) * s))
-        guard let ctx = CGContext(data: nil, width: tw, height: th, bitsPerComponent: 8, bytesPerRow: tw * 4,
-                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.interpolationQuality = .medium
-        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: tw, height: th))
-        return ctx.makeImage().map { UIImage(cgImage: $0) }
+    func thumbnail(of layer: DrawLayer, side: Int = 64) async -> UIImage? {
+        let scale = Double(side) / Double(max(width, height))
+        let w = max(1, Int(Double(width) * scale)), h = max(1, Int(Double(height) * scale))
+        guard let thumbnailPSO, let output = Self.makeTexture(device, w, h, .rgba8Unorm),
+              let buffer = queue.makeCommandBuffer(), let encoder = buffer.makeComputeCommandEncoder() else { return nil }
+        encoder.setComputePipelineState(thumbnailPSO)
+        encoder.setTexture(layer.texture, index: 0)
+        encoder.setTexture(output, index: 1)
+        let groupWidth = thumbnailPSO.threadExecutionWidth
+        encoder.dispatchThreads(MTLSize(width: w, height: h, depth: 1),
+                                threadsPerThreadgroup: MTLSize(width: groupWidth, height: 1, depth: 1))
+        encoder.endEncoding()
+        // Painting uses this same queue. Read just the thumbnail once its GPU work completes.
+        return await withCheckedContinuation { continuation in
+            buffer.addCompletedHandler { [self] completed in
+                guard completed.status == .completed else { continuation.resume(returning: nil); return }
+                var bytes = [UInt8](repeating: 0, count: w * h * 4)
+                output.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+                continuation.resume(returning: cgImage(bytes, width: w, height: h).map { UIImage(cgImage: $0) })
+            }
+            buffer.commit()
+        }
     }
 
     func renameActive(_ name: String) {

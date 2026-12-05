@@ -1331,7 +1331,9 @@ struct LayersPanel: View {
             if picking {
                 if picked.contains(l.id) { picked.remove(l.id) } else { picked.insert(l.id) }
             } else {
-                engine.commitFloating(); session.selectionLayer = false; engine.activeIndex = i; engine.touch()
+                engine.commitFloating()
+                session.selectionLayer = false
+                if engine.activeIndex != i { engine.activeIndex = i }
             }
         }
         .contextMenu {
@@ -1397,7 +1399,14 @@ struct LayerThumb: View {
         }
         .frame(width: 34, height: 34)
         .clipShape(RoundedRectangle(cornerRadius: 4))
-        .task(id: engine.revision) { image = engine.thumbnail(of: layer) }
+        .task(id: engine.revision) {
+            if image != nil {
+                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            let next = await engine.thumbnail(of: layer)
+            if !Task.isCancelled, let next { image = next }
+        }
     }
 }
 

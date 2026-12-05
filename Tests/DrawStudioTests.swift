@@ -45,6 +45,22 @@ final class DrawStudioTests: XCTestCase {
         XCTAssertEqual(reopened.activeLayer.flatMap { reopened.partPNG(for: $0.id)?.rect }, part.rect)
     }
 
+    func testLayerThumbnailKeepsAspectAndAlpha() async throws {
+        let drawing = try engine(120, 60)
+        let layer = try XCTUnwrap(drawing.activeLayer)
+        drawing.brush.size = 24
+        drawing.beginStroke(at: SIMD2(30, 14), pressure: 1)
+        drawing.endStroke()
+        let preview = await drawing.thumbnail(of: layer)
+        let image = try XCTUnwrap(preview?.cgImage)
+        XCTAssertEqual(image.width, 64)
+        XCTAssertEqual(image.height, 32)
+        XCTAssertEqual(image.alphaInfo, .premultipliedLast)
+        let data = try XCTUnwrap(image.dataProvider?.data) as Data
+        XCTAssertGreaterThan(data[(7 * 64 + 16) * 4 + 3], 128)
+        XCTAssertEqual(data[(30 * 64 + 60) * 4 + 3], 0)
+    }
+
     func testBrushStrokePaints() throws {
         let e = try engine()
         e.brush.size = 6; e.brush.color = RGBA(1, 0, 0)
