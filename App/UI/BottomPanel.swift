@@ -441,14 +441,14 @@ struct BlendingPanel: View {
                             }
                         }
                         .tint(Theme.accent)
-                        .disabled(state.selectedIndex.map { $0 + 1 >= state.project.layers.count } ?? true)
+                        .disabled(layer.isLocked || (state.selectedIndex.map { $0 + 1 >= state.project.layers.count } ?? true))
                         VStack(alignment: .leading, spacing: 6) {
                             Text("TRACK MATTE (uses the layer above)").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textDim)
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 6) {
                                     ForEach(TrackMatte.allCases) { m in
                                         Button {
-                                            state.mutate("Track Matte") { p in if let i = state.selectedIndex { p.layers[i].trackMatte = m } }
+                                            state.setTrackMatteAbove(m)
                                         } label: {
                                             Text(m.title).font(.system(size: 12, weight: .semibold))
                                                 .padding(.horizontal, 10).padding(.vertical, 7)
@@ -457,7 +457,7 @@ struct BlendingPanel: View {
                                                 .frame(minHeight: 44).contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
-                                        .disabled(m != .none && state.selectedIndex == 0)
+                                        .disabled(layer.isLocked || m != .none && state.selectedIndex == 0)
                                     }
                                 }
                             }

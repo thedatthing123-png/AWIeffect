@@ -489,6 +489,7 @@ struct TimelineView: View, Equatable {
         let color = Theme.tagColor(layer.tag)
         let x0 = offset + CGFloat(layer.inPoint) * zoom
         let w = max(4, CGFloat(layer.outPoint - layer.inPoint) * zoom)
+        let endX = offset + CGFloat(layer.outPoint) * zoom
         return ZStack(alignment: .topLeading) {
             Color.clear
             RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -536,13 +537,15 @@ struct TimelineView: View, Equatable {
                     .offset(x: mx, y: 4).allowsHitTesting(false)
             }
             if editable {
-                let handleWidth = min(44, max(14, w))
-                let compactHandle = w < 44
+                let reference = dragOriginal?.id == layer.id ? (dragOriginal ?? layer) : layer
+                let referenceWidth = CGFloat(reference.outPoint - reference.inPoint) * zoom
+                let compactHandle = referenceWidth < 44
+                let handleWidth = compactHandle ? min(24, max(10, referenceWidth)) : 44
                 let trimY = compactHandle ? rowHeight / 2 : 1
                 trimHandle(layer, start: true, width: handleWidth, compact: compactHandle)
-                    .offset(x: x0 - handleWidth / 2, y: trimY).zIndex(2)
+                    .offset(x: x0 - (compactHandle ? handleWidth : handleWidth / 2), y: trimY).zIndex(2)
                 trimHandle(layer, start: false, width: handleWidth, compact: compactHandle)
-                    .offset(x: x0 + max(w, 14) - handleWidth / 2, y: trimY).zIndex(2)
+                    .offset(x: endX - (compactHandle ? 0 : handleWidth / 2), y: trimY).zIndex(2)
                 if layer.isMedia, layer.timeRemap == nil, w >= 170 { slipGrip(layer).offset(x: x0 + w / 2 - 22, y: 1) }
             }
             // Open effects: each one's keys show in its own color and only those move; the rest fade back.
@@ -676,13 +679,18 @@ struct TimelineView: View, Equatable {
         let height = compact ? rowHeight / 2 - 1 : rowHeight - 2
         return RoundedRectangle(cornerRadius: 3).fill(.white)
             .frame(width: 8, height: max(8, height - 12))
-            .frame(width: width, height: height)
+            .frame(width: width, height: height, alignment: compact ? (start ? .trailing : .leading) : .center)
             .contentShape(Rectangle())
             .highPriorityGesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("timeline"))
                 .updating($directDragActive) { _, active, _ in active = true }
                 .onChanged { g in
                     guard !layer.isLocked else { return }
-                    if dragOriginal == nil { dragOriginal = layer; state.pause(); state.beginEdit("Trim Clip") }
+                    if dragOriginal == nil {
+                        guard abs(g.translation.width) > abs(g.translation.height) else { return }
+                        dragOriginal = layer
+                        state.pause()
+                        state.beginEdit("Trim Clip")
+                    }
                     guard let o = dragOriginal else { return }
                     let snap = state.snapClipShift(Double(g.translation.width / zoom), clips: [o],
                                                    tolerance: magneticEdges ? Double(8 / zoom) : 0, trimStart: start)

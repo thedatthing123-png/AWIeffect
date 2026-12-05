@@ -721,7 +721,7 @@ struct EditorView: View {
                     VStack {
                         HStack {
                             Text(state.layerPickHandler != nil ? state.layerPickPrompt
-                                 : (state.linkPickMatte != nil ? "Tap the layer to use as matte" : "Tap the layer to link to"))
+                                 : "Tap the layer to link to")
                                 .font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
                             Spacer()
                             Button("Cancel") { state.endLinkPick(parent: nil) }.font(.system(size: 13, weight: .bold)).foregroundStyle(.white)

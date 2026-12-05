@@ -73,15 +73,26 @@ extension EditorState {
             if let hi = bounds.latestOut { newOut = max(original.inPoint + minLen, min(newOut, hi)) }
             l.outPoint = newOut
         }
-        mutateLayer(at: i) { $0 = l }
-        guard original.isGroup else { return }
-        // Parts are trimmed from their state before the drag began, so dragging the edge back out restores them.
-        let base = editStartProject ?? project
-        let members = Self.descendantIDs(of: original.id, in: base)
-        for child in base.layers where members.contains(child.id) {
-            guard let index = (live.project ?? project).layers.firstIndex(where: { $0.id == child.id }) else { continue }
-            let trimmed = Self.clamped(child, toIn: l.inPoint, out: l.outPoint, minLength: minLen)
-            if trimmed != (live.project ?? project).layers[index] { mutateLayer(at: index) { $0 = trimmed } }
+        var next = live.project ?? project
+        let current = next
+        next.layers[i] = l
+        if original.isGroup {
+            // Recalculate from the original children, so extending the edge restores prior content.
+            let base = editStartProject ?? project
+            let members = Self.descendantIDs(of: original.id, in: base)
+            let children = Dictionary(uniqueKeysWithValues: base.layers.filter { members.contains($0.id) }.map { ($0.id, $0) })
+            for index in next.layers.indices {
+                guard let child = children[next.layers[index].id] else { continue }
+                next.layers[index] = Self.clamped(child, toIn: l.inPoint, out: l.outPoint, minLength: minLen)
+            }
+        }
+        guard next.layers != current.layers else { return }
+        next.modifiedAt = Date()
+        if isLiveGesture {
+            live.project = next
+        } else {
+            next.fitAutoLength()
+            project = next
         }
     }
 

@@ -170,6 +170,12 @@ final class RenewColorEffectsTests: XCTestCase {
         s.setMatteSource(m.id, mode: .lumaInverted)
         let got = s.matteSource(s.project.layers[2])
         XCTAssertEqual(got?.0, m.id); XCTAssertEqual(got?.1, .lumaInverted)
+        let effectID = s.project.layers[2].effects.first?.id
+        s.setMatteSource(m.id, mode: .alpha)
+        XCTAssertEqual(s.matteSource(s.project.layers[2])?.1, .alpha)
+        XCTAssertEqual(s.project.layers[2].effects.first?.id, effectID)
+        s.undo()
+        XCTAssertEqual(s.matteSource(s.project.layers[2])?.1, .lumaInverted)
         s.setMatteSource(nil, mode: .none)
         XCTAssertNil(s.matteSource(s.project.layers[2]))
     }

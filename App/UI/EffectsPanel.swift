@@ -614,7 +614,7 @@ struct ParamRow: View {
         case .number(let lo, let hi, let step, let unit):
             ValueScrubber(value: effect.number(def.id, t), range: lo...hi, step: step, unit: unit,
                           onBegin: { state.beginEdit("Edit \(def.name)") },
-                          onChange: { setNumber($0) }, onEnd: { state.endEdit() }, precisionTravel: def.scrubTravel)
+                          onChange: { setNumber($0) }, onEnd: { state.endEdit() }, precisionTravel: def.scrubTravel, controlHeight: 44)
                 .accessibilityIdentifier("effect-param-\(effect.typeID)-\(def.id)")
         case .angle:
             // AE angle: whole turns + degrees (value = turns x 360 + degrees), both scrubbable and typeable.
@@ -920,13 +920,14 @@ private struct EffectAuditionPanel: View {
                 var after = source.project
                 after.layers[index].effects.append(effect)
                 let media: (String) -> URL = { source.store.mediaURL($0, projectID: source.root) }
-                return (renderer.renderImage(project: source.project, time: source.time, maxDimension: 360, mediaURL: media)?.cgImage,
-                        renderer.renderImage(project: after, time: source.time, maxDimension: 360, mediaURL: media)?.cgImage)
+                return (renderer.renderInspectorImage(project: source.project, time: source.time, maxDimension: 360, mediaURL: media)?.cgImage,
+                        renderer.renderInspectorImage(project: after, time: source.time, maxDimension: 360, mediaURL: media)?.cgImage)
             } apply: { result in
                 if let before = result.0, let after = result.1 { frames = (before, after) }
                 else { unavailable = true }
             }
         }
+        .onDisappear { queue.invalidate() }
     }
 }
 

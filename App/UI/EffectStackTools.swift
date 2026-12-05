@@ -147,22 +147,55 @@ extension EditorState {
 
     /// Any layer as this layer's matte (alpha / luma, inverted or not), through Set Matte; nil removes it.
     func setMatteSource(_ source: UUID?, mode: TrackMatte) {
-        guard let i = selectedIndex else { return }
-        mutate("Track Matte Layer") { p in
-            p.layers[i].effects.removeAll { $0.typeID == "awi18.setMatte" && $0.text?["matteSource"] == "1" }
-            guard let source, source != p.layers[i].id, mode != .none, let def = EffectRegistry.definition("awi18.setMatte") else { return }
-            var e = def.makeInstance()
-            e.params["mode"] = .choice(mode == .luma || mode == .lumaInverted ? 1 : 0)
-            e.params["invert"] = .toggle(mode == .alphaInverted || mode == .lumaInverted)
-            e.text = ["layer": source.uuidString, "matteSource": "1"]
-            // First in the stack, like a matte (it cuts the layer before its effects draw outside it).
-            p.layers[i].effects.insert(e, at: 0)
-            p.layers[i].trackMatte = .none
+        guard let layer = selectedLayer, !layer.isLocked else { return }
+        let existing = matteSource(layer)
+        guard let source, mode != .none else {
+            guard existing != nil else { return }
+            mutate("Remove Track Matte") { project in
+                guard let index = project.layers.firstIndex(where: { $0.id == layer.id }) else { return }
+                project.layers[index].effects.removeAll(where: Self.isPickedMatte)
+            }
+            return
+        }
+        guard source != layer.id, project.layers.contains(where: { $0.id == source }),
+              (!layer.isGroup || !Self.descendantIDs(of: layer.id, in: project).contains(source)),
+              existing?.0 != source || existing?.1 != mode,
+              let definition = EffectRegistry.definition("awi18.setMatte") else { return }
+        mutate("Track Matte Layer") { project in
+            guard let targetIndex = project.layers.firstIndex(where: { $0.id == layer.id }) else { return }
+            var target = project.layers[targetIndex]
+            let index = target.effects.firstIndex(where: Self.isPickedMatte)
+            var effect = index.map { target.effects[$0] } ?? definition.makeInstance()
+            effect.params["mode"] = .choice(mode == .luma || mode == .lumaInverted ? 1 : 0)
+            effect.params["invert"] = .toggle(mode == .alphaInverted || mode == .lumaInverted)
+            effect.text = ["layer": source.uuidString, "matteSource": "1"]
+            if let index { target.effects[index] = effect }
+            else { target.effects.insert(effect, at: 0) }
+            target.trackMatte = .none
+            target.matteSourceID = nil
+            project.layers[targetIndex] = target
         }
     }
 
+    func setTrackMatteAbove(_ mode: TrackMatte) {
+        guard let layer = selectedLayer, !layer.isLocked,
+              layer.trackMatte != mode || layer.matteSourceID != nil else { return }
+        mutate("Track Matte") { project in
+            guard let index = project.layers.firstIndex(where: { $0.id == layer.id }) else { return }
+            if mode != .none {
+                project.layers[index].effects.removeAll(where: Self.isPickedMatte)
+            }
+            project.layers[index].trackMatte = mode
+            project.layers[index].matteSourceID = nil
+        }
+    }
+
+    private static func isPickedMatte(_ effect: EffectInstance) -> Bool {
+        effect.typeID == "awi18.setMatte" && effect.text?["matteSource"] == "1"
+    }
+
     func matteSource(_ l: Layer) -> (UUID, TrackMatte)? {
-        guard let e = l.effects.first(where: { $0.typeID == "awi18.setMatte" && $0.text?["matteSource"] == "1" }),
+        guard let e = l.effects.first(where: Self.isPickedMatte),
               let id = e.text?["layer"].flatMap(UUID.init(uuidString:)) else { return nil }
         let luma = e.choice("mode") == 1, inv = e.bool("invert")
         return (id, luma ? (inv ? .lumaInverted : .luma) : (inv ? .alphaInverted : .alpha))

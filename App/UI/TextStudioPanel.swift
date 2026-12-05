@@ -4,7 +4,7 @@ import UIKit
 extension EditorState {
     /// Starts typing on the canvas: the editor makes room above the keyboard and dims everything else.
     func beginTyping() {
-        guard selectedLayer?.text != nil else { return }
+        guard !textTyping, let layer = selectedLayer, layer.text != nil, !layer.isLocked else { return }
         pause()
         beginEdit("Type Text")
         textTyping = true
@@ -18,10 +18,11 @@ extension EditorState {
 
     /// Live text while typing (one undo step for the whole typing session).
     func setTextLive(_ s: String) {
-        guard let i = selectedIndex, project.layers[i].text != nil else { return }
+        guard let layer = selectedLayer, layer.text != nil, !layer.isLocked else { return }
         mutate("Type Text") { p in
             // Keeps the ids of untouched letters, so colors / letter styles / split parts stay on their letters.
-            p.layers[i].text?.setString(s)
+            guard let index = p.layers.firstIndex(where: { $0.id == layer.id }) else { return }
+            p.layers[index].text?.setString(s)
         }
     }
 
@@ -146,6 +147,7 @@ struct TextPanel: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 24)
+                        .disabled(state.selectedLayer?.isLocked == true)
                     }
                     .id(tabRaw)
                     .transaction { $0.animation = nil }
@@ -187,6 +189,7 @@ struct TextPanel: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Type Text")
+            .disabled(state.selectedLayer?.isLocked == true)
         }
         .padding(.horizontal, 8)
     }

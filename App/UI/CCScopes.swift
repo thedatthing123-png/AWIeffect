@@ -21,6 +21,13 @@ final class ScopeRenderQueueOf<Result> {
         run(token, work, apply)
     }
 
+    func invalidate() {
+        lock.lock()
+        latest = ""
+        pending = nil
+        lock.unlock()
+    }
+
     var latestToken: String { lock.lock(); defer { lock.unlock() }; return latest }
 
     private func run(_ token: String, _ work: @escaping () -> Result?, _ apply: @escaping (Result) -> Void) {

@@ -45,6 +45,43 @@ final class DrawStudioTests: XCTestCase {
         XCTAssertEqual(reopened.activeLayer.flatMap { reopened.partPNG(for: $0.id)?.rect }, part.rect)
     }
 
+    func testDrawingDraftDuplicateAndSelectionMetadataKeepEditableLayers() throws {
+        let drawing = try engine()
+        let middle = try XCTUnwrap(drawing.addLayer(name: "Ink"))
+        drawing.beginStroke(at: SIMD2(20, 20), pressure: 1)
+        drawing.endStroke()
+        _ = drawing.addLayer(name: "Notes")
+        drawing.referenceLayerID = middle.id
+        drawing.animating = true
+        drawing.fps = 18
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = DrawingFiles(folder: folder)
+        let original = try files.checkpoint(.init(name: "Linked", composition: UUID(), layer: UUID()), engine: drawing)
+        let selected = try files.updateActiveLayer(1, in: original)
+        let copy = try files.duplicate(selected)
+        XCTAssertNotEqual(copy.id, original.id)
+        XCTAssertNil(copy.layer)
+        try files.delete(selected)
+        let reopened = try XCTUnwrap(files.open(copy))
+        XCTAssertEqual(reopened.activeLayer?.name, "Ink")
+        XCTAssertEqual(reopened.layers.map(\.name), drawing.layers.map(\.name))
+        XCTAssertEqual(reopened.referenceLayerID, reopened.activeLayer?.id)
+        XCTAssertTrue(reopened.animating)
+        XCTAssertEqual(reopened.fps, 18)
+        XCTAssertGreaterThan(alpha(reopened, 20, 20), 128)
+    }
+
+    func testShortStrokeReachesLastTouchWithoutWideningAtLift() throws {
+        let drawing = try engine()
+        drawing.brush.size = 20
+        drawing.brush.stabilizer = 1
+        drawing.beginStroke(at: SIMD2(10, 32), pressure: 0.1)
+        drawing.endStroke(at: SIMD2(45, 32), pressure: 0.1)
+        XCTAssertGreaterThan(alpha(drawing, 44, 32), 128)
+        XCTAssertEqual(alpha(drawing, 44, 38), 0)
+    }
+
     func testLayerThumbnailKeepsAspectAndAlpha() async throws {
         let drawing = try engine(120, 60)
         let layer = try XCTUnwrap(drawing.activeLayer)

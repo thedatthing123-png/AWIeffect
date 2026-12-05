@@ -191,6 +191,7 @@ final class DrawEngine: ObservableObject {
     private var lastRaw: SIMD2<Double>?
     private var lastRadius = 0.0
     private var lastMoveTime = 0.0
+    private var lastStrokePressure = 1.0
     private var speed = 0.0
     private var lastDab: SIMD2<Double>?
     static let maxUndo = 30
@@ -424,6 +425,7 @@ final class DrawEngine: ObservableObject {
         residual = 0
         strokeStart = p; strokeLength = 0; lineDir = nil
         speed = 0; lastMoveTime = CACurrentMediaTime(); tipFresh = true
+        lastStrokePressure = pressure
         lastRadius = radiusFor(pressure)
         if strokeMode == .paint, let cb = queue.makeCommandBuffer() {
             if let blit = cb.makeBlitCommandEncoder() { blit.copy(from: l.texture, to: strokeBase); blit.endEncoding() }
@@ -436,7 +438,7 @@ final class DrawEngine: ObservableObject {
         stampBatch([(p, lastRadius)], pressure: pressure)
     }
 
-    func continueStroke(to raw: SIMD2<Double>, pressure: Double) {
+    func continueStroke(to raw: SIMD2<Double>, pressure: Double, timestamp: TimeInterval? = nil) {
         guard let last = lastPoint, var s = smoothed, let m0 = pen else { return }
         var raw = raw
         // Straight-line ruler: the direction locks after a short drag, then the stroke stays on that line.
@@ -444,7 +446,9 @@ final class DrawEngine: ObservableObject {
             if lineDir == nil, simd_length(raw - o) > 14 { lineDir = simd_normalize(raw - o) }
             if let d = lineDir { raw = o + d * simd_dot(raw - o, d) }
         }
-        let now = CACurrentMediaTime(), dt = max(now - lastMoveTime, 1.0 / 480)
+        let now = timestamp ?? CACurrentMediaTime()
+        let dt = max(now - lastMoveTime, 1.0 / 480)
+        lastStrokePressure = pressure
         speed += (simd_length(raw - (lastRaw ?? raw)) / dt - speed) * 0.25
         lastMoveTime = now; lastRaw = raw
         // Lazy-mouse stabilizer.
@@ -489,11 +493,14 @@ final class DrawEngine: ObservableObject {
         stampBatch(dabs, pressure: pressure)
     }
 
-    func endStroke() {
+    func endStroke(at point: SIMD2<Double>? = nil, pressure: Double? = nil, timestamp: TimeInterval? = nil) {
+        if let point, let lastRaw, simd_length_squared(point - lastRaw) > 0.25 {
+            continueStroke(to: point, pressure: pressure ?? lastStrokePressure, timestamp: timestamp)
+        }
         // Catch up to the finger: the stabilizer must not leave the line short of where it was lifted.
         if let last = lastPoint, let m = pen, let raw = lastRaw, simd_length(raw - m) > 0.5 {
             let direction = simd_normalize(raw - m)
-            walk(from: m, control: last, to: raw, pressure: 1)
+            walk(from: m, control: last, to: raw, pressure: lastStrokePressure)
             if brush.taperEnd > 0, lastRadius > 0.6 {
                 var dabs: [(SIMD2<Double>, Double)] = []
                 var along = 0.0
@@ -502,7 +509,7 @@ final class DrawEngine: ObservableObject {
                     dabs.append((raw + direction * along, r))
                     along += max(0.75, r * 0.2)
                 }
-                stampBatch(dabs, pressure: 1)
+                stampBatch(dabs, pressure: lastStrokePressure)
             }
         }
         lastPoint = nil; smoothed = nil; pen = nil; lastRaw = nil; lastDab = nil

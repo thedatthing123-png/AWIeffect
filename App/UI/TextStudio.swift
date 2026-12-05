@@ -17,7 +17,7 @@ extension EditorState {
     }
 
     func editText(_ label: String, _ change: (inout TextData) -> Void) {
-        guard let i = selectedIndex, project.layers[i].text != nil else { return }
+        guard let i = selectedIndex, project.layers[i].text != nil, !project.layers[i].isLocked else { return }
         mutate(label) { p in
             var t = p.layers[i].text!
             change(&t)
@@ -27,7 +27,7 @@ extension EditorState {
 
     /// Continuous text edit (sliders): wrap with beginEdit/endEdit.
     func editTextContinuous(_ change: (inout TextData) -> Void) {
-        guard let i = selectedIndex, project.layers[i].text != nil else { return }
+        guard let i = selectedIndex, project.layers[i].text != nil, !project.layers[i].isLocked else { return }
         mutateLayer { l in if l.text != nil { change(&l.text!) } }
     }
 

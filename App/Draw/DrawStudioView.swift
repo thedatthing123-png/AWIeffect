@@ -368,7 +368,7 @@ final class DrawCanvasView: MTKView, MTKViewDelegate {
                 return
             }
             for c in event?.coalescedTouches(for: t) ?? [t] {
-                session.engine.continueStroke(to: toCanvas(c.location(in: self)), pressure: pressure(c))
+                session.engine.continueStroke(to: toCanvas(c.location(in: self)), pressure: pressure(c), timestamp: c.timestamp)
             }
         case .lasso where !session.polygonLasso:
             session.lassoPoints.append(toCanvas(t.location(in: self)))
@@ -391,7 +391,7 @@ final class DrawCanvasView: MTKView, MTKViewDelegate {
         cursorPoint = nil
         cancelHoldPick()
         switch session.tool {
-        case .smudge, .blur: session.engine.endStroke()
+        case .smudge, .blur: session.engine.endStroke(at: toCanvas(t.location(in: self)), pressure: 1, timestamp: t.timestamp)
         case .shape:
             if let a = shapeStart {
                 session.engine.brush = session.brush
@@ -401,7 +401,7 @@ final class DrawCanvasView: MTKView, MTKViewDelegate {
             shapeStart = nil; shapeEnd = nil; outline.path = nil
         case .brush, .eraser:
             if session.selectionLayer { session.engine.endSelectStroke(snapToSubject: false) }
-            else { session.engine.endStroke() }
+            else { session.engine.endStroke(at: toCanvas(t.location(in: self)), pressure: pressure(t), timestamp: t.timestamp) }
         case .selectBrush: session.engine.endSelectStroke(snapToSubject: session.selectSnap == .subject && !session.selectSubtract, snapToEdges: session.selectSnap == .edges)
         case .lasso where session.polygonLasso:
             let v = t.location(in: self)
@@ -1242,6 +1242,7 @@ struct LayersPanel: View {
     @State private var picked: Set<UUID> = []
     @State private var dragged: UUID?
     @State private var dragOffset: CGFloat = 0
+    @GestureState private var reordering = false
     private let rowHeight: CGFloat = 54
 
     var body: some View {
@@ -1267,6 +1268,9 @@ struct LayersPanel: View {
             if picking { pickActions } else if let l = engine.activeLayer { settings(l) }
         }
         .padding(10).glass(radius: 14)
+        .onChange(of: reordering) { _, active in
+            if !active { dragged = nil; dragOffset = 0 }
+        }
         .alert("Rename Layer", isPresented: $showRename) {
             TextField("Name", text: $renaming)
             Button("OK") { engine.renameActive(renaming) }
@@ -1311,14 +1315,17 @@ struct LayersPanel: View {
             if !picking {
                 Image(systemName: "line.3.horizontal").foregroundStyle(Theme.textDim).frame(width: 32, height: 44).contentShape(Rectangle())
                     .accessibilityLabel("Reorder \(l.name)")
-                    .gesture(DragGesture(minimumDistance: 2).onChanged { g in
-                        dragged = l.id; dragOffset = g.translation.height
-                    }.onEnded { g in
-                        // The list is drawn top layer first, so dragging down lowers the layer.
-                        let to = min(max(i - Int((g.translation.height / rowHeight).rounded()), 0), engine.layers.count - 1)
-                        dragged = nil; dragOffset = 0
-                        engine.moveLayer(from: i, to: to)
-                    })
+                    .gesture(DragGesture(minimumDistance: 5)
+                        .updating($reordering) { _, active, _ in active = true }
+                        .onChanged { g in
+                            dragged = l.id
+                            dragOffset = g.translation.height
+                        }.onEnded { g in
+                            let to = min(max(i - Int((g.translation.height / rowHeight).rounded()), 0), engine.layers.count - 1)
+                            dragged = nil
+                            dragOffset = 0
+                            engine.moveLayer(from: i, to: to)
+                        })
             }
         }
         .foregroundStyle(Theme.text)

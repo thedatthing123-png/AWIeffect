@@ -28,7 +28,7 @@ SCOPES = {
                     'TextWorkspaceUITests', 'AWIeffectUITests', 'ExportTests', 'StabilityUITests',
                     'InlineToolsTests', 'ContainerInteractionUITests', 'RelightStudioTests', 'MotionBlurSceneTests',
                     'ResponsivePreviewTests', 'EditorPolishRegressionTests', 'LayerSelectionResponseTests',
-                    'ThreeDTests', 'Model3DSceneTests', 'Text3DTests'],
+                    'ThreeDTests', 'Model3DSceneTests', 'Text3DTests', 'TimelineEditTests', 'RenewColorEffectsTests'],
     'source-import': ['AEPImportTests', 'AMImportTests', 'SourceProjectImportTests', 'EffectsPhaseOneTests',
                       'PrecompMaskImportTests', 'RenderSpeedTests', 'ExportTests', 'MotionTrailTests'],
     'reference-controls': ['EffectTests', 'ReviewedReferenceEffectsTests', 'ReferenceFragmentAuditTests'],

@@ -20,6 +20,7 @@ struct CCStudioPanel: View {
     @State private var scopeQueue = ScopeRenderQueueOf<GradeScopes>()
     @State private var lutPreviewQueue = ScopeRenderQueueOf<[String: CGImage]>()
     @State private var lutPreviews: [String: CGImage] = [:]
+    @State private var displayedLUTKey: String?
     @State private var lutLibraryRevision = 0
     @State private var confirmLook: String?
     @State private var picking = false
@@ -313,9 +314,9 @@ struct CCStudioPanel: View {
         let current = g.text?["lut"]
         return VStack(alignment: .leading, spacing: 8) {
             LazyVGrid(columns: columns, spacing: 8) {
-                lutButton(g, nil, selected: current == nil)
+                lutButton(g, nil, selected: current == nil, previewKey: key)
                 ForEach(names.prefix(2), id: \.self) { name in
-                    lutButton(g, name, selected: current == name)
+                    lutButton(g, name, selected: current == name, previewKey: key)
                 }
             }
             HStack(spacing: 8) {
@@ -337,18 +338,21 @@ struct CCStudioPanel: View {
             if picking { pickerFrame(g) }
             LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(names.dropFirst(2), id: \.self) { name in
-                    lutButton(g, name, selected: current == name)
+                    lutButton(g, name, selected: current == name, previewKey: key)
                 }
             }
         }
         .task(id: key) {
+            lutPreviewQueue.invalidate()
             do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
             guard !Task.isCancelled, !state.isPlaying, !state.isLiveGesture else { return }
             refreshLUTPreviews(grade: g, names: names, time: frameTime, key: key)
         }
+        .onDisappear { lutPreviewQueue.invalidate() }
     }
 
-    @ViewBuilder private func lutButton(_ g: EffectInstance, _ name: String?, selected: Bool) -> some View {
+    @ViewBuilder private func lutButton(_ g: EffectInstance, _ name: String?, selected: Bool, previewKey: String) -> some View {
+        let preview = displayedLUTKey == previewKey ? lutPreviews[name ?? ""] : nil
         let tile = Button {
             state.mutate("LUT") { p in
                 guard let i = state.selectedIndex, let j = p.layers[i].effects.firstIndex(where: { $0.id == g.id }) else { return }
@@ -360,7 +364,7 @@ struct CCStudioPanel: View {
             VStack(alignment: .leading, spacing: 4) {
                 Color.black
                     .overlay {
-                        if let preview = lutPreviews[name ?? ""] {
+                        if let preview {
                             Image(decorative: preview, scale: 1).resizable().scaledToFit()
                                 .allowsHitTesting(false)
                         }
@@ -385,7 +389,7 @@ struct CCStudioPanel: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("cc-lut-\(name ?? "none")")
-        .accessibilityValue(lutPreviews[name ?? ""] == nil ? "Preview loading" : "Preview ready")
+        .accessibilityValue(preview == nil ? "Preview loading" : "Preview ready")
         if let name, !LUTLibrary.builtInFiles.contains(name) {
             tile.contextMenu {
                 Button(role: .destructive) {
@@ -406,14 +410,14 @@ struct CCStudioPanel: View {
         project.layers[index].effects[effectIndex].text?["lut"] = nil
         let previewProject = project
         let store = state.store
-        let root = state.rootProject.id
+        let root = state.compStack.first?.project.id ?? project.id
         let strength = min(1, max(0, GradeR4.num(grade, "lutStrength", time) / 100))
         lutPreviewQueue.submit(token: key) {
             guard let renderer = Renderer.shared,
-                  let image = renderer.renderImage(project: previewProject, time: time, maxDimension: 176,
+                  let image = renderer.renderInspectorImage(project: previewProject, time: time, maxDimension: 176,
                                                    mediaURL: { store.mediaURL($0, projectID: root) })?.cgImage else { return nil }
             return LUTPreviewImages.make(base: image, names: names, strength: Float(strength))
-        } apply: { lutPreviews = $0 }
+        } apply: { lutPreviews = $0; displayedLUTKey = key }
     }
 
     private func looksSection(_ g: EffectInstance) -> some View {

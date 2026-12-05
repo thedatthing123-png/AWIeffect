@@ -29,6 +29,7 @@ struct ValueScrubber: View {
     var allowBeyond = false
     /// Fixed units per bar width for precision transform controls.
     var precisionTravel: Double? = nil
+    var controlHeight: CGFloat = 32
 
     @State private var dragBase: Double?
     @State private var lastTranslation: CGFloat = 0
@@ -129,12 +130,14 @@ struct ValueScrubber: View {
             .onChange(of: touching) { _, down in if !down { finishDrag() } }
             .onDisappear { finishDrag() }
         }
-        .frame(height: 32)
+        .frame(height: controlHeight)
         .accessibilityElement()
         .accessibilityValue(Self.format(value, step: step, span: span) + unit)
         .accessibilityAdjustableAction { dir in
             let d = (step > 0 ? step : span / 100) * (dir == .increment ? 1 : -1)
-            onBegin(); onChange(quantize(value + d)); onEnd()
+            let next = quantize(value + d)
+            guard next != value else { return }
+            onBegin(); onChange(next); onEnd()
         }
     }
 

@@ -46,6 +46,7 @@ final class Renderer {
     private var previewBlurSampleCap: Int?
     private var effectiveBlurSampleCap: Int? { previewBlurSampleCap ?? Self.blurSampleCap }
     private static let previewStack = RenderStackExecutor(name: "AWIeffect Preview Renderer")
+    private static let inspectorStack = RenderStackExecutor(name: "AWIeffect Inspector Renderer")
 
     static let compFormat: MTLPixelFormat = .rgba16Float
     /// Nested comps available while encoding (root project's library), the pool and nesting depth in use.
@@ -1570,6 +1571,14 @@ final class Renderer {
         var bytes = [UInt8](repeating: 0, count: w * h * 4)
         out.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
         return (w, h, bytes)
+    }
+
+    func renderInspectorImage(project: Project, time: Double, maxDimension: Double, mediaURL: @escaping (String) -> URL) -> UIImage? {
+        var image: UIImage?
+        Self.inspectorStack.run {
+            image = self.renderImage(project: project, time: time, maxDimension: maxDimension, mediaURL: mediaURL)
+        }
+        return image
     }
 
     func renderImage(project: Project, time: Double, maxDimension: Double, mediaURL: @escaping (String) -> URL) -> UIImage? {

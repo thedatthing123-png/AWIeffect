@@ -52,7 +52,7 @@ struct BlendModePicker: View {
         let group = family ?? (layer.blendMode == .normal ? "Common" : layer.blendMode.group)
         let modes: [BlendMode] = group == "Common" ? [.normal, .multiply, .screen, .overlay, .softLight, .add]
             : [.normal] + BlendMode.allCases.filter { $0 != .normal && $0.group == group }
-        let time = state.currentTime
+        let time = state.project.snapToFrame(state.currentTime)
         let token = "\(state.project.id)|\(layer.id)|\(state.geometryRevision)|\(time)|\(group)|\(state.isPlaying)"
         VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -71,12 +71,13 @@ struct BlendModePicker: View {
             }
         }
         .task(id: token) {
+            queue.invalidate()
             guard !state.isPlaying else { return }
             do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
             let project = state.project
             guard let index = project.layers.firstIndex(where: { $0.id == layer.id }) else { return }
             let store = state.store
-            let root = state.rootProject.id
+            let root = state.compStack.first?.project.id ?? project.id
             let renderQueue = queue
             queue.submit(token: token) { [weak renderQueue] in
                 guard let renderer = Renderer.shared else { return [:] }
@@ -85,7 +86,7 @@ struct BlendModePicker: View {
                 for mode in modes {
                     guard renderQueue?.latestToken == token else { return nil }
                     preview.layers[index].blendMode = mode
-                    images[mode] = renderer.renderImage(project: preview, time: time, maxDimension: 160,
+                    images[mode] = renderer.renderInspectorImage(project: preview, time: time, maxDimension: 160,
                                                         mediaURL: { store.mediaURL($0, projectID: root) })?.cgImage
                 }
                 return images
@@ -95,6 +96,7 @@ struct BlendModePicker: View {
             }
         }
         .onChange(of: layer.id) { _, _ in family = nil }
+        .onDisappear { queue.invalidate() }
     }
 
     private func tile(_ mode: BlendMode, preview: CGImage?) -> some View {
@@ -135,10 +137,11 @@ struct BlendModePicker: View {
 struct MatteFromLayerSection: View {
     @ObservedObject var state: EditorState
     let layer: Layer
-    @State private var mode: TrackMatte = .alpha
+    @State private var pendingMode: TrackMatte = .alpha
 
     var body: some View {
         let current = state.matteSource(layer)
+        let mode = current?.1 ?? pendingMode
         VStack(alignment: .leading, spacing: 6) {
             Text("MATTE FROM ANY LAYER").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textDim).padding(.top, 6)
             if let cur = current {
@@ -155,17 +158,26 @@ struct MatteFromLayerSection: View {
             }
             HStack(spacing: 8) {
                 Menu {
-                    ForEach(TrackMatte.allCases.filter { $0 != .none }) { m in Button(m.title) { mode = m } }
+                    ForEach(TrackMatte.allCases.filter { $0 != .none }) { choice in
+                        Button {
+                            pendingMode = choice
+                            if let source = current?.0 { state.setMatteSource(source, mode: choice) }
+                        } label: {
+                            if choice == mode { Label(choice.title, systemImage: "checkmark") }
+                            else { Text(choice.title) }
+                        }
+                    }
                 } label: {
                     HStack { Text(mode.title).lineLimit(1); Image(systemName: "chevron.up.chevron.down").font(.system(size: 10)) }
                         .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accentGlow)
                         .frame(maxWidth: .infinity, minHeight: 44).background(RoundedRectangle(cornerRadius: 10).fill(Theme.surface))
                 }
                 Button {
-                    state.linkPickMatte = mode
-                    state.beginLinkPick()
+                    state.beginLayerPick(returnTo: .blending, prompt: "Tap a matte layer") { [weak state] source in
+                        if let source { state?.setMatteSource(source, mode: mode) }
+                    }
                 } label: {
-                    Label("Pick on Canvas", systemImage: "hand.tap").font(.system(size: 13, weight: .semibold))
+                    Label(current == nil ? "Pick on Canvas" : "Change Source", systemImage: "hand.tap").font(.system(size: 13, weight: .semibold))
                         .frame(maxWidth: .infinity, minHeight: 44).background(RoundedRectangle(cornerRadius: 10).fill(Theme.accent.opacity(0.35)))
                         .foregroundStyle(Theme.accentGlow)
                 }
@@ -173,6 +185,6 @@ struct MatteFromLayerSection: View {
             }
             Text("Uses that layer's alpha or brightness wherever it is in the stack. The matte layer still draws on its own.").font(.caption).foregroundStyle(Theme.textDim)
         }
-        .onAppear { if let m = current?.1 { mode = m } }
+        .disabled(layer.isLocked)
     }
 }

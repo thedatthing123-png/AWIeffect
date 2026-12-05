@@ -17,7 +17,7 @@ struct DrawingFiles {
         var name: String
         var modified = Date()
         let composition: UUID
-        let layer: UUID?
+        fileprivate(set) var layer: UUID?
         fileprivate var generation = UUID()
         fileprivate var active = 0
         fileprivate var reference: Int?
@@ -88,6 +88,39 @@ struct DrawingFiles {
         return next
     }
 
+    func updateActiveLayer(_ index: Int, in draft: Draft) throws -> Draft {
+        var next = draft
+        next.active = index
+        try write(next)
+        return next
+    }
+
+    func duplicate(_ draft: Draft) throws -> Draft {
+        var next = draft
+        next.id = UUID()
+        next.name += " Copy"
+        next.modified = Date()
+        next.generation = UUID()
+        let source = directory(draft.id).appendingPathComponent(draft.generation.uuidString, isDirectory: true)
+        let destination = directory(next.id)
+        let generation = destination.appendingPathComponent(next.generation.uuidString, isDirectory: true)
+        next.layer = nil
+        do {
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: source, to: generation)
+            let document = generation.appendingPathComponent("draw-\(draft.id.uuidString).json")
+            var contents = try JSONDecoder().decode(DrawingDoc.self, from: Data(contentsOf: document))
+            contents.id = next.id
+            try JSONEncoder().encode(contents).write(to: generation.appendingPathComponent("draw-\(next.id.uuidString).json"), options: .atomic)
+            try FileManager.default.removeItem(at: document)
+            try write(next)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+        return next
+    }
+
     func delete(_ draft: Draft) throws { try FileManager.default.removeItem(at: directory(draft.id)) }
 
     func thumbnail(_ draft: Draft) -> CGImage? {
@@ -154,7 +187,7 @@ struct DrawingFilesPanel: View {
                             Menu {
                                 Button("Rename") { name = draft.name; renaming = draft }
                                 Button("Duplicate") { duplicate(draft) }
-                                Button("Delete", role: .destructive) { removing = draft }.disabled(draft.id == active)
+                                Button(draft.id == active ? "Discard Drawing" : "Delete", role: .destructive) { removing = draft }
                             } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
                             .accessibilityLabel("Options for \(draft.name)")
                         }
@@ -234,9 +267,11 @@ struct ArtStudioWorkspace: View {
     private func save() -> Bool {
         let revision = engine.revision
         if savedRevision == nil && initialRevision == revision && !engine.animating { return true }
-        if savedRevision == revision, draft.active == engine.activeIndex,
-           draft.animating == engine.animating, draft.fps == engine.fps { return true }
         do {
+            if savedRevision == revision, draft.animating == engine.animating, draft.fps == engine.fps {
+                if draft.active != engine.activeIndex { draft = try files.updateActiveLayer(engine.activeIndex, in: draft) }
+                return true
+            }
             draft = try files.checkpoint(draft, engine: engine)
             savedRevision = revision
             return true
@@ -284,16 +319,26 @@ struct ArtStudioWorkspace: View {
     }
 
     private func duplicate(_ record: DrawingFiles.Draft) {
-        guard let copy = files.open(record) else { error = "Couldn't read “\(record.name)”."; showFiles = false; return }
-        do {
-            _ = try files.checkpoint(.init(name: record.name + " Copy", composition: record.composition, layer: nil), engine: copy)
-            reload()
-        } catch { self.error = error.localizedDescription; showFiles = false }
+        do { _ = try files.duplicate(record); reload() }
+        catch { self.error = error.localizedDescription; showFiles = false }
     }
 
     private func delete(_ record: DrawingFiles.Draft) {
-        guard record.id != draft.id else { return }
-        do { try files.delete(record); reload() }
-        catch { self.error = error.localizedDescription; showFiles = false }
+        do {
+            if record.id == draft.id {
+                guard let next = editor.makeDrawEngine(editing: draft.layer.flatMap { id in
+                    editor.project.layers.first { $0.id == id }
+                }) else { error = "Couldn't reset the drawing."; showFiles = false; return }
+                try files.delete(record)
+                engine = next
+                draft = .init(name: draft.name, composition: draft.composition, layer: draft.layer)
+                initialRevision = next.revision
+                savedRevision = nil
+                showFiles = false
+            } else {
+                try files.delete(record)
+            }
+            reload()
+        } catch { self.error = error.localizedDescription; showFiles = false }
     }
 }
