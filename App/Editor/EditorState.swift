@@ -1088,7 +1088,9 @@ final class EditorState: ObservableObject {
         }
     }
 
-    func mediaURL(_ name: String) -> URL { store.mediaURL(name, projectID: rootProject.id) }
+    func mediaURL(_ name: String) -> URL {
+        store.mediaURL(name, projectID: compStack.first?.project.id ?? project.id)
+    }
 }
 
 /// Breaks the CADisplayLink -> target retain cycle.

@@ -9,12 +9,15 @@ struct AWIeffectApp: App {
         CrashReporter.install()
         FontLibrary.shared.registerAll()
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
-            Renderer.shared?.clearImageCache()
-            BoneMeshGPU.clearCache()
-            VideoSources.shared.purgeCache()
-            ModelRenderer.shared?.clear()
-            CutoutEngine.shared.clear()
             EffectThumbnails.shared.clear()
+            DispatchQueue.global(qos: .utility).async {
+                Renderer.shared?.clearImageCache()
+                BoneMeshGPU.clearCache()
+                VideoSources.shared.purgeCache()
+                ModelRenderer.shared?.clear()
+                Text3DRenderer.shared?.clear()
+                CutoutEngine.shared.clear()
+            }
         }
         // Built-in LUT looks for CC Studio (written once, in the background).
         DispatchQueue.global(qos: .utility).async { LUTLibrary.shared.installBuiltIns() }

@@ -31,6 +31,40 @@ final class ResponsivePreviewTests:XCTestCase {
         let coordinator=MetalPreview.Coordinator();coordinator.updateProject(project,redrawToken:0,contentRevision:1)
         measure { for _ in 0..<1000 { coordinator.updateProject(project,redrawToken:0,contentRevision:1) } }
     }
+    @MainActor
+    func testPreviewSkipsUnchangedDrawsAndInvalidatesWhenSwitchingCameraView() {
+        let coordinator = MetalPreview.Coordinator()
+        var project = Project.new(name: "Preview", width: 160, height: 160, fps: 60, duration: 2)
+        project.layers = [project.makeLayer(name: "Camera", content: .camera, size: Vec2(1, 1))]
+        coordinator.updateProject(project, redrawToken: 0, contentRevision: 1)
+        func update(_ time: Double, playing: Bool = false) -> Bool {
+            coordinator.updateDisplay(time: time, zoom: 1, pan: .zero, qualityCap: 1, playing: playing, caching: true)
+        }
+        XCTAssertTrue(update(0))
+        XCTAssertFalse(update(0.001), "Unrelated UI updates at the same project frame should not redraw")
+        XCTAssertTrue(update(1.0 / 60))
+        XCTAssertTrue(update(1.0 / 60, playing: true))
+        project.layers[0].isVisible = false
+        coordinator.updateProject(project, redrawToken: 0, contentRevision: 1, isFreeView: true)
+        XCTAssertTrue(update(1.0 / 60, playing: true))
+        coordinator.setSuspended(true)
+        XCTAssertFalse(update(1.0 / 60, playing: true))
+        coordinator.setSuspended(false)
+        XCTAssertTrue(update(1.0 / 60, playing: true))
+    }
+
+    func testBackgroundPrerenderAvoidsCameraAndNestedCompositions() {
+        var project = Project.new(name: "Lookahead", width: 160, height: 160, fps: 60, duration: 2)
+        project.layers = [project.makeLayer(name: "Card", content: .solid, size: Vec2(50, 50))]
+        XCTAssertTrue(MetalPreview.Coordinator.canPrerender(project))
+        var camera = project.makeLayer(name: "Camera", content: .camera, size: Vec2(1, 1))
+        camera.isVisible = false
+        project.layers.append(camera)
+        XCTAssertFalse(MetalPreview.Coordinator.canPrerender(project))
+        project.layers[1].content = .precomp(id: UUID())
+        XCTAssertFalse(MetalPreview.Coordinator.canPrerender(project))
+    }
+
     func testSupersededPreviewRequestsStayCancelled() {
         let old=TextPresetPreviewRequest(),current=TextPresetPreviewRequest()
         old.cancel();old.cancel()

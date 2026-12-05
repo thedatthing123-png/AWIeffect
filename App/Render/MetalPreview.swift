@@ -24,6 +24,7 @@ struct MetalPreview: UIViewRepresentable {
     let redrawToken: Int
     /// Editor-owned revision avoids deep comparison of every layer on each playback tick.
     var contentRevision: UInt64? = nil
+    var isFreeView = false
     let mediaURL: (String) -> URL
     var viewZoom: CGFloat = 1
     var viewPan: CGSize = .zero
@@ -45,7 +46,6 @@ struct MetalPreview: UIViewRepresentable {
         v.framebufferOnly = true
         v.enableSetNeedsDisplay = true
         v.isPaused = true
-        v.preferredFramesPerSecond = 120
         // 2x backing store: indistinguishable on a phone preview, ~45% fewer pixels than 3x.
         v.contentScaleFactor = min(UIScreen.main.scale, 2)
         v.clearColor = MTLClearColor(red: 0.055, green: 0.043, blue: 0.078, alpha: 1)
@@ -56,16 +56,20 @@ struct MetalPreview: UIViewRepresentable {
     }
 
     func updateUIView(_ v: MTKView, context: Context) {
-        context.coordinator.updateProject(project, redrawToken: redrawToken, contentRevision: contentRevision)
-        context.coordinator.time = time
-        context.coordinator.mediaURL = mediaURL
-        context.coordinator.viewZoom = viewZoom
-        context.coordinator.qualityCap = qualityCap
-        context.coordinator.isPlaying = isPlaying
-        context.coordinator.cacheEnabled = cacheEnabled
-        context.coordinator.setSuspended(suspended)
-        context.coordinator.viewPan = CGSize(width: viewPan.width * v.contentScaleFactor, height: viewPan.height * v.contentScaleFactor)
-        v.setNeedsDisplay()
+        let coordinator = context.coordinator
+        coordinator.updateProject(project, redrawToken: redrawToken, contentRevision: contentRevision, isFreeView: isFreeView)
+        coordinator.mediaURL = mediaURL
+        coordinator.setSuspended(suspended)
+        let pan = CGSize(width: viewPan.width * v.contentScaleFactor, height: viewPan.height * v.contentScaleFactor)
+        if coordinator.updateDisplay(time: time, zoom: viewZoom, pan: pan, qualityCap: qualityCap,
+                                     playing: isPlaying, caching: cacheEnabled) {
+            v.setNeedsDisplay()
+        }
+    }
+
+    static func dismantleUIView(_ view: MTKView, coordinator: Coordinator) {
+        view.delegate = nil
+        coordinator.setSuspended(true)
     }
 
     final class Coordinator: NSObject, MTKViewDelegate {
@@ -74,10 +78,14 @@ struct MetalPreview: UIViewRepresentable {
         private(set) var renderRevision = 0
         private var lastRedrawToken: Int?
         private var lastContentRevision: UInt64?
+        private var lastFreeView = false
+        private var displayedRevision: Int?
+        private var allowsLookahead = false
+        private var memoryObserver: NSObjectProtocol?
         private var suppressFullUntil: TimeInterval = 0
         private var prerenderInFlight = false
 
-        func updateProject(_ next: Project, redrawToken: Int, contentRevision: UInt64? = nil) {
+        func updateProject(_ next: Project, redrawToken: Int, contentRevision: UInt64? = nil, isFreeView: Bool = false) {
             let changed:Bool
             if let contentRevision {
                 changed = project?.id != next.id || lastContentRevision != contentRevision || lastRedrawToken != redrawToken
@@ -85,15 +93,50 @@ struct MetalPreview: UIViewRepresentable {
                 // Derived camera/cutout/mesh views without a revision keep the safe comparison.
                 changed = project != next || lastRedrawToken != redrawToken || lastContentRevision != nil
             }
-            if changed {
+            if changed || lastFreeView != isFreeView {
                 renderRevision += 1
                 cache.removeAll(); cacheOrder.removeAll(); cacheBytes = 0
-                cacheToken = ""; prerenderToken = ""
-                prerenderWork?.cancel(); settleWork?.cancel()
-                pendingRedraw = true
+                cacheToken = ""
+                cancelDeferredRendering()
+                allowsLookahead = Self.canPrerender(next)
+                publishCache()
             }
-            project = next; lastRedrawToken = redrawToken; lastContentRevision = contentRevision
+            project = next
+            lastRedrawToken = redrawToken
+            lastContentRevision = contentRevision
+            lastFreeView = isFreeView
         }
+        static func canPrerender(_ project: Project) -> Bool {
+            guard (1...12).contains(project.layers.count) else { return false }
+            return !project.layers.contains { layer in
+                if layer.isGroup || layer.is3D || layer.text?.text3D != nil || layer.activeRelight != nil || layer.trackMatte != .none || layer.clipToBelow {
+                    return true
+                }
+                switch layer.content {
+                case .camera, .model, .light, .precomp, .video: return true
+                default: return false
+                }
+            }
+        }
+
+        func updateDisplay(time: Double, zoom: CGFloat, pan: CGSize, qualityCap: Double,
+                           playing: Bool, caching: Bool) -> Bool {
+            let fps = max(project?.fps ?? 30, 1)
+            let changed = displayedRevision != renderRevision || (self.time * fps).rounded() != (time * fps).rounded()
+                || viewZoom != zoom || viewPan != pan || self.qualityCap != qualityCap
+                || isPlaying != playing || cacheEnabled != caching
+            guard changed else { return false }
+            cancelDeferredRendering()
+            displayedRevision = renderRevision
+            self.time = time
+            viewZoom = zoom
+            viewPan = pan
+            self.qualityCap = qualityCap
+            isPlaying = playing
+            cacheEnabled = caching
+            return !suspended
+        }
+
         var time: Double = 0
         var mediaURL: ((String) -> URL)?
         var viewZoom: CGFloat = 1
@@ -102,8 +145,14 @@ struct MetalPreview: UIViewRepresentable {
         var isPlaying = false
         var cacheEnabled = true
         private var suspended = false
+        private var requestGeneration: UInt64 = 0
         /// The preview retains two scratch sets, matching its maximum number of frames in flight.
-        private lazy var pools: [TexturePool] = (0..<2).compactMap { _ in Renderer.shared?.makePool(spareLimit: 32 * 1024 * 1024) }
+        private var pools: [TexturePool] = []
+        private func preparePools(_ renderer: Renderer) {
+            if pools.isEmpty {
+                pools = (0..<2).map { _ in renderer.makePool(spareLimit: 24 * 1024 * 1024) }
+            }
+        }
         private var composites: [MTLTexture?] = [nil, nil]
         private var frame = 0
         private let inFlight = DispatchSemaphore(value: 2)
@@ -125,33 +174,53 @@ struct MetalPreview: UIViewRepresentable {
         private var cacheOrder: [Int] = []
         private var cacheToken = ""
         private var cacheBytes = 0
-        private static let cacheBudget = 64 * 1024 * 1024
+        private var cacheBudget: Int { (allowsLookahead ? 48 : 16) * 1024 * 1024 }
 
         override init() {
             super.init()
-            NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            memoryObserver = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification,
+                                                                      object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
-                self.cache.removeAll(); self.cacheOrder.removeAll(); self.cacheBytes = 0
-                self.cacheToken = ""; self.prerenderToken = ""
-                self.prerenderWork?.cancel(); self.settleWork?.cancel()
-                self.pools.forEach { $0.purge() }; self.prerenderPool?.purge()
-                self.composites = [nil, nil]
+                self.releasePreviewResources()
                 self.suppressFullUntil = ProcessInfo.processInfo.systemUptime + 10
-                self.forceFull = false; self.quality = min(self.quality, 0.5)
+                self.quality = min(self.quality, 0.5)
             }
         }
 
-        func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { view.setNeedsDisplay() }
+        deinit {
+            if let memoryObserver { NotificationCenter.default.removeObserver(memoryObserver) }
+        }
+
+        func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+            cancelDeferredRendering()
+            view.setNeedsDisplay()
+        }
 
         func setSuspended(_ value: Bool) {
             guard value != suspended else { return }
             suspended = value
-            guard value else { return }
-            cache.removeAll(); cacheOrder.removeAll(); cacheBytes = 0
-            cacheToken = ""; prerenderToken = ""
-            prerenderWork?.cancel(); settleWork?.cancel()
+            displayedRevision = nil
+            if value { releasePreviewResources() }
+        }
+
+        private func cancelDeferredRendering() {
+            requestGeneration &+= 1
+            prerenderWork?.cancel()
+            prerenderWork = nil
+            settleWork?.cancel()
+            settleWork = nil
             forceFull = false
-            pools.forEach { $0.purge() }; prerenderPool?.purge()
+        }
+
+        private func releasePreviewResources() {
+            cancelDeferredRendering()
+            cache.removeAll()
+            cacheOrder.removeAll()
+            cacheBytes = 0
+            cacheToken = ""
+            // Submitted command buffers retain their resources until completion.
+            pools.removeAll()
+            prerenderPool = nil
             composites = [nil, nil]
             publishCache()
         }
@@ -165,7 +234,7 @@ struct MetalPreview: UIViewRepresentable {
             else { cacheOrder.append(idx) }
             cacheBytes += tex.allocatedSize
             cache[idx] = tex
-            while cacheBytes > Self.cacheBudget, let old = cacheOrder.first {
+            while cacheBytes > cacheBudget, let old = cacheOrder.first {
                 cacheOrder.removeFirst()
                 if let t = cache.removeValue(forKey: old) { cacheBytes -= t.allocatedSize }
             }
@@ -188,63 +257,80 @@ struct MetalPreview: UIViewRepresentable {
 
         // MARK: Background render (AE-style): while paused, render the frames after the playhead at full quality.
         private var prerenderWork: DispatchWorkItem?
-        private var prerenderToken = ""
-        private lazy var prerenderPool: TexturePool? = Renderer.shared?.makePool(spareLimit: 24 * 1024 * 1024)
+        private var prerenderPool: TexturePool?
 
         private func schedulePrerender(from start: Int, size: (Int, Int), scale: Double) {
-            prerenderWork?.cancel()
-            guard cacheEnabled, !isPlaying, ProcessInfo.processInfo.systemUptime >= suppressFullUntil, let project else { return }
-            // Complex camera/3D work gets the current frame first, without filling a second GPU workload.
-            guard !project.layers.isEmpty, project.layers.count <= 12, !project.layers.contains(where: {
-                $0.is3D || $0.content == .model || $0.content == .light || $0.activeRelight != nil
-            }) else { return }
-            let token = cacheToken
-            prerenderToken = token
-            let last = min(Int((project.duration * max(project.fps, 1)).rounded(.down)) - 1, start + Int(max(project.fps, 1) * 3))
-            var next = start + 1
-            func step() {
-                // Stop as soon as anything changes (editing, playing, another frame, memory).
-                guard !self.suspended, self.prerenderToken == token, self.cacheToken == token, self.cacheEnabled, !self.isPlaying, next <= last,
-                      let r = Renderer.shared, let p = self.project, let media = self.mediaURL, let pool = self.prerenderPool else { return }
-                if self.prerenderInFlight {
-                    let retry = DispatchWorkItem { step() }; self.prerenderWork = retry
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: retry)
-                    return
-                }
-                while next <= last, self.cache[next] != nil { next += 1 }
-                guard next <= last, self.cacheBytes < Self.cacheBudget * 9 / 10,
-                      let tex = r.makeCompTexture(width: size.0, height: size.1), let cb = r.queue.makeCommandBuffer() else { return }
-                self.prerenderInFlight = true
-                pool.recycle()
-                Renderer.blurSampleCap = 12
-                r.encodePreview(project: p, time: Double(next) / max(p.fps, 1), renderScale: scale, into: tex, commandBuffer: cb, pool: pool, mediaURL: media)
-                let idx = next
-                cb.addCompletedHandler { [weak self] buffer in
-                    let completed = buffer.status == .completed
-                    DispatchQueue.main.async {
-                        guard let self else { return }
-                        self.prerenderInFlight = false
-                        guard completed, self.cacheEnabled, !self.isPlaying,
-                              self.cacheToken == token, self.prerenderToken == token else { return }
-                        self.remember(tex, frame: idx)
-                        // One frame at a time, with a breath between, so the UI never stutters.
-                        let w = DispatchWorkItem { step() }
-                        self.prerenderWork = w
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.012, execute: w)
-                    }
-                }
-                cb.commit()
-                next += 1
-            }
-            let w = DispatchWorkItem { step() }
-            prerenderWork = w
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: w)
+            guard allowsLookahead, cacheEnabled, !isPlaying, !suspended,
+                  ProcessInfo.processInfo.systemUptime >= suppressFullUntil, let project else { return }
+            let fps = max(project.fps, 1)
+            let last = min(Int((project.duration * fps).rounded(.down)) - 1, start + Int(fps * 3))
+            enqueuePrerender(from: start + 1, through: last, size: size, scale: scale,
+                             generation: requestGeneration, delay: 0.4)
         }
+
+        private func enqueuePrerender(from start: Int, through last: Int, size: (Int, Int), scale: Double,
+                                      generation: UInt64, delay: Double) {
+            prerenderWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                self?.prerender(from: start, through: last, size: size, scale: scale, generation: generation)
+            }
+            prerenderWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+
+        private func prerender(from start: Int, through last: Int, size: (Int, Int), scale: Double, generation: UInt64) {
+            guard requestGeneration == generation, allowsLookahead, cacheEnabled, !isPlaying, !suspended,
+                  ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue,
+                  cacheBytes < cacheBudget * 9 / 10, let renderer = Renderer.shared,
+                  let project, let mediaURL else { return }
+            guard !prerenderInFlight else {
+                enqueuePrerender(from: start, through: last, size: size, scale: scale, generation: generation, delay: 0.05)
+                return
+            }
+            var index = start
+            while index <= last, cache[index] != nil { index += 1 }
+            guard index <= last, inFlight.wait(timeout: .now()) == .success else { return }
+            let slot = inFlight
+            guard let texture = renderer.makeCompTexture(width: size.0, height: size.1),
+                  let buffer = renderer.queue.makeCommandBuffer() else { slot.signal(); return }
+            let pool = prerenderPool ?? renderer.makePool(spareLimit: 12 * 1024 * 1024)
+            prerenderPool = pool
+            prerenderInFlight = true
+            let frameIndex = index
+            buffer.addCompletedHandler { [weak self] buffer in
+                slot.signal()
+                let completed = buffer.status == .completed
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.prerenderInFlight = false
+                    if self.pendingRedraw {
+                        self.pendingRedraw = false
+                        self.previewView?.setNeedsDisplay()
+                    }
+                    guard completed, self.requestGeneration == generation else { return }
+                    self.remember(texture, frame: frameIndex)
+                    self.enqueuePrerender(from: frameIndex + 1, through: last, size: size, scale: scale,
+                                          generation: generation, delay: 0.012)
+                }
+            }
+            Renderer.submitPreview {
+                pool.recycle()
+                renderer.encode(project: project, time: Double(frameIndex) / max(project.fps, 1), renderScale: scale,
+                                into: texture, commandBuffer: buffer, pool: pool, mediaURL: mediaURL, previewSamples: 12)
+                buffer.commit()
+            }
+        }
+
+        private weak var previewView: MTKView?
 
         func draw(in view: MTKView) {
             guard !suspended, let r = Renderer.shared, let project, let mediaURL else { return }
+            previewView = view
             let ds = view.drawableSize
             guard project.width > 0, project.height > 0, ds.width > 0, ds.height > 0 else { return }
+            guard ds.width.isFinite, ds.height.isFinite, viewZoom.isFinite, viewZoom > 0,
+                  viewPan.width.isFinite, viewPan.height.isFinite, time.isFinite,
+                  (time * project.fps).isFinite else { return }
             let openingID = startupProjectID
             if let openingID { CrashReporter.editorStage("Preview draw started", projectID: openingID) }
             let base = fitRect(compWidth: project.width, compHeight: project.height, in: ds)
@@ -254,14 +340,19 @@ struct MetalPreview: UIViewRepresentable {
                                 2048 / Double(max(project.width, project.height))) * qualityCap
             let fw = max(1, Int((Double(project.width) * fullScale).rounded()))
             let fh = max(1, Int((Double(project.height) * fullScale).rounded()))
-            let frameIdx = Int((time * max(project.fps, 1)).rounded())
+            guard let frameIdx = Int(exactly: (time * max(project.fps, 1)).rounded()) else { return }
             // Always render exactly on a frame (like export). Mixing in-between times with cached whole frames made
             // keyframed layers and the camera jitter against the footage.
             let frameTime = Double(frameIdx) / max(project.fps, 1)
 
             // Project edited / view resized: forget cached frames.
             let tk = token(project, fw, fh)
-            if tk != cacheToken { cache.removeAll(); cacheOrder.removeAll(); cacheBytes = 0; cacheToken = tk; prerenderWork?.cancel(); publishCache() }
+            if tk != cacheToken {
+                cache.removeAll(); cacheOrder.removeAll(); cacheBytes = 0; cacheToken = tk
+                cancelDeferredRendering()
+                publishCache()
+            }
+            let generation = requestGeneration
 
             // Never block the main thread waiting on the GPU: skip this frame and redraw when one finishes.
             if inFlight.wait(timeout: .now()) == .timedOut {
@@ -270,8 +361,8 @@ struct MetalPreview: UIViewRepresentable {
             }
             let sem = inFlight
             // Acquiring a drawable can wait for the display. Check capacity first.
-            guard let drawable=view.currentDrawable,let rpd=view.currentRenderPassDescriptor,
-                  let cb=r.queue.makeCommandBuffer() else { sem.signal();return }
+            guard let drawable = view.currentDrawable, let cb = r.queue.makeCommandBuffer() else { sem.signal(); return }
+            let clearColor = view.clearColor
             if let openingID { CrashReporter.editorStage("Drawable acquired", projectID: openingID) }
             // While playing at reduced quality (heavy effects), don't mix in sharp cached frames: alternating sharp / soft
             // frames looked like a twitch. Every frame of the playback stays the same sharpness.
@@ -281,7 +372,7 @@ struct MetalPreview: UIViewRepresentable {
             var renderedFull = false
             var rendered = false
             var cacheCandidate: MTLTexture?
-            let cpuStarted=ProcessInfo.processInfo.systemUptime
+            var compositePass: (() -> Void)?
             if shown == nil {
                 let steps: [Double] = [1, 0.75, 0.5, 0.35, 0.25]
                 // Alight Motion-style playback: one steady, lighter quality for the whole play (a bit soft, never
@@ -294,11 +385,13 @@ struct MetalPreview: UIViewRepresentable {
                 let requested = forceFull && ProcessInfo.processInfo.systemUptime >= suppressFullUntil ? 1 : (playQuality ?? (steps.first { $0 <= quality + 1e-6 } ?? 0.25))
                 // Gestures get an immediate lighter frame. On release the unchanged
                 // full-quality settle path restores detail; export is unaffected.
-                let q = cacheEnabled ? requested : min(0.5,requested)
+                let warm = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+                let q = !cacheEnabled || (warm && playing) ? min(0.5, requested) : requested
                 let scale = fullScale * q
                 let w = max(1, Int((Double(project.width) * scale).rounded()))
                 let h = max(1, Int((Double(project.height) * scale).rounded()))
                 renderedFull = q >= 0.999
+                preparePools(r)
                 guard pools.count == composites.count else { sem.signal(); return }
                 let slot = frame % pools.count
                 let target: MTLTexture
@@ -314,11 +407,13 @@ struct MetalPreview: UIViewRepresentable {
                 }
                 let pool = pools[slot]
                 frame += 1
-                pool.recycle()
-                // Preview: lighter motion blur while playing, finer when paused (export always renders the full count).
-                Renderer.blurSampleCap = isPlaying ? 4 : (renderedFull ? 12 : 6)
-                if let openingID { CrashReporter.editorStage("Encoding first preview composition", projectID: openingID) }
-                r.encodePreview(project: project, time: frameTime, renderScale: scale, into: target, commandBuffer: cb, pool: pool, mediaURL: mediaURL)
+                let previewSamples = playing ? 4 : (renderedFull ? 12 : 6)
+                if let openingID { CrashReporter.editorStage("Queued first preview composition", projectID: openingID) }
+                compositePass = {
+                    pool.recycle()
+                    r.encode(project: project, time: frameTime, renderScale: scale, into: target, commandBuffer: cb,
+                             pool: pool, mediaURL: mediaURL, previewSamples: previewSamples)
+                }
                 if renderedFull && cacheEnabled { cacheCandidate = target }
                 shown = target
                 rendered = true
@@ -328,66 +423,85 @@ struct MetalPreview: UIViewRepresentable {
             let full = renderedFull
             if full && !playing && cacheEnabled { schedulePrerender(from: frameIdx, size: (fw, fh), scale: fullScale) }
             if playing { prerenderWork?.cancel() }
-            let cpuTime=ProcessInfo.processInfo.systemUptime-cpuStarted
-            cb.addCompletedHandler { [weak self, weak view, rendered, cacheCandidate] buffer in
-                sem.signal()
-                let completed = buffer.status == .completed
-                let gpu = buffer.gpuEndTime - buffer.gpuStartTime
-                let frameCost=max(gpu,cpuTime)
-                DispatchQueue.main.async {
-                    guard let self, !self.suspended else { return }
-                    if completed, let cacheCandidate, self.cacheEnabled && self.cacheToken == tk {
-                        self.remember(cacheCandidate, frame: frameIdx)
+            guard let texture = shown else { sem.signal(); return }
+            if let openingID { CrashReporter.editorStage("Queued first preview presentation", projectID: openingID) }
+            // The worker owns encoding and submission order. The UI only hands it a bounded snapshot.
+            Renderer.submitPreview { [weak self, weak view, compositePass, rendered, cacheCandidate] in
+                let cpuStarted = ProcessInfo.processInfo.systemUptime
+                compositePass?()
+                let cpuTime = ProcessInfo.processInfo.systemUptime - cpuStarted
+                let pass = MTLRenderPassDescriptor()
+                pass.colorAttachments[0].texture = drawable.texture
+                pass.colorAttachments[0].loadAction = .clear
+                pass.colorAttachments[0].storeAction = .store
+                pass.colorAttachments[0].clearColor = clearColor
+                guard let encoder = cb.makeRenderCommandEncoder(descriptor: pass) else {
+                    cb.addCompletedHandler { _ in
+                        sem.signal()
+                        DispatchQueue.main.async {
+                            guard let self, self.pendingRedraw, !self.suspended else { return }
+                            self.pendingRedraw = false
+                            view?.setNeedsDisplay()
+                        }
                     }
-                    if !completed {
-                        self.pools.forEach { $0.purge() }
-                        self.forceFull = false
-                        self.quality = min(self.quality, 0.5)
-                        self.suppressFullUntil = ProcessInfo.processInfo.systemUptime + 3
-                    }
-                    if rendered {
-                        // Budget ≈16 ms (60 fps): heavy frames drop resolution (down to 1/4 while playing), light ones recover.
-                        let floor = playing ? 0.25 : 0.5
-                        if frameCost > 0.018 { self.heavyRun += 1; self.lightRun = 0 } else if frameCost < 0.008 { self.lightRun += 1; self.heavyRun = 0 } else { self.heavyRun = 0; self.lightRun = 0 }
-                        if self.heavyRun >= 3 || frameCost > 0.05 { self.quality = max(floor, self.quality * (frameCost > 0.04 ? 0.7 : 0.85)); self.heavyRun = 0 }
-                        else if self.lightRun >= 12 && !playing && self.cacheEnabled { self.quality = min(1, self.quality * 1.15); self.lightRun = 0 }
-                    }
-                    if self.pendingRedraw { self.pendingRedraw = false; view?.setNeedsDisplay() }
-                    // Settle: when nothing changes for a moment, show this frame at full quality.
-                    if rendered && !full && !playing && self.cacheEnabled && ProcessInfo.processInfo.systemUptime >= self.suppressFullUntil {
-                        self.settleWork?.cancel()
-                        let w = DispatchWorkItem { [weak self, weak view] in self?.forceFull = true; view?.setNeedsDisplay() }
-                        self.settleWork = w
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: w)
-                    }
+                    cb.commit()
+                    return
                 }
-            }
-            guard let tex = shown else { cb.commit(); return }
-            rpd.colorAttachments[0].loadAction = .clear
-            guard let enc = cb.makeRenderCommandEncoder(descriptor: rpd) else { cb.commit(); return }
-            enc.setViewport(MTLViewport(originX: Double(fit.minX), originY: Double(fit.minY),
-                                        width: Double(fit.width), height: Double(fit.height), znear: 0, zfar: 1))
-            enc.setRenderPipelineState(r.displayPSO)
-            enc.setFragmentTexture(tex, index: 0)
-            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            enc.endEncoding()
-            if let openingID {
-                CrashReporter.editorStage("Submitting first preview frame", projectID: openingID)
-                cb.addCompletedHandler { [weak self] buffer in
+                encoder.setViewport(MTLViewport(originX: Double(fit.minX), originY: Double(fit.minY),
+                                                width: Double(fit.width), height: Double(fit.height), znear: 0, zfar: 1))
+                encoder.setRenderPipelineState(r.displayPSO)
+                encoder.setFragmentTexture(texture, index: 0)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                encoder.endEncoding()
+                cb.addCompletedHandler { [weak self, weak view, rendered, cacheCandidate] buffer in
+                    sem.signal()
                     let completed = buffer.status == .completed
-                    let error = buffer.error.map { String(String(describing: $0).prefix(240)) }
+                    let gpu = buffer.gpuEndTime - buffer.gpuStartTime
+                    let frameCost=max(gpu,cpuTime)
                     DispatchQueue.main.async {
-                        if completed {
-                            CrashReporter.editorFirstFrame(projectID: openingID)
-                            self?.startupProjectID = nil
-                        } else {
-                            CrashReporter.editorStage("Preview GPU error: \(error ?? "unknown")", projectID: openingID)
+                        guard let self, !self.suspended else { return }
+                        if let openingID, self.startupProjectID == openingID {
+                            if completed {
+                                CrashReporter.editorFirstFrame(projectID: openingID)
+                                self.startupProjectID = nil
+                            } else {
+                                let error = buffer.error.map { String(String(describing: $0).prefix(240)) }
+                                CrashReporter.editorStage("Preview GPU error: \(error ?? "unknown")", projectID: openingID)
+                            }
+                        }
+                        if completed, let cacheCandidate, self.cacheEnabled && self.cacheToken == tk && self.requestGeneration == generation {
+                            self.remember(cacheCandidate, frame: frameIdx)
+                        }
+                        if !completed {
+                            self.releasePreviewResources()
+                            self.quality = min(self.quality, 0.5)
+                            self.suppressFullUntil = ProcessInfo.processInfo.systemUptime + 3
+                        }
+                        if rendered {
+                            // Budget ≈16 ms (60 fps): heavy frames drop resolution (down to 1/4 while playing), light ones recover.
+                            let floor = playing ? 0.25 : 0.5
+                            if frameCost > 0.018 { self.heavyRun += 1; self.lightRun = 0 } else if frameCost < 0.008 { self.lightRun += 1; self.heavyRun = 0 } else { self.heavyRun = 0; self.lightRun = 0 }
+                            if self.heavyRun >= 3 || frameCost > 0.05 { self.quality = max(floor, self.quality * (frameCost > 0.04 ? 0.7 : 0.85)); self.heavyRun = 0 }
+                            else if self.lightRun >= 12 && !playing && self.cacheEnabled { self.quality = min(1, self.quality * 1.15); self.lightRun = 0 }
+                        }
+                        if self.pendingRedraw { self.pendingRedraw = false; view?.setNeedsDisplay() }
+                        // Settle: when nothing changes for a moment, show this frame at full quality.
+                        if rendered && !full && !playing && self.cacheEnabled && self.requestGeneration == generation
+                            && ProcessInfo.processInfo.systemUptime >= self.suppressFullUntil {
+                            self.settleWork?.cancel()
+                            let w = DispatchWorkItem { [weak self, weak view] in
+                                guard let self, self.requestGeneration == generation else { return }
+                                self.forceFull = true
+                                view?.setNeedsDisplay()
+                            }
+                            self.settleWork = w
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: w)
                         }
                     }
                 }
+                cb.present(drawable)
+                cb.commit()
             }
-            cb.present(drawable)
-            cb.commit()
         }
     }
 }

@@ -82,6 +82,32 @@ final class EditorPolishUITests: XCTestCase {
         try XCUIScreen.main.screenshot().pngRepresentation.write(to: output.appendingPathComponent("3d-scene-key-move.png"))
     }
 
+    func testReturnFromCameraViewAfterChangingShot() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTesting", "-uiTesting-sceneWorkspace"]
+        app.launch()
+        let addCamera = app.buttons["scene-add-camera"].firstMatch
+        XCTAssertTrue(addCamera.waitForExistence(timeout: 15))
+        addCamera.tap()
+        XCTAssertTrue(app.staticTexts["Active"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["3D Scene Camera Move"].tap()
+        let keyMove = app.buttons["scene-key-camera-move"].firstMatch
+        XCTAssertTrue(keyMove.waitForExistence(timeout: 5))
+        keyMove.tap()
+        app.buttons["3D Scene Scene"].tap()
+
+        let cameraView = app.switches["Camera View"].firstMatch
+        XCTAssertTrue(cameraView.waitForExistence(timeout: 5))
+        for _ in 0..<3 {
+            XCTAssertEqual(cameraView.value as? String, "1")
+            cameraView.tap()
+            XCTAssertEqual(cameraView.value as? String, "0")
+            XCTAssertTrue(addCamera.isHittable)
+            cameraView.tap()
+        }
+        XCTAssertEqual(cameraView.value as? String, "1")
+    }
+
     func testLightingStudioKeepsLayerLightingAccessible() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTesting", "-uiTesting-lightingStudio"]

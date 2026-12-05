@@ -17,7 +17,7 @@ final class TransformAnd3DTests: XCTestCase {
 
     func testEdgeHandleStretchesOneAxis() throws {
         let s = state()
-        let h = CanvasHandles.handles(s.selectedLayer!, project: s.project, time: 0, fit: fit)
+        let h = CanvasHandles.handles(s.selectedLayer!, project: s.project, time: 0, fit: fit)!
         let right = h.edges[1]
         let d = try XCTUnwrap(s.beginCanvasDrag(at: right, comp: Vec2(right.x, right.y), fit: fit))
         s.updateCanvasDrag(d, comp: Vec2(right.x + 40, right.y))

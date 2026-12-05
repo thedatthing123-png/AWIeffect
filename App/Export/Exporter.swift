@@ -603,6 +603,10 @@ final class RenderStackExecutor: TaskExecutor, @unchecked Sendable {
 
     deinit { work.close() }
 
+    func submit(_ operation: @escaping () -> Void) {
+        work.submit(operation)
+    }
+
     func run(_ operation: @escaping () -> Void) {
         let done = DispatchSemaphore(value: 0)
         work.submit {

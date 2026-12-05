@@ -126,6 +126,11 @@ final class TexturePool {
         return t
     }
 
+    /// Remove a failed render's destination so another queue cannot reuse it in flight.
+    func discard(_ texture: MTLTexture) {
+        used.removeAll { $0 === texture }
+    }
+
     /// A layer's scratch resources may be reused by subsequent encoders in the SAME
     /// command buffer after that layer's final composite. Metal tracks read/write hazards.
     /// The frame's pool must still never be shared with another in-flight command buffer.

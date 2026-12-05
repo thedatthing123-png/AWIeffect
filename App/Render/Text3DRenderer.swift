@@ -66,6 +66,7 @@ final class Text3DRenderer {
     private let queue: MTLCommandQueue?
     private let lock = NSLock()
     private var renderers: [SCNRenderer] = []
+    private var unfinishedBuffer: MTLCommandBuffer?
     private struct Target { let color: MTLTexture; let view: MTLTexture; let depth: MTLTexture }
     private var targets: [String: Target] = [:]
     private var geometries: [Text3DMeshKey: SCNGeometry] = [:]
@@ -234,7 +235,10 @@ final class Text3DRenderer {
         depthDesc.storageMode = .private
         guard let color = device.makeTexture(descriptor: colorDesc), let depth = device.makeTexture(descriptor: depthDesc),
               let view = color.makeTextureView(pixelFormat: .bgra8Unorm) else { return nil }
-        if targets.count >= 4 { targets.removeAll() }
+        let retained = targets.values.reduce(0) { $0 + $1.color.allocatedSize + $1.depth.allocatedSize }
+        if retained + color.allocatedSize + depth.allocatedSize > 32 * 1024 * 1024 || targets.count >= 4 {
+            targets.removeAll()
+        }
         let t = Target(color: color, view: view, depth: depth)
         targets[key] = t
         return t
@@ -245,6 +249,10 @@ final class Text3DRenderer {
     func render(glyphs: [Text3DGlyph], options: Text3DOptions, time: Double, placement: ModelScenePlacement,
                 size: CGSize, pool: TexturePool? = nil) -> MTLTexture? {
         lock.lock(); defer { lock.unlock() }
+        if let unfinishedBuffer {
+            guard unfinishedBuffer.status == .completed || unfinishedBuffer.status == .error else { return nil }
+            self.unfinishedBuffer = nil
+        }
         let width = Int(size.width.rounded()), height = Int(size.height.rounded())
         guard width > 0, height > 0, width <= TexturePool.maxSide, height <= TexturePool.maxSide,
               let queue = queue, let rt = target(width: width, height: height) else { return nil }
@@ -329,15 +337,21 @@ final class Text3DRenderer {
             guard let t = device.makeTexture(descriptor: d) else { return nil }
             output = t
         }
-        if let blit = buffer.makeBlitCommandEncoder() {
-            blit.copy(from: rt.view, to: output)
-            blit.endEncoding()
+        guard output.width == width, output.height == height,
+              let blit = buffer.makeBlitCommandEncoder() else { return nil }
+        blit.copy(from: rt.view, to: output)
+        blit.endEncoding()
+        let completed = DispatchSemaphore(value: 0)
+        buffer.addCompletedHandler { [renderer] _ in
+            withExtendedLifetime(renderer) {}
+            completed.signal()
         }
-        buffer.addCompletedHandler { [renderer] _ in withExtendedLifetime(renderer) {} }
         buffer.commit()
-        // This result is consumed on a different command queue. Never hand out
-        // a partially written texture or tear down its scene after a timeout.
-        buffer.waitUntilCompleted()
+        guard completed.wait(timeout: .now() + 2) == .success else {
+            unfinishedBuffer = buffer
+            pool?.discard(output)
+            return nil
+        }
         guard buffer.status == .completed else {
             NSLog("Text 3D rendering failed: %@",buffer.error?.localizedDescription ?? "Unknown Metal error")
             return nil

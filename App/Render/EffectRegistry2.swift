@@ -310,7 +310,7 @@ extension EffectRegistry {
     static let deepGlow = EffectDefinition(
         id: "awi.deepGlow", name: "Deep Glow", category: .color, aeMatchNames: ["PEDeepGlow", "PEDG2"],
         summary: "Long-tailed multiscale light falloff with soft thresholding, gamma correction and bounded-resolution processing. No random flicker or noise.",
-        params: [.number("radius", "Radius", 120, 0.1, 8000, unit: "px"), .number("exposure", "Exposure", 0, -10, 10, step: 0.01),
+        params: [.number("radius", "Radius", 120, 0.1, 8000, step: 0.1, unit: "px", scrubTravel: 180), .number("exposure", "Exposure", 0, -10, 10, step: 0.01),
                  .number("threshold", "Threshold", 0, 0, 100, unit: "%"), .number("softness", "Threshold Softness", 8, 0.1, 100, unit: "%"),
                  .color("tint", "Tint", .white), .number("aberration", "Chromatic Aberration", 0, 0, 200, unit: "px"),
                  .number("saturation", "Glow Saturation", 30, 0, 300, unit: "%"), .number("falloff", "Falloff", 1, 0.3, 3, step: 0.01),

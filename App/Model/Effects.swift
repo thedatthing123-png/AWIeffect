@@ -72,9 +72,11 @@ struct ParamDef: Identifiable {
     let defaultValue: ParamValue
     /// AE parameter match-name suffix order (for .aep import mapping later).
     var aeIndex: Int? = nil
+    /// Optional drag sensitivity for controls with a wide numeric range.
+    var scrubTravel: Double? = nil
 
-    static func number(_ id: String, _ name: String, _ def: Double, _ min: Double, _ max: Double, step: Double = 0, unit: String = "", ae: Int? = nil) -> ParamDef {
-        ParamDef(id: id, name: name, kind: .number(min: min, max: max, step: step, unit: unit), defaultValue: .number(Animated(def)), aeIndex: ae)
+    static func number(_ id: String, _ name: String, _ def: Double, _ min: Double, _ max: Double, step: Double = 0, unit: String = "", ae: Int? = nil, scrubTravel: Double? = nil) -> ParamDef {
+        ParamDef(id: id, name: name, kind: .number(min: min, max: max, step: step, unit: unit), defaultValue: .number(Animated(def)), aeIndex: ae, scrubTravel: scrubTravel)
     }
     static func angle(_ id: String, _ name: String, _ def: Double, ae: Int? = nil) -> ParamDef {
         ParamDef(id: id, name: name, kind: .angle, defaultValue: .number(Animated(def)), aeIndex: ae)

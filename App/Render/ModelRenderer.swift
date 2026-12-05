@@ -57,6 +57,7 @@ final class ModelRenderer {
     private let device: MTLDevice
     private let renderQueue: MTLCommandQueue?
     private var availableRenderers: [SCNRenderer] = []
+    private var unfinishedBuffer: MTLCommandBuffer?
     private var rendererGeneration = 0
     private struct CachedContent { let node: SCNNode; let front: SCNMaterial?; let radius: Double }
     private var scenes: [String: CachedContent] = [:]
@@ -85,7 +86,10 @@ final class ModelRenderer {
         depthDesc.storageMode = .private
         guard let color = device.makeTexture(descriptor: colorDesc), let depth = device.makeTexture(descriptor: depthDesc),
               let view = color.makeTextureView(pixelFormat: .bgra8Unorm) else { return nil }
-        if renderTargets.count >= 6 { renderTargets.removeAll() }
+        let retained = renderTargets.values.reduce(0) { $0 + $1.color.allocatedSize + $1.depth.allocatedSize }
+        if retained + color.allocatedSize + depth.allocatedSize > 32 * 1024 * 1024 || renderTargets.count >= 4 {
+            renderTargets.removeAll()
+        }
         let t = RenderTarget(color: color, view: view, depth: depth)
         renderTargets[key] = t
         return t
@@ -175,6 +179,10 @@ final class ModelRenderer {
     func render(_ o: Model3DOptions, time: Double, width: Int, height: Int, cb: MTLCommandBuffer, pool: TexturePool? = nil,
                 placement: ModelScenePlacement? = nil, mediaURL: (String) -> URL) -> MTLTexture? {
         lock.lock(); defer { lock.unlock() }
+        if let unfinishedBuffer {
+            guard unfinishedBuffer.status == .completed || unfinishedBuffer.status == .error else { return nil }
+            self.unfinishedBuffer = nil
+        }
         guard width > 0, height > 0, width <= TexturePool.maxSide, height <= TexturePool.maxSide,
               let cached = content(o, mediaURL: mediaURL) else { return nil }
         // SCNText builds its mesh lazily. Prepare the source before copying its geometry.
@@ -294,14 +302,21 @@ final class ModelRenderer {
         renderer.render(atTime: time, viewport: CGRect(x: 0, y: 0, width: width, height: height), commandBuffer: modelBuffer, passDescriptor: pass)
         // The color/depth targets are reused per size; copy into the caller's own texture (pool texture when given)
         // so separate layers and motion samples keep independent pictures.
-        if let blit = modelBuffer.makeBlitCommandEncoder() {
-            blit.copy(from: rt.view, to: target)
-            blit.endEncoding()
-        }
+        guard target.width == width, target.height == height,
+              let blit = modelBuffer.makeBlitCommandEncoder() else { return nil }
+        blit.copy(from: rt.view, to: target)
+        blit.endEncoding()
         modelBuffer.commit()
-        _ = completed.wait(timeout: .now() + 2)
-        renderer.scene = nil; renderer.pointOfView = nil
+        guard completed.wait(timeout: .now() + 2) == .success else {
+            // The submitted frame retains the renderer and owns the destination until completion.
+            unfinishedBuffer = modelBuffer
+            pool?.discard(target)
+            return nil
+        }
+        renderer.scene = nil
+        renderer.pointOfView = nil
         if availableRenderers.count < 8 { availableRenderers.append(renderer) }
+        guard modelBuffer.status == .completed else { return nil }
         return target
     }
 }

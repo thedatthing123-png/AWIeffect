@@ -614,7 +614,7 @@ struct ParamRow: View {
         case .number(let lo, let hi, let step, let unit):
             ValueScrubber(value: effect.number(def.id, t), range: lo...hi, step: step, unit: unit,
                           onBegin: { state.beginEdit("Edit \(def.name)") },
-                          onChange: { setNumber($0) }, onEnd: { state.endEdit() })
+                          onChange: { setNumber($0) }, onEnd: { state.endEdit() }, precisionTravel: def.scrubTravel)
                 .accessibilityIdentifier("effect-param-\(effect.typeID)-\(def.id)")
         case .angle:
             // AE angle: whole turns + degrees (value = turns x 360 + degrees), both scrubbable and typeable.

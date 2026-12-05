@@ -36,22 +36,30 @@ struct CanvasDrag {
 
 enum CanvasHandles {
     /// Screen positions of the selection handles (corners, edge midpoints, rotate knob) for a 2D/3D layer.
-    static func handles(_ layer: Layer, project: Project, time: Double, fit: CGRect) -> (corners: [CGPoint], edges: [CGPoint], rotate: CGPoint, anchor: CGPoint) {
-        let s = Double(fit.width) / Double(project.width)
-        let M = Renderer.placementMatrix(layer, camera: Renderer.activeCamera(project, time: time), time: time, renderScale: s)
-        let hs = Renderer.layerHalfSize(layer, time: time)
-        func pt(_ x: Double, _ y: Double) -> CGPoint {
-            let p = M * SIMD3(x, y, 1); let z = max(p.z, 1e-6)
-            return CGPoint(x: fit.minX + p.x / z, y: fit.minY + p.y / z)
+    static func handles(_ layer: Layer, project: Project, time: Double, fit: CGRect)
+        -> (corners: [CGPoint], edges: [CGPoint], rotate: CGPoint, anchor: CGPoint)? {
+        guard project.width > 0, fit.width.isFinite, fit.width > 0 else { return nil }
+        let scale = Double(fit.width) / Double(project.width)
+        let matrix = Renderer.placementMatrix(layer, camera: Renderer.activeCamera(project, time: time),
+                                              time: time, renderScale: scale)
+        let half = Renderer.layerHalfSize(layer, time: time)
+        func point(_ x: Double, _ y: Double) -> CGPoint? {
+            let p = matrix * SIMD3(x, y, 1)
+            guard p.z > (layer.is3D ? 1e-3 : 0) else { return nil }
+            let result = CGPoint(x: fit.minX + p.x / p.z, y: fit.minY + p.y / p.z)
+            return result.x.isFinite && result.y.isFinite ? result : nil
         }
-        let corners = [pt(-hs.x, -hs.y), pt(hs.x, -hs.y), pt(hs.x, hs.y), pt(-hs.x, hs.y)]
-        let edges = [pt(0, -hs.y), pt(hs.x, 0), pt(0, hs.y), pt(-hs.x, 0)]    // top, right, bottom, left
-        let top = edges[0], center = pt(0, 0)
-        // Rotate knob sits 28 pt beyond the top edge, along the layer's up direction.
-        let dx = top.x - center.x, dy = top.y - center.y, len = max(hypot(dx, dy), 1)
-        let rotate = CGPoint(x: top.x + dx / len * 28, y: top.y + dy / len * 28)
-        let a = layer.transform.anchor.value(at: time)
-        return (corners, edges, rotate, pt(a.x, a.y))
+        let corners = [point(-half.x, -half.y), point(half.x, -half.y), point(half.x, half.y), point(-half.x, half.y)].compactMap { $0 }
+        let edges = [point(0, -half.y), point(half.x, 0), point(0, half.y), point(-half.x, 0)].compactMap { $0 }
+        let anchor = layer.transform.anchor.value(at: time)
+        guard corners.count == 4, edges.count == 4, let center = point(0, 0),
+              let projectedAnchor = point(anchor.x, anchor.y) else { return nil }
+        let top = edges[0]
+        let dx = top.x - center.x, dy = top.y - center.y
+        let length = max(hypot(dx, dy), 1)
+        let rotate = CGPoint(x: top.x + dx / length * 28, y: top.y + dy / length * 28)
+        guard rotate.x.isFinite, rotate.y.isFinite else { return nil }
+        return (corners, edges, rotate, projectedAnchor)
     }
 
     /// Pan Behind (AE): the position that keeps the layer exactly where it is when its anchor moves to `newAnchor`.
@@ -87,7 +95,7 @@ extension EditorState {
         let view = canvasViewProject(project)
         // Handles are where the layer is drawn (parenting baked); edits still go to its own values.
         let l = Renderer.resolveParenting(view, time: t).layers.first { $0.id == raw.id } ?? raw
-        let h = CanvasHandles.handles(l, project: view, time: t, fit: fit)
+        guard let h = CanvasHandles.handles(l, project: view, time: t, fit: fit) else { return nil }
         // Nearest handle within reach wins (small layers have handles close together).
         func dist(_ p: CGPoint) -> CGFloat { hypot(p.x - screen.x, p.y - screen.y) }
         var best: (d: CGFloat, kind: CanvasDrag.Kind)?
@@ -137,7 +145,7 @@ extension EditorState {
         guard let raw = selectedLayer, raw.content != .camera else { return nil }
         let view = canvasViewProject(project)
         guard let l = Renderer.resolveParenting(view, time: currentTime).layers.first(where: { $0.id == raw.id }) else { return nil }
-        let h = CanvasHandles.handles(l, project: view, time: currentTime, fit: fit)
+        guard let h = CanvasHandles.handles(l, project: view, time: currentTime, fit: fit) else { return nil }
         return ([h.rotate] + h.corners + h.edges).map { hypot($0.x - screen.x, $0.y - screen.y) }.min()
     }
 

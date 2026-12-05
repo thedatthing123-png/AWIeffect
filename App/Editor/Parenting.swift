@@ -312,14 +312,21 @@ struct LinkPickOverlay: View {
     let fit: CGRect
 
     var body: some View {
-        Canvas { ctx, _ in
+        Canvas { ctx, size in
             let p = state.displayProject
             for l in p.layers where state.layerPickAllows(l.id) && l.isActive(at: state.currentTime) && !l.isAudioOnly
                 && l.content != .camera && l.content != .light {
-                let h = CanvasHandles.handles(l, project: p, time: state.currentTime, fit: fit)
-                var path = Path(); path.addLines(h.corners); path.closeSubpath()
-                ctx.fill(path, with: .color(Theme.accent.opacity(0.18)))
-                ctx.stroke(path, with: .color(Theme.accentGlow), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                guard let handles = CanvasHandles.handles(l, project: p, time: state.currentTime, fit: fit) else { continue }
+                let corners = handles.corners
+                let nearby = CGRect(origin: .zero, size: size).insetBy(dx: -size.width, dy: -size.height)
+                if corners.allSatisfy(nearby.contains) {
+                    var fill = Path()
+                    fill.addLines(corners)
+                    fill.closeSubpath()
+                    ctx.fill(fill, with: .color(Theme.accent.opacity(0.18)))
+                }
+                let outline = ViewportStroke.path((corners + [corners[0]]).map(Optional.some), in: size)
+                ctx.stroke(outline, with: .color(Theme.accentGlow), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
             }
         }
         .allowsHitTesting(false)

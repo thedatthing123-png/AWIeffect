@@ -43,6 +43,8 @@ final class Renderer {
     private static let imageCacheBudget = 128 * 1024 * 1024
     private let cacheLock = NSLock()
     private let encodeLock = NSRecursiveLock()
+    private var previewBlurSampleCap: Int?
+    private var effectiveBlurSampleCap: Int? { previewBlurSampleCap ?? Self.blurSampleCap }
     private static let previewStack = RenderStackExecutor(name: "AWIeffect Preview Renderer")
 
     static let compFormat: MTLPixelFormat = .rgba16Float
@@ -259,7 +261,7 @@ final class Renderer {
         encodeAdjustment(layer, effects: layer.effects.filter(\.isEnabled), time: time, renderScale: renderScale,
                          opacity: opacity, comp: comp, cb: cb, pool: pool,
                          shutter: project.blurs(layer, at: time) ? project.shutterAngle / 360 / max(project.fps, 1) : 0,
-                         sampleCount: min(project.blurSamples, Renderer.blurSampleCap ?? project.blurSamples))
+                         sampleCount: min(project.blurSamples, effectiveBlurSampleCap ?? project.blurSamples))
         let processed = pool.acquire(width: comp.width, height: comp.height)
         fx.run("fxCopy", cb, textures: [comp, processed], grid: processed)
         fx.run("fxCopy", cb, textures: [original, comp], grid: comp)
@@ -628,20 +630,16 @@ final class Renderer {
 
     // MARK: Compositing
 
+    /// Preview encoding needs a larger stack and must leave the editor free to process input.
+    static func submitPreview(_ operation: @escaping () -> Void) {
+        previewStack.submit(operation)
+    }
+
     func encodePreview(project: Project, time: Double, renderScale: Double, into comp: MTLTexture,
                        commandBuffer: MTLCommandBuffer, pool: TexturePool, mediaURL: @escaping (String) -> URL) {
-        let encode = {
+        Self.previewStack.run {
             self.encode(project: project, time: time, renderScale: renderScale, into: comp,
                         commandBuffer: commandBuffer, pool: pool, mediaURL: mediaURL)
-        }
-        if project.layers.contains(where: { layer in
-            if case .precomp = layer.content { return true }
-            return layer.isGroup || layer.trackMatte != .none || layer.clipToBelow || layer.boneMesh != nil
-                || layer.effects.contains { $0.isEnabled && $0.text?["layer"] != nil }
-        }) {
-            Self.previewStack.run(encode)
-        } else {
-            encode()
         }
     }
 
@@ -649,14 +647,17 @@ final class Renderer {
     /// `pool` supplies scratch textures; the caller recycles it once the command buffer has finished
     /// (or rotates pools for in-flight frames).
     func encode(project rawProject: Project, time: Double, renderScale: Double, into comp: MTLTexture,
-                commandBuffer cb: MTLCommandBuffer, pool: TexturePool, mediaURL: (String) -> URL, smoothingPrepared: Bool = false) {
+                commandBuffer cb: MTLCommandBuffer, pool: TexturePool, mediaURL: (String) -> URL, smoothingPrepared: Bool = false, previewSamples: Int? = nil) {
         // Preview, preset thumbnails, and export share this renderer. Protect per-frame state and
         // restore it after recursive group/precomp renders as well as after top-level renders.
         encodeLock.lock()
         let savedLibrary = precompLibrary, savedPool = currentPool, savedDepth = currentDepth, savedBeats = textBeats
         let savedCasters = shadowCasters, savedParts = groupParts, savedCameras = groupCameras
         let savedGroupSource = groupSource
+        let savedPreviewSamples = previewBlurSampleCap
+        if let previewSamples { previewBlurSampleCap = previewSamples }
         defer {
+            previewBlurSampleCap = savedPreviewSamples
             precompLibrary = savedLibrary; currentPool = savedPool; currentDepth = savedDepth; textBeats = savedBeats
             shadowCasters = savedCasters; groupParts = savedParts; groupCameras = savedCameras
             groupSource = savedGroupSource
@@ -800,7 +801,7 @@ final class Renderer {
                 encodeAdjustment(layer, effects: layer.effects.filter(\.isEnabled), time: time, renderScale: renderScale, opacity: opacity,
                                  comp: comp, cb: cb, pool: pool,
                                  shutter: project.blurs(layer, at: time) ? project.shutterAngle / 360 / max(project.fps, 1) : 0,
-                                 sampleCount: min(project.blurSamples, Renderer.blurSampleCap ?? project.blurSamples))
+                                 sampleCount: min(project.blurSamples, effectiveBlurSampleCap ?? project.blurSamples))
                 continue
             }
 
@@ -812,7 +813,7 @@ final class Renderer {
                 if project.blurs(layer, at: time) {
                     // Each sample renders the model where it is at that moment of the shutter (camera included).
                     let open = project.shutterOpen
-                    let n = max(2, min(Renderer.blurSampleCap.map { min($0, 8) } ?? 8, project.blurSamples))
+                    let n = max(2, min(effectiveBlurSampleCap.map { min($0, 8) } ?? 8, project.blurSamples))
                     let shots: [MTLTexture] = (0..<n).compactMap { k in
                         let t = time + open.start + open.length * Double(k) / Double(n - 1)
                         let sample = Self.resolveParenting(ExpressionResolver.resolve(scopedProject(at: t), time: t), time: t)
@@ -869,7 +870,7 @@ final class Renderer {
                 var blurred: MTLTexture?
                 if project.blurs(layer, at: time) {
                     let open = project.shutterOpen
-                    let n = max(2, min(Renderer.blurSampleCap.map { min($0, 8) } ?? 8, project.blurSamples))
+                    let n = max(2, min(effectiveBlurSampleCap.map { min($0, 8) } ?? 8, project.blurSamples))
                     let shots: [MTLTexture] = (0..<n).compactMap { k in
                         let t = time + open.start + open.length * Double(k) / Double(n - 1)
                         let sample = Self.resolveParenting(ExpressionResolver.resolve(scopedProject(at: t), time: t), time: t)
@@ -958,7 +959,7 @@ final class Renderer {
                     }
                 }.max() ?? 0
                 if travel.isFinite, travel > 0.5 {
-                    let cap = Renderer.blurSampleCap.map { min($0, project.blurSamples) } ?? project.blurSamples
+                    let cap = effectiveBlurSampleCap.map { min($0, project.blurSamples) } ?? project.blurSamples
                     // Legacy automatic shake blur is a preview aid. Keep its work bounded on large exports.
                     let budget = explicitBlur ? cap : min(cap, max(4, 17_000_000 / max(1, comp.width * comp.height)))
                     let n = max(2, min(budget, Int(min(Double(max(2, budget)), (travel / 1.5).rounded(.up))) + 1))
@@ -1336,7 +1337,7 @@ final class Renderer {
         }
         let travel = distances.max() ?? 0
         guard travel.isFinite, travel > 0.5 else { return false }
-        let cap = max(2,min(project.blurSamples,Self.blurSampleCap ?? project.blurSamples))
+        let cap = max(2,min(project.blurSamples,effectiveBlurSampleCap ?? project.blurSamples))
         let count = max(2,min(cap,Int(min(Double(cap),ceil(travel/1.5)))+1))
         source.width = project.width; source.height = project.height
         source.background = RGBA(0,0,0,0); source.motionBlurEnabled = false; source.smoothMotion = false

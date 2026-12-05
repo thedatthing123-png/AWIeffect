@@ -15,8 +15,7 @@ extension EnvironmentValues {
 }
 
 /// Alight Motion-style value control: a bar showing where the value sits in its range.
-/// Drag sideways to change it (the bar's width covers the whole range; drag slowly for fine steps),
-/// tap to type an exact number. Typed numbers may go past the bar's ends, like After Effects.
+/// Drag sideways to adjust relative to the starting value, or tap to enter an exact number.
 struct ValueScrubber: View {
     let value: Double
     let range: ClosedRange<Double>
@@ -32,7 +31,8 @@ struct ValueScrubber: View {
     var precisionTravel: Double? = nil
 
     @State private var dragBase: Double?
-    @State private var lastX: CGFloat = 0
+    @State private var lastTranslation: CGFloat = 0
+    @State private var dragTravel: Double = 0
     @State private var editing = false
     @State private var text = ""
     @FocusState private var focused: Bool
@@ -57,6 +57,10 @@ struct ValueScrubber: View {
     private func quantize(_ v: Double) -> Double {
         let q = step > 0 ? (v / step).rounded() * step : v
         return min(max(q, hardRange.lowerBound), hardRange.upperBound)
+    }
+
+    static func travelPerWidth(value: Double, span: Double) -> Double {
+        min(span, max(150, abs(value))) * 0.65
     }
 
     var body: some View {
@@ -102,22 +106,21 @@ struct ValueScrubber: View {
                 .updating($touching) { _, s, _ in s = true }
                 .onChanged { g in
                     if dragBase == nil {
-                        dragBase = value; lastX = precisionTravel == nil ? g.translation.width : 0
+                        guard abs(g.translation.width) > abs(g.translation.height) else { return }
+                        dragBase = value
+                        lastTranslation = 0
+                        dragTravel = precisionTravel ?? Self.travelPerWidth(value: value, span: span)
                         session.begin()
                         onBegin()
                         UISelectionFeedbackGenerator().selectionChanged()
                     }
-                    // Steady control: one bar width of drag travels a sensible amount around the current value
-                    // (never more than the whole range), so huge ranges (radius 0…8000) don't fly and small values
-                    // stay precise. Slow drags are finer; there is no fast acceleration.
-                    let dx = g.translation.width - lastX
-                    lastX = g.translation.width
+                    let delta = Double(g.translation.width - lastTranslation)
+                    lastTranslation = g.translation.width
                     let current = dragBase ?? value
-                    let travel = min(span, max(min(span, 150), abs(current) * 1.5))
-                    let gain = abs(dx) < 2 ? 0.4 : 0.8
-                    let next = current + Double(dx) / Double(max(geo.size.width, 1)) * (precisionTravel ?? (travel * gain))
+                    let next = current + delta / Double(max(geo.size.width, 1)) * dragTravel
                     let bounds = precisionTravel == nil ? range : hardRange
-                    let pending = min(max(next, bounds.lowerBound), bounds.upperBound)
+                    // A saved value outside the usual drag range can move back toward it gradually.
+                    let pending = min(max(next, min(current, bounds.lowerBound)), max(current, bounds.upperBound))
                     dragBase = pending
                     let accepted = quantize(pending)
                     if accepted != quantize(current) { onChange(accepted) }

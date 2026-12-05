@@ -593,17 +593,19 @@ struct EditorView: View {
                     let _ = CrashReporter.editorStage("Preparing canvas preview", projectID: state.project.id)
                     let cutProject = state.cutoutDisplayProject(state.boneMeshDisplayProject(lp ?? state.project))
                     let previewProject = state.projectComparingRelight(cutProject)
-                    MetalPreview(project: state.viewMode == .orbit && !state.looksThroughCamera ? OrbitView.scene(previewProject, orbit: state.orbit, time: t)
+                    let mediaFolder = state.store.mediaFolder(for: state.compStack.first?.project.id ?? state.project.id)
+                    let orbiting = state.viewMode == .orbit && !state.looksThroughCamera
+                    MetalPreview(project: orbiting ? OrbitView.scene(previewProject, orbit: state.orbit, time: t)
                                     : (state.cameraView ? previewProject : state.freeViewProject(previewProject)),
                                  time: t, redrawToken: state.redrawToken,
-                                 contentRevision: state.viewMode != .orbit && state.cameraView && state.cutoutPreview == nil && state.cutoutPeekOriginal == nil && state.rigRestArtworkID == nil && state.relightComparisonLayer == nil
+                                 contentRevision: !orbiting && state.cutoutPreview == nil && state.cutoutPeekOriginal == nil && state.rigRestArtworkID == nil && state.relightComparisonLayer == nil
                                     ? state.geometryRevision &+ state.live.revision : nil,
-                                 mediaURL: { state.mediaURL($0) },
+                                 isFreeView: !state.cameraView, mediaURL: { mediaFolder.appendingPathComponent($0) },
                                  viewZoom: state.canvasMode == .comp ? viewZoom : 1, viewPan: state.canvasMode == .comp ? viewPan : .zero,
                                  qualityCap: state.previewQuality.rawValue, isPlaying: state.isPlaying,
                                  // No RAM-cache writes mid-gesture: every frame changes, caching only churned memory.
                                  cacheEnabled: state.canvasMode == .comp && lp == nil && state.cutoutPreview == nil && state.cutoutPeekOriginal == nil && state.boneWeightArtworkID == nil && state.relightComparisonLayer == nil,
-                                 suspended: showExport, startupProjectID: state.project.id)
+                                 suspended: showExport || drawLauncher.session != nil, startupProjectID: state.project.id)
                 }
                 }
                 if state.viewMode == .orbit && !state.looksThroughCamera {
@@ -748,7 +750,7 @@ struct EditorView: View {
                             let shown = raw.layers.first(where: { $0.id == id })?.content == .camera ? raw : state.canvasViewProject(raw)
                             if let layer = Renderer.resolveParenting(shown, time: t).layers.first(where: { $0.id == id }), layer.isActive(at: t) {
                                 SelectionOverlay(layer: layer, time: t, fit: fit,
-                                                 compWidth: shown.width, project: shown, tool: state.transformTool)
+                                                 project: shown, tool: state.transformTool)
                             }
                         }
                     }
@@ -1105,53 +1107,49 @@ struct SelectionOverlay: View {
     let layer: Layer
     let time: Double
     let fit: CGRect
-    let compWidth: Int
     let project: Project
     var tool: TransformTool = .move
 
     var body: some View {
-        let s = Double(fit.width) / Double(compWidth)
-        let M = Renderer.placementMatrix(layer, camera: Renderer.activeCamera(project, time: time), time: time, renderScale: s)
-        let hs = Renderer.layerHalfSize(layer, time: time)
-        let corners = [(-hs.x, -hs.y), (hs.x, -hs.y), (hs.x, hs.y), (-hs.x, hs.y)].map { c -> CGPoint in
-            let p = M * SIMD3(c.0, c.1, 1)
-            let z = max(p.z, 1e-6)
-            return CGPoint(x: fit.minX + p.x / z, y: fit.minY + p.y / z)
-        }
-        let anchor = layer.transform.anchor.value(at: time)
-        let ap0 = M * SIMD3(anchor.x, anchor.y, 1)
-        let ap = SIMD3(ap0.x / max(ap0.z, 1e-6), ap0.y / max(ap0.z, 1e-6), 1)
-        let h = CanvasHandles.handles(layer, project: project, time: time, fit: fit)
-        // Small layers (short text, tiny shapes): lighter handles so the content stays visible.
-        let shortSide = min(hypot(corners[1].x - corners[0].x, corners[1].y - corners[0].y),
-                            hypot(corners[3].x - corners[0].x, corners[3].y - corners[0].y))
-        let compact = shortSide < 56
-        ZStack {
-            Path { path in
-                path.addLines(corners)
-                path.closeSubpath()
+        Canvas { context, size in
+            guard let handles = CanvasHandles.handles(layer, project: project, time: time, fit: fit) else { return }
+            let corners = handles.corners
+            let shortSide = min(hypot(corners[1].x - corners[0].x, corners[1].y - corners[0].y),
+                                hypot(corners[3].x - corners[0].x, corners[3].y - corners[0].y))
+            let compact = shortSide < 56
+            let border = ViewportStroke.path((corners + [corners[0]]).map(Optional.some), in: size)
+            context.stroke(border, with: .color(Theme.accentGlow), style: StrokeStyle(lineWidth: 1.2, dash: [5, 3]))
+            context.stroke(ViewportStroke.path([handles.edges[0], handles.rotate], in: size),
+                           with: .color(Theme.accentGlow.opacity(0.7)), lineWidth: 1)
+
+            let visible = CGRect(origin: .zero, size: size).insetBy(dx: -12, dy: -12)
+            for point in corners where visible.contains(point) {
+                let radius: CGFloat = compact ? 3 : 5.5
+                let dot = Path(ellipseIn: CGRect(x: point.x - radius, y: point.y - radius,
+                                                width: radius * 2, height: radius * 2))
+                context.fill(dot, with: .color(.white))
+                context.stroke(dot, with: .color(Theme.accent), lineWidth: compact ? 1 : 1.5)
             }
-            .stroke(Theme.accentGlow, style: StrokeStyle(lineWidth: 1.2, dash: [5, 3]))
-            Path { p in p.move(to: h.edges[0]); p.addLine(to: h.rotate) }.stroke(Theme.accentGlow.opacity(0.7), lineWidth: 1)
-            ForEach(0..<4, id: \.self) { i in
-                Circle().fill(.white).frame(width: compact ? 6 : 11, height: compact ? 6 : 11)
-                    .overlay(Circle().stroke(Theme.accent, lineWidth: compact ? 1 : 1.5))
-                    .position(corners[i])
-                if !compact {
-                    RoundedRectangle(cornerRadius: 2).fill(.white).frame(width: 9, height: 9)
-                        .overlay(RoundedRectangle(cornerRadius: 2).stroke(Theme.accent, lineWidth: 1.5))
-                        .position(h.edges[i])
+            if !compact {
+                for point in handles.edges where visible.contains(point) {
+                    let box = Path(roundedRect: CGRect(x: point.x - 4.5, y: point.y - 4.5, width: 9, height: 9), cornerRadius: 2)
+                    context.fill(box, with: .color(.white))
+                    context.stroke(box, with: .color(Theme.accent), lineWidth: 1.5)
                 }
             }
-            Image(systemName: "arrow.clockwise.circle.fill").font(.system(size: 18, weight: .bold))
-                .foregroundStyle(.white, Theme.accent)
-                .position(h.rotate)
-            if !compact || tool == .pivot {
-                Image(systemName: tool == .pivot ? "scope" : "plus.circle")
-                    .font(.system(size: tool == .pivot ? 22 : 14, weight: .bold))
-                    .foregroundStyle(tool == .pivot ? Theme.warning : Theme.accentGlow)
-                    .position(x: fit.minX + ap.x, y: fit.minY + ap.y)
+            if visible.contains(handles.rotate), let symbol = context.resolveSymbol(id: "rotate") {
+                context.draw(symbol, at: handles.rotate)
             }
+            if (!compact || tool == .pivot), visible.contains(handles.anchor),
+               let symbol = context.resolveSymbol(id: "anchor") {
+                context.draw(symbol, at: handles.anchor)
+            }
+        } symbols: {
+            Image(systemName: "arrow.clockwise.circle.fill").font(.system(size: 18, weight: .bold))
+                .foregroundStyle(.white, Theme.accent).tag("rotate")
+            Image(systemName: tool == .pivot ? "scope" : "plus.circle")
+                .font(.system(size: tool == .pivot ? 22 : 14, weight: .bold))
+                .foregroundStyle(tool == .pivot ? Theme.warning : Theme.accentGlow).tag("anchor")
         }
     }
 }

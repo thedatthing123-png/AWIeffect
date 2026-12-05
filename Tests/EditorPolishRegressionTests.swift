@@ -100,6 +100,23 @@ final class EditorPolishRegressionTests: XCTestCase {
         coordinator.updateProject(p, redrawToken: 0); XCTAssertEqual(coordinator.renderRevision, changed)
         coordinator.updateProject(p, redrawToken: 1); XCTAssertGreaterThan(coordinator.renderRevision, changed)
     }
+    @MainActor
+    func testSelectionHandlesRecoverAfterCrossingCameraPlane() throws {
+        var project = scene()
+        project.layers[0].camera?.affects2D = false
+        project.layers[0].transform.positionZ = Animated(-5)
+        project.layers[1].is3D = true
+        project.layers[1].transform.rotationY = Animated(60)
+        let fit = CGRect(x: 0, y: 0, width: 128, height: 128)
+        XCTAssertNil(CanvasHandles.handles(project.layers[1], project: project, time: 0, fit: fit))
+        project.layers[0].isVisible = false
+        let handles = try XCTUnwrap(CanvasHandles.handles(project.layers[1], project: project, time: 0, fit: fit))
+        XCTAssertTrue(handles.corners.allSatisfy { $0.x.isFinite && $0.y.isFinite })
+        let outline = ViewportStroke.path([CGPoint(x: -1e9, y: 64), CGPoint(x: 1e9, y: 64)], in: fit.size)
+        XCTAssertGreaterThan(outline.boundingRect.width, 0)
+        XCTAssertLessThanOrEqual(outline.boundingRect.width, 136)
+    }
+
     func testDeepGlowDoesNotFlickerWithTimeOnStaticInput() throws {
         guard let renderer = Renderer.shared else { throw XCTSkip("Metal unavailable") }
         var p = scene(); p.layers.removeFirst()
