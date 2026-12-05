@@ -537,8 +537,12 @@ struct TimelineView: View, Equatable {
             }
             if editable {
                 let handleWidth = min(44, max(14, w))
-                trimHandle(layer, start: true, width: handleWidth).offset(x: x0 - handleWidth / 2, y: 1).zIndex(2)
-                trimHandle(layer, start: false, width: handleWidth).offset(x: x0 + max(w, 14) - handleWidth / 2, y: 1).zIndex(2)
+                let compactHandle = w < 44
+                let trimY = compactHandle ? rowHeight / 2 : 1
+                trimHandle(layer, start: true, width: handleWidth, compact: compactHandle)
+                    .offset(x: x0 - handleWidth / 2, y: trimY).zIndex(2)
+                trimHandle(layer, start: false, width: handleWidth, compact: compactHandle)
+                    .offset(x: x0 + max(w, 14) - handleWidth / 2, y: trimY).zIndex(2)
                 if layer.isMedia, layer.timeRemap == nil, w >= 170 { slipGrip(layer).offset(x: x0 + w / 2 - 22, y: 1) }
             }
             // Open effects: each one's keys show in its own color and only those move; the rest fade back.
@@ -612,13 +616,14 @@ struct TimelineView: View, Equatable {
     /// A keyframe diamond: drag moves every property keyed at that time (or just `effect`'s keys); tap jumps to it.
     private func keyMarker(_ layer: Layer, _ t: Double, offset: CGFloat, color: Color, effect: UUID?) -> some View {
         let editable = state.selectedLayerID == layer.id
+        let shortClip = editable && CGFloat(layer.outPoint - layer.inPoint) * zoom < 44
         return Image(systemName: "diamond.fill")
             .font(.system(size: editable ? 12 : 9))
             .foregroundStyle(color)
             .shadow(color: .black.opacity(0.5), radius: 1)
-            .frame(width: 44, height: 44)
+            .frame(width: shortClip ? 22 : 44, height: shortClip ? 22 : 44)
             .contentShape(Rectangle())
-            .position(x: offset + CGFloat(t) * zoom, y: rowHeight / 2)
+            .position(x: offset + CGFloat(t) * zoom, y: shortClip ? rowHeight / 4 : rowHeight / 2)
             .highPriorityGesture(keyDrag(layer, t, effect: effect), including: editable ? .all : .subviews)
             .onTapGesture { if editable { state.seek(t) } else { state.select(layer.id) } }
             .accessibilityLabel(effect != nil ? "Effect keyframe at \(String(format: "%.2f", t)) seconds" : "Keyframe at \(String(format: "%.2f", t)) seconds")
@@ -667,10 +672,11 @@ struct TimelineView: View, Equatable {
             .accessibilityLabel("Slip clip")
     }
 
-    private func trimHandle(_ layer: Layer, start: Bool, width: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: 3).fill(.white)
-            .frame(width: 8, height: rowHeight - 14)
-            .frame(width: width, height: rowHeight - 2)
+    private func trimHandle(_ layer: Layer, start: Bool, width: CGFloat, compact: Bool) -> some View {
+        let height = compact ? rowHeight / 2 - 1 : rowHeight - 2
+        return RoundedRectangle(cornerRadius: 3).fill(.white)
+            .frame(width: 8, height: max(8, height - 12))
+            .frame(width: width, height: height)
             .contentShape(Rectangle())
             .highPriorityGesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("timeline"))
                 .updating($directDragActive) { _, active, _ in active = true }

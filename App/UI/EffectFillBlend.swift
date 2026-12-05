@@ -49,8 +49,9 @@ struct BlendModePicker: View {
     @State private var queue = ScopeRenderQueueOf<[BlendMode: CGImage]>()
 
     var body: some View {
-        let group = family ?? layer.blendMode.group
-        let modes: [BlendMode] = [.normal] + BlendMode.allCases.filter { $0 != .normal && $0.group == group }
+        let group = family ?? (layer.blendMode == .normal ? "Common" : layer.blendMode.group)
+        let modes: [BlendMode] = group == "Common" ? [.normal, .multiply, .screen, .overlay, .softLight, .add]
+            : [.normal] + BlendMode.allCases.filter { $0 != .normal && $0.group == group }
         let time = state.currentTime
         let token = "\(state.project.id)|\(layer.id)|\(state.geometryRevision)|\(time)|\(group)|\(state.isPlaying)"
         VStack(alignment: .leading, spacing: 6) {
@@ -58,7 +59,7 @@ struct BlendModePicker: View {
                 Label(layer.blendMode.title, systemImage: "circle.lefthalf.filled").font(.subheadline.weight(.semibold))
                 Spacer()
                 Menu {
-                    ForEach(BlendMode.groups, id: \.self) { title in Button(title) { family = title } }
+                    ForEach(["Common"] + BlendMode.groups.filter { $0 != "Normal" }, id: \.self) { title in Button(title) { family = title } }
                 } label: {
                     Label(group, systemImage: "chevron.up.chevron.down")
                         .font(.caption.weight(.semibold)).frame(minHeight: 44)
@@ -100,6 +101,7 @@ struct BlendModePicker: View {
         Button {
             let id = layer.id
             guard !layer.isLocked, mode != layer.blendMode else { return }
+            if family == nil { family = layer.blendMode == .normal ? "Common" : layer.blendMode.group }
             state.mutate("Blend Mode") { project in
                 if let index = project.layers.firstIndex(where: { $0.id == id }) { project.layers[index].blendMode = mode }
             }

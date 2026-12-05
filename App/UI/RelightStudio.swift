@@ -13,6 +13,7 @@ struct RelightStudio: View {
     @State private var importing = false
     @State private var busy = false
     @State private var error: String?
+    @State private var comparing = false
     private var material: RelightSurface { layer.relight ?? RelightSurface() }
 
     var body: some View {
@@ -34,6 +35,8 @@ struct RelightStudio: View {
             .id(tab)
             .accessibilityIdentifier("relight-studio-scroll")
         }
+        .onDisappear { endComparison() }
+        .onChange(of: tab) { _, _ in endComparison() }
         .fileImporter(isPresented: $importing, allowedContentTypes: layer.isImage ? [.image] : [.image, .movie]) { result in
             guard let pass = requestedPass else { return }
             switch result {
@@ -123,9 +126,22 @@ struct RelightStudio: View {
                     .frame(minHeight: 44)
             }
             Toggle("Relight Surface", isOn: Binding(get: { !material.maps.isEmpty && material.enabled }, set: { value in
+                endComparison()
                 set("Relight Surface") { $0.enabled = value }
             })).frame(minHeight: 44)
                 .disabled(material.maps.isEmpty)
+            if material.enabled && !material.maps.isEmpty {
+                Button {
+                    comparing.toggle()
+                    state.pause()
+                    state.relightComparisonLayer = comparing ? layer.id : nil
+                } label: {
+                    Label(comparing ? "Show Relight" : "Compare Without Relight",
+                          systemImage: comparing ? "eye" : "square.on.square")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.plain).glass(radius: 9)
+            }
             if material.maps[.depth] != nil {
                 control("Depth", \.depth, 0...500, " px")
                 Toggle("Invert Depth", isOn: toggle("Invert Depth", \.invertDepth)).frame(minHeight: 44)
@@ -165,6 +181,11 @@ struct RelightStudio: View {
         .disabled(layer.isLocked)
     }
 
+    private func endComparison() {
+        comparing = false
+        if state.relightComparisonLayer == layer.id { state.relightComparisonLayer = nil }
+    }
+
     private func toggle(_ label: String, _ key: WritableKeyPath<RelightSurface, Bool>) -> Binding<Bool> {
         Binding(get: { material[keyPath: key] }, set: { value in set(label) { $0[keyPath: key] = value } })
     }
@@ -193,6 +214,14 @@ struct RelightStudio: View {
 }
 
 extension EditorState {
+    func projectComparingRelight(_ source: Project) -> Project {
+        guard panel == .relight, let id = relightComparisonLayer, selectedLayerID == id,
+              let index = source.layers.firstIndex(where: { $0.id == id }) else { return source }
+        var preview = source
+        preview.layers[index].relight?.enabled = false
+        return preview
+    }
+
     func importRelightPass(_ pass: RelightPass, from url: URL, layer: Layer) async throws {
         let projectID = rootProject.id, compositionID = project.id
         guard let sourceName = layer.mediaFile, !layer.isLocked else { throw RelightImportError.layerChanged }

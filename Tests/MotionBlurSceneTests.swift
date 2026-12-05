@@ -127,6 +127,29 @@ final class MotionBlurSceneTests: XCTestCase {
         XCTAssertEqual(try center(), original)
     }
 
+    func testPointLightRecoversWhenRadiusReachesArtwork() throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
+        var project = Project.new(name: "Falloff", width: 128, height: 128, fps: 30, duration: 2, background: .black)
+        var card = project.makeLayer(name: "Card", content: .solid, size: Vec2(128, 128))
+        card.fill = Animated(.white)
+        card.receivesLightOverride = true
+        var light = project.makeLayer(name: "Point", content: .light, size: Vec2(1, 1))
+        light.transform.position = Animated(Vec2(64, 64))
+        light.transform.positionZ = Animated(-240)
+        light.light = LightOptions(type: .point)
+        project.layers = [light, card]
+        func center(radius: Double) throws -> UInt8 {
+            project.layers[0].light?.falloffRadius = Animated(radius)
+            let frame = try XCTUnwrap(renderer.renderPixels(project: project, time: 0, mediaURL: { URL(fileURLWithPath: $0) }))
+            return frame.rgba[(64 * 128 + 64) * 4]
+        }
+        let unlimited = try center(radius: 0)
+        XCTAssertGreaterThan(unlimited, 150)
+        XCTAssertLessThan(try center(radius: 129), 8)
+        XCTAssertGreaterThan(try center(radius: 900), 100)
+        XCTAssertEqual(try center(radius: 0), unlimited)
+    }
+
     func testLightsShade3DLayers() throws {
         guard let r = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
         var p = Project.new(name: "l", width: 200, height: 200, fps: 30, duration: 2, background: .black)

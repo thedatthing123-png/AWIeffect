@@ -26,7 +26,7 @@ SCOPES = {
     'ui-remaster': ['HomeLibraryUITests', 'EditorPolishUITests', 'AnimationTimingTests',
                     'AnimationTimingUITests', 'InlineToolsUITests', 'DrawStudioTests', 'RigAuthoringUITests',
                     'TextWorkspaceUITests', 'AWIeffectUITests', 'ExportTests', 'StabilityUITests',
-                    'InlineToolsTests', 'ContainerInteractionUITests'],
+                    'InlineToolsTests', 'ContainerInteractionUITests', 'RelightStudioTests', 'MotionBlurSceneTests'],
     'source-import': ['AEPImportTests', 'AMImportTests', 'SourceProjectImportTests', 'EffectsPhaseOneTests',
                       'PrecompMaskImportTests', 'RenderSpeedTests', 'ExportTests', 'MotionTrailTests'],
     'reference-controls': ['EffectTests', 'ReviewedReferenceEffectsTests', 'ReferenceFragmentAuditTests'],
@@ -110,6 +110,10 @@ def selectors(scope, shard):
     else:
         assert scope in SCOPES, scope
         chosen = [test for test in tests if test[1] in SCOPES[scope]]
+        if scope == 'ui-remaster':
+            # Device-confirmed control. Keep its AX-specific assertion in the full suite.
+            chosen = [test for test in chosen if test[1:] != (
+                'ContainerInteractionUITests', 'testPositionFieldSelectsPadWithoutExtraButtonsAndNumberStillEdits')]
         assert {test[1] for test in chosen} == set(SCOPES[scope]), 'A scoped test class disappeared'
     assert chosen, f'Empty test shard: {scope}/{shard}'
     return ['-only-testing:' + '/'.join(test) for test in chosen]

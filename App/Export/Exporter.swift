@@ -118,12 +118,25 @@ enum ExportError: LocalizedError {
 final class Exporter {
     private let cancellationLock = NSLock()
     private var cancellationRequested = false
+    private var finalizingSession: AVAssetExportSession?
     private var cancelled: Bool {
         cancellationLock.lock(); defer { cancellationLock.unlock() }
         return cancellationRequested
     }
     func cancel() {
-        cancellationLock.lock(); cancellationRequested = true; cancellationLock.unlock()
+        cancellationLock.lock()
+        cancellationRequested = true
+        let session = finalizingSession
+        cancellationLock.unlock()
+        session?.cancelExport()
+    }
+
+    private func setFinalizingSession(_ session: AVAssetExportSession?) {
+        cancellationLock.lock()
+        finalizingSession = session
+        let requested = cancellationRequested
+        cancellationLock.unlock()
+        if requested { session?.cancelExport() }
     }
 
     static func outputSize(_ project: Project, scale: Double) -> (Int, Int) {
@@ -198,6 +211,7 @@ final class Exporter {
     private func exportOnWorker(project: Project, settings: ExportSettings, mediaURL: @escaping (String) -> URL,
                                 progress: @escaping (Double) -> Void) async throws -> URL {
         guard let r = Renderer.shared else { throw ExportError.noRenderer }
+        if cancelled { throw ExportError.cancelled }
         // Full-resolution footage for the final render (editing uses lighter proxies); restored when done.
         VideoSources.shared.setFullQuality(true)
         let savedProxy = Renderer.allowPrecompProxy
@@ -321,6 +335,7 @@ final class Exporter {
                     throw ExportError.writer("frame \(i) took too long to render (try a lower resolution)")
                 }
                 if let e = cb.error { throw ExportError.writer("GPU frame \(i): \(e.localizedDescription)") }
+                if cancelled { writer.cancelWriting(); throw ExportError.cancelled }
                 let pts = CMTime(value: CMTimeValue((Double(i) / fps * Double(timescale)).rounded()), timescale: timescale)
                 if !adaptor.append(pb, withPresentationTime: pts) {
                     throw ExportError.writer(writer.error?.localizedDescription ?? "append failed")
@@ -334,11 +349,13 @@ final class Exporter {
         }
         input.markAsFinished()
         await writer.finishWriting()
+        if cancelled { throw ExportError.cancelled }
         if writer.status != .completed { throw ExportError.writer(writer.error?.localizedDescription ?? "finish") }
         progress(0.9)
 
         // Audio pass: mix every audible layer to AAC, then mux with the video (no re-encode).
         guard let audioURL = try await Self.renderAudio(project: project, start: start, end: end, mediaURL: mediaURL, isCancelled: { self.cancelled }) else {
+            if cancelled { throw ExportError.cancelled }
             try FileManager.default.moveItem(at: videoURL, to: url)
             progress(1)
             return url
@@ -361,12 +378,15 @@ final class Exporter {
         }
         session.outputURL = url
         session.outputFileType = mov ? .mov : .mp4
+        setFinalizingSession(session)
+        defer { setFinalizingSession(nil) }
+        if cancelled { throw ExportError.cancelled }
         await session.export()
+        if cancelled { try? FileManager.default.removeItem(at: url); throw ExportError.cancelled }
         if session.status != .completed {
             try? FileManager.default.removeItem(at: url)
             throw ExportError.writer(session.error?.localizedDescription ?? "Cannot combine video and audio.")
         }
-        if cancelled { try? FileManager.default.removeItem(at: url); throw ExportError.cancelled }
         progress(1)
         return url
     }

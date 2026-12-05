@@ -1432,7 +1432,9 @@ final class DrawEngine: ObservableObject {
 
     // MARK: Import / export
 
-    func cgImage(_ b: [UInt8]) -> CGImage? {
+    func cgImage(_ b: [UInt8], width: Int? = nil, height: Int? = nil) -> CGImage? {
+        let width = width ?? self.width
+        let height = height ?? self.height
         guard let provider = CGDataProvider(data: Data(b) as CFData) else { return nil }
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
                        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
@@ -1450,21 +1452,33 @@ final class DrawEngine: ObservableObject {
     }
 
     func partPNG(for id: UUID) -> PartPNG? {
-            guard id != referenceLayerID, let l = layers.first(where: { $0.id == id && $0.visible }) else { return nil }
-            let px = bytes(of: l)
-            var minX = width, minY = height, maxX = -1, maxY = -1
-            for y in 0..<height {
-                let row = y * width * 4
-                for x in 0..<width where px[row + x * 4 + 3] > 2 {
-                    if x < minX { minX = x }; if x > maxX { maxX = x }
-                    if y < minY { minY = y }; if y > maxY { maxY = y }
-                }
+        guard id != referenceLayerID, let layer = layers.first(where: { $0.id == id && $0.visible }),
+              layer.opacity.isFinite, layer.opacity > 0 else { return nil }
+        let pixels = bytes(of: layer)
+        let opacity = min(1, layer.opacity)
+        var minX = width, minY = height, maxX = -1, maxY = -1
+        for y in 0..<height {
+            let row = y * width * 4
+            for x in 0..<width where Double(pixels[row + x * 4 + 3]) * opacity >= 0.5 {
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+                minY = min(minY, y)
+                maxY = max(maxY, y)
             }
-            guard maxX >= minX, maxY >= minY else { return nil }
-            let rect = CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
-            guard let full = cgImage(px), let crop = full.cropping(to: rect),
-                  let png = UIImage(cgImage: crop).pngData() else { return nil }
-            return (l.name, png, rect)
+        }
+        guard maxX >= minX, maxY >= minY else { return nil }
+        let cropWidth = maxX - minX + 1, cropHeight = maxY - minY + 1
+        var cropped = [UInt8]()
+        cropped.reserveCapacity(cropWidth * cropHeight * 4)
+        for y in minY...maxY {
+            let start = (y * width + minX) * 4
+            let row = pixels[start..<(start + cropWidth * 4)]
+            if opacity == 1 { cropped.append(contentsOf: row) }
+            else { cropped.append(contentsOf: row.lazy.map { UInt8((Double($0) * opacity).rounded()) }) }
+        }
+        guard let image = cgImage(cropped, width: cropWidth, height: cropHeight),
+              let png = UIImage(cgImage: image).pngData() else { return nil }
+        return (layer.name, png, CGRect(x: minX, y: minY, width: cropWidth, height: cropHeight))
     }
 
     /// Vision runs off the drawing/UI thread. Results are applied only to the unchanged selection/layer.

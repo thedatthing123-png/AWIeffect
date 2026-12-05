@@ -715,7 +715,8 @@ struct DrawStudioView: View {
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
             onCheckpoint()
         }
-        .onChange(of: scenePhase) { _, phase in if phase == .background { onCheckpoint() } }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { onCheckpoint() } }
+        .onChange(of: engine.fps) { _, _ in onCheckpoint() }
         .sheet(item: $exportedLayer) { file in ActivitySheet(items: [file.url]) }
         .alert("Drawing Output", isPresented: Binding(get: { outputError != nil }, set: { if !$0 { outputError = nil } })) {
             Button("OK", role: .cancel) {}

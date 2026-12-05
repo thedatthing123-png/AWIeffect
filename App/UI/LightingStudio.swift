@@ -75,22 +75,19 @@ struct LightingStudio: View {
             }
             if light.type == .spot || light.type == .point {
                 let radius = light.falloffRadius.value(at: time)
-                HStack {
-                    Label(radius > 0 ? "Limited reach" : "Unlimited reach", systemImage: "scope")
-                        .font(.caption.weight(.semibold)).foregroundStyle(Theme.textDim)
-                    Spacer()
-                    if radius > 0 {
-                        Button("Set Unlimited") {
-                            state.mutate("Unlimited Light Reach") { project in
-                                guard let index = project.layers.firstIndex(where: { $0.id == layer.id }) else { return }
-                                project.layers[index].light?.falloffRadius.set(0, at: time)
-                            }
-                        }
-                        .frame(minHeight: 44)
+                TSSegmented(options: [(false, "Unlimited"), (true, "Limited Radius")],
+                            selection: radius > 0, label: "Light Reach") { limited in
+                    guard limited != (radius > 0) else { return }
+                    let depth = abs(layer.transform.positionZ.value(at: time))
+                    let initial = ceil(hypot(hypot(Double(state.project.width), Double(state.project.height)), depth) * 1.5)
+                    state.mutate(limited ? "Limit Light Reach" : "Unlimited Light Reach") { project in
+                        guard let index = project.layers.firstIndex(where: { $0.id == layer.id && !$0.isLocked }) else { return }
+                        project.layers[index].light?.falloffRadius.set(limited ? max(1, initial) : 0, at: time)
                     }
                 }
-                lightRow("Falloff Radius", \.falloffRadius, 0...6000, " px")
                 if radius > 0 {
+                    let range = 1...max(6000, ceil(radius))
+                    lightRow("Falloff Radius", \.falloffRadius, range, " px")
                     Text("Only surfaces within this distance in 3D receive this light. Add ambient light to keep the rest visible.")
                         .font(.caption).foregroundStyle(Theme.textDim)
                 }
@@ -125,8 +122,8 @@ struct LightingStudio: View {
     private var lightTypeHint: String {
         switch light.type {
         case .ambient: "Fills the scene evenly."
-        case .point: "Spreads in all directions. Set falloff to 0 for unlimited reach."
-        case .spot: "Lights an aimed cone. Set falloff to 0 for unlimited reach."
+        case .point: "Spreads in all directions."
+        case .spot: "Lights an aimed cone."
         case .parallel: "Lights the scene from a single direction."
         }
     }

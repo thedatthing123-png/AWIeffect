@@ -6,6 +6,22 @@ final class RelightStudioTests: XCTestCase {
     private let width = 160
     private let height = 112
 
+    @MainActor func testRelightComparisonLeavesAuthoredProjectIntact() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let project = try fixture(in: directory.appendingPathComponent("source"))
+        let editor = EditorState(project: project, store: ProjectStore(root: directory.appendingPathComponent("projects")))
+        let layer = try XCTUnwrap(project.layers.last)
+        editor.select(layer.id)
+        editor.panel = .relight
+        editor.relightComparisonLayer = layer.id
+        let comparison = editor.projectComparingRelight(project)
+        XCTAssertNil(comparison.layers.last?.activeRelight)
+        XCTAssertNotNil(editor.project.layers.last?.activeRelight)
+        editor.panel = .threeD
+        XCTAssertEqual(editor.projectComparingRelight(project), project)
+    }
+
     private func fixture(in folder: URL) throws -> Project {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         func write(_ name: String, pixel: (Double, Double) -> SIMD3<Double>) throws {

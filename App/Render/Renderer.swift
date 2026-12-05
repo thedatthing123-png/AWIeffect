@@ -330,10 +330,11 @@ final class Renderer {
             let dir = R * SIMD4(0, 0, 1, 0)         // lights point down +z (into the scene) before rotation
             let c = o.color.value(at: time), k = o.intensity.value(at: time) / 100
             let type: Float = [LightType.point: 0, .spot: 1, .parallel: 2, .ambient: 3][o.type] ?? 0
+            let radius = Float(o.falloffRadius.value(at: time))
             return LightGPU(posType: SIMD4(Float(pos.x), Float(pos.y), Float(t.positionZ.value(at: time)), type),
                             dirCone: SIMD4(Float(dir.x), Float(dir.y), Float(dir.z), Float(cos(o.coneAngle.value(at: time) / 2 * .pi / 180))),
                             color: SIMD4(Float(c.r * k), Float(c.g * k), Float(c.b * k), Float(o.coneFeather.value(at: time) / 100)),
-                            falloff: SIMD4(Float(o.falloffRadius.value(at: time)), o.castsShadows ? Float(o.shadowDarkness / 100) : 0,
+                            falloff: SIMD4(radius.isFinite ? max(0, radius) : 0, o.castsShadows ? Float(o.shadowDarkness / 100) : 0,
                                            Float(o.shadowBlur), Float(min(100, max(0, o.shadowSpread?.value(at: time) ?? 0)))))
         }
     }
