@@ -19,6 +19,10 @@ struct RelightStudio: View {
     private var sceneLights: [Layer] {
         (state.live.project ?? state.project).layers.filter { $0.content == .light && $0.light != nil }
     }
+    private var activeSceneLight: Layer? {
+        let active = sceneLights.filter { $0.isActive(at: state.currentTime) }
+        return active.first { $0.light?.type == .point || $0.light?.type == .spot } ?? active.first
+    }
     private var material: RelightSurface { layer.relight ?? RelightSurface() }
 
     var body: some View {
@@ -55,7 +59,7 @@ struct RelightStudio: View {
         .onChange(of: tab) { _, page in
             if page != .compare { endComparison() }
             if page != .light { state.relightLightID = nil }
-            else { state.relightLightID = sceneLights.first(where: { $0.isActive(at: state.currentTime) })?.id }
+            else { state.relightLightID = activeSceneLight?.id }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: layer.isImage ? [.image] : [.image, .movie]) { result in
             guard let pass = requestedPass else { return }
@@ -68,7 +72,7 @@ struct RelightStudio: View {
                     do {
                         try await state.importRelightPass(pass, from: url, layer: layer)
                         error = nil
-                        if pass == .depth || pass == .normal { tab = .light }
+                        if pass == .depth || pass == .normal { showPass(pass == .depth ? .depth : .normals) }
                     }
                     catch { self.error = error.localizedDescription }
                 }
@@ -210,6 +214,14 @@ struct RelightStudio: View {
 
     @ViewBuilder private var sceneLightControls: some View {
         TSSection(title: "Scene Light")
+        if activeSceneLight == nil {
+            Text("Add a light to see the surface respond.")
+                .font(.caption).foregroundStyle(Theme.textDim)
+        }
+        HStack(spacing: 6) {
+            TSButton(title: "Add Point", icon: "lightbulb", filled: activeSceneLight == nil) { addLight(.point) }
+            TSButton(title: "Add Spot", icon: "light.cylindrical.ceiling") { addLight(.spot) }
+        }
         if !sceneLights.isEmpty {
             Menu {
                 ForEach(sceneLights) { light in
@@ -240,6 +252,10 @@ struct RelightStudio: View {
                     }
                 }
                 .disabled(light.isLocked)
+                if options.type == .point || options.type == .spot {
+                    Text("Drag the light handle on the canvas to move it.")
+                        .font(.caption).foregroundStyle(Theme.textDim)
+                }
                 Group {
                     lightControl("Intensity", light: light, key: \.intensity, range: 0...400, unit: "%")
                     if options.type == .point || options.type == .spot {
@@ -259,16 +275,10 @@ struct RelightStudio: View {
                         lightControl("Cone Angle", light: light, key: \.coneAngle, range: 1...180, unit: "°")
                     }
                 }.disabled(light.isLocked)
-                TSButton(title: "Open Lighting Studio", icon: "slider.horizontal.3") {
+                TSButton(title: "Full Scene Lighting", icon: "slider.horizontal.3") {
                     state.select(light.id)
                     state.panel = .threeD
                 }
-            }
-        }
-        if state.relightLightID == nil {
-            HStack(spacing: 6) {
-                TSButton(title: "Add Point", icon: "lightbulb") { addLight(.point) }
-                TSButton(title: "Add Spot", icon: "light.cylindrical.ceiling") { addLight(.spot) }
             }
         }
     }
@@ -303,6 +313,9 @@ struct RelightStudio: View {
                 ValueScrubber(value: state.relightSplit * 100, range: 0...100, step: 1, unit: "%",
                               onChange: { state.relightSplit = $0 / 100 })
                     .accessibilityLabel("Split Position")
+            }
+            if material.hasSurface {
+                TSButton(title: "Light This Layer", icon: "lightbulb", filled: true) { tab = .light }
             }
             TSButton(title: comparing ? "Show Relight" : "Bypass Relight", icon: "eye") {
                 comparing.toggle()
@@ -360,13 +373,20 @@ struct RelightStudio: View {
                     if $0.inkProtection == nil { $0.inkProtection = 65 }
                     if $0.lightWrap == nil { $0.lightWrap = 15 }
                 }
-                tab = .light
+                showPass(.depth)
             } catch is CancellationError {
                 return
             } catch {
                 self.error = error.localizedDescription
             }
         }
+    }
+
+    private func showPass(_ pass: RelightPreview) {
+        comparing = false
+        state.relightComparisonLayer = nil
+        state.relightPreview = pass
+        tab = .compare
     }
 
     private func generate() {
@@ -378,6 +398,7 @@ struct RelightStudio: View {
                 $0.lightWrap = 15
             }
         }
+        showPass(.depth)
     }
 
     private func generationControl(_ title: String, _ key: WritableKeyPath<GeneratedRelief, Double>) -> some View {
