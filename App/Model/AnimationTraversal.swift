@@ -62,6 +62,10 @@ extension Layer {
         visit.apply(&transform.anchor)
         visit.apply(&transform.position)
         transform.motionPathSource = transform.motionPathSource?.retimed(visit.operation)
+        if var follow = transform.positionFollow, let window = follow.window {
+            follow.window = window.retimed(visit.operation)
+            transform.positionFollow = follow
+        }
         visit.apply(&transform.scale)
         visit.apply(&transform.rotation)
         visit.apply(&transform.opacity)

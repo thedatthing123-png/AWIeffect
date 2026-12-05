@@ -1,5 +1,29 @@
 import Foundation
 
+struct FollowMotionWindow: Codable, Equatable {
+    var start: Double
+    var end: Double
+    var transition = 0.15
+
+    func retimed(_ operation: AnimationTraversal.Operation) -> Self {
+        switch operation {
+        case .shift(let delta): return Self(start: start + delta, end: end + delta, transition: transition)
+        case .scaleTime(let origin, let scale) where scale > 0:
+            return Self(start: origin + (start - origin) * scale, end: origin + (end - origin) * scale,
+                        transition: transition * scale)
+        case .reverse(let sum): return Self(start: sum - end, end: sum - start, transition: transition)
+        default: return self
+        }
+    }
+
+    func weight(at time: Double) -> Double {
+        guard time >= start, time <= end else { return 0 }
+        guard transition > 0 else { return 1 }
+        let u = min(1, min(time - start, end - time) / min(transition, max(0.001, (end - start) / 2)))
+        return u * u * (3 - 2 * u)
+    }
+}
+
 struct FollowMotion: Codable, Equatable {
     var mix = 0.65
     var frequency = 3.0
@@ -7,6 +31,8 @@ struct FollowMotion: Codable, Equatable {
     var limit = 100.0
     var sway: Double? = nil
     var swayFrequency: Double? = nil
+    var window: FollowMotionWindow? = nil
+    var alongPath: Bool? = nil
 
     var hasSway: Bool { (sway ?? 0) > 0 }
 
@@ -45,16 +71,29 @@ struct FollowMotion: Codable, Equatable {
 
     func position(_ track: Animated<Vec2>, at time: Double, anchor: Double = 0) -> Vec2 {
         let value = track.value(at: time)
-        let lag = track.keyframes.count > 1
-            ? offset(at: time, from: max(anchor, track.keyframes.first?.time ?? anchor)) { track.value(at: $0) }
+        let weight = window?.weight(at: time) ?? 1
+        guard weight > 0 else { return value }
+        let reset = max(anchor, window?.start ?? anchor)
+        var lag = track.keyframes.count > 1
+            ? offset(at: time, from: max(reset, track.keyframes.first?.time ?? reset)) { track.value(at: $0) }
             : .zero
-        return value + lag + Vec2(0, wave(at: time, from: anchor))
+        if alongPath == true, lag != .zero {
+            let span = 1.0 / 120
+            let delta = track.value(at: time + span) - track.value(at: time - span)
+            let magnitude = hypot(delta.x, delta.y)
+            if magnitude > 1e-6 {
+                let tangent = delta * (1 / magnitude)
+                lag = tangent * (lag.x * tangent.x + lag.y * tangent.y)
+            }
+        }
+        return value + (lag + Vec2(0, wave(at: time, from: reset))) * weight
     }
 
     func depth(_ track: Animated<Double>, at time: Double) -> Double {
         let value = track.value(at: time)
-        guard track.keyframes.count > 1, let start = track.keyframes.first?.time else { return value }
-        return value + offset(at: time, from: start) { Vec2(track.value(at: $0), 0) }.x
+        let weight = window?.weight(at: time) ?? 1
+        guard weight > 0, track.keyframes.count > 1, let start = track.keyframes.first?.time else { return value }
+        return value + weight * offset(at: time, from: max(window?.start ?? start, start)) { Vec2(track.value(at: $0), 0) }.x
     }
 
     static func bake<Value: Interpolatable>(_ track: Animated<Value>, from start: Double, to end: Double, fps: Double,

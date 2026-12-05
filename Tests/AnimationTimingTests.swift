@@ -52,6 +52,18 @@ final class AnimationTimingTests: XCTestCase {
         }
     }
 
+    func testFollowWindowResetsAndBlendsAtBothEnds() {
+        let window = FollowMotionWindow(start: 2, end: 4, transition: 0.2)
+        XCTAssertEqual(window.weight(at: 1), 0)
+        XCTAssertEqual(window.weight(at: 2), 0)
+        XCTAssertEqual(window.weight(at: 2.1), 0.5, accuracy: 1e-8)
+        XCTAssertEqual(window.weight(at: 3), 1)
+        XCTAssertEqual(window.weight(at: 3.9), 0.5, accuracy: 1e-8)
+        XCTAssertEqual(window.weight(at: 4), 0)
+        XCTAssertEqual(window.retimed(.reverse(5)).start, 1)
+        XCTAssertEqual(window.retimed(.reverse(5)).end, 3)
+    }
+
     func testCameraPathPlanesPreserveUneditedAxisOnWideComposition() {
         let xy = Vec2(1024, 300)
         let size = Vec2(1920, 1080)

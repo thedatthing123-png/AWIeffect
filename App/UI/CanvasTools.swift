@@ -45,12 +45,15 @@ enum CanvasSnap {
 /// Orient Along Path (AE Auto-Orient): the layer turns with the direction it travels along its position path.
 enum AutoOrient {
     /// Travel direction (degrees, 0 = moving right, clockwise like Rotation) at `t`; nil without a moving path.
-    static func angle(_ pos: Animated<Vec2>, at t: Double) -> Double? {
+    static func angle(_ pos: Animated<Vec2>, at t: Double, sample: ((Double) -> Vec2)? = nil) -> Double? {
         let ks = pos.keyframes
         guard ks.count >= 2, let lo = ks.first?.time, let hi = ks.last?.time, hi > lo else { return nil }
         let tc = min(max(t, lo), hi)
         let h = 1.0 / 240
-        func dir(_ w: Double) -> Vec2 { pos.value(at: min(hi, tc + w)) - pos.value(at: max(lo, tc - w)) }
+        func dir(_ w: Double) -> Vec2 {
+            let from = max(lo, tc - w), to = min(hi, tc + w)
+            return (sample?(to) ?? pos.value(at: to)) - (sample?(from) ?? pos.value(at: from))
+        }
         var d = dir(h)
         // Holding still (or at an end): widen the look until it finds the direction it came from / goes to.
         var w = h

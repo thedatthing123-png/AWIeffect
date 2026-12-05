@@ -193,6 +193,7 @@ struct MotionPathShot: Equatable {
     var plane = MotionPathPlane.front
     var smooth = 0.0
     var ease = false
+    var countdown = false
 }
 
 /// Converts a take into position keys while preserving authored keys outside the take.
@@ -306,6 +307,7 @@ struct MotionPathPanel: View {
     @State private var matchEnds = true
     @State private var smoothing = 0.0
     @State private var ease = false
+    @State private var countdown = false
     @State private var page = "Path"
 
     private func range(for layer: Layer) -> MotionPathRange? {
@@ -371,8 +373,10 @@ struct MotionPathPanel: View {
 
     private func pathDynamics(_ layer: Layer) -> some View {
         let track = layer.transform.position
-        let start = layer.inPoint, end = layer.outPoint, fps = state.project.fps
         let settings = layer.transform.positionFollow
+        let start = max(layer.inPoint, settings?.window?.start ?? layer.inPoint)
+        let end = min(layer.outPoint, settings?.window?.end ?? layer.outPoint)
+        let fps = state.project.fps
         let depth = layer.transform.positionZ
         let followsDepth = layer.content == .camera && depth.keyframes.count > 1
         let followsXY = track.keyframes.count > 1 || settings?.hasSway == true
@@ -391,13 +395,46 @@ struct MotionPathPanel: View {
                 project.layers[i].transform.positionFollow = nil
             }
         } : nil
-        return FollowMotionControls(settings: settings, update: { value in
-            state.mutate("Path Spring Follow") { project in
-                if let i = project.layers.firstIndex(where: { $0.id == layer.id }), !project.layers[i].isLocked {
-                    project.layers[i].transform.positionFollow = value
+        return VStack(alignment: .leading, spacing: 6) {
+            FollowMotionControls(settings: settings, update: { setPathFollow($0, layer: layer.id) },
+                                 bake: bake, begin: { state.beginEdit("Path Spring Follow") }, end: state.endEdit)
+            if let settings {
+                TSSegmented(options: [(false, "Free Drift"), (true, "Along Path")],
+                            selection: settings.alongPath == true, label: "Spring Direction") { selected in
+                    var next = settings
+                    next.alongPath = selected ? true : nil
+                    setPathFollow(next, layer: layer.id)
+                }
+                TSToggleRow(title: "Limit to Range", isOn: settings.window != nil) { enabled in
+                    var next = settings
+                    let lower = min(layer.outPoint, max(layer.inPoint, state.currentTime))
+                    next.window = enabled ? FollowMotionWindow(start: lower < layer.outPoint ? lower : layer.inPoint,
+                                                               end: layer.outPoint) : nil
+                    setPathFollow(next, layer: layer.id)
+                }
+                if let window = settings.window {
+                    HStack(spacing: 8) {
+                        NumberField(value: window.start, label: "In (s)", step: state.project.frameDuration, precision: 3) { time in
+                            var next = settings
+                            next.window?.start = min(window.end - state.project.frameDuration, max(layer.inPoint, state.project.snapToFrame(time)))
+                            setPathFollow(next, layer: layer.id)
+                        }
+                        NumberField(value: window.end, label: "Out (s)", step: state.project.frameDuration, precision: 3) { time in
+                            var next = settings
+                            next.window?.end = max(window.start + state.project.frameDuration, min(layer.outPoint, state.project.snapToFrame(time)))
+                            setPathFollow(next, layer: layer.id)
+                        }
+                    }
                 }
             }
-        }, bake: bake, begin: { state.beginEdit("Path Spring Follow") }, end: state.endEdit).disabled(layer.isLocked)
+        }.disabled(layer.isLocked)
+    }
+
+    private func setPathFollow(_ settings: FollowMotion?, layer: UUID) {
+        state.mutate("Path Spring Follow") { project in
+            guard let i = project.layers.firstIndex(where: { $0.id == layer }), !project.layers[i].isLocked else { return }
+            project.layers[i].transform.positionFollow = settings
+        }
     }
 
     private func timing(_ layer: Layer) -> some View {
@@ -422,6 +459,7 @@ struct MotionPathPanel: View {
                     .accessibilityLabel("Draw Duration")
             }
             Toggle("Ease Draw Timing", isOn: $ease)
+            Toggle("3-Second Record Countdown", isOn: $countdown)
             TSNumberRow(title: "Smooth Shape", value: smoothing, range: 0...100, step: 1, unit: "%",
                         onBegin: {}, onChange: { smoothing = $0 }, onEnd: {})
             if let source = layer.transform.motionPathSource, source.start >= layer.inPoint, source.end <= layer.outPoint {
@@ -522,7 +560,7 @@ struct MotionPathPanel: View {
             state.viewMode = .comp
             state.motionPathCapture = MotionPathShot(mode: mode, range: range(for: layer),
                                                      plane: layer.content == .camera && EditorState.cameraIs3D(layer) ? state.motionPathPlane : .front,
-                                                     smooth: smoothing / 100, ease: ease)
+                                                     smooth: smoothing / 100, ease: ease, countdown: mode == .record && countdown)
         } label: {
             Label(title, systemImage: icon)
         }
@@ -542,6 +580,7 @@ struct MotionPathCaptureOverlay: View {
     private var mode: MotionPathCaptureMode { shot.mode }
     @State private var points: [(point: CGPoint, elapsed: Double)] = []
     @State private var started: Date?
+    @State private var seconds = 3
 
     var body: some View {
         ZStack {
@@ -552,10 +591,24 @@ struct MotionPathCaptureOverlay: View {
                                style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
             }
             .allowsHitTesting(false)
+            if shot.countdown && seconds > 0 {
+                Text(seconds, format: .number)
+                    .font(.system(size: 42, weight: .semibold, design: .monospaced))
+                    .padding(20).background(Theme.surface, in: Circle())
+                    .accessibilityLabel("Recording begins in \(seconds) seconds")
+            }
+        }
+        .task {
+            guard shot.countdown else { return }
+            for tick in [2, 1, 0] {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                seconds = tick
+            }
         }
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 0)
             .onChanged { gesture in
+                guard !shot.countdown || seconds == 0 else { return }
                 if started == nil {
                     started = gesture.time
                     points = [(gesture.startLocation, 0)]

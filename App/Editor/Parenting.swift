@@ -92,6 +92,15 @@ extension Renderer {
             var resolved = transform.position
             resolved.set(follow.position(transform.position, at: time, anchor: driven.layers[index].inPoint), at: time)
             driven.layers[index].transform.position = resolved
+            if transform.autoOrient {
+                let anchor = driven.layers[index].inPoint
+                if let heading = AutoOrient.angle(transform.position, at: time, sample: {
+                    follow.position(transform.position, at: $0, anchor: anchor)
+                }) {
+                    driven.layers[index].transform.rotation = Animated(transform.rotation.value(at: time) + heading)
+                    driven.layers[index].transform.autoOrient = false
+                }
+            }
             if driven.layers[index].content == .camera, transform.positionZ.keyframes.count > 1 {
                 driven.layers[index].transform.positionZ.set(follow.depth(transform.positionZ, at: time), at: time)
             }
