@@ -500,7 +500,10 @@ struct MotionPathPanel: View {
                             LayerPlacement.projected(center, by: $0.m.inverse)
                         } ?? center
                         project.layers[index].camera?.pointOfInterest = active ? Animated(aim) : nil
-                        if active { project.layers[index].camera?.pointOfInterestZ = Animated(-Renderer.chainZ(layer.parentID, in: project, time: time)) }
+                        if active {
+                            let aimDepth = -Renderer.chainZ(layer.parentID, in: project, time: time)
+                            project.layers[index].camera?.pointOfInterestZ = Animated(aimDepth)
+                        }
                     }
                 }
                 if let target = camera.pointOfInterest {
