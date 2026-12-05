@@ -150,7 +150,11 @@ final class HomeLibraryUITests: XCTestCase {
         snap("08-recently-deleted")
         button("Restore Old Draft").tap()
         XCTAssertTrue(app.buttons["Restore Old Draft"].waitForNonExistence(timeout: 5))
-        button("Back to Projects").tap()
+        let back = button("Back to Projects")
+        XCTAssertTrue(back.isHittable)
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 5), "Recently Deleted did not close")
+        XCTAssertTrue(app.scrollViews["home-project-list"].waitForExistence(timeout: 5))
         filter("AWI", expect: 3)
 
         // Video Enhance stays visibly unavailable.

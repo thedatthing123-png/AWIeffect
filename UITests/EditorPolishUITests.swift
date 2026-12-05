@@ -96,16 +96,22 @@ final class EditorPolishUITests: XCTestCase {
         keyMove.tap()
         app.buttons["3D Scene Scene"].tap()
 
-        let cameraView = app.switches["Camera View"].firstMatch
+        let cameraView = app.buttons["scene-camera-view"].firstMatch
         XCTAssertTrue(cameraView.waitForExistence(timeout: 5))
+        func waitForCamera(_ value: String) -> Bool {
+            let state = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true AND value == %@", value),
+                                                 object: cameraView)
+            return XCTWaiter.wait(for: [state], timeout: 5) == .completed
+        }
+
+        guard waitForCamera("On") else { return XCTFail("Camera View did not open") }
         for _ in 0..<3 {
-            XCTAssertEqual(cameraView.value as? String, "1")
             cameraView.tap()
-            XCTAssertEqual(cameraView.value as? String, "0")
+            guard waitForCamera("Off") else { return XCTFail("Free View did not open") }
             XCTAssertTrue(addCamera.isHittable)
             cameraView.tap()
+            guard waitForCamera("On") else { return XCTFail("Camera View did not reopen") }
         }
-        XCTAssertEqual(cameraView.value as? String, "1")
     }
 
     func testLightingStudioKeepsLayerLightingAccessible() throws {

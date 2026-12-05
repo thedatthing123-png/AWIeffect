@@ -21,7 +21,10 @@ struct RecentlyDeletedView: View {
             HStack(spacing: 4) {
                 Button(action: close) {
                     Label("Projects", systemImage: "chevron.left").font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(Theme.accentGlow).frame(minHeight: 44).contentShape(Rectangle())
+                        .foregroundStyle(Theme.accentGlow)
+                        .padding(.trailing, 16)
+                        .frame(minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back to Projects")

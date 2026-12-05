@@ -48,9 +48,17 @@ struct Scene3DPanel: View {
                 Label(state.activeCameraLayer?.name ?? "Default Camera", systemImage: "viewfinder")
                     .font(.subheadline.weight(.semibold)).lineLimit(1)
                 Spacer()
-                Toggle("Camera View", isOn: $state.cameraView)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .font(.caption).tint(Theme.accent)
+                Button { state.cameraView.toggle() } label: {
+                    Label("Camera View", systemImage: state.cameraView ? "video.fill" : "video.slash")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(state.cameraView ? Theme.accentGlow : Theme.textDim)
+                .accessibilityIdentifier("scene-camera-view")
+                .accessibilityValue(state.cameraView ? "On" : "Off")
             }
             .padding(.horizontal, 10).frame(minHeight: 44)
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))

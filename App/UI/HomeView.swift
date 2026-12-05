@@ -39,7 +39,7 @@ struct HomeView: View {
     var body: some View {
         VStack(spacing: 0) {
           if showDeleted {
-            RecentlyDeletedView(items: deleted, close: { showDeleted = false; reload() }, changed: reload)
+            RecentlyDeletedView(items: deleted, close: { showDeleted = false }, changed: reload)
           } else {
             header
             listControls.padding(.horizontal, 16)
