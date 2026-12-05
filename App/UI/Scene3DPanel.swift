@@ -133,10 +133,18 @@ struct Scene3DPanel: View {
                 VStack(alignment: .leading, spacing: 6) {
                     let chosen = state.selectedLayerID == layer.id
                     let depth = sceneDepth(layer, in: snapshot)
-                    selectionRow(layer, detail: layer.is3D ? String(format: "Z %.1f", depth) : "Flat")
-                    if chosen {
-                        placement(layer)
+                    HStack(spacing: 6) {
+                        selectionRow(layer, detail: layer.is3D ? String(format: "Z %.1f", depth) : "Flat")
+                        if chosen {
+                            Toggle("Keep Framing", isOn: $keepFraming)
+                                .font(.caption.weight(.semibold))
+                                .tint(Theme.accent)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .frame(minHeight: 44)
+                                .disabled(layer.isLocked)
+                        }
                     }
+                    if chosen { placement(layer) }
                 }
                 .padding(8)
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
@@ -181,10 +189,6 @@ struct Scene3DPanel: View {
                     .frame(minHeight: 44)
                     .accessibilityLabel("Layer Depth Z")
             }
-            Toggle("Keep Framing", isOn: $keepFraming)
-                .font(.subheadline)
-                .tint(Theme.accent)
-                .frame(minHeight: 44)
             Toggle("3D Layer", isOn: Binding(get: { layer.is3D }, set: { enabled in
                 state.mutate("3D Layer") { project in
                     guard let index = project.layers.firstIndex(where: { $0.id == layer.id }), !project.layers[index].isLocked else { return }
