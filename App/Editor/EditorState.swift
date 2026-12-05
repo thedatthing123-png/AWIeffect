@@ -1226,16 +1226,13 @@ extension EditorState {
 
     /// Every Art Studio layer becomes its own image layer, cropped tight and placed exactly where it was drawn
     /// (pivot at the part's center), ready to rotate / bend / wave — no exporting parts one by one.
-    func finishDrawingParts(_ engine: DrawEngine) {
-        let parts = engine.partPNGs()
-        guard !parts.isEmpty else { return }
-        var made: [(String, String, CGRect)] = []
-        for part in parts {
-            guard let name = try? store.importMedia(data: part.png, ext: "png", into: rootProject.id) else { continue }
-            made.append((part.name, name, part.rect))
+    func finishDrawingParts(_ parts: [DrawEngine.PartPNG]) throws {
+        guard !parts.isEmpty else { throw DrawingOutputError.empty }
+        let made = try parts.map { part in
+            (part.name, try store.importMedia(data: part.png, ext: "png", into: rootProject.id), part.rect)
         }
         Renderer.shared?.clearImageCache()
-        var newIDs = Set<UUID>()
+        var firstID: UUID?
         mutate("Add \(made.count) Parts") { p in
             var insert: [Layer] = []
             for (title, file, r) in made {
@@ -1246,22 +1243,21 @@ extension EditorState {
                 l.transform.position = Animated(Vec2(Double(r.midX), Double(r.midY)))
                 l.tag = .teal
                 insert.append(l)
-                newIDs.insert(l.id)
+                if firstID == nil { firstID = l.id }
             }
             p.layers.insert(contentsOf: insert, at: 0)
         }
-        if let first = newIDs.first { selectedLayerID = first }
+        if let firstID { selectedLayerID = firstID }
         redrawToken += 1
     }
 
     /// Saves the drawing and adds (or live-updates) its image layer so it sits exactly where it was drawn.
     /// Frame-by-frame drawing -> a pre-comp where each frame is an image held 1/fps (loops by extending it).
-    func finishDrawingFrames(_ engine: DrawEngine) {
+    func finishDrawingFrames(_ engine: DrawEngine) throws {
         let pngs = engine.framePNGs()
-        guard !pngs.isEmpty else { return }
+        guard !pngs.isEmpty else { throw DrawingOutputError.empty }
         let fps = max(1, engine.fps)
-        let files = pngs.compactMap { try? store.importMedia(data: $0, ext: "png", into: rootProject.id) }
-        guard !files.isEmpty else { return }
+        let files = try pngs.map { try store.importMedia(data: $0, ext: "png", into: rootProject.id) }
         Renderer.shared?.clearImageCache()
         let w = engine.width, h = engine.height
         let dur = Double(files.count) / fps
@@ -1291,14 +1287,21 @@ extension EditorState {
         redrawToken += 1
     }
 
-    func finishDrawing(_ engine: DrawEngine, editing existing: UUID?) {
-        if engine.sendAsFrames { finishDrawingFrames(engine); return }
-        if engine.sendAsParts { finishDrawingParts(engine); return }
+    func finishDrawing(_ engine: DrawEngine, editing existing: UUID?, output: DrawingOutput) throws {
+        switch output {
+        case .frames: try finishDrawingFrames(engine); return
+        case .parts: try finishDrawingParts(engine.partPNGs()); return
+        case .selected(let id):
+            guard let part = engine.partPNG(for: id) else { throw DrawingOutputError.empty }
+            try finishDrawingParts([part]); return
+        case .flattened: break
+        }
         let docID = existing.flatMap { id in project.layers.first { $0.id == id }?.drawingID } ?? UUID()
         let folder = store.mediaFolder(for: rootProject.id)
-        guard (try? engine.save(doc: docID, folder: folder)) != nil, let png = engine.flattenedPNG() else { return }
+        guard let png = engine.flattenedPNG() else { throw DrawingOutputError.empty }
+        try engine.save(doc: docID, folder: folder)
         let file = "draw-\(docID.uuidString)-flat-\(UUID().uuidString.prefix(6)).png"
-        guard (try? png.write(to: folder.appendingPathComponent(file), options: .atomic)) != nil else { return }
+        try png.write(to: folder.appendingPathComponent(file), options: .atomic)
         Renderer.shared?.clearImageCache()
         let w = engine.width, h = engine.height
         if let id = existing, let i = project.layers.firstIndex(where: { $0.id == id }), project.layers[i].drawingID != nil {

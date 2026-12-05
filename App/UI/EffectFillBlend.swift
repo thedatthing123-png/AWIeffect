@@ -39,44 +39,93 @@ struct FillGradientSection: View {
     }
 }
 
-/// Blend mode: the current mode large, then one row of chips grouped by family. Tapping a chip applies it at once
-/// (the canvas is the live preview); one undo step per pick.
+/// Preview a small set of modes against the live composition using its real compositor.
 struct BlendModePicker: View {
     @ObservedObject var state: EditorState
     let layer: Layer
+    @State private var family: String?
+    @State private var previews: [BlendMode: CGImage] = [:]
+    @State private var previewToken: String?
+    @State private var queue = ScopeRenderQueueOf<[BlendMode: CGImage]>()
 
     var body: some View {
+        let group = family ?? layer.blendMode.group
+        let modes: [BlendMode] = [.normal] + BlendMode.allCases.filter { $0 != .normal && $0.group == group }
+        let time = state.currentTime
+        let token = "\(state.project.id)|\(layer.id)|\(state.geometryRevision)|\(time)|\(group)|\(state.isPlaying)"
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(layer.blendMode.title).font(.system(size: 22, weight: .bold)).foregroundStyle(Theme.text)
-                Text(layer.blendMode.group.uppercased()).font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.textDim)
+            HStack {
+                Label(layer.blendMode.title, systemImage: "circle.lefthalf.filled").font(.subheadline.weight(.semibold))
                 Spacer()
-            }
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(BlendMode.groups, id: \.self) { grp in
-                            Text(grp.uppercased()).font(.system(size: 9, weight: .heavy)).foregroundStyle(Theme.textDim)
-                                .rotationEffect(.degrees(-90)).fixedSize().frame(width: 16)
-                            ForEach(BlendMode.allCases.filter { $0.group == grp }) { m in
-                                Button {
-                                    guard m != layer.blendMode else { return }
-                                    state.mutate("Blend Mode") { p in if let i = state.selectedIndex { p.layers[i].blendMode = m } }
-                                } label: {
-                                    Text(m.title).font(.system(size: 12, weight: .semibold)).lineLimit(1).fixedSize()
-                                        .padding(.horizontal, 12).frame(minHeight: 44)
-                                        .background(Capsule().fill(layer.blendMode == m ? Theme.accent.opacity(0.85) : Theme.surface))
-                                        .foregroundStyle(layer.blendMode == m ? Color.white : Theme.text)
-                                }
-                                .buttonStyle(.plain)
-                                .id(m)
-                            }
-                        }
-                    }
+                Menu {
+                    ForEach(BlendMode.groups, id: \.self) { title in Button(title) { family = title } }
+                } label: {
+                    Label(group, systemImage: "chevron.up.chevron.down")
+                        .font(.caption.weight(.semibold)).frame(minHeight: 44)
                 }
-                .onAppear { proxy.scrollTo(layer.blendMode, anchor: .center) }
+                .accessibilityLabel("Blend family: \(group)")
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(modes) { mode in tile(mode, preview: previewToken == token ? previews[mode] : nil) }
             }
         }
+        .task(id: token) {
+            guard !state.isPlaying else { return }
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            let project = state.project
+            guard let index = project.layers.firstIndex(where: { $0.id == layer.id }) else { return }
+            let store = state.store
+            let root = state.rootProject.id
+            let renderQueue = queue
+            queue.submit(token: token) { [weak renderQueue] in
+                guard let renderer = Renderer.shared else { return [:] }
+                var images: [BlendMode: CGImage] = [:]
+                var preview = project
+                for mode in modes {
+                    guard renderQueue?.latestToken == token else { return nil }
+                    preview.layers[index].blendMode = mode
+                    images[mode] = renderer.renderImage(project: preview, time: time, maxDimension: 160,
+                                                        mediaURL: { store.mediaURL($0, projectID: root) })?.cgImage
+                }
+                return images
+            } apply: { images in
+                previews = images
+                previewToken = token
+            }
+        }
+        .onChange(of: layer.id) { _, _ in family = nil }
+    }
+
+    private func tile(_ mode: BlendMode, preview: CGImage?) -> some View {
+        Button {
+            let id = layer.id
+            guard !layer.isLocked, mode != layer.blendMode else { return }
+            state.mutate("Blend Mode") { project in
+                if let index = project.layers.firstIndex(where: { $0.id == id }) { project.layers[index].blendMode = mode }
+            }
+        } label: {
+            VStack(spacing: 4) {
+                ZStack {
+                    Theme.stage
+                    if let preview { Image(decorative: preview, scale: 1).resizable().scaledToFit() }
+                    else { Image(systemName: "circle.lefthalf.filled").foregroundStyle(Theme.textDim) }
+                }
+                .frame(height: 54).clipped()
+                Text(mode.title).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                    .padding(.horizontal, 3).frame(height: 27)
+            }
+            .frame(maxWidth: .infinity)
+            .background(Theme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(layer.blendMode == mode ? Theme.playhead : Theme.stroke).allowsHitTesting(false))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(mode.title)
+        .accessibilityValue(preview == nil ? "Preview pending" : "Preview ready")
+        .accessibilityAddTraits(layer.blendMode == mode ? .isSelected : [])
+        .disabled(layer.isLocked)
     }
 }
 

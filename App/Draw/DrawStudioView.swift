@@ -655,8 +655,13 @@ struct DrawCanvas: UIViewRepresentable {
 struct DrawStudioView: View {
     @StateObject var session: DrawSession
     @ObservedObject var engine: DrawEngine
-    let onDone: (DrawEngine) -> Void
+    let onDone: (DrawingOutput) -> Void
     let onCancel: () -> Void
+    let onFiles: () -> Void
+    let onCheckpoint: () -> Void
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var exportedLayer: SharedFile?
+    @State private var outputError: String?
     @State private var showLayers = false
     @State private var showBrushes = false
     @State private var photo: PhotosPickerItem?
@@ -667,11 +672,14 @@ struct DrawStudioView: View {
     @State private var showRefine = false
     @State private var playTimer: Timer?
 
-    init(engine: DrawEngine, onDone: @escaping (DrawEngine) -> Void, onCancel: @escaping () -> Void) {
+    init(engine: DrawEngine, onDone: @escaping (DrawingOutput) -> Void, onCancel: @escaping () -> Void,
+         onFiles: @escaping () -> Void, onCheckpoint: @escaping () -> Void) {
         _session = StateObject(wrappedValue: DrawSession(engine: engine))
         self.engine = engine
         self.onDone = onDone
         self.onCancel = onCancel
+        self.onFiles = onFiles
+        self.onCheckpoint = onCheckpoint
     }
 
     var body: some View {
@@ -695,6 +703,15 @@ struct DrawStudioView: View {
         .awiSheet(isPresented: $showBrushes) { BrushPicker(session: session).presentationDetents([.medium, .large]) }
         .awiSheet(isPresented: $showRefine) { SelectionRefineSheet(session: session).presentationDetents([.medium, .large]) }
         .onDisappear { playTimer?.invalidate(); engine.cancelSubjectSelection() }
+        .task(id: engine.revision) {
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            onCheckpoint()
+        }
+        .onChange(of: scenePhase) { _, phase in if phase == .background { onCheckpoint() } }
+        .sheet(item: $exportedLayer) { file in ActivitySheet(items: [file.url]) }
+        .alert("Drawing Output", isPresented: Binding(get: { outputError != nil }, set: { if !$0 { outputError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(outputError ?? "") }
         .photosPicker(isPresented: $showPhotos, selection: $photo, matching: .images)
         .onChange(of: photo) { _, item in
             guard let item else { return }
@@ -720,30 +737,47 @@ struct DrawStudioView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func send(_ configure: () -> Void) { engine.commitFloating(); configure(); onDone(engine) }
+    private func send(_ output: DrawingOutput) { engine.commitFloating(); onDone(output) }
+
+    private func exportSelected(_ id: UUID) {
+        engine.commitFloating()
+        do {
+            guard let part = engine.partPNG(for: id) else { throw DrawingOutputError.empty }
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let name = part.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: "\\", with: "-")
+            let url = folder.appendingPathComponent((name.isEmpty ? "Artwork" : name) + ".png")
+            try part.png.write(to: url, options: .atomic)
+            exportedLayer = SharedFile(url: url)
+        } catch { outputError = error.localizedDescription }
+    }
 
     private var topBar: some View {
         HStack(spacing: 2) {
-            iconButton("xmark") { engine.cancelFloating(); onCancel() }.accessibilityLabel("Cancel")
+            iconButton("xmark") { engine.commitFloating(); onCancel() }.accessibilityLabel("Close Art Studio")
             iconButton("arrow.uturn.backward", enabled: engine.canUndo) { engine.undo() }.accessibilityLabel("Undo")
             iconButton("arrow.uturn.forward", enabled: engine.canRedo) { engine.redo() }.accessibilityLabel("Redo")
             Spacer(minLength: 2)
-            Text("Art Studio")
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .accessibilityAddTraits(.isHeader)
+            iconButton("folder", onFiles).accessibilityLabel("Art Studio Files")
             Spacer(minLength: 2)
             iconButton("square.3.layers.3d", active: showLayers) { engine.commitFloating(); showLayers.toggle() }.accessibilityLabel("Layers")
             moreMenu
             Menu {
                 if engine.animating {
-                    Button { send { engine.sendAsFrames = true; engine.sendAsParts = false } } label: {
+                    Button { send(.frames) } label: {
                         Label("Send Animation (\(engine.frameLayers.count) frames)", systemImage: "film")
                     }
                 }
-                Button { send { engine.sendAsFrames = false; engine.sendAsParts = false } } label: { Label("Send as One Layer", systemImage: "square") }
-                Button { send { engine.sendAsFrames = false; engine.sendAsParts = true } } label: {
+                if let layer = engine.activeLayer, layer.visible, layer.id != engine.referenceLayerID {
+                    Button { send(.selected(layer.id)) } label: {
+                        Label("Send Selected Layer: \(layer.name)", systemImage: "square.and.arrow.right")
+                    }
+                    Button { exportSelected(layer.id) } label: {
+                        Label("Export Selected Layer as PNG", systemImage: "square.and.arrow.up")
+                    }
+                }
+                Button { send(.flattened) } label: { Label("Send as One Layer", systemImage: "square") }
+                Button { send(.parts) } label: {
                     Label("Send Parts as Separate Layers", systemImage: "square.3.layers.3d.down.right")
                 }
             } label: {

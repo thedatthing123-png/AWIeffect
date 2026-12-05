@@ -10,6 +10,41 @@ final class DrawStudioTests: XCTestCase {
     private func alpha(_ e: DrawEngine, _ x: Int, _ y: Int) -> UInt8 { e.bytes(of: e.activeLayer!)[(y * e.width + x) * 4 + 3] }
     private func wait(_ e: DrawEngine) { let cb = e.queue.makeCommandBuffer()!; cb.commit(); cb.waitUntilCompleted() }
 
+    @MainActor func testSelectedDrawingLayerExportsInIsolationAndDraftReopens() throws {
+        let e = try engine()
+        e.brush.size = 8
+        e.beginStroke(at: SIMD2(14, 16), pressure: 1); e.endStroke()
+        let selected = try XCTUnwrap(e.addLayer(name: "Selected"))
+        e.beginStroke(at: SIMD2(36, 30), pressure: 1); e.endStroke()
+        let reference = try XCTUnwrap(e.addLayer(name: "Tracing reference"))
+        e.beginStroke(at: SIMD2(54, 51), pressure: 1); e.endStroke()
+        e.referenceLayerID = reference.id
+        e.activeIndex = 1
+        e.animating = true
+        e.fps = 18
+        wait(e)
+        let part = try XCTUnwrap(e.partPNG(for: selected.id))
+        XCTAssertEqual(part.name, "Selected")
+        XCTAssertTrue(part.rect.contains(CGPoint(x: 36, y: 30)))
+        XCTAssertFalse(part.rect.contains(CGPoint(x: 14, y: 16)))
+        XCTAssertNil(e.partPNG(for: reference.id))
+        XCTAssertEqual(e.partPNGs().count, 2)
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = DrawingFiles(folder: directory)
+        let composition = UUID()
+        let draft = try files.checkpoint(.init(name: "Rough", composition: composition, layer: nil), engine: e)
+        XCTAssertEqual(files.list(in: composition).map(\.id), [draft.id])
+        let reopened = try XCTUnwrap(files.open(draft))
+        XCTAssertEqual(reopened.layers.map(\.name), e.layers.map(\.name))
+        XCTAssertEqual(reopened.activeLayer?.name, "Selected")
+        XCTAssertEqual(reopened.referenceLayerID, reopened.layers.last?.id)
+        XCTAssertEqual(reopened.fps, 18)
+        XCTAssertTrue(reopened.animating)
+        XCTAssertEqual(reopened.activeLayer.flatMap { reopened.partPNG(for: $0.id)?.rect }, part.rect)
+    }
+
     func testBrushStrokePaints() throws {
         let e = try engine()
         e.brush.size = 6; e.brush.color = RGBA(1, 0, 0)

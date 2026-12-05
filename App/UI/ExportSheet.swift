@@ -56,6 +56,7 @@ struct ExportSheet: View {
     @State private var settings = ExportSettings()
     @State private var progress: Double = 0
     @State private var exporting = false
+    @State private var cancelling = false
     @State private var saving = false
     @State private var exporter: Exporter?
     @State private var resultURL: URL?
@@ -220,11 +221,16 @@ struct ExportSheet: View {
             if exporting {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 6) {
-                        ProgressView(value: progress).tint(Theme.playhead)
-                        Text("Rendering \(Int(progress * 100))%").font(.caption).foregroundStyle(Theme.textDim)
+                        if progress == 0 || cancelling { ProgressView().tint(Theme.playhead) }
+                        else { ProgressView(value: progress).tint(Theme.playhead) }
+                        Text(exportStatus).font(.caption).foregroundStyle(Theme.textDim)
                     }
-                    Button("Cancel", role: .destructive) { exporter?.cancel() }
+                    Button("Cancel", role: .destructive) {
+                        cancelling = true
+                        exporter?.cancel()
+                    }
                         .frame(minHeight: 44)
+                        .disabled(cancelling)
                 }
             } else {
                 Button("Export \(settings.format.rawValue)") { start() }.buttonStyle(PrimaryButtonStyle())
@@ -234,6 +240,15 @@ struct ExportSheet: View {
         .padding(.vertical, 7)
         .background(Theme.panel)
         .overlay(alignment: .top) { Divider().overlay(Theme.stroke) }
+    }
+
+    private var exportStatus: String {
+        if cancelling { return "Cancelling export…" }
+        if progress == 0 { return "Preparing media and rendering the first frame…" }
+        if [.mp4, .transparent, .prores422, .prores4444].contains(settings.format), progress >= 0.9 {
+            return "Finalizing video and audio…"
+        }
+        return "Rendering \(Int(progress * 100))%"
     }
 
     private var qualityName: String {
@@ -306,6 +321,7 @@ struct ExportSheet: View {
         let ex = Exporter()
         exporter = ex
         exporting = true
+        cancelling = false
         progress = 0
         message = nil
         resultURL = nil

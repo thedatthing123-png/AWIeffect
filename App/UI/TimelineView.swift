@@ -56,14 +56,14 @@ struct TimelineView: View, Equatable {
 
     private let rowHeight: CGFloat = 44
     private let laneHeight: CGFloat = 44
-    private let headerWidth: CGFloat = 132
+    private let headerWidth: CGFloat = 172
     private let rulerHeight: CGFloat = 44
 
     var body: some View {
         GeometryReader { geo in
             let trackWidth = max(1, geo.size.width - headerWidth)
             // Playhead sits at the screen's horizontal center (track coordinates).
-            let playheadX = geo.size.width / 2 - headerWidth
+            let playheadX = max(28, geo.size.width / 2 - headerWidth)
             let offset = playheadX
             ZStack(alignment: .topLeading) {
                 VStack(spacing: 0) {
@@ -345,6 +345,26 @@ struct TimelineView: View, Equatable {
                          label: layer.isLocked ? "Unlock Layer" : "Lock Layer") { state.toggleLock(layer.id) }
             headerToggle(layer.id, "s.circle\(layer.isSolo ? ".fill" : "")", on: layer.isSolo, tint: Theme.ok,
                          label: layer.isSolo ? "Unsolo Layer" : "Solo Layer") { state.toggleSolo(layer.id) }
+            if canTwirl(layer) {
+                let open = expanded.contains(layer.id)
+                Button {
+                    if open {
+                        expanded.remove(layer.id)
+                        if keySel?.layerID == layer.id { keySel = nil }
+                    } else {
+                        state.selectedLayerID = layer.id
+                        expanded.insert(layer.id)
+                    }
+                } label: {
+                    Image(systemName: open ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(open ? Theme.playhead : Theme.textDim)
+                        .frame(width: 40, height: rowHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(open ? "Close property lanes" : "Open property lanes")
+            }
         }
         .frame(width: headerWidth, height: rowHeight, alignment: .leading)
         // Parts of a group get a colored bar so you can see what's inside it; the layer's own tag sits beside it.
@@ -486,7 +506,7 @@ struct TimelineView: View, Equatable {
                         Text(layer.name).font(.system(size: 11, weight: .semibold)).lineLimit(1)
                     }
                     .foregroundStyle(.white)
-                    .padding(.leading, (editable ? 24 : 8) + (canTwirl(layer) ? 20 : 0))
+                    .padding(.leading, editable ? 24 : 8)
                     .offset(x: max(0, -x0))
                     .allowsHitTesting(false)
                 }
@@ -519,25 +539,6 @@ struct TimelineView: View, Equatable {
                 trimHandle(layer, start: true).offset(x: x0 - 22, y: 1)
                 trimHandle(layer, start: false).offset(x: x0 + max(w, 14) - 22, y: 1)
                 if layer.isMedia, layer.timeRemap == nil, w >= 170 { slipGrip(layer).offset(x: x0 + w / 2 - 22, y: 1) }
-            }
-            if canTwirl(layer) {
-                // Twirl: one lane per animated property opens under the row.
-                let open = expanded.contains(layer.id)
-                Button {
-                    if open { expanded.remove(layer.id) } else { state.selectedLayerID = layer.id; expanded.insert(layer.id) }
-                    if keySel?.layerID == layer.id && open { keySel = nil }
-                } label: {
-                    Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).zIndex(3)
-                // Keep the upper leading control out of the trim handles' lower hit area.
-                .offset(x: Self.expanderOffset(clipX: x0, clipWidth: w, trackWidth: trackWidth), y: 2)
-                .opacity(x0 + w > 0 && x0 < trackWidth ? 1 : 0)
-                .allowsHitTesting(x0 + w > 0 && x0 < trackWidth)
-                .accessibilityLabel(open ? "Close property lanes" : "Open property lanes")
             }
             // Open effects: each one's keys show in its own color and only those move; the rest fade back.
             let focused = editable ? state.keyframeFocusEffects.filter { id in layer.effects.contains { $0.id == id } } : []
@@ -632,12 +633,6 @@ struct TimelineView: View, Equatable {
                 state.moveKeyframes(of: o, from: origin, to: state.snapTime(origin + Double(g.translation.width / zoom), tolerance: Double(8 / zoom)), effect: effect)
             }
             .onEnded { _ in dragOriginal = nil; keyDragTime = nil; state.endEdit() }
-    }
-
-    static func expanderOffset(clipX: CGFloat, clipWidth: CGFloat, trackWidth: CGFloat) -> CGFloat {
-        let start = max(0, clipX)
-        let visibleWidth = max(0, min(trackWidth, clipX + clipWidth) - start)
-        return start + min(9, visibleWidth / 2) - 22
     }
 
     /// GestureState resets even when a scroll view or system gesture cancels the drag without onEnded.

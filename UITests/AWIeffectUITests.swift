@@ -118,7 +118,7 @@ final class AWIeffectUITests: XCTestCase {
         tap("Draw")
         sleep(2)
         snap("draw-studio")
-        tap("Cancel")
+        tap("Close Art Studio")
 
         // Export (project bar shows once nothing is selected)
         tap("Deselect Layer")
@@ -217,7 +217,7 @@ final class AWIeffectUITests: XCTestCase {
         tap("Select")
         sleep(1)
         snap("new-draw-select")
-        tap("Cancel")
+        tap("Close Art Studio")
 
         XCTAssertTrue(app.state == .runningForeground, "app crashed during the new feature tour")
     }

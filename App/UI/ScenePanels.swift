@@ -122,6 +122,7 @@ extension Animated {
 /// Layer styles: an outline border and a drop shadow, stored as normal effects so they also show in the stack.
 struct StylePanel: View {
     @ObservedObject var state: EditorState
+    @State private var focused: [String: UUID] = [:]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -129,15 +130,10 @@ struct StylePanel: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     section("Border", typeID: EffectRegistry.border.id, def: EffectRegistry.border)
-                    Divider().overlay(Theme.stroke)
                     section("Shadow", typeID: EffectRegistry.dropShadow.id, def: EffectRegistry.dropShadow)
-                    Divider().overlay(Theme.stroke)
                     section("Inner Shadow", typeID: EffectRegistry.innerShadow10.id, def: EffectRegistry.innerShadow10)
-                    Divider().overlay(Theme.stroke)
                     section("Outer Glow", typeID: EffectRegistry.outerGlow.id, def: EffectRegistry.outerGlow)
-                    Divider().overlay(Theme.stroke)
                     section("Inner Glow", typeID: EffectRegistry.innerGlow.id, def: EffectRegistry.innerGlow)
-                    Text("Gradient fills and overlays are in Color & Fill.").font(.caption).foregroundStyle(Theme.textDim)
                 }
                 .padding(.horizontal, 12).padding(.bottom, 14)
             }
@@ -146,8 +142,8 @@ struct StylePanel: View {
 
     @ViewBuilder private func section(_ title: String, typeID: String, def: EffectDefinition) -> some View {
         let all = state.selectedLayer?.effects.filter { $0.typeID == typeID } ?? []
-        // The switch reflects every border / shadow on the layer (a second, active one used to be hidden).
-        let fx = Self.shown(all)
+        let fx = all.first { $0.id == focused[typeID] } ?? Self.shown(all)
+        VStack(alignment: .leading, spacing: 5) {
         Toggle(title, isOn: Binding(get: { Self.isOn(all) }, set: { on in
             let current = state.selectedLayer?.effects.filter { $0.typeID == typeID } ?? []
             if current.isEmpty { if on { state.addEffect(def); state.panel = .style }; return }
@@ -159,13 +155,35 @@ struct StylePanel: View {
         }))
         .font(.system(size: 14, weight: .semibold)).tint(Theme.accent).foregroundStyle(Theme.text)
         .frame(minHeight: 44)
-        if let fx, fx.isEnabled {
-            ForEach(def.params) { pd in ParamRow(state: state, effect: fx, def: pd) }
-            if all.filter(\.isEnabled).count > 1 {
-                Text("This layer has \(all.filter(\.isEnabled).count) \(title.lowercased()) effects; the first active one is shown. Edit the others in Effects.")
-                    .font(.caption).foregroundStyle(Theme.textDim)
+        if all.count > 1, let fx {
+            ScrollView(.horizontal) {
+                HStack(spacing: 5) {
+                    ForEach(Array(all.enumerated()), id: \.element.id) { index, instance in
+                        Button {
+                            focused[typeID] = instance.id
+                        } label: {
+                            Label("\(index + 1)", systemImage: instance.isEnabled ? "eye" : "eye.slash")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 8).frame(minWidth: 44, minHeight: 44)
+                                .background(fx.id == instance.id ? Theme.raised : Theme.stage,
+                                            in: RoundedRectangle(cornerRadius: 7))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(title) \(index + 1)")
+                        .accessibilityAddTraits(fx.id == instance.id ? .isSelected : [])
+                    }
+                }
             }
+            .scrollIndicators(.hidden)
+            Toggle("Enable selected \(title.lowercased())", isOn: Binding(get: { fx.isEnabled }, set: { enabled in
+                if fx.isEnabled != enabled { state.toggleEffect(fx.id) }
+            })).frame(minHeight: 44)
         }
+        if let fx, fx.isEnabled || all.count > 1 {
+            ForEach(def.params) { pd in ParamRow(state: state, effect: fx, def: pd) }
+        }
+        }
+        .padding(.horizontal, 9).glass(radius: 9)
     }
 
     /// On when any of them is active.

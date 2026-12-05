@@ -74,7 +74,26 @@ struct LightingStudio: View {
                 lightRow("Edge Hardness", \.coneFeather, 0...100, "%")
             }
             if light.type == .spot || light.type == .point {
+                let radius = light.falloffRadius.value(at: time)
+                HStack {
+                    Label(radius > 0 ? "Limited reach" : "Unlimited reach", systemImage: "scope")
+                        .font(.caption.weight(.semibold)).foregroundStyle(Theme.textDim)
+                    Spacer()
+                    if radius > 0 {
+                        Button("Set Unlimited") {
+                            state.mutate("Unlimited Light Reach") { project in
+                                guard let index = project.layers.firstIndex(where: { $0.id == layer.id }) else { return }
+                                project.layers[index].light?.falloffRadius.set(0, at: time)
+                            }
+                        }
+                        .frame(minHeight: 44)
+                    }
+                }
                 lightRow("Falloff Radius", \.falloffRadius, 0...6000, " px")
+                if radius > 0 {
+                    Text("Only surfaces within this distance in 3D receive this light. Add ambient light to keep the rest visible.")
+                        .font(.caption).foregroundStyle(Theme.textDim)
+                }
             }
             if light.type != .ambient {
                 Divider()

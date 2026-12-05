@@ -1,0 +1,299 @@
+import ImageIO
+import SwiftUI
+
+enum DrawingOutput {
+    case flattened, parts, frames, selected(UUID)
+}
+
+enum DrawingOutputError: LocalizedError {
+    case empty
+    var errorDescription: String? { "Choose a visible artwork layer with pixels to send or export." }
+}
+
+/// Drafts live with their project and are independent of the drawing already sent to the timeline.
+struct DrawingFiles {
+    struct Draft: Codable, Identifiable {
+        var id = UUID()
+        var name: String
+        var modified = Date()
+        let composition: UUID
+        let layer: UUID?
+        fileprivate var generation = UUID()
+        fileprivate var active = 0
+        fileprivate var reference: Int?
+        fileprivate var animating = false
+        fileprivate var fps = 12.0
+        fileprivate var previewFile: String?
+
+        init(name: String, composition: UUID, layer: UUID?) {
+            self.name = name
+            self.composition = composition
+            self.layer = layer
+        }
+    }
+
+    let folder: URL
+
+    func list(in composition: UUID) -> [Draft] {
+        let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return urls.compactMap { url -> Draft? in
+            guard let data = try? Data(contentsOf: url.appendingPathComponent("draft.json")),
+                  let record = try? JSONDecoder().decode(Draft.self, from: data),
+                  record.id.uuidString == url.lastPathComponent, record.composition == composition else { return nil }
+            return record
+        }.sorted { $0.modified > $1.modified }
+    }
+
+    private func directory(_ id: UUID) -> URL { folder.appendingPathComponent(id.uuidString, isDirectory: true) }
+
+    func checkpoint(_ draft: Draft, engine: DrawEngine) throws -> Draft {
+        var next = draft
+        let directory = directory(draft.id)
+        next.modified = Date()
+        next.generation = UUID()
+        next.active = engine.activeIndex
+        next.reference = engine.layers.firstIndex { $0.id == engine.referenceLayerID }
+        next.animating = engine.animating
+        next.fps = engine.fps
+        let staged = directory.appendingPathComponent(next.generation.uuidString, isDirectory: true)
+        do {
+            let saved = try engine.save(doc: next.id, folder: staged)
+            next.previewFile = saved.layers.reversed().first {
+                $0.visible && $0.id != engine.referenceLayerID
+            }?.file
+            try write(next)
+        } catch {
+            try? FileManager.default.removeItem(at: staged)
+            throw error
+        }
+        let previous = directory.appendingPathComponent(draft.generation.uuidString, isDirectory: true)
+        try? FileManager.default.removeItem(at: previous)
+        return next
+    }
+
+    func open(_ draft: Draft) -> DrawEngine? {
+        let path = directory(draft.id).appendingPathComponent(draft.generation.uuidString, isDirectory: true)
+        guard let engine = DrawEngine.load(doc: draft.id, folder: path, requireComplete: true) else { return nil }
+        engine.activeIndex = min(max(0, draft.active), max(0, engine.layers.count - 1))
+        if let ref = draft.reference, engine.layers.indices.contains(ref) { engine.referenceLayerID = engine.layers[ref].id }
+        engine.animating = draft.animating
+        engine.fps = draft.fps
+        return engine
+    }
+
+    func rename(_ draft: Draft, to name: String) throws -> Draft {
+        var next = draft
+        next.name = name
+        try write(next)
+        return next
+    }
+
+    func delete(_ draft: Draft) throws { try FileManager.default.removeItem(at: directory(draft.id)) }
+
+    func thumbnail(_ draft: Draft) -> CGImage? {
+        guard let file = draft.previewFile else { return nil }
+        let url = directory(draft.id).appendingPathComponent(draft.generation.uuidString).appendingPathComponent(file)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: 112]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    private func write(_ draft: Draft) throws {
+        try JSONEncoder().encode(draft).write(to: directory(draft.id).appendingPathComponent("draft.json"), options: .atomic)
+    }
+}
+
+struct DrawingFilesPanel: View {
+    let files: DrawingFiles
+    let drafts: [DrawingFiles.Draft]
+    let active: UUID
+    let open: (DrawingFiles.Draft) -> Void
+    let create: () -> Void
+    let close: () -> Void
+    let rename: (DrawingFiles.Draft, String) -> Void
+    let duplicate: (DrawingFiles.Draft) -> Void
+    let delete: (DrawingFiles.Draft) -> Void
+    @State private var renaming: DrawingFiles.Draft?
+    @State private var removing: DrawingFiles.Draft?
+    @State private var name = ""
+
+    var body: some View {
+        VStack(spacing: 6) {
+            PopoverHeading(title: "Art Studio Files", icon: "folder", close: close)
+            Button("New Drawing", action: create).buttonStyle(PrimaryButtonStyle())
+            if drafts.isEmpty {
+                ContentUnavailableView("No saved drawings", systemImage: "paintbrush")
+            }
+            ScrollView {
+                LazyVStack(spacing: 6) {
+                    ForEach(drafts) { draft in
+                        HStack {
+                            Button { open(draft) } label: {
+                                HStack(spacing: 8) {
+                                    ZStack {
+                                        Theme.stage
+                                        if let image = files.thumbnail(draft) {
+                                            Image(decorative: image, scale: 1).resizable().scaledToFit()
+                                        } else {
+                                            Image(systemName: "paintbrush").foregroundStyle(Theme.textDim)
+                                        }
+                                    }
+                                    .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 6))
+                                    VStack(alignment: .leading, spacing: 4) {
+                                    Text(draft.name).font(.subheadline.weight(.semibold))
+                                    Text(draft.modified.formatted(date: .abbreviated, time: .shortened))
+                                        .font(.caption).foregroundStyle(Theme.textDim)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(draft.id == active ? .isSelected : [])
+                            Menu {
+                                Button("Rename") { name = draft.name; renaming = draft }
+                                Button("Duplicate") { duplicate(draft) }
+                                Button("Delete", role: .destructive) { removing = draft }.disabled(draft.id == active)
+                            } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
+                            .accessibilityLabel("Options for \(draft.name)")
+                        }
+                        .padding(.leading, 10).glass(radius: 8)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .foregroundStyle(Theme.text)
+        .alert("Rename Drawing", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: $name)
+            Button("Save") {
+                let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let renaming, !cleaned.isEmpty { rename(renaming, cleaned) }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Delete Drawing?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+            Button("Delete", role: .destructive) { if let removing { delete(removing) } }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
+struct ArtStudioWorkspace: View {
+    let editor: EditorState
+    let close: () -> Void
+    private let files: DrawingFiles
+    @State private var engine: DrawEngine
+    @State private var draft: DrawingFiles.Draft
+    @State private var savedRevision: Int?
+    @State private var initialRevision: Int
+    @State private var showFiles = false
+    @State private var drafts: [DrawingFiles.Draft] = []
+    @State private var error: String?
+
+    init(editor: EditorState, initial: DrawLauncher.Session, close: @escaping () -> Void) {
+        self.editor = editor
+        self.close = close
+        let folder = editor.store.folder(for: editor.rootProject.id).appendingPathComponent("Drawings", isDirectory: true)
+        let files = DrawingFiles(folder: folder)
+        self.files = files
+        let name = editor.project.layers.first { $0.id == initial.layerID }?.name ?? "Drawing"
+        // A draft linked to an existing source resumes independently from the timeline version.
+        let previous = initial.layerID.flatMap { layer in files.list(in: editor.project.id).first { $0.layer == layer } }
+        if let previous, let reopened = files.open(previous) {
+            _draft = State(initialValue: previous)
+            _engine = State(initialValue: reopened)
+            _initialRevision = State(initialValue: reopened.revision)
+            _savedRevision = State(initialValue: reopened.revision)
+        } else {
+            _draft = State(initialValue: .init(name: name, composition: editor.project.id, layer: initial.layerID))
+            _engine = State(initialValue: initial.engine)
+            _initialRevision = State(initialValue: initial.engine.revision)
+        }
+    }
+
+    var body: some View {
+        DrawStudioView(engine: engine, onDone: send, onCancel: {
+            if save() { close() }
+        }, onFiles: {
+            engine.commitFloating()
+            if save() { reload(); showFiles = true }
+        }, onCheckpoint: { _ = save() })
+        .id(draft.id)
+        .awiSheet(isPresented: $showFiles) {
+            DrawingFilesPanel(files: files, drafts: drafts, active: draft.id, open: open, create: create,
+                              close: { showFiles = false }, rename: rename, duplicate: duplicate, delete: delete)
+        }
+        .alert("Art Studio", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(error ?? "") }
+    }
+
+    @discardableResult
+    private func save() -> Bool {
+        let revision = engine.revision
+        if savedRevision == nil && initialRevision == revision && !engine.animating { return true }
+        if savedRevision == revision, draft.active == engine.activeIndex,
+           draft.animating == engine.animating, draft.fps == engine.fps { return true }
+        do {
+            draft = try files.checkpoint(draft, engine: engine)
+            savedRevision = revision
+            return true
+        } catch {
+            self.error = "Couldn't save the draft. \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    private func send(_ output: DrawingOutput) {
+        guard save() else { return }
+        do {
+            try editor.finishDrawing(engine, editing: draft.layer, output: output)
+            close()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func reload() { drafts = files.list(in: editor.project.id) }
+
+    private func open(_ record: DrawingFiles.Draft) {
+        if record.id == draft.id { showFiles = false; return }
+        guard let next = files.open(record) else { error = "Couldn't open “\(record.name)”."; showFiles = false; return }
+        engine = next
+        draft = record
+        initialRevision = next.revision
+        savedRevision = next.revision
+        showFiles = false
+    }
+
+    private func create() {
+        guard let next = editor.makeDrawEngine(editing: nil) else { error = "Couldn't create a drawing."; showFiles = false; return }
+        engine = next
+        draft = .init(name: "Drawing \(drafts.count + 1)", composition: editor.project.id, layer: nil)
+        initialRevision = next.revision
+        savedRevision = nil
+        showFiles = false
+    }
+
+    private func rename(_ record: DrawingFiles.Draft, _ name: String) {
+        do {
+            let updated = try files.rename(record, to: name)
+            if updated.id == draft.id { draft = updated }
+            reload()
+        } catch { self.error = error.localizedDescription; showFiles = false }
+    }
+
+    private func duplicate(_ record: DrawingFiles.Draft) {
+        guard let copy = files.open(record) else { error = "Couldn't read “\(record.name)”."; showFiles = false; return }
+        do {
+            _ = try files.checkpoint(.init(name: record.name + " Copy", composition: record.composition, layer: nil), engine: copy)
+            reload()
+        } catch { self.error = error.localizedDescription; showFiles = false }
+    }
+
+    private func delete(_ record: DrawingFiles.Draft) {
+        guard record.id != draft.id else { return }
+        do { try files.delete(record); reload() }
+        catch { self.error = error.localizedDescription; showFiles = false }
+    }
+}

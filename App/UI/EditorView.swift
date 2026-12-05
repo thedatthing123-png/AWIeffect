@@ -320,10 +320,7 @@ struct EditorView: View {
     private func studioPresentations(_ content: AnyView) -> AnyView {
         AnyView(content
         .fullScreenCover(item: $drawLauncher.session) { s in
-            DrawStudioView(engine: s.engine, onDone: { engine in
-                state.finishDrawing(engine, editing: s.layerID)
-                drawLauncher.session = nil
-            }, onCancel: { drawLauncher.session = nil })
+            ArtStudioWorkspace(editor: state, initial: s) { drawLauncher.session = nil }
         }
         .onChange(of: drawLauncher.request) { _, req in
             guard let req else { return }

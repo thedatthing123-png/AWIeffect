@@ -412,19 +412,26 @@ struct FillPanel: View {
 
 struct BlendingPanel: View {
     @ObservedObject var state: EditorState
+    private enum Page: String, CaseIterable { case blend = "Blend Modes", mattes = "Clipping & Mattes" }
+    @State private var page: Page = .blend
 
     var body: some View {
         VStack(spacing: 0) {
             PanelHeader(state: state, title: "Blending & Opacity")
             if let layer = state.selectedLayer {
+                SliderRow(state: state, key: .opacity, value: layer.transform.opacity.value(at: state.currentTime),
+                          range: 0...100, unit: "%") { value in
+                    let time = state.currentTime
+                    state.mutateLayer { $0.transform.opacity.set(value, at: time) }
+                }
+                .padding(.horizontal, 12)
+                .disabled(layer.isLocked)
+                TSSegmented(options: Page.allCases.map { ($0, $0.rawValue) }, selection: page) { page = $0 }
+                    .padding(.horizontal, 12)
                 ScrollView {
                     VStack(spacing: 10) {
-                        SliderRow(state: state, key: .opacity, value: layer.transform.opacity.value(at: state.currentTime),
-                                  range: 0...100, unit: "%") { v in
-                            let t = state.currentTime
-                            state.mutateLayer { $0.transform.opacity.set(v, at: t) }
-                        }
-                        BlendModePicker(state: state, layer: layer)
+                        if page == .blend { BlendModePicker(state: state, layer: layer) }
+                        else {
                         Toggle(isOn: Binding(get: { layer.clipToBelow }, set: { v in
                             state.mutate("Clip to Layer Below") { p in if let i = state.selectedIndex { p.layers[i].clipToBelow = v } }
                         })) {
@@ -447,6 +454,7 @@ struct BlendingPanel: View {
                                                 .padding(.horizontal, 10).padding(.vertical, 7)
                                                 .background(Capsule().fill(layer.trackMatte == m ? Theme.accent : Theme.surface))
                                                 .foregroundStyle(layer.trackMatte == m ? Color.white : Theme.text)
+                                                .frame(minHeight: 44).contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
                                         .disabled(m != .none && state.selectedIndex == 0)
@@ -460,9 +468,11 @@ struct BlendingPanel: View {
                             MatteFromLayerSection(state: state, layer: layer)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
-                    .padding(.horizontal, 12).padding(.bottom, 12)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
                 }
+                .id(page)
             }
         }
     }

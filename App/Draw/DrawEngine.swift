@@ -1441,16 +1441,16 @@ final class DrawEngine: ObservableObject {
 
     /// A traced-over video frame: shown while painting, left out of the saved drawing.
     var referenceLayerID: UUID?
-    /// Send every visible layer to the timeline as its own layer (cut-out parts to animate).
-    var sendAsParts = false
-    /// Send the animation frames (each layer one frame) as a frame-by-frame clip.
-    var sendAsFrames = false
+    typealias PartPNG = (name: String, png: Data, rect: CGRect)
 
     /// Each visible layer (except the tracing reference) cropped to what's painted on it:
     /// (name, PNG, crop rect in canvas px). Empty layers are skipped. Top layer first.
-    func partPNGs() -> [(name: String, png: Data, rect: CGRect)] {
-        var out: [(String, Data, CGRect)] = []
-        for l in layers.reversed() where l.visible && l.id != referenceLayerID {
+    func partPNGs() -> [PartPNG] {
+        layers.reversed().compactMap { partPNG(for: $0.id) }
+    }
+
+    func partPNG(for id: UUID) -> PartPNG? {
+            guard id != referenceLayerID, let l = layers.first(where: { $0.id == id && $0.visible }) else { return nil }
             let px = bytes(of: l)
             var minX = width, minY = height, maxX = -1, maxY = -1
             for y in 0..<height {
@@ -1460,13 +1460,11 @@ final class DrawEngine: ObservableObject {
                     if y < minY { minY = y }; if y > maxY { maxY = y }
                 }
             }
-            guard maxX >= minX, maxY >= minY else { continue }
+            guard maxX >= minX, maxY >= minY else { return nil }
             let rect = CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
             guard let full = cgImage(px), let crop = full.cropping(to: rect),
-                  let png = UIImage(cgImage: crop).pngData() else { continue }
-            out.append((l.name, png, rect))
-        }
-        return out
+                  let png = UIImage(cgImage: crop).pngData() else { return nil }
+            return (l.name, png, rect)
     }
 
     /// Vision runs off the drawing/UI thread. Results are applied only to the unchanged selection/layer.
@@ -1693,9 +1691,10 @@ final class DrawEngine: ObservableObject {
         var infos: [DrawingDoc.LayerInfo] = []
         for l in layers {
             let file = "draw-\(id.uuidString)-\(l.id.uuidString).png"
-            if let img = cgImage(bytes(of: l)), let data = UIImage(cgImage: img).pngData() {
-                try data.write(to: folder.appendingPathComponent(file), options: .atomic)
+            guard let img = cgImage(bytes(of: l)), let data = UIImage(cgImage: img).pngData() else {
+                throw CocoaError(.fileWriteUnknown)
             }
+            try data.write(to: folder.appendingPathComponent(file), options: .atomic)
             infos.append(.init(id: l.id, name: l.name, opacity: l.opacity, blend: l.blend, visible: l.visible,
                                clipping: l.clipping, alphaLock: l.alphaLock, file: file))
         }
@@ -1704,7 +1703,7 @@ final class DrawEngine: ObservableObject {
         return doc
     }
 
-    static func load(doc id: UUID, folder: URL) -> DrawEngine? {
+    static func load(doc id: UUID, folder: URL, requireComplete: Bool = false) -> DrawEngine? {
         guard let data = try? Data(contentsOf: folder.appendingPathComponent("draw-\(id.uuidString).json")),
               let doc = try? JSONDecoder().decode(DrawingDoc.self, from: data),
               let e = DrawEngine(width: doc.width, height: doc.height) else { return nil }
@@ -1717,11 +1716,11 @@ final class DrawEngine: ObservableObject {
                                         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
                     ctx?.draw(img, in: CGRect(x: 0, y: 0, width: doc.width, height: doc.height))
                 }
-            }
+            } else if requireComplete { return nil }
             if let l = e.addLayer(name: info.name, bytes: bytes, at: e.layers.count) {
                 l.opacity = info.opacity; l.blend = info.blend; l.visible = info.visible
                 l.clipping = info.clipping; l.alphaLock = info.alphaLock
-            }
+            } else if requireComplete { return nil }
         }
         e.activeIndex = max(0, e.layers.count - 1)
         return e

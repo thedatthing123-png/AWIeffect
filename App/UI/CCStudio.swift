@@ -141,7 +141,10 @@ struct CCStudioPanel: View {
                 }
             }
             .accessibilityLabel("Switch between grade versions A and B, now \(GradeR4.slot(g))")
-            toolButton("White Bal.", "eyedropper", on: picking) { picking.toggle() }
+            toolButton("White Bal.", "eyedropper", on: picking) {
+                picking.toggle()
+                if picking { refreshScopes() }
+            }
                 .accessibilityLabel("White balance eyedropper")
         }
     }
@@ -403,11 +406,12 @@ struct CCStudioPanel: View {
         project.layers[index].effects[effectIndex].text?["lut"] = nil
         let previewProject = project
         let store = state.store
+        let root = state.rootProject.id
         let strength = min(1, max(0, GradeR4.num(grade, "lutStrength", time) / 100))
         lutPreviewQueue.submit(token: key) {
             guard let renderer = Renderer.shared,
                   let image = renderer.renderImage(project: previewProject, time: time, maxDimension: 176,
-                                                   mediaURL: { store.mediaURL($0, projectID: previewProject.id) })?.cgImage else { return nil }
+                                                   mediaURL: { store.mediaURL($0, projectID: root) })?.cgImage else { return nil }
             return LUTPreviewImages.make(base: image, names: names, strength: Float(strength))
         } apply: { lutPreviews = $0 }
     }
@@ -479,8 +483,8 @@ struct CCStudioPanel: View {
     /// Scopes of the frame at the playhead (rendered small, analysed off the main thread). Follows scrubbing and
     /// edits; one render at a time (latest request wins) and waits while a live gesture drives the preview.
     private func refreshScopes() {
-        guard showScopes, !state.isLiveGesture else { return }
-        let p = state.project, t = state.currentTime, pid = p.id, store = state.store
+        guard showScopes || picking, !state.isLiveGesture else { return }
+        let p = state.project, t = state.currentTime, pid = state.rootProject.id, store = state.store
         let token = "\(p.modifiedAt.timeIntervalSince1970)|\(t)"
         guard token != scopeToken else { return }
         scopeToken = token

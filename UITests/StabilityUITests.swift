@@ -10,14 +10,14 @@ final class StabilityUITests: XCTestCase {
         XCTAssertTrue(header.buttons["Hide Layer"].exists)
         XCTAssertTrue(header.buttons["Lock Layer"].exists)
         XCTAssertTrue(header.buttons["Solo Layer"].exists)
-        XCTAssertEqual(header.frame.width,132,accuracy: 0.5)
+        XCTAssertEqual(header.frame.width,172,accuracy: 0.5)
         header.buttons["Lock Layer"].tap(); XCTAssertTrue(header.buttons["Unlock Layer"].waitForExistence(timeout: 3))
         header.buttons["Unlock Layer"].tap()
         let expand = row.buttons["Open property lanes"].firstMatch
         XCTAssertTrue(expand.exists)
         let clip = app.descendants(matching: .any)["timeline-clip-Short Clip"].firstMatch
-        XCTAssertGreaterThanOrEqual(expand.frame.midX,clip.frame.minX-1)
-        XCTAssertLessThanOrEqual(expand.frame.midX,clip.frame.maxX+1)
+        XCTAssertTrue(header.frame.contains(CGPoint(x: expand.frame.midX, y: expand.frame.midY)))
+        XCTAssertLessThan(expand.frame.midX, clip.frame.minX)
         save("stability-header-short-clips")
         expand.tap(); XCTAssertTrue(row.buttons["Close property lanes"].waitForExistence(timeout: 3))
         save("stability-expanded-lanes")

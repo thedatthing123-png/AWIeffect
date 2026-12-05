@@ -42,7 +42,7 @@ import Combine
         model.finish()
     }
 
-    func testClosedRowsDoNotBuildPropertyLanesAndShortClipExpanderStaysInside() {
+    func testClosedRowsDoNotBuildPropertyLanes() {
         let s = editor()
         var l = s.project.layers[0]
         for k in 0..<80 { l.transform.rotation.insertKeyframe(Keyframe(time: Double(k)/10,value: Double(k))) }
@@ -50,16 +50,7 @@ import Combine
         for _ in 0..<1000 { _ = s.propertyLaneCache.markers(l) }
         XCTAssertEqual(s.propertyLaneCache.builds, 0, "Normal clip rows must not build expanded property metadata")
         _ = s.propertyLaneCache.lanes(l); XCTAssertEqual(s.propertyLaneCache.builds, 1)
-        for width: CGFloat in [4,12,27,60,120,300] {
-            for start: CGFloat in [-8,0,60,220] where start+width > 0 {
-                let x = TimelineView.expanderOffset(clipX: start,clipWidth: width,trackWidth: 258)+22
-                XCTAssertGreaterThanOrEqual(x,max(0,start))
-                XCTAssertLessThanOrEqual(x,min(258,start+width))
-                if min(258, start + width) - max(0, start) >= 18 {
-                    XCTAssertEqual(x, max(0, start) + 9, accuracy: 0.001)
-                }
-            }
-        }
+
     }
 
     func testOpeningAndLeavingCutoutDoesNotApplyAnything() {
