@@ -50,12 +50,25 @@ struct GuidesOverlay: View {
     }
 }
 
+/// Horizontal cross-section of the light's finite reach at a receiving plane.
+enum LightReachGeometry {
+    static func section(radius: Double, lightZ: Double, planeZ: Double) -> Double? {
+        let distance = abs(lightZ - planeZ)
+        guard radius.isFinite, distance.isFinite, radius > 0, distance < radius else { return nil }
+        let ratio = distance / radius
+        return radius * sqrt(max(0, 1 - ratio * ratio))
+    }
+}
+
 /// A 3D camera's or light's aim on the canvas: where it points on the z = 0 plane (drag it to re-aim), a line from
 /// the light, and a spot light's cone. Cameras show it in free view (in camera view the aim is the frame centre).
 struct AimGizmoOverlay: View {
     @ObservedObject var state: EditorState
     let fit: CGRect
     @State private var dragging = false
+    @State private var movingLight = false
+    @State private var dragOffset: CGSize = .zero
+    @GestureState private var lightTouched = false
 
     private var scale: CGFloat { fit.width / CGFloat(max(state.project.width, 1)) }
     private func screen(_ p: Vec2) -> CGPoint { CGPoint(x: fit.minX + CGFloat(p.x) * scale, y: fit.minY + CGFloat(p.y) * scale) }
@@ -63,38 +76,96 @@ struct AimGizmoOverlay: View {
 
     var body: some View {
         let t = state.currentTime
-        let view = state.canvasViewProject(state.project)
-        if let l = state.selectedLayer, l.content == .light || (l.content == .camera && EditorState.cameraIs3D(l) && !state.cameraView) {
+        let snapshot = state.live.project ?? state.project
+        let view = state.canvasViewProject(snapshot)
+        let subject = state.panel == .relight ? state.relightLightID : state.selectedLayerID
+        if let l = view.layers.first(where: { $0.id == subject }), l.content == .light || (l.content == .camera && EditorState.cameraIs3D(l) && !state.cameraView) {
             // A copy at depth 0 projects plane points (the aim) through the same view.
             let plane: Layer = { var d = l; d.transform.positionZ = Animated(0); return d }()
-            let hit = Aim.planeHit(l, time: t)
-            let hitScreen = hit.flatMap { MotionPathMath.screenPoint(plane, value: $0, project: view, time: t) }.map(screen)
-            let source = l.content == .light ? MotionPathMath.screenPoint(l, value: l.transform.position.value(at: t), project: view, time: t).map(screen) : nil
-            let aims = l.content == .camera || [LightType.spot, .parallel].contains(l.light?.type ?? .point)
+            let placed = Renderer.resolveParenting(view, time: t)
+            let camera = Renderer.activeCamera(placed, time: t)
+            let cameraView = camera.view
+            let world = placed.layers.first(where: { $0.id == l.id }) ?? l
+            let position = world.transform.position.value(at: t)
+            let lightZ = world.transform.positionZ.value(at: t)
+            let receives = placed.layers.filter { $0.id != l.id && $0.isActive(at: t) && ($0.receivesLight || $0.activeRelight != nil) && EditorState.isLightingArtwork($0) }
+            let receiver = receives.first(where: { $0.id == state.selectedLayerID })
+                ?? receives.min(by: { abs($0.transform.positionZ.value(at: t) - lightZ) < abs($1.transform.positionZ.value(at: t) - lightZ) })
+            let receiverZ = receiver.map { $0.is3D || $0.activeRelight != nil ? $0.transform.positionZ.value(at: t) : 0 } ?? 0
+            let type = l.light?.type
+            let physical = type == .point || type == .spot
+            var lightPlane: Layer {
+                var copy = l
+                copy.is3D = true
+                return copy
+            }
+            let matrix = physical ? LayerPlacement.positionMatrix(lightPlane, project: view, time: t) : matrix_identity_double3x3
+            let inverse = abs(matrix.determinant) > 1e-10 ? matrix.inverse : nil
+            func project(_ x: Double, _ y: Double, _ z: Double) -> CGPoint? {
+                let v = cameraView * SIMD4(x, y, z, 1)
+                guard v.z > max(1, abs(camera.zoom) * 0.01), v.z.isFinite else { return nil }
+                let point = Vec2(camera.center.x + camera.zoom * v.x / v.z, camera.center.y + camera.zoom * v.y / v.z)
+                guard point.x.isFinite, point.y.isFinite else { return nil }
+                return screen(point)
+            }
+            let hit = Aim.planeHit(world, time: t)
+            let hitScreen = hit.flatMap { project($0.x, $0.y, 0) }
+            let source = l.content == .light && type != .ambient ? project(position.x, position.y, lightZ) : nil
+            let aims = l.content == .camera || type == .spot || type == .parallel
+            let radius = l.light?.falloffRadius.value(at: t) ?? 0
+            let onPlane = physical ? LightReachGeometry.section(radius: radius, lightZ: lightZ, planeZ: receiverZ) : nil
             ZStack {
-                Canvas { ctx, _ in
-                    if let s = source {
+                Canvas { ctx, size in
+                    if let r = onPlane {
+                        let outline = (0...40).map { index -> CGPoint? in
+                            let theta = Double(index) * .pi / 20
+                            return project(position.x + r * cos(theta), position.y + r * sin(theta), receiverZ)
+                        }
+                        ctx.stroke(ViewportStroke.path(outline, in: size), with: .color(Theme.playhead),
+                                   style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                    }
+                    if let s = source, CGRect(origin: .zero, size: size).insetBy(dx: -12, dy: -12).contains(s) {
                         let r: CGFloat = 9
                         ctx.fill(Path(ellipseIn: CGRect(x: s.x - r, y: s.y - r, width: r * 2, height: r * 2)), with: .color(Theme.warning))
                         ctx.stroke(Path(ellipseIn: CGRect(x: s.x - r, y: s.y - r, width: r * 2, height: r * 2)), with: .color(.black), lineWidth: 1.5)
                         if aims, let h = hitScreen {
-                            var line = Path(); line.move(to: s); line.addLine(to: h)
-                            ctx.stroke(line, with: .color(Theme.warning), style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
+                            ctx.stroke(ViewportStroke.path([s, h], in: size), with: .color(Theme.warning), style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
                         }
                     }
                     // Spot cone where it lands (approximate: radius = distance × tan(cone / 2)).
                     if l.content == .light, l.light?.type == .spot, let o = l.light, let h = hitScreen, let hp = hit {
-                        let p = l.transform.position.value(at: t)
-                        let dist = simd_length(SIMD3(hp.x - p.x, hp.y - p.y, -l.transform.positionZ.value(at: t)))
-                        let r = CGFloat(dist * tan(o.coneAngle.value(at: t) / 2 * .pi / 180)) * scale
-                        if r.isFinite, r > 2, r < 4000 {
-                            ctx.stroke(Path(ellipseIn: CGRect(x: h.x - r, y: h.y - r, width: r * 2, height: r * 2)),
-                                       with: .color(Theme.warning.opacity(0.6)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                        let dist = simd_length(SIMD3(hp.x - position.x, hp.y - position.y, -lightZ))
+                        let r = dist * tan(o.coneAngle.value(at: t) / 2 * .pi / 180)
+                        if r.isFinite, r > 0, r < 100_000, h.x.isFinite {
+                            let outline = (0...32).map { index -> CGPoint? in
+                                let theta = Double(index) * .pi / 16
+                                return project(hp.x + r * cos(theta), hp.y + r * sin(theta), 0)
+                            }
+                            ctx.stroke(ViewportStroke.path(outline, in: size), with: .color(Theme.warning.opacity(0.6)),
+                                       style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                         }
                     }
                 }
                 .allowsHitTesting(false)
-                if aims, let h = hitScreen {
+                if physical, !l.isLocked, let source, let inverse {
+                    Color.clear.frame(width: 44, height: 44).contentShape(Rectangle())
+                        .position(source)
+                        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("aimGizmo"))
+                            .updating($lightTouched) { _, active, _ in active = true }
+                            .onChanged { value in
+                                if !movingLight {
+                                    dragOffset = CGSize(width: source.x - value.startLocation.x, height: source.y - value.startLocation.y)
+                                    movingLight = true
+                                    state.beginPanelGesture("Move Light")
+                                }
+                                let point = comp(CGPoint(x: value.location.x + dragOffset.width, y: value.location.y + dragOffset.height))
+                                guard let local = LayerPlacement.projected(point, by: inverse) else { return }
+                                state.editSpatialLight(l.id, label: "Move Light") { $0.transform.position.set(local, at: $1) }
+                            }
+                            .onEnded { _ in finishLightMove() })
+                        .accessibilityLabel("Move Light Position")
+                }
+                if aims, !l.isLocked, let h = hitScreen {
                     ZStack {
                         Circle().stroke(Theme.warning, lineWidth: 2).frame(width: 18, height: 18)
                         Rectangle().fill(Theme.warning).frame(width: 2, height: 26)
@@ -105,15 +176,41 @@ struct AimGizmoOverlay: View {
                     .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("aimGizmo"))
                         .onChanged { v in
                             if !dragging { dragging = true; state.beginEdit(l.content == .camera ? "Point of Interest" : "Aim Light"); state.beginLiveGesture() }
-                            guard let target = MotionPathMath.value(plane, at: comp(v.location), project: view, time: t) else { return }
-                            state.aimSelected(atComp: target)
+                            if l.content == .camera {
+                                guard let target = MotionPathMath.value(plane, at: comp(v.location), project: view, time: t) else { return }
+                                state.aimSelected(atComp: target)
+                            } else {
+                                let pixel = comp(v.location)
+                                let direction = camera.world * SIMD4((pixel.x - camera.center.x) / camera.zoom,
+                                                                      (pixel.y - camera.center.y) / camera.zoom, 1, 0)
+                                guard abs(direction.z) > 1e-6 else { return }
+                                let ray = camera.world.columns.3
+                                let target = ray + direction * (-ray.z / direction.z)
+                                if let angle = Aim.angles(from: SIMD3(position.x, position.y, lightZ),
+                                                          to: SIMD3(target.x, target.y, 0),
+                                                          rotationZ: world.transform.rotation.value(at: t)) {
+                                    state.editSpatialLight(l.id, label: "Aim Light") { layer, time in
+                                        layer.transform.rotationX.set(angle.x, at: time)
+                                        layer.transform.rotationY.set(angle.y, at: time)
+                                    }
+                                }
+                            }
                         }
                         .onEnded { _ in dragging = false; state.endLiveGesture(); state.endEdit() })
                     .accessibilityLabel(l.content == .camera ? "Camera point of interest" : "Light aim")
                 }
             }
             .coordinateSpace(name: "aimGizmo")
+            .onChange(of: lightTouched) { _, active in if !active { finishLightMove() } }
+            .onDisappear { finishLightMove() }
         }
+    }
+
+    private func finishLightMove() {
+        guard movingLight else { return }
+        movingLight = false
+        dragOffset = .zero
+        state.endPanelGesture()
     }
 }
 

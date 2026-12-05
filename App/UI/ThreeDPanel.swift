@@ -26,22 +26,26 @@ extension EditorState {
     }
 
     /// Adds a light without changing the composition geometry.
-    func addLight(_ type: LightType = .spot) {
+    @discardableResult
+    func addLight(_ type: LightType = .spot, select: Bool = true, intensity: Double = 100) -> UUID {
+        let id = UUID()
         mutate("Add Light") { p in
             var l = p.makeLayer(name: "\(type.title) Light", content: .light, size: Vec2(1, 1))
             l.transform.position = Animated(Vec2(Double(p.width) * 0.5, Double(p.height) * 0.5))
             l.transform.positionZ = Animated(-CameraState.defaultZoom(p) * 0.6)
-            l.light = LightOptions(type: type)
+            l.id = id
+            l.light = LightOptions(type: type, intensity: Animated(intensity))
             l.tag = .amber
             p.layers.insert(l, at: 0)
-            selectedLayerID = l.id
-            for i in p.layers.indices where Self.isLightingArtwork(p.layers[i]) {
+            if select { selectedLayerID = l.id }
+            for i in p.layers.indices where select && Self.isLightingArtwork(p.layers[i]) {
                 if !p.layers[i].is3D && p.layers[i].receivesLightOverride == nil {
                     p.layers[i].receivesLightOverride = true
                 }
             }
         }
-        panel = .threeD
+        if select { panel = .threeD }
+        return id
     }
 }
 
@@ -70,8 +74,10 @@ struct ThreeDPanel: View {
     @ObservedObject var state: EditorState
 
     var body: some View {
-        if let layer = state.selectedLayer, layer.content == .light, let light = layer.light {
-            LightingStudio(state: state, layer: layer, light: light).id(layer.id)
+        if let layer = state.selectedLayer, layer.content == .light, layer.light != nil {
+            LiveReader(live: state.live) { live in
+                LightingStudio(state: state, authoredLayer: layer, liveLayer: live?.layers.first(where: { $0.id == layer.id }))
+            }.id(layer.id)
         } else {
             geometryPanel
         }

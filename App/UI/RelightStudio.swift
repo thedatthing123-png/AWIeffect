@@ -7,13 +7,16 @@ struct RelightStudio: View {
     @ObservedObject var state: EditorState
     let layer: Layer
 
-    private enum Tab: String, CaseIterable { case passes = "Passes", surface = "Surface" }
-    @State private var tab: Tab = .passes
+    private enum Tab: String, CaseIterable { case prepare = "Prepare", light = "Light", compare = "Compare" }
+    @State private var tab: Tab = .prepare
     @State private var requestedPass: RelightPass?
     @State private var importing = false
     @State private var busy = false
     @State private var error: String?
     @State private var comparing = false
+    private var sceneLights: [Layer] {
+        (state.live.project ?? state.project).layers.filter { $0.content == .light && $0.light != nil }
+    }
     private var material: RelightSurface { layer.relight ?? RelightSurface() }
 
     var body: some View {
@@ -25,7 +28,14 @@ struct RelightStudio: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
-                    if tab == .passes { passes } else { surface }
+                    switch tab {
+                    case .prepare: passes
+                    case .light:
+                        LiveReader(live: state.live) { live in
+                            surface(live?.layers.first(where: { $0.id == layer.id })?.relight ?? material)
+                        }
+                    case .compare: comparison
+                    }
                     if let error { Text(error).font(.caption).foregroundStyle(Theme.textDim) }
                 }
                 .padding(.horizontal, 12)
@@ -35,8 +45,12 @@ struct RelightStudio: View {
             .id(tab)
             .accessibilityIdentifier("relight-studio-scroll")
         }
-        .onDisappear { endComparison() }
-        .onChange(of: tab) { _, _ in endComparison() }
+        .onDisappear { endComparison(); state.relightLightID = nil }
+        .onChange(of: tab) { _, page in
+            if page != .compare { endComparison() }
+            if page != .light { state.relightLightID = nil }
+            else { state.relightLightID = sceneLights.first(where: { $0.isActive(at: state.currentTime) })?.id }
+        }
         .fileImporter(isPresented: $importing, allowedContentTypes: layer.isImage ? [.image] : [.image, .movie]) { result in
             guard let pass = requestedPass else { return }
             switch result {
@@ -48,7 +62,7 @@ struct RelightStudio: View {
                     do {
                         try await state.importRelightPass(pass, from: url, layer: layer)
                         error = nil
-                        if pass == .depth || pass == .normal { tab = .surface }
+                        if pass == .depth || pass == .normal { tab = .light }
                     }
                     catch { self.error = error.localizedDescription }
                 }
@@ -58,14 +72,30 @@ struct RelightStudio: View {
 
     private var passes: some View {
         VStack(alignment: .leading, spacing: 7) {
-            if material.maps.isEmpty {
-                Text("Give this layer a surface that responds to scene lights.")
-                    .font(.subheadline.weight(.semibold))
-                Text("Start with a Depth or Normals map prepared in another app. Use the same framing and timing as this layer.")
+            if material.generated == nil && material.maps.isEmpty {
+                TSButton(title: "Generate Relief", icon: "sparkles", filled: true) { generate() }
+                    .disabled(busy || layer.isLocked)
+                Text("Build an editable relief from tones and cutout edges. Video uses the current source frame.")
                     .font(.caption).foregroundStyle(Theme.textDim)
             }
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
                 ForEach(RelightPass.allCases) { pass in passTile(pass) }
+            }
+            if material.generated == nil && !material.maps.isEmpty {
+                TSButton(title: "Generate Relief", icon: "sparkles") { generate() }
+                    .disabled(busy || layer.isLocked)
+            }
+            if material.generated != nil {
+                TSSection(title: "Generated Relief")
+                if material.maps[.depth] != nil {
+                    Text("The imported depth map takes priority. Remove it to use generated relief.")
+                        .font(.caption).foregroundStyle(Theme.textDim)
+                } else {
+                    generationControl("Detail", \.detail)
+                    generationControl("Softness", \.softness)
+                }
+                Button("Remove Generated Relief") { set("Remove Generated Relief") { $0.generated = nil } }
+                    .frame(minHeight: 44).disabled(layer.isLocked)
             }
             if busy { ProgressView("Importing pass…").font(.caption) }
         }
@@ -73,6 +103,7 @@ struct RelightStudio: View {
 
     private func passTile(_ pass: RelightPass) -> some View {
         let media = material.maps[pass]
+        let generated = material.generated != nil && (pass == .depth || pass == .normal)
         return HStack(spacing: 0) {
             Button {
                 requestedPass = pass
@@ -82,7 +113,7 @@ struct RelightStudio: View {
                     Image(systemName: pass.icon).frame(width: 17).foregroundStyle(Theme.accentGlow)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(pass.title).font(.system(size: 12, weight: .semibold))
-                        Text(media?.name ?? passPurpose(pass)).font(.caption2).foregroundStyle(Theme.textDim)
+                        Text(media?.name ?? (generated ? "Generated from source" : passPurpose(pass))).font(.caption2).foregroundStyle(Theme.textDim)
                     }
                     .lineLimit(1)
                     Spacer(minLength: 0)
@@ -117,63 +148,37 @@ struct RelightStudio: View {
         }
     }
 
-    private var surface: some View {
+    private func surface(_ material: RelightSurface) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            if material.maps.isEmpty {
-                Text("Add Depth or Normals to shape how the light falls on this layer.")
-                    .font(.caption).foregroundStyle(Theme.textDim)
-                Button("Choose Passes") { tab = .passes }
-                    .frame(minHeight: 44)
+            if !material.hasSurface {
+                TSButton(title: "Prepare This Layer", icon: "square.3.layers.3d") { tab = .prepare }
             }
-            Toggle("Relight Surface", isOn: Binding(get: { !material.maps.isEmpty && material.enabled }, set: { value in
+            Toggle("Relight Surface", isOn: Binding(get: { material.hasSurface && material.enabled }, set: { value in
                 endComparison()
                 set("Relight Surface") { $0.enabled = value }
             })).frame(minHeight: 44)
-                .disabled(material.maps.isEmpty)
-            if material.enabled && !material.maps.isEmpty {
-                Button {
-                    comparing.toggle()
-                    state.pause()
-                    state.relightComparisonLayer = comparing ? layer.id : nil
-                } label: {
-                    Label(comparing ? "Show Relight" : "Compare Without Relight",
-                          systemImage: comparing ? "eye" : "square.on.square")
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .buttonStyle(.plain).glass(radius: 9)
-            }
-            if material.maps[.depth] != nil {
-                control("Depth", \.depth, 0...500, " px")
+                .disabled(!material.hasSurface)
+            sceneLightControls
+            if material.generated != nil || material.maps[.depth] != nil {
+                control("Depth", material, \.depth, 0...500, " px")
                 Toggle("Invert Depth", isOn: toggle("Invert Depth", \.invertDepth)).frame(minHeight: 44)
                 Toggle("Relief Shadows", isOn: toggle("Relief Shadows", \.reliefShadows)).frame(minHeight: 44)
             }
-            if material.maps[.normal] != nil || material.maps[.depth] != nil {
-                control("Normal Strength", \.normalStrength, 0...200, "%")
+            if material.generated != nil || material.maps[.normal] != nil || material.maps[.depth] != nil {
+                control("Normal Strength", material, \.normalStrength, 0...200, "%")
             }
             if material.maps[.normal] != nil {
                 Toggle("Flip Normal Y", isOn: toggle("Flip Normal Y", \.flipNormalY)).frame(minHeight: 44)
             }
-            if !material.maps.isEmpty {
-                control("Roughness", \.roughness, 4...100, "%")
-                control("Specular", \.specular, 0...100, "%")
-            }
-            if let light = state.project.layers.first(where: { $0.content == .light && $0.isActive(at: state.currentTime) }) {
-                Button {
-                    state.select(light.id)
-                    state.panel = .threeD
-                } label: {
-                    Label("Open Lighting Studio", systemImage: "lightbulb.fill")
-                        .frame(maxWidth: .infinity, minHeight: 44)
+            if material.hasSurface {
+                TSSection(title: "Surface Response")
+                control("Roughness", material, \.roughness, 4...100, "%")
+                control("Specular", material, \.specular, 0...100, "%")
+                optionalControl("Light Wrap", material, \.lightWrap, fallback: 0)
+                optionalControl("Ink Protection", material, \.inkProtection, fallback: 0)
+                if material.reliefShadows && (material.generated != nil || material.maps[.depth] != nil) {
+                    optionalControl("Relief Shadow", material, \.reliefOcclusion, fallback: 80)
                 }
-                .buttonStyle(.plain).glass(radius: 9)
-            } else {
-                Button {
-                    state.addLight(.point)
-                } label: {
-                    Label("Add Scene Point Light", systemImage: "plus")
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .buttonStyle(.plain).glass(radius: 9)
             }
         }
         .font(.system(size: 13))
@@ -181,8 +186,147 @@ struct RelightStudio: View {
         .disabled(layer.isLocked)
     }
 
+    @ViewBuilder private var sceneLightControls: some View {
+        TSSection(title: "Scene Light")
+        if !sceneLights.isEmpty {
+            Menu {
+                ForEach(sceneLights) { light in
+                    Button(light.name) { state.relightLightID = light.id }
+                }
+            } label: {
+                Label(sceneLights.first(where: { $0.id == state.relightLightID })?.name ?? "Choose Light",
+                      systemImage: "lightbulb").frame(maxWidth: .infinity, minHeight: 44)
+                    .glass(radius: 9)
+            }
+            if let light = sceneLights.first(where: { $0.id == state.relightLightID }),
+               let options = light.light {
+                if !light.isActive(at: state.currentTime) {
+                    Text("This light is off or outside the playhead range.").font(.caption).foregroundStyle(Theme.textDim)
+                }
+                HStack {
+                    AWIColorWell("Light Color", selection: Binding(get: {
+                        Color(options.color.value(at: state.currentTime))
+                    }, set: { color in
+                        state.editSpatialLight(light.id, label: "Relight Color") { $0.light?.color.set(color.rgba, at: $1) }
+                    }))
+                    if options.type == .point || options.type == .spot {
+                        NumberField(value: light.transform.positionZ.value(at: state.currentTime), label: "Z", step: 1,
+                                    onDragBegin: { state.beginPanelGesture("Relight Depth") },
+                                    onDragEnd: state.endPanelGesture) { value in
+                            state.editSpatialLight(light.id, label: "Relight Depth") { $0.transform.positionZ.set(value, at: $1) }
+                        }
+                    }
+                }
+                .disabled(light.isLocked)
+                Group {
+                    lightControl("Intensity", light: light, key: \.intensity, range: 0...400, unit: "%")
+                    if options.type == .point || options.type == .spot {
+                        let radius = options.falloffRadius.value(at: state.currentTime)
+                        if radius > 0 {
+                            lightControl("Falloff Radius", light: light, key: \.falloffRadius,
+                                         range: 1...max(6000, ceil(radius)), unit: " px")
+                        }
+                        Button(radius > 0 ? "Unlimited Reach" : "Limit Reach") {
+                            let diagonal = hypot(Double(state.project.width), Double(state.project.height))
+                            let depth = abs(light.transform.positionZ.value(at: state.currentTime))
+                            let next = radius > 0 ? 0 : ceil(hypot(diagonal, depth) * 1.5)
+                            state.editSpatialLight(light.id, label: "Light Reach") { $0.light?.falloffRadius.set(next, at: $1) }
+                        }.frame(minHeight: 44)
+                    }
+                    if options.type == .spot {
+                        lightControl("Cone Angle", light: light, key: \.coneAngle, range: 1...180, unit: "°")
+                    }
+                }.disabled(light.isLocked)
+                TSButton(title: "Open Lighting Studio", icon: "slider.horizontal.3") {
+                    state.select(light.id)
+                    state.panel = .threeD
+                }
+            }
+        }
+        if state.relightLightID == nil {
+            HStack(spacing: 6) {
+                TSButton(title: "Add Point", icon: "lightbulb") { addLight(.point) }
+                TSButton(title: "Add Spot", icon: "light.cylindrical.ceiling") { addLight(.spot) }
+            }
+        }
+    }
+
+    private func lightControl(_ title: String, light: Layer, key: WritableKeyPath<LightOptions, Animated<Double>>,
+                              range: ClosedRange<Double>, unit: String) -> some View {
+        let t = state.currentTime
+        let track = light.light?[keyPath: key] ?? Animated(0)
+        return TSNumberRow(title: title, value: track.value(at: t), range: range, step: 1, unit: unit,
+                           key: (track.hasKeyframe(at: t), track.isAnimated, {
+                               state.editSpatialLight(light.id, label: "Keyframe \(title)") { layer, time in
+                                   layer.light?[keyPath: key].toggleKeyframe(at: time)
+                               }
+                           }),
+                           onBegin: { state.beginEdit(title) }, onChange: { value in
+                               state.editSpatialLight(light.id, label: title) { $0.light?[keyPath: key].set(value, at: $1) }
+                           }, onEnd: state.endEdit)
+    }
+
+    private var comparison: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TSSegmented(options: [(nil, "Composite"), (.split, "Split"), (.depth, "Depth")],
+                        selection: state.relightPreview, label: "Relight Preview") { state.relightPreview = $0 }
+            TSSegmented(options: [(.normals, "Normals"), (.matte, "Matte"), (.baseColor, "Base")],
+                        selection: state.relightPreview, label: "Relight Pass") { state.relightPreview = $0 }
+            if state.relightPreview == .split {
+                HStack {
+                    Text("Original light")
+                    Spacer()
+                    Text("Relit")
+                }.font(.caption).foregroundStyle(Theme.textDim)
+                ValueScrubber(value: state.relightSplit * 100, range: 0...100, step: 1, unit: "%",
+                              onChange: { state.relightSplit = $0 / 100 })
+                    .accessibilityLabel("Split Position")
+            }
+            TSButton(title: comparing ? "Show Relight" : "Bypass Relight", icon: "eye") {
+                comparing.toggle()
+                state.relightPreview = nil
+                state.relightComparisonLayer = comparing ? layer.id : nil
+            }.disabled(!material.hasSurface || !material.enabled)
+        }
+        .onChange(of: state.relightPreview) { _, value in
+            if value != nil {
+                comparing = false
+                state.relightComparisonLayer = nil
+            }
+        }
+    }
+
+    private func addLight(_ type: LightType) {
+        state.relightLightID = state.addLight(type, select: false)
+    }
+
+    private func generate() {
+        set("Generate Relief") {
+            $0.generated = GeneratedRelief()
+            $0.enabled = true
+            if $0.maps.isEmpty {
+                $0.inkProtection = 80
+                $0.lightWrap = 15
+            }
+        }
+    }
+
+    private func generationControl(_ title: String, _ key: WritableKeyPath<GeneratedRelief, Double>) -> some View {
+        let value = material.generated?[keyPath: key] ?? 0
+        return surfaceRow(title, value, 0...100, "%") { value in
+            set(title) { $0.generated?[keyPath: key] = value }
+        }.disabled(layer.isLocked)
+    }
+
+    private func optionalControl(_ title: String, _ material: RelightSurface, _ key: WritableKeyPath<RelightSurface, Double?>, fallback: Double) -> some View {
+        surfaceRow(title, material[keyPath: key] ?? fallback, 0...100, "%") { value in
+            set(title) { $0[keyPath: key] = value }
+        }
+    }
+
     private func endComparison() {
         comparing = false
+        state.relightPreview = nil
         if state.relightComparisonLayer == layer.id { state.relightComparisonLayer = nil }
     }
 
@@ -190,16 +334,21 @@ struct RelightStudio: View {
         Binding(get: { material[keyPath: key] }, set: { value in set(label) { $0[keyPath: key] = value } })
     }
 
-    private func control(_ label: String, _ key: WritableKeyPath<RelightSurface, Double>,
+    private func control(_ label: String, _ material: RelightSurface, _ key: WritableKeyPath<RelightSurface, Double>,
                          _ range: ClosedRange<Double>, _ unit: String) -> some View {
+        surfaceRow(label, material[keyPath: key], range, unit) { value in
+            set(label) { $0[keyPath: key] = value }
+        }
+    }
+
+    private func surfaceRow(_ title: String, _ value: Double, _ range: ClosedRange<Double>, _ unit: String,
+                            _ change: @escaping (Double) -> Void) -> some View {
         HStack(spacing: 9) {
-            Text(label).font(.caption).frame(width: 92, alignment: .leading)
-            ValueScrubber(value: material[keyPath: key], range: range, step: 1, unit: unit,
-                          onBegin: { state.beginEdit(label) },
-                          onChange: { value in set(label) { $0[keyPath: key] = value } },
-                          onEnd: { state.endEdit() })
+            Text(title).font(.caption).frame(width: 100, alignment: .leading)
+            ValueScrubber(value: value, range: range, step: 1, unit: unit, onBegin: { state.beginEdit(title) },
+                          onChange: change, onEnd: state.endEdit)
                 .frame(height: 44)
-                .accessibilityLabel(label)
+                .accessibilityLabel(title)
         }
     }
 
@@ -215,11 +364,30 @@ struct RelightStudio: View {
 
 extension EditorState {
     func projectComparingRelight(_ source: Project) -> Project {
-        guard panel == .relight, let id = relightComparisonLayer, selectedLayerID == id,
-              let index = source.layers.firstIndex(where: { $0.id == id }) else { return source }
+        guard panel == .relight, let id = selectedLayerID, relightComparisonLayer == id || relightPreview != nil,
+              let index = source.layers.firstIndex(where: { $0.id == id && $0.supportsRelight }) else { return source }
         var preview = source
-        preview.layers[index].relight?.enabled = false
+        if let relightPreview {
+            var material = preview.layers[index].relight ?? RelightSurface()
+            material.enabled = true
+            material.preview = relightPreview
+            material.splitPosition = relightSplit
+            preview.layers[index].relight = material
+        } else {
+            preview.layers[index].relight?.enabled = false
+        }
         return preview
+
+    }
+
+    func editSpatialLight(_ id: UUID, label: String, change: (inout Layer, Double) -> Void) {
+        let time = currentTime
+        mutate(label) { project in
+            guard let i = project.layers.firstIndex(where: { $0.id == id && $0.content == .light && !$0.isLocked }) else { return }
+            let previous = project.layers[i].transform
+            change(&project.layers[i], time)
+            project.layers[i].transform.pairPositionKeys(previous: previous, at: time)
+        }
     }
 
     func importRelightPass(_ pass: RelightPass, from url: URL, layer: Layer) async throws {

@@ -3,8 +3,10 @@ import SwiftUI
 /// The light inspector stays below the live composition and shares the normal timeline.
 struct LightingStudio: View {
     @ObservedObject var state: EditorState
-    let layer: Layer
-    let light: LightOptions
+    let authoredLayer: Layer
+    let liveLayer: Layer?
+    private var layer: Layer { liveLayer ?? authoredLayer }
+    private var light: LightOptions { layer.light ?? LightOptions() }
 
     private enum Tab: String, CaseIterable {
         case light = "Light", placement = "Placement", layers = "Layers"
@@ -78,8 +80,7 @@ struct LightingStudio: View {
                 TSSegmented(options: [(false, "Unlimited"), (true, "Limited Radius")],
                             selection: radius > 0, label: "Light Reach") { limited in
                     guard limited != (radius > 0) else { return }
-                    let depth = abs(layer.transform.positionZ.value(at: time))
-                    let initial = ceil(hypot(hypot(Double(state.project.width), Double(state.project.height)), depth) * 1.5)
+                    let initial = startingRadius
                     state.mutate(limited ? "Limit Light Reach" : "Unlimited Light Reach") { project in
                         guard let index = project.layers.firstIndex(where: { $0.id == layer.id && !$0.isLocked }) else { return }
                         project.layers[index].light?.falloffRadius.set(limited ? max(1, initial) : 0, at: time)
@@ -88,8 +89,22 @@ struct LightingStudio: View {
                 if radius > 0 {
                     let range = 1...max(6000, ceil(radius))
                     lightRow("Falloff Radius", \.falloffRadius, range, " px")
-                    Text("Only surfaces within this distance in 3D receive this light. Add ambient light to keep the rest visible.")
-                        .font(.caption).foregroundStyle(Theme.textDim)
+                    HStack(alignment: .center, spacing: 8) {
+                        Label(reachMessage(radius), systemImage: "scope")
+                            .font(.caption).foregroundStyle(Theme.textDim)
+                        Spacer(minLength: 0)
+                        Button("Expand Reach") {
+                            let newRadius = max(radius, startingRadius)
+                            state.editSpatialLight(layer.id, label: "Expand Light Reach") {
+                                $0.light?.falloffRadius.set(newRadius, at: $1)
+                            }
+                        }.font(.caption.weight(.semibold)).frame(minHeight: 44)
+                    }
+                    if !state.project.layers.contains(where: { $0.light?.type == .ambient && $0.isActive(at: time) }) {
+                        TSButton(title: "Add Ambient Fill", icon: "circle.lefthalf.filled") {
+                            state.addLight(.ambient, select: false, intensity: 22)
+                        }
+                    }
                 }
             }
             if light.type != .ambient {
@@ -117,6 +132,29 @@ struct LightingStudio: View {
                 }
             }
         }
+    }
+
+    private var receiverDistances: [Double] {
+        let snapshot = state.live.project ?? state.project
+        let lightZ = layer.transform.positionZ.value(at: time) + Renderer.chainZ(layer.parentID, in: snapshot, time: time)
+        return snapshot.layers.filter {
+            $0.isActive(at: time) && EditorState.isLightingArtwork($0) && ($0.receivesLight || $0.activeRelight != nil)
+        }.map {
+            let z = $0.is3D || $0.activeRelight != nil
+                ? $0.transform.positionZ.value(at: time) + Renderer.chainZ($0.parentID, in: snapshot, time: time) : 0
+            return abs(z - lightZ)
+        }.filter(\.isFinite)
+    }
+
+    private var startingRadius: Double {
+        let diagonal = hypot(Double(state.project.width), Double(state.project.height))
+        return max(1, ceil(hypot(diagonal, receiverDistances.max() ?? abs(layer.transform.positionZ.value(at: time))) * 1.5))
+    }
+
+    private func reachMessage(_ radius: Double) -> String {
+        guard let distance = receiverDistances.min() else { return "No receiving layers at this frame" }
+        if radius <= distance { return "Nearest layer anchor is \(Int(min(distance.rounded(.up), 99999))) px away in depth" }
+        return "Dashed ring shows reach on the nearest layer’s depth plane"
     }
 
     private var lightTypeHint: String {

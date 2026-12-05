@@ -27,6 +27,15 @@ struct RelightMedia: Codable, Equatable {
     var isVideo: Bool
 }
 
+enum RelightPreview: UInt32, Codable, Equatable {
+    case depth = 1, normals, matte, split, baseColor
+}
+
+struct GeneratedRelief: Codable, Equatable {
+    var detail = 45.0
+    var softness = 45.0
+}
+
 struct RelightSurface: Codable, Equatable {
     var maps: [RelightPass: RelightMedia] = [:]
     var enabled = true
@@ -37,6 +46,14 @@ struct RelightSurface: Codable, Equatable {
     var invertDepth = false
     var flipNormalY = false
     var reliefShadows = true
+    var generated: GeneratedRelief? = nil
+    var lightWrap: Double? = nil
+    var inkProtection: Double? = nil
+    var reliefOcclusion: Double? = nil
+    var preview: RelightPreview? = nil
+    var splitPosition: Double? = nil
+
+    var hasSurface: Bool { generated != nil || !maps.isEmpty || preview != nil }
 }
 
 extension Layer {
@@ -46,7 +63,7 @@ extension Layer {
     }
 
     var activeRelight: RelightSurface? {
-        guard supportsRelight, let surface = relight, surface.enabled, !surface.maps.isEmpty else { return nil }
+        guard supportsRelight, let surface = relight, surface.enabled, surface.hasSurface else { return nil }
         return surface
     }
 }

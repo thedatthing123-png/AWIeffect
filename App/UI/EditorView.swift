@@ -145,6 +145,7 @@ struct EditorView: View {
         VStack(spacing: 0) {
             topBar
             preview
+                .anchorPreference(key: EyedropperCanvasAnchor.self, value: .bounds) { $0 }
                 .frame(maxWidth: .infinity)
                 .background(Theme.stage)
                 .layoutPriority(1)
@@ -180,6 +181,20 @@ struct EditorView: View {
             }
         }
         .background(Theme.shell.ignoresSafeArea())
+        .overlayPreferenceValue(EyedropperCanvasAnchor.self) { anchor in
+            if canvasPicker.active, let anchor {
+                GeometryReader { geometry in
+                    let viewport = geometry[anchor]
+                    let base = fitRect(compWidth: state.project.width, compHeight: state.project.height, in: viewport.size)
+                    let zoom = state.canvasMode == .comp ? viewZoom : 1
+                    let pan = state.canvasMode == .comp ? viewPan : .zero
+                    let frame = CGRect(x: viewport.minX + base.midX - base.width * zoom / 2 + pan.width,
+                                       y: viewport.minY + base.midY - base.height * zoom / 2 + pan.height,
+                                       width: base.width * zoom, height: base.height * zoom)
+                    CanvasEyedropper(frame: frame, viewport: viewport) { canvasPicker.finish($0) }
+                }
+            }
+        }
         .onChange(of: state.panel) { _, _ in state.motionPathCapture = nil }
         .onChange(of: state.selectedLayerID) { _, _ in state.motionPathCapture = nil }
     }
@@ -210,7 +225,12 @@ struct EditorView: View {
             // The eyedropper samples the edit itself (current frame), never the app UI.
             ScreenEyedropper.sceneProvider = { [weak state] in
                 guard let state else { return nil }
-                return Renderer.shared?.renderImage(project: state.project, time: state.currentTime, maxDimension: 1600, mediaURL: { state.mediaURL($0) })
+                let time = state.currentTime
+                let cut = state.cutoutDisplayProject(state.boneMeshDisplayProject(state.live.project ?? state.project))
+                let project = state.projectComparingRelight(cut)
+                let displayed = state.viewMode == .orbit && !state.looksThroughCamera
+                    ? OrbitView.scene(project, orbit: state.orbit, time: time) : (state.cameraView ? project : state.freeViewProject(project))
+                return Renderer.shared?.renderImage(project: displayed, time: time, maxDimension: 1600, mediaURL: { state.mediaURL($0) })
             }
             CrashReporter.editorStage("Editor services attached", projectID: state.project.id)
         }
@@ -598,13 +618,13 @@ struct EditorView: View {
                     MetalPreview(project: orbiting ? OrbitView.scene(previewProject, orbit: state.orbit, time: t)
                                     : (state.cameraView ? previewProject : state.freeViewProject(previewProject)),
                                  time: t, redrawToken: state.redrawToken,
-                                 contentRevision: !orbiting && state.cutoutPreview == nil && state.cutoutPeekOriginal == nil && state.rigRestArtworkID == nil && state.relightComparisonLayer == nil
+                                 contentRevision: !orbiting && state.cutoutPreview == nil && state.cutoutPeekOriginal == nil && state.rigRestArtworkID == nil && state.relightComparisonLayer == nil && state.relightPreview == nil
                                     ? state.geometryRevision &+ state.live.revision : nil,
                                  isFreeView: !state.cameraView, mediaURL: { mediaFolder.appendingPathComponent($0) },
                                  viewZoom: state.canvasMode == .comp ? viewZoom : 1, viewPan: state.canvasMode == .comp ? viewPan : .zero,
                                  qualityCap: state.previewQuality.rawValue, isPlaying: state.isPlaying,
                                  // No RAM-cache writes mid-gesture: every frame changes, caching only churned memory.
-                                 cacheEnabled: state.canvasMode == .comp && lp == nil && state.cutoutPreview == nil && state.cutoutPeekOriginal == nil && state.boneWeightArtworkID == nil && state.relightComparisonLayer == nil,
+                                 cacheEnabled: state.canvasMode == .comp && lp == nil && state.cutoutPreview == nil && state.cutoutPeekOriginal == nil && state.boneWeightArtworkID == nil && state.relightComparisonLayer == nil && state.relightPreview == nil,
                                  suspended: showExport || drawLauncher.session != nil, startupProjectID: state.project.id)
                 }
                 }
@@ -651,10 +671,6 @@ struct EditorView: View {
                 if state.cutoutTool != .none, state.canvasMode == .comp {
                     CutoutBrushOverlay(state: state, fit: fit)
                 }
-                if canvasPicker.active {
-                    ScreenEyedropper(snapshot: ScreenEyedropper.capture(), canvasRect: fit) { canvasPicker.finish($0) }
-                        .zIndex(100)
-                }
                 if trackLauncher.active {
                     TrackOverlay(state: state, fit: fit) { trackLauncher.active = false }
                 }
@@ -675,8 +691,10 @@ struct EditorView: View {
                             .zIndex(50)
                     }
                 }
-                if state.canvasMode == .comp, pen == nil, state.panel == .transform || state.panel == .threeD || state.panel == .layerHome || state.panel == .scene3D {
-                    ClockReader(clock: state.clock) { _ in AimGizmoOverlay(state: state, fit: fit) }
+                if state.canvasMode == .comp, pen == nil, state.panel == .transform || state.panel == .threeD || state.panel == .layerHome || state.panel == .scene3D || state.panel == .relight {
+                    LiveReader(live: state.live) { _ in
+                        ClockReader(clock: state.clock) { _ in AimGizmoOverlay(state: state, fit: fit) }
+                    }
                 }
                 if state.panel == .rig || state.panel == .boneWeight, state.canvasMode == .comp {
                     ClockReader(clock: state.clock) { _ in
@@ -779,7 +797,7 @@ struct EditorView: View {
             }
             .clipped()
             .contentShape(Rectangle())
-            .gesture(canvasDrag(fit: fit), including: pen == nil && !canvasToolActive && state.motionPathCapture == nil && state.canvasMode == .comp && state.panel != .rig && state.panel != .boneWeight && (state.panel != .motionPath || state.motionSketch) ? .all : .subviews)
+            .gesture(canvasDrag(fit: fit), including: pen == nil && !canvasToolActive && state.motionPathCapture == nil && state.canvasMode == .comp && state.panel != .rig && state.panel != .boneWeight && (state.panel != .relight || state.relightLightID == nil) && (state.panel != .motionPath || state.motionSketch) ? .all : .subviews)
             .onChange(of: puppetTouchActive) { _, active in if !active { finishPuppetDrag() } }
             // Two fingers, like Alight Motion: with a layer selected, pinch scales it and twisting rotates it (both at
             // once); with nothing selected the pinch zooms the canvas view.

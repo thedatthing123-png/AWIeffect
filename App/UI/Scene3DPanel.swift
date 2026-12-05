@@ -27,11 +27,13 @@ struct Scene3DPanel: View {
             TSSegmented(options: Tab.allCases.map { ($0, $0.rawValue) }, selection: tab, label: "3D Scene") { tab = $0 }
                 .padding(.horizontal, 12)
             ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    switch tab {
-                    case .scene: scene
-                    case .layers: layers
-                    case .move: movement
+                LiveReader(live: state.live) { live in
+                    VStack(alignment: .leading, spacing: 8) {
+                        switch tab {
+                        case .scene: scene
+                        case .layers: layers(live ?? state.project)
+                        case .move: movement
+                        }
                     }
                 }
                 .padding(.horizontal, 12).padding(.bottom, 16)
@@ -64,6 +66,17 @@ struct Scene3DPanel: View {
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
 
             HStack(spacing: 6) {
+                viewportButton("Front", icon: "rectangle", active: state.viewMode == .comp && !state.cameraView) {
+                    state.cameraView = false
+                    state.viewMode = .comp
+                }
+                viewportButton("Orbit", icon: "cube", active: state.viewMode == .orbit && !state.cameraView) {
+                    state.cameraView = false
+                    state.viewMode = .orbit
+                }
+            }
+            TSSection(title: "Add to Scene")
+            HStack(spacing: 6) {
                 tile("Camera", "video.fill") { state.addCamera(spatial: true); state.panel = .scene3D }
                     .accessibilityIdentifier("scene-add-camera")
                 tile("More Lights", "plus.circle.fill") { state.showLightBrowser = true }
@@ -78,6 +91,17 @@ struct Scene3DPanel: View {
             ForEach(subjects) { layer in
                 HStack(spacing: 8) {
                     selectionRow(layer, detail: subjectDetail(layer))
+                    if layer.content == .camera {
+                        Button {
+                            state.select(layer.id)
+                            state.panel = .motionPath
+                        } label: {
+                            Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.plain).foregroundStyle(Theme.accentGlow)
+                        .accessibilityLabel("Motion Path for \(layer.name)")
+                    }
                     Button {
                         state.select(layer.id)
                         state.panel = .threeD
@@ -91,15 +115,24 @@ struct Scene3DPanel: View {
         }
     }
 
-    private var layers: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if artwork.isEmpty {
+    private func layers(_ snapshot: Project) -> some View {
+        let items = snapshot.layers.filter(EditorState.isSceneArtwork)
+        let sorted = items.sorted {
+            let l = sceneDepth($0, in: snapshot)
+            let r = sceneDepth($1, in: snapshot)
+            return l.isFinite && (!r.isFinite || l < r)
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            if items.isEmpty {
                 Text("Add artwork to place it in the scene.").font(.caption).foregroundStyle(Theme.textDim)
             }
-            ForEach(artwork) { layer in
+            if !items.isEmpty {
+                TSSection(title: "Depth Order")
+            }
+            ForEach(sorted) { layer in
                 VStack(alignment: .leading, spacing: 6) {
                     let chosen = state.selectedLayerID == layer.id
-                    let depth = layer.transform.positionZ.value(at: state.currentTime)
+                    let depth = sceneDepth(layer, in: snapshot)
                     selectionRow(layer, detail: layer.is3D ? String(format: "Z %.1f", depth) : "Flat")
                     if chosen {
                         placement(layer)
@@ -109,6 +142,11 @@ struct Scene3DPanel: View {
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
             }
         }
+    }
+
+    private func sceneDepth(_ layer: Layer, in project: Project) -> Double {
+        let t = state.currentTime
+        return layer.is3D ? layer.transform.positionZ.value(at: t) + Renderer.chainZ(layer.parentID, in: project, time: t) : 0
     }
 
     private func placement(_ layer: Layer) -> some View {
@@ -244,6 +282,11 @@ struct Scene3DPanel: View {
             ValueScrubber(value: value, range: range, unit: unit, onChange: set)
                 .frame(minHeight: 44)
         }
+    }
+
+    private func viewportButton(_ title: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
+        TSButton(title: title, icon: icon, tint: active ? Theme.accentGlow : Theme.text, action: action)
+            .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func tile(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {

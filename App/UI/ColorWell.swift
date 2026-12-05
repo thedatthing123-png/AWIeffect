@@ -345,12 +345,33 @@ struct ColorEditor: View {
     }
 }
 
+struct EyedropperCanvasAnchor: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = nextValue() ?? value }
+}
+
+struct CanvasEyedropper: View {
+    let frame: CGRect
+    let viewport: CGRect
+    let done: (Color?) -> Void
+    @State private var snapshot: UIImage?
+
+    var body: some View {
+        ScreenEyedropper(snapshot: snapshot, canvasRect: frame, samplingViewport: viewport, done: done)
+            .onAppear {
+                snapshot = ScreenEyedropper.sceneProvider?()
+                if snapshot == nil { done(nil) }
+            }
+    }
+}
+
 /// Scene eyedropper (like AE / Alight Motion): shows the current frame of the edit only, never the app UI; drag with
 /// a magnifying loupe and a live color readout, lift to pick.
 struct ScreenEyedropper: View {
     /// The frame of the edit at the playhead.
     let snapshot: UIImage?
     var canvasRect: CGRect? = nil
+    var samplingViewport: CGRect? = nil
     let done: (Color?) -> Void
     @State private var probe: CGPoint?
     /// Renders the edit's current frame (set by the editor). Falls back to the screen only outside the editor.
@@ -359,63 +380,84 @@ struct ScreenEyedropper: View {
     var body: some View {
         GeometryReader { g in
             let frame = canvasRect ?? imageRect(in: g.size)
+            let sampleArea = frame.intersection(samplingViewport ?? CGRect(origin: .zero, size: g.size))
             ZStack {
                 if canvasRect == nil { Color.black } else { Color.black.opacity(0.001) }
-                if canvasRect == nil, let snapshot { Image(uiImage: snapshot).resizable().frame(width: frame.width, height: frame.height).position(x: frame.midX, y: frame.midY) }
+                if canvasRect == nil, let snapshot {
+                    Image(uiImage: snapshot).resizable().frame(width: frame.width, height: frame.height)
+                        .position(x: frame.midX, y: frame.midY)
+                }
                 if let p = probe, let c = color(at: p, frame: frame) {
+                    let above = p.y - 111 >= 62
+                    let center = CGPoint(x: min(max(56, p.x), max(56, g.size.width - 56)),
+                                         y: min(max(62, p.y + (above ? -111 : 111)), max(62, g.size.height - 63)))
                     loupe(at: p, frame: frame, color: c)
-                        .position(x: min(max(70, p.x), g.size.width - 70), y: p.y > 220 ? p.y - 110 : p.y + 110)
-                    // Crosshair on the exact pixel.
+                        .position(center)
+                        .allowsHitTesting(false)
                     Path { path in
-                        path.move(to: CGPoint(x: p.x - 12, y: p.y)); path.addLine(to: CGPoint(x: p.x + 12, y: p.y))
-                        path.move(to: CGPoint(x: p.x, y: p.y - 12)); path.addLine(to: CGPoint(x: p.x, y: p.y + 12))
+                        path.move(to: CGPoint(x: p.x - 10, y: p.y)); path.addLine(to: CGPoint(x: p.x + 10, y: p.y))
+                        path.move(to: CGPoint(x: p.x, y: p.y - 10)); path.addLine(to: CGPoint(x: p.x, y: p.y + 10))
                     }
                     .stroke(.white, lineWidth: 1.5).shadow(radius: 1)
-                }
-                // Up top, clear of the frame's middle and of the loupe.
-                VStack {
-                    HStack(spacing: 8) {
-                        Text("Drag over the frame · lift to pick").font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
-                            .padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(Capsule().fill(.black.opacity(0.6))).foregroundStyle(.white)
-                        Button { done(nil) } label: {
-                            Text("Cancel").font(.system(size: 13, weight: .bold)).padding(.horizontal, 14).padding(.vertical, 8)
-                                .background(Capsule().fill(Theme.accent)).foregroundStyle(.white)
-                        }
-                    }
-                    .padding(.top, 58)
-                    Spacer()
+                    .allowsHitTesting(false)
+                } else {
+                    Text("Drag over the frame · lift to pick")
+                        .font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Capsule().fill(.black.opacity(0.7))).foregroundStyle(.white)
+                        .position(x: g.size.width / 2, y: sampleArea.isNull ? g.size.height / 2 : min(g.size.height - 28, max(28, sampleArea.midY)))
+                        .allowsHitTesting(false)
                 }
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { v in probe = CGPoint(x: min(max(v.location.x, frame.minX), frame.maxX - 1), y: min(max(v.location.y, frame.minY), frame.maxY - 1)) }
+                .onChanged { v in
+                    guard !sampleArea.isNull, !sampleArea.isEmpty, sampleArea.contains(v.startLocation) else { return }
+                    probe = CGPoint(x: min(max(v.location.x, sampleArea.minX), sampleArea.maxX.nextDown),
+                                    y: min(max(v.location.y, sampleArea.minY), sampleArea.maxY.nextDown))
+                }
                 .onEnded { _ in done(probe.flatMap { color(at: $0, frame: frame) }) })
+            .accessibilityAction(.escape) { done(nil) }
         }
-        .ignoresSafeArea()
     }
 
-    /// Magnified pixels around the probe with the picked color and its hex code.
+    /// The crop stays centered on the sampled pixel, including at image edges.
     private func loupe(at p: CGPoint, frame: CGRect, color c: Color) -> some View {
-        VStack(spacing: 4) {
+        let size: CGFloat = 96
+        let pixelSize = size / 15
+        return VStack(spacing: 4) {
             ZStack {
-                if let snapshot, let cg = snapshot.cgImage {
-                    let px = CGPoint(x: (p.x - frame.minX) / frame.width * CGFloat(cg.width), y: (p.y - frame.minY) / frame.height * CGFloat(cg.height))
-                    if let crop = cg.cropping(to: CGRect(x: px.x - 7, y: px.y - 7, width: 15, height: 15)) {
-                        Image(uiImage: UIImage(cgImage: crop)).interpolation(.none).resizable().frame(width: 96, height: 96)
+                Rectangle().fill(c)
+                if let cg = snapshot?.cgImage, let pixel = pixel(at: p, frame: frame, image: cg) {
+                    let ideal = CGRect(x: pixel.x - 7, y: pixel.y - 7, width: 15, height: 15)
+                    let bounds = CGRect(x: 0, y: 0, width: CGFloat(cg.width), height: CGFloat(cg.height))
+                    let clipped = ideal.intersection(bounds)
+                    if let crop = cg.cropping(to: clipped) {
+                        Image(uiImage: UIImage(cgImage: crop)).interpolation(.none).resizable()
+                            .frame(width: clipped.width * pixelSize, height: clipped.height * pixelSize)
+                            .position(x: (clipped.midX - ideal.minX) * pixelSize, y: (clipped.midY - ideal.minY) * pixelSize)
                     }
                 }
                 Rectangle().strokeBorder(.white, lineWidth: 1.5).frame(width: 8, height: 8)
             }
-            .frame(width: 96, height: 96).clipShape(Circle()).overlay(Circle().strokeBorder(c, lineWidth: 6)).overlay(Circle().strokeBorder(.white, lineWidth: 1))
-            Text({ let r = c.rgba; return String(format: "#%02X%02X%02X", Int(r.r * 255), Int(r.g * 255), Int(r.b * 255)) }()).font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .clipShape(Circle()).overlay(Circle().strokeBorder(c, lineWidth: 6)).overlay(Circle().strokeBorder(.white, lineWidth: 1))
+            Text({ let r = c.rgba; return String(format: "#%02X%02X%02X", Int(r.r * 255), Int(r.g * 255), Int(r.b * 255)) }())
+                .font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(.white)
                 .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(.black.opacity(0.7)))
         }
+        .accessibilityIdentifier("eyedropper-loupe")
+    }
+
+    private func pixel(at p: CGPoint, frame: CGRect, image: CGImage) -> CGPoint? {
+        guard frame.width > 0, frame.height > 0, p.x.isFinite, p.y.isFinite else { return nil }
+        return CGPoint(x: min(CGFloat(image.width - 1), max(0, floor((p.x - frame.minX) / frame.width * CGFloat(image.width)))),
+                       y: min(CGFloat(image.height - 1), max(0, floor((p.y - frame.minY) / frame.height * CGFloat(image.height)))))
     }
 
     private func imageRect(in size: CGSize) -> CGRect {
         guard let s = snapshot?.size, s.width > 0, s.height > 0 else { return CGRect(origin: .zero, size: size) }
-        let k = min(size.width / s.width, (size.height - 180) / s.height)
+        let k = min(size.width / s.width, max(1, size.height - 108) / s.height)
         let w = s.width * k, h = s.height * k
         return CGRect(x: (size.width - w) / 2, y: (size.height - h) / 2, width: w, height: h)
     }
@@ -429,9 +471,8 @@ struct ScreenEyedropper: View {
     }
 
     private func color(at p: CGPoint, frame: CGRect) -> Color? {
-        guard let img = snapshot, let cg = img.cgImage, frame.width > 0, frame.height > 0 else { return nil }
-        let x = Int((p.x - frame.minX) / frame.width * CGFloat(cg.width)), y = Int((p.y - frame.minY) / frame.height * CGFloat(cg.height))
-        guard x >= 0, y >= 0, x < cg.width, y < cg.height else { return nil }
+        guard let cg = snapshot?.cgImage, let sample = pixel(at: p, frame: frame, image: cg) else { return nil }
+        let x = Int(sample.x), y = Int(sample.y)
         var px = [UInt8](repeating: 0, count: 4)
         guard let ctx = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }

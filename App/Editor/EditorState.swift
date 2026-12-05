@@ -101,6 +101,9 @@ final class EditorState: ObservableObject {
     @Published var motionPathCapture: MotionPathShot?
     @Published var motionPathPlane = MotionPathPlane.front
     @Published var relightComparisonLayer: UUID?
+    @Published var relightPreview: RelightPreview?
+    @Published var relightSplit = 0.5
+    @Published var relightLightID: UUID?
     @Published var snappingEnabled = true
     /// R2 snapping options: grid lines (when the grid is shown), rotation in 15 degree steps, user guides.
     @Published var snapToGrid = true

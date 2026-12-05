@@ -320,7 +320,7 @@ final class Renderer {
     struct LightPass {
         var w0: SIMD4<Float>; var w1: SIMD4<Float>; var w2: SIMD4<Float>; var normal: SIMD4<Float>
         var camPos: SIMD4<Float>; var tex: SIMD4<Float>; var count: SIMD4<UInt32>
-        var surface: SIMD4<Float>; var surfaceFlags: SIMD4<UInt32>
+        var surface: SIMD4<Float>; var surfaceFlags: SIMD4<UInt32>; var finish: SIMD4<Float>
     }
 
     /// Active lights in world space for this frame.
@@ -417,20 +417,29 @@ final class Renderer {
         var pass = LightPass(w0: f4(W.columns.0), w1: f4(W.columns.1), w2: f4(W.columns.3), normal: f4(n), camPos: f4(camPos),
                              tex: SIMD4(Float(1 / density), Float(max(0.5, halfSize.x)), Float(-ext.x + 0.5 / density), Float(-ext.y + 0.5 / density)),
                              count: SIMD4(UInt32(min(lights.count, 8)), 0, 0, 0),
-                             surface: .zero, surfaceFlags: .zero)
+                             surface: .zero, surfaceFlags: .zero, finish: .zero)
         var normal: MTLTexture?
         var depth: MTLTexture?
         if let material = layer.activeRelight {
             let t = layer.sourceTime(at: time)
             normal = relightTexture(material.maps[.normal], sourceTime: t, layerID: layer.id, pass: .normal, mediaURL: mediaURL)
             depth = relightTexture(material.maps[.depth], sourceTime: t, layerID: layer.id, pass: .depth, mediaURL: mediaURL)
+            if depth == nil, let generated = material.generated {
+                depth = generateRelief(generated, source: src, bounds: ext, halfSize: halfSize, density: density, cb: cb)
+            }
+            pass.finish = SIMD4(Float(min(100, max(0, material.lightWrap ?? 0)) / 100),
+                                Float(min(100, max(0, material.inkProtection ?? 0)) / 100),
+                                Float(min(100, max(0, material.reliefOcclusion ?? 80)) / 100),
+                                Float(min(1, max(0, material.splitPosition ?? 0.5))))
             pass.surface = SIMD4(Float(min(500, max(0, material.depth))), Float(min(2, max(0, material.normalStrength / 100))),
                                  Float(min(1, max(0.04, material.roughness / 100))), Float(min(1, max(0, material.specular / 100))))
             pass.surfaceFlags = SIMD4(normal == nil ? 0 : 1, depth == nil ? 0 : 1,
-                                      (material.invertDepth ? 1 : 0) | (material.flipNormalY ? 2 : 0) | (material.reliefShadows ? 4 : 0), 1)
+                                      (material.invertDepth ? 1 : 0) | (material.flipNormalY ? 2 : 0) | (material.reliefShadows ? 4 : 0),
+                                      1 | ((material.preview?.rawValue ?? 0) << 1))
             pass.count.w = Float(max(0.5, halfSize.y)).bitPattern
         }
         var ls = Array(lights.prefix(8))
+        if ls.isEmpty { ls = [LightGPU(posType: .zero, dirCone: .zero, color: .zero, falloff: .zero)] }
         // Shadow casters (not the layer itself).
         let casters = shadowCasters.filter { $0.id != layer.id }.prefix(4)
         var cs = casters.map(\.gpu)
@@ -971,7 +980,8 @@ final class Renderer {
             }
             let useRelight = layer.activeRelight != nil
             let lit = (useRelight || layer.receivesLight) && !lights.isEmpty && layer.content != .model && layer.text?.text3D == nil
-            let needsLocal = layer.boneMesh != nil || !pixelFX.isEmpty || !masks.isEmpty || layer.cutout != nil || dof > 0.5 || extrude > 0.5 || !blurMatrices.isEmpty || lit
+            let inspectRelight = layer.activeRelight?.preview != nil
+            let needsLocal = inspectRelight || layer.boneMesh != nil || !pixelFX.isEmpty || !masks.isEmpty || layer.cutout != nil || dof > 0.5 || extrude > 0.5 || !blurMatrices.isEmpty || lit
             if !needsLocal, let path = Self.shapePath(layer, time: time) {
                 drawShapePath(cb: cb, target: comp, matrix: M, layer: layer, path: path, time: time,
                               opacity: opacity, blend: layer.blendMode, aa: 1 / pxPerLocal)
@@ -1054,7 +1064,7 @@ final class Renderer {
             }
             var current = local
             // Shade the source before stylization and warps so the surface maps stay aligned.
-            if useRelight && lit {
+            if useRelight && (lit || inspectRelight) {
                 let shaded = pool.acquire(width: local.width, height: local.height)
                 encodeLights(cb: cb, src: local, dst: shaded, layer: layer, time: time, camera: camera, lights: lights,
                              density: density, ext: ext, halfSize: hs, mediaURL: mediaURL)
@@ -1073,6 +1083,7 @@ final class Renderer {
                 backgroundFollowsArtwork = layer.isGroup || !masks.isEmpty || layer.cutout != nil
             }
             for e in pixelFX {
+                if let pass = layer.activeRelight?.preview, pass != .split { break }
                 guard let def = EffectRegistry.definition(e.typeID), case .pixels(let run) = def.stage else { continue }
                 var ctx = EffectContext(gpu: fx, cb: cb, input: current, effect: e, time: time, unit: density, pool: pool)
                 ctx.layerPixels = SIMD2(hs.x * 2 * density, hs.y * 2 * density)

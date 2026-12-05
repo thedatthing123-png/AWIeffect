@@ -172,7 +172,7 @@ final class EditorPolishUITests: XCTestCase {
         let output = URL(fileURLWithPath: "/tmp/awi-ui", isDirectory: true)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         try XCUIScreen.main.screenshot().pngRepresentation.write(to: output.appendingPathComponent("relight-passes.png"))
-        app.buttons["Relight controls Surface"].firstMatch.tap()
+        app.buttons["Relight controls Light"].firstMatch.tap()
         let enabled = app.switches["Relight Surface"].firstMatch
         XCTAssertTrue(enabled.isHittable)
         XCTAssertEqual(enabled.value as? String, "1")

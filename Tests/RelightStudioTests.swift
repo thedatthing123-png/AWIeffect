@@ -128,6 +128,64 @@ final class RelightStudioTests: XCTestCase {
         try Data(contentsOf: video).write(to: output.appendingPathComponent("blue-light-sweep.mp4"), options: .atomic)
     }
 
+    @MainActor func testGeneratedReliefAndInspectionUseTheMaskedSource() throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("Metal unavailable") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var scene = try fixture(in: root)
+        let ownAlpha = scene.layers[2].relight?.maps[.alpha]
+        let base = scene.layers[2].relight?.maps[.baseColor]
+        scene.layers[2].relight = RelightSurface(maps: [.alpha: try XCTUnwrap(ownAlpha), .baseColor: try XCTUnwrap(base)],
+                                                generated: GeneratedRelief(), inkProtection: 80)
+        let render: (Project) throws -> [UInt8] = { project in
+            try XCTUnwrap(renderer.renderPixels(project: project, time: 0.25, preserveAlpha: true,
+                                              mediaURL: { root.appendingPathComponent($0) })).rgba
+        }
+        let image = try render(scene)
+        let editor = EditorState(project: scene, store: ProjectStore(root: root.appendingPathComponent("projects")))
+        editor.select(scene.layers[2].id)
+        editor.panel = .relight
+        editor.relightPreview = .normals
+        let normals = try render(editor.projectComparingRelight(scene))
+        XCTAssertEqual(normals[(30 * 200 + 24) * 4 + 3], 0)
+        let opaque = (85 * 200 + 95) * 4
+        XCTAssertGreaterThan(normals[opaque + 3], 240)
+        XCTAssertGreaterThan(normals[opaque + 2], normals[opaque])
+        XCTAssertNotEqual(Array(normals[opaque..<(opaque + 3)]), Array(image[opaque..<(opaque + 3)]))
+        XCTAssertNil(editor.project.layers[2].relight?.preview)
+        let roundTrip = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(scene))
+        XCTAssertEqual(roundTrip.layers[2].relight, scene.layers[2].relight)
+    }
+
+    func testFiniteReachShowsCrossSectionAtReceiverDepth() {
+        XCTAssertNil(LightReachGeometry.section(radius: 0, lightZ: -60, planeZ: 0))
+        XCTAssertNil(LightReachGeometry.section(radius: 59, lightZ: -60, planeZ: 0))
+        XCTAssertEqual(LightReachGeometry.section(radius: 100, lightZ: -60, planeZ: 0) ?? 0, 80, accuracy: 0.01)
+    }
+
+    func testPointLightFiniteRadiusGoesDarkAndRecoversWithoutChangingAlpha() throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("Metal unavailable") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var scene = try fixture(in: root)
+        scene.layers.remove(at: 1)
+        let pixel = (75 * 200 + 100) * 4
+        func sample(_ radius: Double) throws -> [UInt8] {
+            scene.layers[0].light?.falloffRadius = Animated(radius)
+            let image = try XCTUnwrap(renderer.renderPixels(project: scene, time: 0.25, preserveAlpha: true,
+                                                          mediaURL: { root.appendingPathComponent($0) }))
+            return Array(image.rgba[pixel..<(pixel + 4)])
+        }
+        let unlimited = try sample(0)
+        let outOfReach = try sample(12)
+        let expanded = try sample(350)
+        XCTAssertGreaterThan(Int(unlimited[0]) + Int(unlimited[1]) + Int(unlimited[2]), 20)
+        XCTAssertEqual(Array(outOfReach.prefix(3)), [0, 0, 0])
+        XCTAssertGreaterThan(Int(expanded[0]) + Int(expanded[1]) + Int(expanded[2]), 15)
+        XCTAssertEqual(outOfReach[3], unlimited[3])
+        XCTAssertEqual(try sample(0), unlimited)
+    }
+
     func testRelightMapsSurviveProjectCodingAndClipboardTransfer() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("relight-clipboard-\(UUID())", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }

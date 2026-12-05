@@ -18,7 +18,8 @@ struct LightPass {
     float4 tex;          // x,y = texture px -> local: local = tex.xy * px + tex.zw  (uniform scale in x, offset)
     uint4 count;         // x: lights, y: casters, z: accepts shadows, w: layer half height as float bits
     float4 surface;      // depth in layer pixels, normal strength, roughness, specular
-    uint4 surfaceFlags;  // normal, depth, convention and relief shadow flags, material enabled
+    uint4 surfaceFlags;  // normal, depth, convention and relief flags, material and preview mode
+    float4 finish;       // wrap, ink protection, self-shadow strength, comparison position
 };
 
 // A layer that casts shadows: world -> its local px (rows of the inverse world matrix), its plane, half size.
@@ -47,6 +48,47 @@ kernel void fxRelightSource(texture2d<half, access::sample> source [[texture(0)]
         color.a *= coverage.r * coverage.a;
     }
     output.write(color, gid);
+}
+
+// Smooth tonal relief on the current RGBA frame. Coverage-aware samples keep clear pixels
+// from creating a dark halo, and the wider samples suppress small ink strokes.
+kernel void fxGenerateRelief(texture2d<half, access::sample> source [[texture(0)]],
+                             texture2d<half, access::write> result [[texture(1)]],
+                             constant RelightSourceParams& params [[buffer(0)]],
+                             uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= result.get_width() || gid.y >= result.get_height()) return;
+    constexpr sampler inputSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+    float2 size = float2(result.get_width(), result.get_height());
+    float2 uv = params.a.xy + (float2(gid) + 0.5) / size * params.a.zw;
+    float2 d = params.a.zw / size * mix(1.0, 10.0, params.b.y);
+    float premulLuma = 0;
+    float coverage = 0;
+    const float3 luma = float3(0.2126, 0.7152, 0.0722);
+    float4 center = float4(source.sample(inputSampler, uv));
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            float4 pixel = float4(source.sample(inputSampler, uv + float2(x, y) * d));
+            float weight = float((x == 0 ? 2 : 1) * (y == 0 ? 2 : 1));
+            premulLuma += dot(pixel.rgb, luma) * weight;
+            coverage += pixel.a * weight;
+        }
+    }
+    float tone = saturate(premulLuma / max(coverage, 0.001));
+    float centerTone = saturate(dot(center.rgb, luma) / max(center.a, 0.001));
+    tone = mix(tone, centerTone, params.b.x * 0.4);
+    // Keep subtle relief in areas of similar brightness and preserve smooth shaded masses.
+    const float2 stepUV = params.a.zw / size * mix(2.0, 9.0, params.b.y);
+    float silhouette = 0;
+    for (uint ring = 1; ring <= 3; ++ring) {
+        const float2 r = stepUV * float(ring);
+        silhouette += (float(source.sample(inputSampler, uv + float2(r.x, 0)).a)
+                     + float(source.sample(inputSampler, uv - float2(r.x, 0)).a)
+                     + float(source.sample(inputSampler, uv + float2(0, r.y)).a)
+                     + float(source.sample(inputSampler, uv - float2(0, r.y)).a)) / 12.0;
+    }
+    float depth = mix(0.5, smoothstep(0.06, 0.96, tone), mix(0.25, 1.0, params.b.x));
+    depth = mix(depth, 0.18, (1 - smoothstep(0.12, 1.0, silhouette)) * 0.7);
+    result.write(half4(half3(depth), 1), gid);
 }
 
 float reliefDepth(texture2d<half, access::sample> depth, float2 uv, uint flags) {
@@ -78,9 +120,36 @@ kernel void applyLights(texture2d<half, access::sample> src [[texture(0)]],
     const float2 mapSize = max(float2(lp.tex.y, as_type<float>(lp.count.w)) * 2, float2(1));
     const float2 uv = local / mapSize + 0.5;
     const bool onMap = all(uv >= 0) && all(uv <= 1);
-    const bool hasDepth = lp.surfaceFlags.y == 1u && lp.surface.x > 0 && onMap;
+    const bool hasDepthMap = lp.surfaceFlags.y == 1u && onMap;
+    const bool hasDepth = hasDepthMap && lp.surface.x > 0;
     const bool hasNormal = lp.surfaceFlags.x == 1u && onMap;
     const uint flags = lp.surfaceFlags.z;
+    const uint preview = lp.surfaceFlags.w >> 1;
+    if (preview != 0 && preview != 4) {
+        float3 appearance = s.rgb / max(s.a, 1e-5);
+        if (preview == 1) appearance = float3(hasDepthMap ? reliefDepth(depthMap, uv, flags) : 0.0);
+        if (preview == 2) {
+            if (hasNormal) {
+                appearance = float3(normalMap.sample(sampleMap, uv).rgb);
+                if ((flags & 2u) != 0) appearance.y = 1 - appearance.y;
+            } else if (hasDepthMap) {
+                float2 d = 1.0 / float2(depthMap.get_width(), depthMap.get_height());
+                float dx = reliefDepth(depthMap, uv + float2(d.x, 0), flags) - reliefDepth(depthMap, uv - float2(d.x, 0), flags);
+                float dy = reliefDepth(depthMap, uv + float2(0, d.y), flags) - reliefDepth(depthMap, uv - float2(0, d.y), flags);
+                float2 slope = float2(dx, dy) * lp.surface.x * lp.surface.y / max(2 * d * mapSize, float2(0.01));
+                appearance = normalize(float3(-slope.x, slope.y, 1)) * 0.5 + 0.5;
+            } else {
+                appearance = float3(0.5, 0.5, 1);
+            }
+        }
+        if (preview == 3) appearance = float3(s.a);
+        dst.write(half4(half3(appearance * s.a), half(s.a)), gid);
+        return;
+    }
+    if ((preview == 4 && uv.x < lp.finish.w) || lp.count.x == 0u) {
+        dst.write(half4(s), gid);
+        return;
+    }
     float height = 0;
     if (hasDepth) {
         height = (reliefDepth(depthMap, uv, flags) - 0.5) * lp.surface.x;
@@ -111,7 +180,7 @@ kernel void applyLights(texture2d<half, access::sample> src [[texture(0)]],
         } else {
             float3 d = L.posType.xyz - P;
             float dist = max(length(d), 1e-3);
-            Ld = d / dist;
+            Ld = dot(d, d) < 1e-6 ? faceNormal : d / dist;
             if (L.falloff.x > 0.0) atten = clamp(1.0 - dist / L.falloff.x, 0.0, 1.0);
             if (type == 1u) {
                 float c = dot(-Ld, normalize(L.dirCone.xyz));
@@ -175,10 +244,11 @@ kernel void applyLights(texture2d<half, access::sample> src [[texture(0)]],
                 const float obstruction = (reliefDepth(depthMap, at, flags) - 0.5) * lp.surface.x - height - travel * facing;
                 blocked = max(blocked, smoothstep(0.75, 3.0, obstruction) * alpha);
             }
-            atten *= 1 - 0.8 * blocked;
+            atten *= 1 - lp.finish.z * blocked;
         }
-        const bool material = lp.surfaceFlags.w == 1u;
-        const float ndl = material ? saturate(dot(N, Ld)) : abs(dot(N, Ld));
+        const bool material = (lp.surfaceFlags.w & 1u) != 0;
+        const float facingTerm = dot(N, Ld);
+        const float ndl = material ? saturate((facingTerm + lp.finish.x) / (1.0 + lp.finish.x)) : abs(facingTerm);
         float3 halfVector = Ld + V;
         float3 H = halfVector / max(length(halfVector), 1e-5);
         const float spec = material
@@ -187,5 +257,9 @@ kernel void applyLights(texture2d<half, access::sample> src [[texture(0)]],
         light += L.color.rgb * atten * (ndl + spec);
     }
     float3 rgb = s.rgb * light;
+    if (lp.finish.y > 0) {
+        const float luma = dot(s.rgb / max(s.a, 1e-5), float3(0.2126, 0.7152, 0.0722));
+        rgb = mix(rgb, s.rgb, (1.0 - smoothstep(0.04, 0.36, luma)) * lp.finish.y);
+    }
     dst.write(half4(half3(rgb), half(s.a)), gid);
 }
