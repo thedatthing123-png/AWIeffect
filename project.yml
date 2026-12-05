@@ -25,6 +25,12 @@ targets:
     sources:
       - path: App
       - path: Resources
+        excludes:
+          - "DepthAnythingV2SmallF16.mlmodelc"
+        buildPhase: resources
+      - path: Resources/DepthAnythingV2SmallF16.mlmodelc
+        type: folder
+        optional: true
         buildPhase: resources
     dependencies:
       - package: GLTFKit2

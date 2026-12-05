@@ -82,6 +82,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/prepare_gltf_ci.py
 
+      - name: Prepare on-device depth model
+        run: python3 scripts/prepare_relight_model.py
+
       - name: Generate project
         run: xcodegen generate
 
@@ -253,6 +256,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/prepare_gltf_ci.py
+
+      - name: Prepare on-device depth model
+        run: python3 scripts/prepare_relight_model.py
 
       - name: Generate project
         run: xcodegen generate

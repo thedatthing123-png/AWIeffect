@@ -1,0 +1,5 @@
+Depth Anything V2 Small
+Copyright its upstream authors. Core ML conversion distributed by Apple.
+Upstream: https://github.com/DepthAnything/Depth-Anything-V2
+Conversion: https://huggingface.co/apple/coreml-depth-anything-v2-small
+Licensed under the Apache License, Version 2.0. See DepthAnything-Apache-2.0.txt.

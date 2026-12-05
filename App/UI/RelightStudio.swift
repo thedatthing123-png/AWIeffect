@@ -12,6 +12,8 @@ struct RelightStudio: View {
     @State private var requestedPass: RelightPass?
     @State private var importing = false
     @State private var busy = false
+    @State private var depthTask: Task<Void, Never>?
+    @State private var depthProgress = 0.0
     @State private var error: String?
     @State private var comparing = false
     private var sceneLights: [Layer] {
@@ -45,7 +47,11 @@ struct RelightStudio: View {
             .id(tab)
             .accessibilityIdentifier("relight-studio-scroll")
         }
-        .onDisappear { endComparison(); state.relightLightID = nil }
+        .onDisappear {
+            depthTask?.cancel()
+            endComparison()
+            state.relightLightID = nil
+        }
         .onChange(of: tab) { _, page in
             if page != .compare { endComparison() }
             if page != .light { state.relightLightID = nil }
@@ -72,9 +78,25 @@ struct RelightStudio: View {
 
     private var passes: some View {
         VStack(alignment: .leading, spacing: 7) {
+            if RelightDepthAuthoring.available {
+                if depthTask != nil {
+                    ProgressView(value: depthProgress) {
+                        Text(layer.isImage ? "Estimating Depth" : "Estimating Clip Depth")
+                    }
+                    Button("Stop Depth Processing") { depthTask?.cancel() }
+                        .frame(minHeight: 44)
+                } else {
+                    TSButton(title: "Estimate Depth", icon: "viewfinder", filled: true) {
+                        estimateDepth()
+                    }.disabled(busy || depthTask != nil || layer.isLocked)
+                    Text(layer.isImage ? "Estimate distance and derive surface normals from this image."
+                                       : "Create an aligned depth pass from clips up to eight seconds.")
+                        .font(.caption).foregroundStyle(Theme.textDim)
+                }
+            }
             if material.generated == nil && material.maps.isEmpty {
                 TSButton(title: "Generate Relief", icon: "sparkles", filled: true) { generate() }
-                    .disabled(busy || layer.isLocked)
+                    .disabled(busy || depthTask != nil || layer.isLocked)
                 Text("Build an editable relief from tones and cutout edges. Video uses the current source frame.")
                     .font(.caption).foregroundStyle(Theme.textDim)
             }
@@ -83,7 +105,7 @@ struct RelightStudio: View {
             }
             if material.generated == nil && !material.maps.isEmpty {
                 TSButton(title: "Generate Relief", icon: "sparkles") { generate() }
-                    .disabled(busy || layer.isLocked)
+                    .disabled(busy || depthTask != nil || layer.isLocked)
             }
             if material.generated != nil {
                 TSSection(title: "Generated Relief")
@@ -123,7 +145,7 @@ struct RelightStudio: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(media == nil ? "Import \(pass.title)" : "Replace \(pass.title)")
-            .disabled(busy || layer.isLocked)
+            .disabled(busy || depthTask != nil || layer.isLocked)
             if media != nil {
                 Button {
                     set("Remove \(pass.title)") { $0.maps[pass] = nil }
@@ -133,7 +155,7 @@ struct RelightStudio: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Remove \(pass.title)")
-                .disabled(busy || layer.isLocked)
+                .disabled(busy || depthTask != nil || layer.isLocked)
             }
         }
         .glass(radius: 9)
@@ -298,6 +320,53 @@ struct RelightStudio: View {
 
     private func addLight(_ type: LightType) {
         state.relightLightID = state.addLight(type, select: false)
+    }
+
+    private func estimateDepth() {
+        guard let sourceName = layer.mediaFile, !layer.isLocked, depthTask == nil else { return }
+        let root = state.rootProject.id
+        let comp = state.project.id
+        let id = layer.id
+        let source = state.mediaURL(sourceName)
+        let video = !layer.isImage
+        depthProgress = 0
+        error = nil
+        depthTask = Task { @MainActor in
+            defer { depthTask = nil }
+            let processing = Task.detached(priority: .utility) {
+                try await RelightDepthAuthoring.generate(source: source, video: video) { progress in
+                    Task { @MainActor in
+                        if depthTask != nil { depthProgress = progress }
+                    }
+                }
+            }
+            do {
+                let file = try await withTaskCancellationHandler {
+                    try await processing.value
+                } onCancel: {
+                    processing.cancel()
+                }
+                defer { try? FileManager.default.removeItem(at: file) }
+                try Task.checkCancellation()
+                guard state.rootProject.id == root, state.project.id == comp,
+                      state.project.layers.contains(where: { $0.id == id && $0.mediaFile == sourceName && !$0.isLocked }) else {
+                    throw RelightImportError.layerChanged
+                }
+                let key = try state.store.importMedia(fileAt: file, ext: file.pathExtension, into: root)
+                set("Estimate Depth") {
+                    $0.maps[.depth] = RelightMedia(file: key, name: "Estimated Depth", isVideo: video)
+                    $0.enabled = true
+                    $0.invertDepth = false
+                    if $0.inkProtection == nil { $0.inkProtection = 65 }
+                    if $0.lightWrap == nil { $0.lightWrap = 15 }
+                }
+                tab = .light
+            } catch is CancellationError {
+                return
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
     }
 
     private func generate() {

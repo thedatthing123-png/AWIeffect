@@ -94,14 +94,14 @@ struct AimGizmoOverlay: View {
             let receiverZ = receiver.map { $0.is3D || $0.activeRelight != nil ? $0.transform.positionZ.value(at: t) : 0 } ?? 0
             let type = l.light?.type
             let physical = type == .point || type == .spot
-            var lightPlane: Layer {
+            let lightPlane: Layer = {
                 var copy = l
                 copy.is3D = true
                 return copy
-            }
+            }()
             let matrix = physical ? LayerPlacement.positionMatrix(lightPlane, project: view, time: t) : matrix_identity_double3x3
             let inverse = abs(matrix.determinant) > 1e-10 ? matrix.inverse : nil
-            func project(_ x: Double, _ y: Double, _ z: Double) -> CGPoint? {
+            let project: (Double, Double, Double) -> CGPoint? = { x, y, z in
                 let v = cameraView * SIMD4(x, y, z, 1)
                 guard v.z > max(1, abs(camera.zoom) * 0.01), v.z.isFinite else { return nil }
                 let point = Vec2(camera.center.x + camera.zoom * v.x / v.z, camera.center.y + camera.zoom * v.y / v.z)

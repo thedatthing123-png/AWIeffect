@@ -157,6 +157,24 @@ final class RelightStudioTests: XCTestCase {
         XCTAssertEqual(roundTrip.layers[2].relight, scene.layers[2].relight)
     }
 
+    func testBundledEstimatorWritesAnAlignedDepthImage() async throws {
+        guard RelightDepthAuthoring.available else { throw XCTSkip("Depth model resource is missing in this local build") }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        _ = try fixture(in: directory)
+        let depth = try await RelightDepthAuthoring.generate(source: directory.appendingPathComponent("normal.png"),
+                                                             video: false) { _ in }
+        defer { try? FileManager.default.removeItem(at: depth) }
+        let image = try XCTUnwrap(UIImage(contentsOfFile: depth.path)?.cgImage)
+        XCTAssertGreaterThan(image.width, 64)
+        XCTAssertGreaterThan(image.height, 64)
+        XCTAssertEqual(Double(image.width) / Double(image.height), Double(width) / Double(height), accuracy: 0.025)
+        let data = try XCTUnwrap(image.dataProvider?.data)
+        let pixels = try XCTUnwrap(CFDataGetBytePtr(data))
+        let count = CFDataGetLength(data)
+        XCTAssertTrue((0..<count).contains { pixels[$0] != pixels[0] })
+    }
+
     func testFiniteReachShowsCrossSectionAtReceiverDepth() {
         XCTAssertNil(LightReachGeometry.section(radius: 0, lightZ: -60, planeZ: 0))
         XCTAssertNil(LightReachGeometry.section(radius: 59, lightZ: -60, planeZ: 0))
