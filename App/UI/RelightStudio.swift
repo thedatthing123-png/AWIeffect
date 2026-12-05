@@ -186,12 +186,13 @@ struct RelightStudio: View {
                 .disabled(!material.hasSurface)
             sceneLightControls
             if material.generated != nil || material.maps[.depth] != nil {
-                control("Depth", material, \.depth, 0...500, " px")
+                control("Relief Height", material, \.depth, 0...500, " px")
                 Toggle("Invert Depth", isOn: toggle("Invert Depth", \.invertDepth)).frame(minHeight: 44)
                 Toggle("Relief Shadows", isOn: toggle("Relief Shadows", \.reliefShadows)).frame(minHeight: 44)
             }
             if material.generated != nil || material.maps[.normal] != nil || material.maps[.depth] != nil {
-                control("Normal Strength", material, \.normalStrength, 0...200, "%")
+                control("Normal Strength", material, \.normalStrength,
+                        material.maps[.depth]?.usesEstimatedDepth == true && material.maps[.normal] == nil ? 0...400 : 0...200, "%")
             }
             if material.maps[.normal] != nil {
                 Toggle("Flip Normal Y", isOn: toggle("Flip Normal Y", \.flipNormalY)).frame(minHeight: 44)
@@ -367,7 +368,7 @@ struct RelightStudio: View {
                 }
                 let key = try state.store.importMedia(fileAt: file, ext: file.pathExtension, into: root)
                 set("Estimate Depth") {
-                    $0.maps[.depth] = RelightMedia(file: key, name: "Estimated Depth", isVideo: video)
+                    $0.maps[.depth] = RelightMedia(file: key, name: "Estimated Depth", isVideo: video, estimatedDepth: true)
                     $0.enabled = true
                     $0.invertDepth = false
                     if $0.inkProtection == nil { $0.inkProtection = 65 }

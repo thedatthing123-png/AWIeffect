@@ -157,6 +157,28 @@ final class RelightStudioTests: XCTestCase {
         XCTAssertEqual(roundTrip.layers[2].relight, scene.layers[2].relight)
     }
 
+    @MainActor func testEstimatedDepthChangesLightWrapAtSameLightPosition() throws {
+        guard let render = Renderer.shared else { throw XCTSkip("Metal unavailable") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try fixture(in: root)
+        project.layers[2].relight?.maps[.normal] = nil
+        project.layers[2].relight?.maps[.depth]?.estimatedDepth = true
+        project.layers[2].relight?.depth = 45
+        project.layers[2].relight?.reliefShadows = false
+        project.layers[2].relight?.specular = 0
+        let media: (String) -> URL = { root.appendingPathComponent($0) }
+        let framed = try XCTUnwrap(render.renderPixels(project: project, time: 0.6, preserveAlpha: true, mediaURL: media)).rgba
+        project.layers[2].relight?.normalStrength = 0
+        let flat = try XCTUnwrap(render.renderPixels(project: project, time: 0.6, preserveAlpha: true, mediaURL: media)).rgba
+        var changed = 0
+        for pixel in stride(from: 0, to: framed.count, by: 4) {
+            XCTAssertEqual(framed[pixel + 3], flat[pixel + 3])
+            if framed[pixel + 3] > 240, abs(Int(framed[pixel + 2]) - Int(flat[pixel + 2])) >= 8 { changed += 1 }
+        }
+        XCTAssertGreaterThan(changed, 100)
+    }
+
     func testBundledEstimatorWritesAnAlignedDepthImage() async throws {
         guard RelightDepthAuthoring.available else { throw XCTSkip("Depth model resource is missing in this local build") }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -25,6 +25,9 @@ struct RelightMedia: Codable, Equatable {
     var file: String
     var name: String
     var isVideo: Bool
+    var estimatedDepth: Bool? = nil
+
+    var usesEstimatedDepth: Bool { estimatedDepth ?? (name == "Estimated Depth") }
 }
 
 enum RelightPreview: UInt32, Codable, Equatable {

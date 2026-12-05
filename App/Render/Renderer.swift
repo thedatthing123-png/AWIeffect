@@ -431,10 +431,13 @@ final class Renderer {
                                 Float(min(100, max(0, material.inkProtection ?? 0)) / 100),
                                 Float(min(100, max(0, material.reliefOcclusion ?? 80)) / 100),
                                 Float(min(1, max(0, material.splitPosition ?? 0.5))))
-            pass.surface = SIMD4(Float(min(500, max(0, material.depth))), Float(min(2, max(0, material.normalStrength / 100))),
+            let estimatedDepth = material.maps[.depth]?.usesEstimatedDepth == true && depth != nil && normal == nil
+            let maxNormalStrength = estimatedDepth ? 4.0 : 2.0
+            pass.surface = SIMD4(Float(min(500, max(0, material.depth))), Float(min(maxNormalStrength, max(0, material.normalStrength / 100))),
                                  Float(min(1, max(0.04, material.roughness / 100))), Float(min(1, max(0, material.specular / 100))))
             pass.surfaceFlags = SIMD4(normal == nil ? 0 : 1, depth == nil ? 0 : 1,
-                                      (material.invertDepth ? 1 : 0) | (material.flipNormalY ? 2 : 0) | (material.reliefShadows ? 4 : 0),
+                                      (material.invertDepth ? 1 : 0) | (material.flipNormalY ? 2 : 0) | (material.reliefShadows ? 4 : 0)
+                                          | (estimatedDepth ? 8 : 0),
                                       1 | ((material.preview?.rawValue ?? 0) << 1))
             pass.count.w = Float(max(0.5, halfSize.y)).bitPattern
         }

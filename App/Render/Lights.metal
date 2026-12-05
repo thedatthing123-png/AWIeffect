@@ -97,6 +97,22 @@ float reliefDepth(texture2d<half, access::sample> depth, float2 uv, uint flags) 
     return (flags & 1u) != 0 ? 1 - d : d;
 }
 
+// Relative inverse-depth maps have arbitrary amplitude. Calibrate their normal slope
+// against the layer size while keeping the actual surface displacement in authored pixels.
+float2 reliefSlope(texture2d<half, access::sample> map, float2 uv, uint flags, float2 layerSize, float height) {
+    const float2 texel = 1.0 / float2(map.get_width(), map.get_height());
+    const float2 step = (flags & 8u) != 0 ? max(texel * 3.0, float2(0.008)) : texel;
+    const float dx = reliefDepth(map, uv + float2(step.x, 0), flags) - reliefDepth(map, uv - float2(step.x, 0), flags);
+    const float dy = reliefDepth(map, uv + float2(0, step.y), flags) - reliefDepth(map, uv - float2(0, step.y), flags);
+    const float2 surfaceHeight = (flags & 8u) != 0 ? layerSize * (height / 120.0) : float2(height);
+    float2 slope = float2(dx, dy) * surfaceHeight / max(2 * step * layerSize, float2(0.01));
+    if ((flags & 8u) != 0) {
+        const float magnitude = length(slope);
+        slope *= min(1.0, 2.5 / max(0.001, magnitude));
+    }
+    return slope;
+}
+
 kernel void applyLights(texture2d<half, access::sample> src [[texture(0)]],
                         texture2d<half, access::write> dst [[texture(1)]],
                         constant LightPass& lp [[buffer(0)]],
@@ -133,10 +149,7 @@ kernel void applyLights(texture2d<half, access::sample> src [[texture(0)]],
                 appearance = float3(normalMap.sample(sampleMap, uv).rgb);
                 if ((flags & 2u) != 0) appearance.y = 1 - appearance.y;
             } else if (hasDepthMap) {
-                float2 d = 1.0 / float2(depthMap.get_width(), depthMap.get_height());
-                float dx = reliefDepth(depthMap, uv + float2(d.x, 0), flags) - reliefDepth(depthMap, uv - float2(d.x, 0), flags);
-                float dy = reliefDepth(depthMap, uv + float2(0, d.y), flags) - reliefDepth(depthMap, uv - float2(0, d.y), flags);
-                float2 slope = float2(dx, dy) * lp.surface.x * lp.surface.y / max(2 * d * mapSize, float2(0.01));
+                const float2 slope = reliefSlope(depthMap, uv, flags, mapSize, lp.surface.x) * lp.surface.y;
                 appearance = normalize(float3(-slope.x, slope.y, 1)) * 0.5 + 0.5;
             } else {
                 appearance = float3(0.5, 0.5, 1);
@@ -161,10 +174,7 @@ kernel void applyLights(texture2d<half, access::sample> src [[texture(0)]],
         N = normalize(faceNormal * max(0.05, direction.z) + (direction.x * tangent + y * down) * lp.surface.y);
         if (lp.surface.y == 0) N = faceNormal;
     } else if (hasDepth) {
-        const float2 d = 1.0 / max(float2(depthMap.get_width(), depthMap.get_height()), float2(1));
-        const float dx = reliefDepth(depthMap, uv + float2(d.x, 0), flags) - reliefDepth(depthMap, uv - float2(d.x, 0), flags);
-        const float dy = reliefDepth(depthMap, uv + float2(0, d.y), flags) - reliefDepth(depthMap, uv - float2(0, d.y), flags);
-        const float2 slope = float2(dx, dy) * lp.surface.x / max(2 * d * mapSize, float2(0.01));
+        const float2 slope = reliefSlope(depthMap, uv, flags, mapSize, lp.surface.x);
         N = normalize(faceNormal - (slope.x * tangent + slope.y * down) * lp.surface.y);
     }
     float3 V = normalize(lp.camPos.xyz - P);
