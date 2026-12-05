@@ -689,7 +689,15 @@ struct DrawStudioView: View {
                 DrawCanvas(session: session)
                 if session.tool.usesBrush { sideSliders.padding(.leading, 8) }
                 if session.selectionLayer { selectionLayerBadge }
-                if showLayers { HStack { Spacer(); LayersPanel(session: session, engine: engine).frame(width: 270).padding(8) }.transition(.move(edge: .trailing)) }
+                if showLayers {
+                    HStack {
+                        Spacer()
+                        LayersPanel(session: session, engine: engine,
+                                    sendLayer: { send(.selected($0)) }, exportLayer: exportSelected)
+                            .frame(width: 270).padding(8)
+                    }
+                    .transition(.move(edge: .trailing))
+                }
             }
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.stroke).allowsHitTesting(false))
@@ -1225,6 +1233,8 @@ struct VerticalSlider: View {
 struct LayersPanel: View {
     @ObservedObject var session: DrawSession
     @ObservedObject var engine: DrawEngine
+    let sendLayer: (UUID) -> Void
+    let exportLayer: (UUID) -> Void
     @State private var showRename = false
     @State private var renaming = ""
     @State private var picking = false
@@ -1324,6 +1334,10 @@ struct LayersPanel: View {
             }
         }
         .contextMenu {
+            if l.visible, l.id != engine.referenceLayerID {
+                Button { sendLayer(l.id) } label: { Label("Send This Layer to Timeline", systemImage: "square.and.arrow.right") }
+                Button { exportLayer(l.id) } label: { Label("Export This Layer as PNG", systemImage: "square.and.arrow.up") }
+            }
             Button("Rename") { renaming = l.name; engine.activeIndex = i; showRename = true }
             Button("Duplicate") { engine.activeIndex = i; engine.duplicateActiveLayer() }
             Button("Merge Down") { engine.activeIndex = i; engine.mergeDown() }
@@ -1347,7 +1361,9 @@ struct LayersPanel: View {
         VStack(spacing: 6) {
             HStack {
                 Text("Opacity").font(.caption)
-                Slider(value: Binding(get: { l.opacity }, set: { l.opacity = $0; engine.touch() }), in: 0...1)
+                ValueScrubber(value: l.opacity * 100, range: 0...100, step: 1, unit: "%",
+                              onChange: { l.opacity = $0 / 100; engine.touch() })
+                    .accessibilityLabel("Drawing layer opacity")
             }
             HStack(spacing: 8) {
                 Menu {

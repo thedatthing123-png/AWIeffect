@@ -536,8 +536,9 @@ struct TimelineView: View, Equatable {
                     .offset(x: mx, y: 4).allowsHitTesting(false)
             }
             if editable {
-                trimHandle(layer, start: true).offset(x: x0 - 22, y: 1)
-                trimHandle(layer, start: false).offset(x: x0 + max(w, 14) - 22, y: 1)
+                let handleWidth = min(44, max(14, w))
+                trimHandle(layer, start: true, width: handleWidth).offset(x: x0 - handleWidth / 2, y: 1).zIndex(2)
+                trimHandle(layer, start: false, width: handleWidth).offset(x: x0 + max(w, 14) - handleWidth / 2, y: 1).zIndex(2)
                 if layer.isMedia, layer.timeRemap == nil, w >= 170 { slipGrip(layer).offset(x: x0 + w / 2 - 22, y: 1) }
             }
             // Open effects: each one's keys show in its own color and only those move; the rest fade back.
@@ -666,10 +667,10 @@ struct TimelineView: View, Equatable {
             .accessibilityLabel("Slip clip")
     }
 
-    private func trimHandle(_ layer: Layer, start: Bool) -> some View {
+    private func trimHandle(_ layer: Layer, start: Bool, width: CGFloat) -> some View {
         RoundedRectangle(cornerRadius: 3).fill(.white)
             .frame(width: 8, height: rowHeight - 14)
-            .frame(width: 44, height: rowHeight - 2)
+            .frame(width: width, height: rowHeight - 2)
             .contentShape(Rectangle())
             .highPriorityGesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("timeline"))
                 .updating($directDragActive) { _, active, _ in active = true }

@@ -996,16 +996,26 @@ struct RigPanel: View {
         VStack(spacing: 0) {
             PanelHeader(state: state, title: "Rig Studio", showKeyNav: false)
             if let l = state.selectedLayer {
+                let hasWeights = l.bone != nil || state.rigArtwork?.boneMesh != nil || state.selectedIKLayer != nil
+                HStack(spacing: 8) {
+                    Label(state.selectedIKLayer != nil ? "Connected Joints" : "Layer Rig", systemImage: "point.3.filled.connected.trianglepath.dotted")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.textDim)
+                    Spacer(minLength: 4)
+                    if hasWeights {
+                        Button { state.panel = .boneWeight } label: {
+                            Label("Weights", systemImage: "paintbrush")
+                                .font(.caption.weight(.semibold)).padding(.horizontal, 8).frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Theme.accentGlow)
+                    }
+                }
+                .padding(.horizontal, 12)
                 LiveReader(live: state.live) { _ in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
-                        if l.bone != nil || state.rigArtwork?.boneMesh != nil || state.selectedIKLayer != nil {
-                            Button { state.panel = .boneWeight } label: {
-                                Label("Weights", systemImage: "point.3.connected.trianglepath.dotted")
-                                    .frame(maxWidth: .infinity, minHeight: 44)
-                            }
-                            .buttonStyle(PrimaryButtonStyle())
-                        }
                         RigPositionControls(state: state)
                         DisclosureGroup("Physics",isExpanded: $physicsOpen) {
                         if !l.isNull {

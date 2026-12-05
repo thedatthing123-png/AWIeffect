@@ -290,7 +290,11 @@ struct EffectsPanel: View {
             }
         }
         .awiSheet(isPresented: $showBrowser) {
-            EffectBrowser(vectorPaths: state.selectedLayer.map { if case .shape = $0.content { return true }; return false } ?? false) { def in
+            EffectBrowser(vectorPaths: state.selectedLayer.map { if case .shape = $0.content { return true }; return false } ?? false,
+                          previewContext: state.selectedLayer.map { layer in
+                EffectAuditionContext(project: state.project, layerID: layer.id, time: state.currentTime,
+                                      store: state.store, root: state.rootProject.id)
+            }) { def in
                 state.addEffect(def)
                 showBrowser = false
             }
@@ -714,7 +718,9 @@ extension Array {
 
 struct EffectBrowser: View {
     let vectorPaths: Bool
+    var previewContext: EffectAuditionContext? = nil
     let pick: (EffectDefinition) -> Void
+    @State private var audition: EffectDefinition?
     @State private var query = ""
     @State private var tab: Tab = .all
     @AppStorage("awi.favEffects") private var favRaw = ""
@@ -797,6 +803,10 @@ struct EffectBrowser: View {
                             .buttonStyle(.plain)
                             .disabled(d.id == "awi23.drawProgress" && !vectorPaths)
                             .contextMenu {
+                                if previewContext != nil {
+                                    Button { audition = d } label: { Label("Preview on Layer", systemImage: "eye") }
+                                        .disabled(d.id == "awi23.drawProgress" && !vectorPaths)
+                                }
                                 Button { toggleFavorite(d.id) } label: {
                                     Label(favorites.contains(d.id) ? "Unfavorite" : "Favorite", systemImage: favorites.contains(d.id) ? "star.slash" : "star")
                                 }
@@ -814,6 +824,14 @@ struct EffectBrowser: View {
             .toolbarBackground(.visible, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .navigationDestination(isPresented: Binding(get: { audition != nil }, set: { if !$0 { audition = nil } })) {
+                if let audition, let previewContext {
+                    EffectAuditionPanel(context: previewContext, definition: audition) {
+                        remember(audition.id)
+                        pick(audition)
+                    }
+                }
+            }
         }
     }
 
@@ -851,6 +869,64 @@ struct EffectBrowser: View {
                 .foregroundStyle(tab == t ? .white : Theme.text)
         }
         .buttonStyle(.plain)
+    }
+}
+
+struct EffectAuditionContext {
+    let project: Project
+    let layerID: UUID
+    let time: Double
+    let store: ProjectStore
+    let root: UUID
+}
+
+private struct EffectAuditionPanel: View {
+    let context: EffectAuditionContext
+    let definition: EffectDefinition
+    let apply: () -> Void
+    @State private var showingBefore = false
+    @State private var frames: (before: CGImage, after: CGImage)?
+    @State private var queue = ScopeRenderQueueOf<(CGImage?, CGImage?)>()
+    @State private var unavailable = false
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if let frames {
+                Image(decorative: showingBefore ? frames.before : frames.after, scale: 1)
+                    .resizable().scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: 330)
+                    .background(Theme.stage, in: RoundedRectangle(cornerRadius: 10))
+                TSSegmented(options: [(true, "Before"), (false, "After")], selection: showingBefore) { showingBefore = $0 }
+            } else if unavailable {
+                ContentUnavailableView("Preview unavailable", systemImage: "eye.slash")
+            } else {
+                ProgressView("Rendering preview").frame(maxHeight: .infinity)
+            }
+            Text(definition.summary).font(.subheadline).foregroundStyle(Theme.textDim)
+            Spacer(minLength: 4)
+            Button("Apply Effect", action: apply).buttonStyle(PrimaryButtonStyle())
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.shell)
+        .navigationTitle(definition.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: definition.id) {
+            let source = context
+            let effect = definition.makeInstance()
+            queue.submit(token: definition.id) {
+                guard let renderer = Renderer.shared,
+                      let index = source.project.layers.firstIndex(where: { $0.id == source.layerID }) else { return (nil, nil) }
+                var after = source.project
+                after.layers[index].effects.append(effect)
+                let media: (String) -> URL = { source.store.mediaURL($0, projectID: source.root) }
+                return (renderer.renderImage(project: source.project, time: source.time, maxDimension: 360, mediaURL: media)?.cgImage,
+                        renderer.renderImage(project: after, time: source.time, maxDimension: 360, mediaURL: media)?.cgImage)
+            } apply: { result in
+                if let before = result.0, let after = result.1 { frames = (before, after) }
+                else { unavailable = true }
+            }
+        }
     }
 }
 
