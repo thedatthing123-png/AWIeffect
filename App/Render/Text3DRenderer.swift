@@ -13,9 +13,16 @@ struct Text3DGlyph {
     var transform: simd_float4x4
     /// Per-letter opacity (0-1) for letter animators.
     var opacity: Double = 1
+    var frontColor: RGBA?
 
-    init(glyph: CGGlyph, fontName: String, fontSize: Double, transform: simd_float4x4 = matrix_identity_float4x4, opacity: Double = 1) {
-        self.glyph = glyph; self.fontName = fontName; self.fontSize = fontSize; self.transform = transform; self.opacity = opacity
+    init(glyph: CGGlyph, fontName: String, fontSize: Double, transform: simd_float4x4 = matrix_identity_float4x4,
+         opacity: Double = 1, frontColor: RGBA? = nil) {
+        self.glyph = glyph
+        self.fontName = fontName
+        self.fontSize = fontSize
+        self.transform = transform
+        self.opacity = opacity
+        self.frontColor = frontColor
     }
 
     /// Lays a single line out with CoreText and returns its glyphs centered on the origin, scaled by `unitsPerPoint`
@@ -133,8 +140,8 @@ final class Text3DRenderer {
     _output.color.rgb = _surface.diffuse.rgb * bandTxt4 + _surface.emission.rgb;
     """
 
-    private static func apply(_ m: Text3DMaterial, to s: SCNMaterial, time: Double) {
-        let c = m.color.value(at: time)
+    private static func apply(_ m: Text3DMaterial, to s: SCNMaterial, time: Double, colorOverride: RGBA? = nil) {
+        let c = colorOverride ?? m.color.value(at: time)
         let color = UIColor(red: CGFloat(c.r), green: CGFloat(c.g), blue: CGFloat(c.b), alpha: 1)
         if m.toon {
             if s.lightingModel != .lambert { s.lightingModel = .lambert }
@@ -267,11 +274,25 @@ final class Text3DRenderer {
         holder.simdTransform = placement.modelToCamera
         scene.rootNode.addChildNode(holder)
         var outlineSet = false
+        var tintedMaterials: [RGBA: SCNMaterial] = [:]
         for g in glyphs where g.opacity > 0.001 {
             let key = Text3DMeshKey(fontName: g.fontName, fontSize: g.fontSize, glyph: g.glyph, extrusion: extrusion,
                                     bevelSize: bevelSize, bevelSegments: options.bevelSegments, profile: options.bevelProfile)
             guard let pair = cachedGeometry(key) else { continue }
-            let node = SCNNode(geometry: pair.0)
+            var geometry = pair.0
+            if let color = g.frontColor, let colored = geometry.copy() as? SCNGeometry {
+                let material: SCNMaterial
+                if let cached = tintedMaterials[color] {
+                    material = cached
+                } else {
+                    material = SCNMaterial()
+                    Self.apply(options.front, to: material, time: time, colorOverride: color)
+                    tintedMaterials[color] = material
+                }
+                colored.materials = geometry.materials.map { $0 === frontMaterial ? material : $0 }
+                geometry = colored
+            }
+            let node = SCNNode(geometry: geometry)
             node.simdTransform = g.transform
             node.opacity = CGFloat(min(1, g.opacity))
             if toon {

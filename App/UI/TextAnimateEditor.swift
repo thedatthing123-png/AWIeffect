@@ -341,12 +341,27 @@ struct AnimatorEditor: View {
                             selection: timing.unit, label: "Stagger by") { unit in
                     editStagger("Stagger Unit") { $0.unit = unit }
                 }
+                TSSegmented(options: [(false, "Per Unit"), (true, "Fixed Span")],
+                            selection: timing.span != nil, label: "Stagger Timing") { fixed in
+                    editStagger("Stagger Timing") { $0.span = fixed ? 0.5 : nil }
+                }
                 HStack(spacing: 8) {
-                    Text("Delay per Unit").font(.subheadline).foregroundStyle(Theme.text)
-                    ValueScrubber(value: timing.secondsPerUnit, range: 0...2, step: 0.01, unit: " s",
+                    Text(timing.span == nil ? "Delay per Unit" : "First to Last")
+                        .font(.subheadline).foregroundStyle(Theme.text)
+                    ValueScrubber(value: timing.span == nil ? timing.secondsPerUnit : timing.totalSpan,
+                                  range: 0...(timing.span == nil ? 2 : max(2, state.project.duration)),
+                                  step: 0.01, unit: " s",
                                   onBegin: { state.beginEdit("Stagger Delay") },
-                                  onChange: { delay in editStagger("Stagger Delay") { $0.delay = delay } },
-                                  onEnd: { state.endEdit() })
+                                  onChange: { delay in
+                                      editStagger("Stagger Delay") {
+                                          if $0.span == nil { $0.delay = delay } else { $0.span = delay }
+                                      }
+                                  },
+                                  onEnd: { state.endEdit() }, allowBeyond: timing.span != nil)
+                }
+                TSMenuRow(title: "Distribution", options: TextStagger.Curve.allCases.map { ($0, $0.rawValue) },
+                          selection: timing.curve ?? .linear) { curve in
+                    editStagger("Stagger Distribution") { $0.curve = curve == .linear ? nil : curve }
                 }
                 TSMenuRow(title: "Order", options: TextStagger.Order.allCases.map { ($0, $0.rawValue) },
                           selection: timing.resolvedOrder) { order in

@@ -6,6 +6,7 @@ enum PenTarget: Equatable {
     case newShape
     case shapePath(UUID, UUID)
     case mask(UUID)
+    case textGuide(UUID)
 }
 
 enum PenStyle: Equatable { case points, freehand }
@@ -45,6 +46,24 @@ extension EditorState {
         }
         selectedLayerID = id
         panel = .masks
+    }
+
+    func addTextGuide(_ compPath: BezierPath, to id: UUID) {
+        guard let layer = project.layers.first(where: { $0.id == id }),
+              layer.text != nil, !layer.isLocked else { return }
+        let placement = displayPlacement(of: id)
+            ?? Renderer.layerMatrix(layer, time: currentTime, renderScale: 1, includeEffects: false)
+        let local = Self.maskLocal(compPath, placement: placement)
+        guard local.vertices.allSatisfy({ vertex in
+            [vertex.point, vertex.inTangent, vertex.outTangent].allSatisfy { $0.x.isFinite && $0.y.isFinite }
+        }) else { return }
+        let guide = LayerMask(name: "Text Path", path: Animated(local), mode: .none)
+        mutate("Draw Text Path") { project in
+            guard let index = project.layers.firstIndex(where: { $0.id == id }) else { return }
+            project.layers[index].masks.append(guide)
+            project.layers[index].text?.pathMaskID = guide.id
+            project.layers[index].text?.onPath = true
+        }
     }
 
     /// Comp-space path -> layer-local, through a (possibly projective) placement. Tangent ends are mapped as points,
@@ -429,6 +448,7 @@ struct PenOverlay: View {
         case .newShape: state.addPathLayer(path)
         case .shapePath(let layer, let content): state.commitShapePen(path, layer: layer, content: content)
         case .mask(let id): state.addMask(path, to: id)
+        case .textGuide(let id): state.addTextGuide(path, to: id)
         }
         done()
     }

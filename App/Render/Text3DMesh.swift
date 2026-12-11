@@ -15,11 +15,15 @@ struct Text3DMeshKey: Hashable {
 
     init(fontName: String, fontSize: Double, glyph: CGGlyph, extrusion: Double, bevelSize: Double,
          bevelSegments: Int, profile: Text3DBevelProfile) {
+        func quantize(_ value: Double, scale: Double, minimum: Double, maximum: Double) -> Int {
+            let valid = value.isFinite ? value : minimum
+            return Int((min(maximum, max(minimum, valid)) * scale).rounded())
+        }
         self.fontName = fontName
-        self.fontSize = Int((max(0.5, fontSize) * 100).rounded())
+        self.fontSize = quantize(fontSize, scale: 100, minimum: 0.5, maximum: 16_384)
         self.glyph = glyph
-        self.extrusion = Int((max(0, extrusion) * 4).rounded())
-        self.bevelSize = profile == .flat ? 0 : Int((max(0, bevelSize) * 20).rounded())
+        self.extrusion = quantize(extrusion, scale: 4, minimum: 0, maximum: 200_000)
+        self.bevelSize = profile == .flat ? 0 : quantize(bevelSize, scale: 20, minimum: 0, maximum: 16_384)
         self.bevelSegments = profile == .round ? max(1, min(16, bevelSegments)) : 1
         self.profile = profile
     }

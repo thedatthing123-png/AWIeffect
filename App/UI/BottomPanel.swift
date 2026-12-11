@@ -70,7 +70,7 @@ struct BottomPanel: View {
                 case .shape: ShapePanel(state: state, startPen: startPen)
                 case .layerMenu: LayerMenuPanel(state: state)
                 case .effects: EffectsPanel(state: state)
-                case .text: TextPanel(state: state)
+                case .text: TextPanel(state: state, startPen: startPen)
                 case .masks: MasksPanel(state: state, startPen: startPen)
                 case .clip: ClipPanel(state: state)
                 case .threeD: ThreeDPanel(state: state)

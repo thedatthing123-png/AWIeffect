@@ -141,6 +141,13 @@ struct EditorView: View {
         return editor
     }
 
+    private func startPen(_ target: PenTarget, _ style: PenStyle) {
+        state.pause()
+        penSession.reset()
+        if case .textGuide = target { state.canvasMode = .comp }
+        pen = (target, style)
+    }
+
     private var workspaceContent: some View {
         VStack(spacing: 0) {
             topBar
@@ -152,11 +159,11 @@ struct EditorView: View {
             if state.textTyping {
                 // Typing: the timeline and panels step aside so the canvas (your text) stays above the keyboard.
                 TypeBar(state: state)
-            } else if textStudio.expanded, state.panel == .text, state.selectedLayer?.text != nil {
+            } else if pen == nil, textStudio.expanded, state.panel == .text, state.selectedLayer?.text != nil {
                 TransportBar(state: state, showHistory: $showHistory, viewZoom: $viewZoom, zoomBase: $zoomBase, viewPan: $viewPan)
                 TimelineView(state: state, compact: true).equatable()
                     .frame(height: 88)
-                TextPanel(state: state)
+                TextPanel(state: state, startPen: startPen)
                     .frame(height: UIScreen.main.bounds.height * 0.43)
                     .background(Theme.background)
             } else {
@@ -173,10 +180,7 @@ struct EditorView: View {
                                done: { self.pen = nil }, session: penSession, controlsOnly: true)
                         .accessibilityIdentifier("pen-tool-panel")
                 } else {
-                    BottomPanel(state: state, showPhotoPicker: $showPhotoPicker) { target, style in
-                        state.pause(); penSession.reset()
-                        pen = (target, style)
-                    }
+                    BottomPanel(state: state, showPhotoPicker: $showPhotoPicker, startPen: startPen)
                 }
             }
         }

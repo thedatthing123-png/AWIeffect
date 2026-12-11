@@ -23,10 +23,12 @@ import simd
     init(layer: Layer, project: Project, text: TextData, time: Double, fit: CGRect) {
         self.fit = fit
         let s = Double(fit.width) / Double(max(1, project.width))
-        let M = Renderer.placementMatrix(layer, camera: Renderer.activeCamera(project, time: time), time: time, renderScale: s)
+        let camera = Renderer.activeCamera(project, time: time)
+        let M = Renderer.placementMatrix(layer, camera: camera, time: time, renderScale: s)
         self.M = M
         let lay = TextEngine.shared.layout(text, time: time)
-        let states = TextEngine.glyphStates(text, layout: lay, time: time)
+        let beats = project.markers + (project.detectedBeatTimes ?? [])
+        let states = TextEngine.glyphStates(text, layout: lay, time: time, beats: beats)
         let ids = layer.text?.resolvedCharIDs ?? text.resolvedCharIDs
         self.ids = ids
         charCount = Array(text.string).count
@@ -42,17 +44,39 @@ import simd
         let em = max(4, text.fontSize)
         var out: [Glyph] = []
         var shape = Path()
-        // Text on a path: letters sit along the layer's first mask (same track the renderer uses).
+        // Use the same guide and animation inputs as the renderer.
         let track = PathTrack.forText(text, layer: layer, time: time)
+        let cameraMatrix = text.text3D.map { _ in camera.view * Renderer.layerWorld(layer, time: time) }
+        let extrusion = text.text3D?.extrusion.value(at: time) ?? 0
+        let frontDepth = extrusion.isFinite ? min(200_000, max(0.01, extrusion)) / 2 : 0
         for (gi, g) in lay.glyphs.enumerated() {
             let st = gi < states.count ? states[gi] : Renderer.GlyphState()
             let off = st.offset.x.isFinite && st.offset.y.isFinite ? st.offset : .zero
             let c = g.center + off
             let hx = max(g.halfSize.x, em * 0.14), hy = max(g.halfSize.y, em * 0.32)
             let id = g.charIndex < ids.count ? ids[g.charIndex] : g.charID
-            // The letter's real placement (path, rotation, skew, per-letter 3D turn and depth), so the selection box
-            // and caret follow the letter wherever it is drawn. Falls back to the flat box when it's behind the eye.
-            if let H = TextEngine.placement(g, st, layout: lay, track: track, halfSize: Vec2(g.halfSize.x, g.halfSize.y)) {
+            if let cameraMatrix {
+                let pose = track?.pose(for: g, state: st, bounds: lay.bounds)
+                let glyphToCamera = cameraMatrix * Renderer.letterMatrix(g, st, pathPose: pose)
+                func onFront(_ x: Double, _ y: Double) -> CGPoint? {
+                    let p = glyphToCamera * SIMD4(g.center.x - g.origin.x + x, g.center.y - g.origin.y + y, -frontDepth, 1)
+                    guard p.x.isFinite, p.y.isFinite, p.z.isFinite, p.z > 0.01 else { return nil }
+                    let sx = (camera.center.x + abs(camera.zoom) * p.x / p.z) * s
+                    let sy = (camera.center.y + abs(camera.zoom) * p.y / p.z) * s
+                    guard sx.isFinite, sy.isFinite else { return nil }
+                    return CGPoint(x: fit.minX + CGFloat(sx), y: fit.minY + CGFloat(sy))
+                }
+                let quad = [onFront(-hx, -hy), onFront(hx, -hy), onFront(hx, hy), onFront(-hx, hy)].compactMap { $0 }
+                guard quad.count == 4, let center = onFront(0, 0) else { continue }
+                let padded = quad.map { point in
+                    let dx = point.x - center.x, dy = point.y - center.y
+                    let length = max(1, hypot(dx, dy))
+                    return CGPoint(x: point.x + dx / length * 10, y: point.y + dy / length * 10)
+                }
+                shape.addLines(padded); shape.closeSubpath()
+                out.append(Glyph(charIndex: g.charIndex, id: id, quad: quad, center: center,
+                                 left: (quad[0], quad[3]), right: (quad[1], quad[2])))
+            } else if let H = TextEngine.placement(g, st, layout: lay, track: track, halfSize: Vec2(g.halfSize.x, g.halfSize.y)) {
                 let sx = hx / max(g.halfSize.x, 1e-6), sy = hy / max(g.halfSize.y, 1e-6)
                 func local(_ x: Double, _ y: Double) -> Vec2 {
                     let q = H * SIMD3(x * g.halfSize.x * sx, y * g.halfSize.y * sy, 1)

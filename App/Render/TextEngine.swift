@@ -492,7 +492,7 @@ final class TextEngine {
             }
             let initial = sample(at: sampleTime)
             let stagger = a.stagger
-            let delay = stagger?.secondsPerUnit ?? 0
+            let hasDelay = stagger.map { $0.span == nil ? $0.secondsPerUnit > 0 : $0.totalSpan > 0 } ?? false
             func unitIndex(_ glyph: LaidGlyph, _ unit: TextUnit) -> Int {
                 switch unit {
                 case .characters: return glyph.charIndex
@@ -503,13 +503,14 @@ final class TextEngine {
             }
             var staggerRanks: [Int: Int] = [:]
             var samples: [Int: Sample] = [:]
-            if let stagger, delay > 0 {
+            if let stagger, hasDelay {
                 let targets: Set<UInt32>? = a.selectors?.isEmpty != false ? a.selector.targetIDs.map { Set($0) } : nil
                 let units = Set(layout.glyphs.lazy.filter {
                     !$0.isSpace && (targets?.contains($0.charID) ?? true)
                 }.map { unitIndex($0, stagger.unit) }).sorted()
                 staggerRanks = stagger.ranks(for: units)
             }
+            let lastRank = staggerRanks.values.max() ?? 0
             for (gi, g) in layout.glyphs.enumerated() {
                 let amt = selection(a, glyph: g, layout: layout, time: sampleTime, beats: beats)
                 if amt == 0 || !amt.isFinite { continue }
@@ -517,7 +518,7 @@ final class TextEngine {
                 if let stagger, let rank = staggerRanks[unitIndex(g, stagger.unit)], rank > 0 {
                     if let cached = samples[rank] { values = cached }
                     else {
-                        values = sample(at: sampleTime - Double(rank) * delay)
+                        values = sample(at: sampleTime - stagger.offset(at: rank, lastRank: lastRank))
                         samples[rank] = values
                     }
                 }
@@ -593,16 +594,10 @@ final class TextEngine {
         // Characters scale/rotate around their baseline center like AE's default anchor.
         var pivot = (g.baseRotation != 0 ? g.center : Vec2(g.center.x, g.origin.y)) + st.offset + st.anchor
         if let track {
-            let local = g.center.x - Double(layout.bounds.minX) + st.offset.x
-            let along = track.distance(for: local, textWidth: Double(layout.bounds.width))
-            let (pt, tangent) = track.point(at: along)
-            let ang = track.upright ? 0 : tangent
-            let nrm = Vec2(-sin(ang), cos(ang))
-            let lift = g.origin.y - Double(layout.bounds.maxY)
-            let base = pt + nrm * (lift + st.offset.y)
-            pivot = base
-            c = base + nrm * (g.center.y - g.origin.y)
-            rot += ang
+            let pose = track.pose(for: g, state: st, bounds: layout.bounds)
+            pivot = pose.pivot
+            c = pose.center
+            rot += pose.angle
         }
         let rx = st.rotX * .pi / 180, ry = st.rotY * .pi / 180
         let KS = simd_double3x3(columns: (SIMD3(st.scale.x, 0, 0), SIMD3(-skew * st.scale.y, st.scale.y, 0), SIMD3(0, 0, 1)))
@@ -1157,8 +1152,19 @@ struct PathTrack {
     let upright: Bool
     var length: Double { cum.last ?? 0 }
 
+    /// The glyph coordinates before rotation, so both flat and extruded text pivot on the same guide.
+    func pose(for glyph: LaidGlyph, state: Renderer.GlyphState, bounds: CGRect) -> (center: Vec2, pivot: Vec2, angle: Double) {
+        let offset = glyph.center.x - Double(bounds.minX) + state.offset.x
+        let (point, tangent) = self.point(at: distance(for: offset, textWidth: Double(bounds.width)))
+        let angle = upright ? 0 : tangent
+        let normal = Vec2(-sin(angle), cos(angle))
+        let baseline = point + normal * (glyph.origin.y - Double(bounds.maxY) + state.offset.y)
+        let center = baseline + Vec2(0, glyph.center.y - glyph.origin.y)
+        return (center, baseline + state.anchor, angle)
+    }
+
     static func forText(_ text: TextData, layer: Layer, time: Double) -> PathTrack? {
-        guard text.onPath == true, let mask = layer.masks.first else { return nil }
+        guard let mask = layer.textGuideMask else { return nil }
         return PathTrack(mask.path.value(at: time), offsetPercent: text.pathOffset?.value(at: time) ?? 0,
                          reversed: text.pathReversed == true, alignment: text.pathAlignment ?? .left,
                          upright: text.pathUpright == true)

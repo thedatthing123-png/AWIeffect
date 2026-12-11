@@ -109,7 +109,9 @@ enum TextStudioTab: String, CaseIterable {
 struct TextPanel: View {
     @ObservedObject var state: EditorState
     @ObservedObject private var session = TextStudioSession.shared
+    let startPen: (PenTarget, PenStyle) -> Void
     @AppStorage("awi.textStudioTab") private var tabRaw = TextStudioTab.style.rawValue
+    @State private var pickingTextRange = false
 
     private var tab: TextStudioTab { TextStudioTab(rawValue: tabRaw) ?? .style }
 
@@ -125,7 +127,7 @@ struct TextPanel: View {
                         VStack(alignment: .leading, spacing: 10) {
                             switch tab {
                             case .style: TextStyleTab(state: state)
-                            case .layout: TextLayoutTab(state: state)
+                            case .layout: TextLayoutTab(state: state, startPen: startPen)
                             case .animate:
                                 if let text = state.selectedLayer?.text, text.animators.contains(where: { $0.importedStart != nil }) {
                                     HStack {
@@ -155,10 +157,26 @@ struct TextPanel: View {
             }
         }
         .onAppear { session.follow(state.selectedLayerID) }
-        .onChange(of: state.selectedLayerID) { _, id in session.follow(id) }
+        .onChange(of: state.selectedLayerID) { _, id in
+            pickingTextRange = false
+            session.follow(id)
+        }
+        .onChange(of: state.selectedLayer?.text?.string) {
+            guard let text = state.selectedLayer?.text, session.hasSelection else { return }
+            let live = Set(text.resolvedCharIDs)
+            let selected = session.selectedIDs.filter { live.contains($0) }
+            if selected != session.selectedIDs { session.selectedIDs = selected }
+        }
+        .awiSheet(isPresented: $pickingTextRange, heightFraction: 0.57) {
+            if let text = state.selectedLayer?.text {
+                TextRangePicker(text: text, selectedIDs: session.selectedIDs) { ids in
+                    session.selectedIDs = ids
+                    pickingTextRange = false
+                }
+            }
+        }
     }
 
-    /// [back] title [expand] [type] — three controls.
     private var header: some View {
         HStack(spacing: 6) {
             Button { session.expanded = false; state.panel = .none } label: {
@@ -167,14 +185,12 @@ struct TextPanel: View {
             }
             .buttonStyle(.plain).foregroundStyle(Theme.text)
             .accessibilityLabel("Panel Back")
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Text Studio").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-                if let layer = state.selectedLayer {
-                    Text(layer.name)
-                        .font(.system(size: 11)).foregroundStyle(Theme.textDim).lineLimit(1)
-                }
-            }
+            Text("Text Studio")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
             Spacer(minLength: 4)
+            if let text = state.selectedLayer?.text { rangeButton(text) }
             TSIconButton(icon: session.expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                          label: session.expanded ? "Shrink Text Studio" : "Expand Text Studio", active: session.expanded) {
                 session.expanded.toggle()
@@ -182,7 +198,7 @@ struct TextPanel: View {
             Button { state.beginTyping() } label: {
                 Label("Type", systemImage: "character.cursor.ibeam").font(.system(size: 13, weight: .bold))
                     .padding(.horizontal, 11).frame(minHeight: 34)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.accent))
+                    .background(Theme.action, in: RoundedRectangle(cornerRadius: 8))
                     .foregroundStyle(.white)
                     .frame(minHeight: TS.tap)
                     .contentShape(Rectangle())
@@ -192,6 +208,28 @@ struct TextPanel: View {
             .disabled(state.selectedLayer?.isLocked == true)
         }
         .padding(.horizontal, 8)
+    }
+
+    private func rangeButton(_ text: TextData) -> some View {
+        let selected = TextStudioLogic.letters(text, ids: session.selectedIDs)
+        return Button { pickingTextRange = true } label: {
+            HStack(spacing: 4) {
+                Image(systemName: selected.isEmpty ? "text.alignleft" : "selection.pin.in.out")
+                Text(selected.isEmpty ? "Layer" : selected).lineLimit(1).frame(maxWidth: 92)
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+            }
+            .font(.system(size: 11, weight: .semibold))
+            .padding(.horizontal, 8)
+            .frame(minWidth: TS.tap, minHeight: 33)
+            .background(Theme.stage.opacity(0.66), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.stroke))
+            .frame(minHeight: TS.tap)
+            .foregroundStyle(selected.isEmpty ? Theme.text : Theme.accentGlow)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Choose Text Range")
+        .accessibilityValue(selected.isEmpty ? "Whole layer" : selected)
     }
 
     private var tabBar: some View {
@@ -205,7 +243,12 @@ struct TextPanel: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .foregroundStyle(tab == item ? Theme.accentGlow : Theme.textDim)
-                    .background(tab == item ? Theme.raised : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                    .background {
+                        if tab == item {
+                            RoundedRectangle(cornerRadius: 9).fill(Theme.panel)
+                                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.accent.opacity(0.7)))
+                        }
+                    }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -213,8 +256,66 @@ struct TextPanel: View {
                 .accessibilityAddTraits(tab == item ? .isSelected : [])
             }
         }
-        .padding(.horizontal, 10).padding(.bottom, 4)
-        .background(Theme.stage.opacity(0.65))
+        .padding(3)
+        .background(Theme.stage.opacity(0.75), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.stroke))
+        .padding(.horizontal, 10).padding(.vertical, 4)
+    }
+}
+
+private struct TextRangePicker: View {
+    let text: TextData
+    let selectedIDs: [UInt32]
+    let choose: ([UInt32]) -> Void
+    @State private var unit = TextUnit.words
+
+    private var choices: [TextParts.Part] {
+        if unit == .lines {
+            var start = 0
+            return text.string.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).compactMap { line in
+                let lower = start
+                start += line.count + 1
+                guard !line.isEmpty else { return nil }
+                return TextParts.Part(text: String(line), start: lower, end: lower + line.count)
+            }
+        }
+        return TextParts.ranges(text.string, unit: unit)
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Text("Edit Text Range").font(.headline).foregroundStyle(Theme.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            TSButton(title: "Whole Layer", icon: selectedIDs.isEmpty ? "checkmark" : "text.alignleft") { choose([]) }
+            TSSegmented(options: [(TextUnit.words, "Words"), (.characters, "Letters"), (.lines, "Lines")],
+                        selection: unit, label: "Range Units") { unit = $0 }
+            ScrollView {
+                let ids = text.resolvedCharIDs
+                let selected = Set(selectedIDs)
+                LazyVStack(spacing: 1) {
+                    ForEach(choices, id: \.start) { part in
+                        let slice = ids[part.start..<part.end]
+                        let active = slice.count == selected.count && slice.allSatisfy(selected.contains)
+                        Button { choose(Array(slice)) } label: {
+                            HStack {
+                                Text(part.text).lineLimit(2)
+                                Spacer()
+                                if active { Image(systemName: "checkmark") }
+                            }
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(active ? Theme.accentGlow : Theme.text)
+                            .padding(.horizontal, 12).frame(minHeight: TS.tap)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(active ? .isSelected : [])
+                        Divider().overlay(Theme.stroke)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(Theme.shell.ignoresSafeArea())
     }
 }
 

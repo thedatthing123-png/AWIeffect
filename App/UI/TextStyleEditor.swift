@@ -74,7 +74,6 @@ struct TextStyleTab: View {
     @State private var pane: Pane = .type
 
     private enum Pane: String, CaseIterable { case type = "Typography", appearance = "Appearance" }
-    private enum Scope: String, CaseIterable { case layer = "Layer", letter = "Letter", word = "Word" }
     private struct FontTarget: Identifiable {
         let id = UUID()
         let layerID: UUID
@@ -90,7 +89,6 @@ struct TextStyleTab: View {
             let ids = session.selectedIDs
             let selection = TextStudioLogic.letters(text, ids: ids)
             VStack(alignment: .leading, spacing: 8) {
-                scopeControls(text, selection: selection)
                 if !selection.isEmpty {
                     selectionCard(text, ids: ids, sample: selection)
                 } else {
@@ -117,34 +115,6 @@ struct TextStyleTab: View {
                 }
             }
         }
-    }
-
-    private func scopeControls(_ text: TextData, selection: String) -> some View {
-        let index = TextStudioLogic.range(text, ids: session.selectedIDs)?.lowerBound
-        let wholeWord = index.map { TextStudioLogic.wordIDs(text, at: $0) == session.selectedIDs } ?? false
-        let hasLetters = text.string.contains { !$0.isWhitespace }
-        let scope: Scope?
-        if selection.isEmpty { scope = .layer }
-        else if selection.count == 1 { scope = .letter }
-        else { scope = wholeWord ? .word : nil }
-        let options = hasLetters ? Scope.allCases : [.layer]
-        return TSSegmented(options: options.map { (Optional($0), $0.rawValue) }, selection: scope) { choice in
-            switch choice {
-            case .layer: session.selectedIDs = []
-            case .letter: selectUnit(text, .characters)
-            case .word: selectUnit(text, .words)
-            case nil: break
-            }
-        }
-    }
-
-    private func selectUnit(_ text: TextData, _ unit: TextUnit) {
-        let ids = session.selectedIDs
-        let index = TextStudioLogic.range(text, ids: ids)?.lowerBound
-            ?? text.string.enumerated().first(where: { !$0.element.isWhitespace })?.offset
-        guard let index else { return }
-        session.selectedIDs = unit == .words ? TextStudioLogic.wordIDs(text, at: index)
-            : TextStudioLogic.ids(text, range: index..<(index + 1))
     }
 
     private func fontButton(_ text: TextData, ids: [UInt32], sample: String) -> some View {
@@ -427,7 +397,8 @@ struct TextStyleTab: View {
 /// Spacing and paragraph controls share the same editable text model as Style.
 struct TextLayoutTab: View {
     @ObservedObject var state: EditorState
-    @State private var pane: Pane = .paragraph
+    let startPen: (PenTarget, PenStyle) -> Void
+    @AppStorage("awi.textStudioLayoutPane") private var pane = Pane.paragraph
     private enum Pane: String, CaseIterable { case paragraph = "Paragraph", path = "Path" }
     private var rows: TextRows { TextRows(state: state) }
 
@@ -484,13 +455,30 @@ struct TextLayoutTab: View {
     }
 
     @ViewBuilder private func path(_ text: TextData) -> some View {
-        let hasPath = state.selectedLayer?.masks.isEmpty == false
-        TSToggleRow(title: "Text on Path", detail: hasPath ? "Follows the first mask on this layer." : "Add a mask path to this text layer.",
+        let layer = state.selectedLayer
+        let masks = layer?.masks ?? []
+        HStack(spacing: 8) {
+            TSButton(title: "Draw Path", icon: "pencil.line", tint: Theme.accentGlow) {
+                if let id = layer?.id { startPen(.textGuide(id), .freehand) }
+            }
+            TSButton(title: "Pen Path", icon: "point.topleft.down.to.point.bottomright.curvepath") {
+                if let id = layer?.id { startPen(.textGuide(id), .points) }
+            }
+        }
+        TSToggleRow(title: "Text on Path", detail: masks.isEmpty ? "Draw a guide on the canvas to place text along it." : nil,
                     isOn: text.onPath ?? false) { b in
             state.editText("Text on Path") { $0.onPath = b ? true : nil; if b && $0.pathOffset == nil { $0.pathOffset = Animated(0) } }
         }
         .accessibilityIdentifier("text-layout-on-path")
+        .disabled(masks.isEmpty)
         if text.onPath == true {
+            let selection = layer?.textGuideMask?.id
+            let choices = masks.map { (Optional($0.id), $0.name) }
+            if !choices.isEmpty {
+                TSMenuRow(title: "Guide Path", options: choices, selection: selection) { id in
+                    state.editText("Choose Text Path") { $0.pathMaskID = id }
+                }
+            }
             TSSegmented(options: [(TextAlignment.left, "Start"), (.center, "Center"), (.right, "End")],
                         selection: text.pathAlignment ?? .left, label: "Path Align") { alignment in
                 state.editText("Path Alignment") { $0.pathAlignment = alignment == .left ? nil : alignment }

@@ -133,6 +133,14 @@ struct LayerMask: Codable, Equatable, Identifiable {
     var effectsOnly: Bool { get { effectsOnlyStore ?? false } set { effectsOnlyStore = newValue ? true : nil } }
 }
 
+extension Layer {
+    var textGuideMask: LayerMask? {
+        guard let text, text.onPath == true else { return nil }
+        if let id = text.pathMaskID { return masks.first { $0.id == id } }
+        return masks.first
+    }
+}
+
 /// Stroke for shape/path layers.
 struct ShapeStroke: Codable, Equatable {
     var enabled = false

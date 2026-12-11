@@ -263,9 +263,15 @@ final class TextWorkspaceUITests: XCTestCase {
         let style = app.buttons["Text Studio Tab Style"]
         XCTAssertTrue(style.waitForExistence(timeout: 15))
         style.tap()
-        let word = app.buttons["Word"]
-        XCTAssertTrue(word.isHittable)
+        let target = app.buttons["Choose Text Range"]
+        XCTAssertTrue(target.isHittable)
+        target.tap()
+        let word = app.buttons["HELLO"].firstMatch
+        XCTAssertTrue(word.waitForExistence(timeout: 5))
+        try capture("text-studio-range")
         word.tap()
+        let rangePicked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "HELLO"), object: target)
+        XCTAssertEqual(XCTWaiter.wait(for: [rangePicked], timeout: 5), .completed)
         let selectedFont = app.buttons["Selection Font"]
         XCTAssertTrue(selectedFont.waitForExistence(timeout: 5))
 
@@ -286,6 +292,17 @@ final class TextWorkspaceUITests: XCTestCase {
         path.tap()
         XCTAssertTrue(app.descendants(matching: .any)["text-layout-on-path"].firstMatch.exists)
         try capture("text-studio-path")
+        app.buttons["Draw Path"].tap()
+        let canvas = app.descendants(matching: .any)["pen-canvas"].firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 5))
+        let start = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.65))
+        let finish = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.38))
+        start.press(forDuration: 0.1, thenDragTo: finish)
+        let done = app.buttons["Done"]
+        XCTAssertTrue(done.isEnabled)
+        done.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["text-layout-on-path"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Guide Path"].exists)
         app.buttons["Text Studio Tab 3D"].tap()
         let extrusion = app.descendants(matching: .any)["text-studio-enable-extrusion"].firstMatch
         XCTAssertTrue(extrusion.waitForExistence(timeout: 5))

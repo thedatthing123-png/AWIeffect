@@ -62,8 +62,9 @@ struct TextData: Codable, Equatable {
     var animators: [TextAnimator] = []
     var importedAnimationSpeed: Double? = nil
     var importedFontReference: String? = nil
-    /// AE text on path: letters follow the text layer's first mask; offset slides them along it (% of length).
+    /// Offset slides letters along the selected guide. Older projects default to their first mask.
     var onPath: Bool? = nil
+    var pathMaskID: UUID? = nil
     var pathOffset: Animated<Double>? = nil
     var pathReversed: Bool? = nil
     var pathAlignment: TextAlignment? = nil
@@ -95,7 +96,7 @@ struct TextData: Codable, Equatable {
     var text3DGroup: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case string, fontName, fontSize, fill, tracking, lineSpacing, alignment, colorSpans, animators, onPath, pathOffset, pathReversed, pathAlignment, pathUpright, importedAnimationSpeed, importedFontReference
+        case string, fontName, fontSize, fill, tracking, lineSpacing, alignment, colorSpans, animators, onPath, pathMaskID, pathOffset, pathReversed, pathAlignment, pathUpright, importedAnimationSpeed, importedFontReference
         case counter, outline, spacingAnchor, style, charIDs, nextCharID, charStyles, boxWidth, autoFit, vertical, baselineShift, text3D, text3DGroup
     }
 
@@ -137,6 +138,7 @@ extension TextData {
         animators = try c.decodeIfPresent([TextAnimator].self, forKey: .animators) ?? []
         importedAnimationSpeed = try c.decodeIfPresent(Double.self, forKey: .importedAnimationSpeed)
         onPath = try c.decodeIfPresent(Bool.self, forKey: .onPath)
+        pathMaskID = try c.decodeIfPresent(UUID.self, forKey: .pathMaskID)
         pathOffset = try c.decodeIfPresent(Animated<Double>.self, forKey: .pathOffset)
         pathReversed = try c.decodeIfPresent(Bool.self, forKey: .pathReversed)
         pathAlignment = try c.decodeIfPresent(TextAlignment.self, forKey: .pathAlignment)
@@ -296,6 +298,21 @@ struct TextStagger: Codable, Equatable {
     var reversed = false
     var order: Order? = nil
     var seed: Int? = nil
+    var span: Double? = nil
+    var curve: Curve? = nil
+
+    enum Curve: String, Codable, CaseIterable {
+        case linear = "Even", easeIn = "Accelerate", easeOut = "Decelerate", smooth = "Ease Both"
+
+        func progress(_ t: Double) -> Double {
+            switch self {
+            case .linear: return t
+            case .easeIn: return t * t
+            case .easeOut: return t * (2 - t)
+            case .smooth: return t * t * (3 - 2 * t)
+            }
+        }
+    }
 
     enum Order: String, Codable, CaseIterable {
         case forward = "Forward", reverse = "Reverse", centerOut = "Center Out", edgesIn = "Edges In", shuffled = "Shuffle"
@@ -303,6 +320,17 @@ struct TextStagger: Codable, Equatable {
 
     var resolvedOrder: Order { order ?? (reversed ? .reverse : .forward) }
     var secondsPerUnit: Double { delay.isFinite ? min(2, max(0, delay)) : 0 }
+
+    var totalSpan: Double {
+        guard let span, span.isFinite else { return 0 }
+        return max(0, span)
+    }
+
+    func offset(at rank: Int, lastRank: Int) -> Double {
+        guard rank > 0, lastRank > 0 else { return 0 }
+        let extent = span == nil ? Double(lastRank) * secondsPerUnit : totalSpan
+        return extent * (curve ?? .linear).progress(Double(rank) / Double(lastRank))
+    }
 
     func ranks(for units: [Int]) -> [Int: Int] {
         switch resolvedOrder {

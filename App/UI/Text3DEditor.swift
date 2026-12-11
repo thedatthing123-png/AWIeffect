@@ -3,6 +3,7 @@ import SwiftUI
 /// 3D tab: real extruded 3D text (Text3DOptions on the layer), plus the older flat-slab and solid-model options.
 struct Text3DTab: View {
     @ObservedObject var state: EditorState
+    @ObservedObject private var session = TextStudioSession.shared
     @State private var part: Part = .front
     @State private var pane: Pane = .shape
 
@@ -14,7 +15,11 @@ struct Text3DTab: View {
 
     var body: some View {
         if let l = state.selectedLayer, l.text != nil {
+            let ids = session.selectedIDs
             VStack(alignment: .leading, spacing: 8) {
+                if let text = l.text, TextStudioLogic.range(text, ids: ids) != nil {
+                    selectionPose(text, ids: ids)
+                }
                 TSToggleRow(title: "Real 3D text", detail: "Each letter is a solid with depth, bevel and materials. Letter animators turn and push them in real 3D.",
                             isOn: l.text?.text3D != nil) { on in
                     state.beginEdit(on ? "Real 3D Text On" : "Real 3D Text Off")
@@ -39,6 +44,44 @@ struct Text3DTab: View {
                 } else { legacy(l) }
             }
         }
+    }
+
+    private func selectionPose(_ text: TextData, ids: [UInt32]) -> some View {
+        let index = TextStudioLogic.selectionAnimatorIndex(text, ids: ids)
+        let properties = index.map { text.animators[$0].properties } ?? TextAnimatorProperties()
+        return VStack(alignment: .leading, spacing: 6) {
+            TSSection(title: "Selected Text · 3D Pose")
+            selectionPoseRow("Tilt X", properties, \.rotationX, ids: ids, range: -360...360, unit: "°")
+            selectionPoseRow("Turn Y", properties, \.rotationY, ids: ids, range: -360...360, unit: "°")
+            selectionPoseRow("Depth Z", properties, \.positionZ, ids: ids, range: -6000...6000, unit: "px")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.stroke))
+    }
+
+    private func selectionPoseRow(_ title: String, _ properties: TextAnimatorProperties,
+                                  _ property: WritableKeyPath<TextAnimatorProperties, Animated<Double>?>,
+                                  ids: [UInt32], range: ClosedRange<Double>, unit: String) -> some View {
+        let time = state.currentTime
+        let track = properties[keyPath: property] ?? Animated(0)
+        let label = "Selected Text " + title
+        func edit(_ text: inout TextData, _ change: (inout Animated<Double>) -> Void) {
+            let index = TextStudioLogic.ensureSelectionAnimator(&text, ids: ids)
+            var value = text.animators[index].properties[keyPath: property] ?? Animated(0)
+            change(&value)
+            text.animators[index].properties[keyPath: property] = value
+        }
+        return TSNumberRow(title: title, value: track.value(at: time), range: range, step: 0.1, unit: unit,
+                           allowBeyond: true, key: (track.hasKeyframe(at: time), track.isAnimated, {
+                               state.editText("Keyframe " + label) { text in
+                                   edit(&text) { $0.toggleKeyframe(at: time) }
+                               }
+                           }), onBegin: { state.beginEdit(label) },
+                           onChange: { number in
+                               state.editTextContinuous { text in edit(&text) { $0.set(number, at: time) } }
+                           }, onEnd: { state.endEdit() })
     }
 
     private func poseControls(_ layer: Layer) -> some View {

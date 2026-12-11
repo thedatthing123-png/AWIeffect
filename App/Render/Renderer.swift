@@ -347,7 +347,7 @@ final class Renderer {
         let half = Self.layerHalfSize(layer, time: time)
         guard half.x.isFinite, half.y.isFinite, min(half.x, half.y) > 0 else { return nil }
         let sourceTime = layer.sourceTime(at: time)
-        let maskPath = layer.text?.onPath == true ? layer.masks.first?.id : nil
+        let maskPath = layer.textGuideMask?.id
         let masks = layer.masks.filter { $0.mode != .none && !$0.effectsOnly && $0.id != maskPath }
         let shape = Self.shapePath(layer, time: time)
         let mesh = layer.boneMesh
@@ -944,7 +944,7 @@ final class Renderer {
             let dof = Self.dofSigma(layer, camera: camera, time: time) * renderScale
 
             // Text on path uses the first mask as its path (AE), so that mask doesn't cut the text.
-            let pathMaskID = layer.text?.onPath == true ? layer.masks.first?.id : nil
+            let pathMaskID = layer.textGuideMask?.id
             let masks = layer.masks.filter { $0.mode != .none && !$0.effectsOnly && $0.id != pathMaskID }
             let effectMasks = layer.masks.filter { $0.mode != .none && $0.effectsOnly }
             let extrude = layer.is3D && layer.content != .model ? max(0, layer.extrude.value(at: time)) : 0

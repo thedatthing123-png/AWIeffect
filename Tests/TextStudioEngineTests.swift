@@ -29,6 +29,64 @@ final class TextStudioEngineTests: XCTestCase {
         XCTAssertEqual(opacities(), [0.5, 0.5, 0.5, 0.5])
     }
 
+    func testFixedStaggerSpreadsWordKeysOverTheSameSpanAfterRetyping() throws {
+        var text = TextData(string: "ONE TWO THREE")
+        var animator = TextAnimator(name: "Reveal")
+        var opacity = Animated(0.0)
+        opacity.insertKeyframe(Keyframe(time: 0, value: 0, interpolation: .linear))
+        opacity.insertKeyframe(Keyframe(time: 1, value: 100, interpolation: .linear))
+        animator.properties.opacity = opacity
+        animator.stagger = TextStagger(unit: .words, span: 0.8, curve: .easeIn)
+        text.animators = [animator]
+        func wordOpacities(_ text: TextData) -> [Double] {
+            let layout = TextEngine.shared.layout(text, time: 1)
+            let states = TextEngine.glyphStates(text, layout: layout, time: 1)
+            var words = Set<Int>()
+            return layout.glyphs.indices.compactMap { index in
+                let glyph = layout.glyphs[index]
+                guard !glyph.isSpace, words.insert(glyph.wordIndex).inserted else { return nil }
+                return states[index].opacity
+            }
+        }
+        let original = wordOpacities(text)
+        guard original.count == 3 else { return XCTFail("Expected three rendered words") }
+        XCTAssertEqual(original[0], 1, accuracy: 1e-6)
+        XCTAssertEqual(original[1], 0.8, accuracy: 1e-6)
+        XCTAssertEqual(original[2], 0.2, accuracy: 1e-6)
+        text.setString("ONE NEW TWO EXTRA THREE")
+        let saved = try JSONDecoder().decode(TextData.self, from: JSONEncoder().encode(text))
+        let result = wordOpacities(saved)
+        XCTAssertEqual(result.count, 5)
+        XCTAssertEqual(result.first ?? -1, 1, accuracy: 1e-6)
+        XCTAssertEqual(result.last ?? -1, 0.2, accuracy: 1e-6)
+    }
+
+    func testExplicitTextGuideKeepsOtherMasksAndCarriesScopedColorIntoExtrusion() throws {
+        var project = Project.new(name: "Letter Path", width: 400, height: 300, fps: 30)
+        var layer = project.makeLayer(name: "Title", content: .text, size: Vec2(100, 100))
+        let mask = LayerMask(path: Animated(BezierPath.rectangle(size: Vec2(75, 75))))
+        let guide = LayerMask(name: "Guide", path: Animated(BezierPath(vertices: [
+            PathVertex(point: Vec2(0, 0)), PathVertex(point: Vec2(100, 0))
+        ], closed: false)), mode: .none)
+        layer.masks = [mask, guide]
+        var text = TextData(string: "AB")
+        text.onPath = true
+        layer.text = text
+        XCTAssertEqual(layer.textGuideMask?.id, mask.id)
+        text.pathMaskID = guide.id
+        text.setCharStyle(ids: TextStudioLogic.ids(text, range: 0..<1)) { $0.fill = green }
+        layer.text = text
+        let reopened = try JSONDecoder().decode(Layer.self, from: JSONEncoder().encode(layer))
+        XCTAssertEqual(reopened.textGuideMask?.id, guide.id)
+        XCTAssertEqual(reopened.masks.first, mask)
+        let track = PathTrack.forText(text, layer: reopened, time: 0)
+        XCTAssertEqual(track?.length, 100)
+        let glyphs = Renderer.text3DGlyphs(reopened, time: 0, beats: [])
+        XCTAssertEqual(glyphs.count, 2)
+        XCTAssertEqual(glyphs.first?.frontColor, green)
+        XCTAssertNil(glyphs.last?.frontColor)
+    }
+
     func testScopedFontsPreserveImportedAnimationAndSurviveEdits() throws {
         let xml = """
         <scene title="Imported Title" width="320" height="180" fps="30" totalTime="2000">

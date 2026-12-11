@@ -103,7 +103,11 @@ enum LayerClipboardFiles {
                         l.effects[i].text?["layer"] = (layerIDs[id] ?? (existingLayerIDs.contains(id) ? id : nil))?.uuidString
                     }
                 }
-                for i in l.masks.indices { l.masks[i].id = UUID() }
+                for i in l.masks.indices {
+                    let wasTextGuide = l.text?.pathMaskID == l.masks[i].id
+                    l.masks[i].id = UUID()
+                    if wasTextGuide { l.text?.pathMaskID = l.masks[i].id }
+                }
                 l.remapRigReferences(layerIDs, keepExternal: false)
                 return l
             }
@@ -258,7 +262,10 @@ extension EditorState {
             let previous = target.text!
             target.text = text; target.text?.string = string; target.text?.counter = previous.counter
             if !parts.contains(.fill) { target.text?.fill = previous.fill; target.text?.colorSpans = previous.colorSpans }
-            if target.masks.isEmpty { target.text?.onPath = false }
+            if let id = text.pathMaskID, !target.masks.contains(where: { $0.id == id }) {
+                target.text?.pathMaskID = previous.pathMaskID
+            }
+            if target.textGuideMask == nil { target.text?.onPath = nil; target.text?.pathMaskID = nil }
         }
         if parts.contains(.effects) {
             if parts.contains(.border) { target.effects = source.effects }

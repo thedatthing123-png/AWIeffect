@@ -10,6 +10,7 @@ extension Renderer {
         guard let text = renderTextData(layer, time: time) else { return [] }
         let lay = TextEngine.shared.layout(text, time: time)
         let states = TextEngine.glyphStates(text, layout: lay, time: time, beats: beats)
+        let track = PathTrack.forText(text, layer: layer, time: time)
         let size = layer.size.value(at: time), sc = layer.transform.scale.value(at: time)
         let fit = max(1e-3, min(size.x, size.y) / 2)
         let depthScale = max(1e-3, (abs(sc.x) + abs(sc.y)) / 200)
@@ -22,23 +23,26 @@ extension Renderer {
         for (gi, g) in lay.glyphs.enumerated() where !g.isSpace {
             let st = gi < states.count ? states[gi] : Renderer.GlyphState()
             guard st.opacity > 0.001 else { continue }
-            let m = letterMatrix(g, st)
+            let pathPose = track?.pose(for: g, state: st, bounds: lay.bounds)
+            let m = letterMatrix(g, st, pathPose: pathPose)
             let full = toModel * m * glyphFlip
             guard (0..<4).allSatisfy({ c in (0..<4).allSatisfy { full[c][$0].isFinite } }) else { continue }
             let fontName = CTFontCopyPostScriptName(g.font) as String
             let fontSize = Double(CTFontGetSize(g.font))
+            let color = st.tintMix > 0 ? st.color : nil
             out.append(Text3DGlyph(glyph: g.glyph, fontName: fontName, fontSize: fontSize, transform: floatMatrix(full),
-                                   opacity: min(1, max(0, st.opacity))))
+                                   opacity: min(1, max(0, st.opacity)), frontColor: color))
         }
         return out
     }
 
     /// Glyph baseline origin -> layer local px, with the same pivot / order as TextEngine.placement (2D letters).
-    static func letterMatrix(_ g: LaidGlyph, _ st: GlyphState) -> simd_double4x4 {
-        let rot = st.rotation * .pi / 180 + g.baseRotation
+    static func letterMatrix(_ g: LaidGlyph, _ st: GlyphState,
+                             pathPose: (center: Vec2, pivot: Vec2, angle: Double)? = nil) -> simd_double4x4 {
+        let rot = st.rotation * .pi / 180 + g.baseRotation + (pathPose?.angle ?? 0)
         let skew = tan(max(-89, min(89, st.skew)) * .pi / 180)
-        let pivot = (g.baseRotation != 0 ? g.center : Vec2(g.center.x, g.origin.y)) + st.offset + st.anchor
-        let origin = g.origin + st.offset
+        let pivot = pathPose?.pivot ?? ((g.baseRotation != 0 ? g.center : Vec2(g.center.x, g.origin.y)) + st.offset + st.anchor)
+        let origin = pathPose.map { $0.center + (g.origin - g.center) } ?? (g.origin + st.offset)
         let rx = st.rotX * .pi / 180, ry = st.rotY * .pi / 180
         let sz = (abs(st.scale.x) + abs(st.scale.y)) / 2
         let KS = simd_double4x4(columns: (SIMD4(st.scale.x, 0, 0, 0), SIMD4(-skew * st.scale.y, st.scale.y, 0, 0),
