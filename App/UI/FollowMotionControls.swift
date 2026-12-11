@@ -7,6 +7,7 @@ struct FollowMotionControls: View {
     var bake: (() -> Void)? = nil
     var begin: () -> Void = {}
     var end: () -> Void = {}
+    var groupForces = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -26,6 +27,13 @@ struct FollowMotionControls: View {
                 if settings.hasSway {
                     row("Sway Amount", settings.sway ?? 0, unit == "°" ? 0.1...45 : 0.1...200, unit) { $0.sway = $1 }
                     row("Sway Rate", settings.swayFrequency ?? 0.75, 0.1...4, "Hz") { $0.swayFrequency = $1 }
+                }
+                if groupForces {
+                    if settings.hasSway {
+                        row("Sway Direction", settings.swayDirection ?? 90, -180...180, "°") { $0.swayDirection = $1 }
+                    }
+                    row("Wind Drift", settings.bias?.x ?? 0, -200...200, "px") { $0.bias = Vec2($1, $0.bias?.y ?? 0) }
+                    row("Gravity Drift", settings.bias?.y ?? 0, -200...200, "px") { $0.bias = Vec2($0.bias?.x ?? 0, $1) }
                 }
                 if let bake { TSButton(title: "Bake to Keys", icon: "square.stack", action: bake) }
             }

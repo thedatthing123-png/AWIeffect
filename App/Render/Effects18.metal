@@ -177,9 +177,13 @@ kernel void fxPuppetLocal(texture2d<half, access::sample> src [[texture(0)]],
         float2 segment = pin.xy - pin.zw;
         float along = clamp(dot(offset, segment) / max(dot(segment, segment), 1e-6), 0.0, 1.0);
         float dist = length(offset - segment * along);
-        float radius = info.x * (kind >= 2 ? max(1.0, info.w) : 1.0);
+        float radius = info.x * (kind >= 2 && kind < 4 ? max(1.0, info.w) : 1.0);
         if (dist >= radius) continue;
         float weight = pow(1.0 - smoothstep(0.0, radius, dist), max(p.a.x, 0.5));
+        if (kind == 4) {
+            hold = max(hold, 1.0 - smoothstep(0.0, radius, dist));
+            continue;
+        }
         if (kind == 1) {
             // Starch suppresses nearby deformation while a Position pin can anchor a specific point.
             total += weight * 8.0;

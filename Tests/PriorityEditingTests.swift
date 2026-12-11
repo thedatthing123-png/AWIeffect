@@ -76,6 +76,53 @@ final class PriorityEditingTests: XCTestCase {
         XCTAssertNil(state.puppetEffect?.params["pinA1"])
     }
 
+    @MainActor func testGroupedPuppetKeepsRootsAndDriverStableAndBakesFollowers() throws {
+        let state = editor(scene())
+        state.selectedLayerID = state.project.layers[0].id
+        state.ensurePuppet()
+        var drive = Animated(Vec2(0, 20))
+        drive.insertKeyframe(Keyframe(time: 0, value: Vec2(0, 20)))
+        drive.insertKeyframe(Keyframe(time: 0.5, value: Vec2(40, 20)))
+        let fringe = PuppetPinGroup(name: "Fringe", pins: [0, 1, 2], driver: 1, root: 0,
+                                    motion: FollowMotion(sway: 9, bias: Vec2(0, 7)), origin: 0)
+        let bow = PuppetPinGroup(name: "Bow", pins: [3], motion: FollowMotion(sway: 3), origin: 0)
+        state.mutateLayer { layer in
+            for pin in 0..<4 {
+                let rest = Vec2(Double(pin * 10), 20)
+                layer.effects[0].params["pinR\(pin)"] = .point(Animated(rest))
+                layer.effects[0].params["pinD\(pin)"] = .point(pin == 1 ? drive : Animated(rest))
+            }
+            layer.effects[0].puppetGroups = [fringe, bow]
+        }
+        let original = try XCTUnwrap(state.puppetEffect)
+        let restored = try JSONDecoder().decode(EffectInstance.self, from: JSONEncoder().encode(original))
+        XCTAssertEqual(restored.puppetGroups, [fringe, bow])
+        var shifted = state.project.layers[0]
+        var retime = AnimationTraversal(operation: .shift(3))
+        shifted.traverseAnimations(&retime)
+        XCTAssertEqual(shifted.effects[0].puppetGroups?.first?.origin, 3)
+        let time = 0.5
+        let pins = EffectRegistry.puppetPins(restored, time)
+        XCTAssertEqual(pins[0].z, pins[0].x)
+        XCTAssertEqual(pins[0].w, pins[0].y)
+        XCTAssertEqual(pins[1].z, Float(drive.value(at: time).x), accuracy: 0.001)
+        XCTAssertNotEqual(pins[2].w, pins[2].y)
+        XCTAssertNotEqual(pins[2].w - pins[2].y, pins[3].w - pins[3].y)
+        state.bakePuppetGroup(fringe)
+        let baked = try XCTUnwrap(state.puppetEffect)
+        XCTAssertNil(baked.puppetGroups?.first?.motion)
+        XCTAssertEqual(EffectRegistry.puppetPins(baked, time)[2].z, pins[2].z, accuracy: 0.001)
+        XCTAssertEqual(EffectRegistry.puppetPins(baked, time)[2].w, pins[2].w, accuracy: 0.001)
+        XCTAssertEqual(baked.puppetGroups?.last, bow)
+        state.undo()
+        XCTAssertEqual(state.puppetEffect, original)
+        state.removePuppetPin(0)
+        let remapped = try XCTUnwrap(state.puppetEffect?.puppetGroups?.first)
+        XCTAssertEqual(remapped.pins, [0, 1])
+        XCTAssertEqual(remapped.driver, 0)
+        XCTAssertNil(remapped.root)
+    }
+
     @MainActor func testMoveToPlayheadPreservesLengthAndMovesAnimation() {
         var project = scene(); project.layers[0].inPoint = 1; project.layers[0].outPoint = 3
         project.layers[0].transform.position.insertKeyframe(Keyframe(time: 2, value: Vec2(60,64), interpolation: .linear))

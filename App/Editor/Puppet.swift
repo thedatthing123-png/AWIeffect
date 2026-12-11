@@ -205,9 +205,58 @@ extension EditorState {
                 src += 1
             }
             p.layers[i].effects[j].params = params
+            p.layers[i].effects[j].puppetGroups = p.layers[i].effects[j].puppetGroups?.map { group in
+                var updated = group
+                updated.removePin(k)
+                return updated
+            }
         }
         if selectedPuppetPin == k { selectedPuppetPin = nil }
         else if let selected = selectedPuppetPin, selected > k { selectedPuppetPin = selected - 1 }
+    }
+
+    func editPuppetGroups(_ label: String, _ change: (inout [PuppetPinGroup]) -> Void) {
+        guard let index = selectedIndex, let effect = puppetEffectIndex, selectedLayer?.isLocked == false else { return }
+        mutate(label) { project in
+            var groups = project.layers[index].effects[effect].puppetGroups ?? []
+            change(&groups)
+            project.layers[index].effects[effect].puppetGroups = groups.isEmpty ? nil : groups
+        }
+    }
+
+    func bakePuppetGroup(_ group: PuppetPinGroup) {
+        guard let layer = selectedLayer, let index = selectedIndex, let slot = puppetEffectIndex,
+              let effect = puppetEffect, group.motion != nil, group.bypassed != true, !layer.isLocked else { return }
+        let start = layer.inPoint, end = layer.outPoint
+        let driver: Animated<Vec2>?
+        if let source = group.driver, case .point(let track)? = effect.params["pinD\(source)"] { driver = track }
+        else { driver = nil }
+        guard let motion = group.motion else { return }
+        var baked: [Int: Animated<Vec2>] = [:]
+        var shifts: [Double: Vec2] = [:]
+        for pin in group.pins where pin != group.root && pin != group.driver && puppetKind(pin).moves {
+            guard case .point(let track)? = effect.params["pinD\(pin)"],
+                  let keys = FollowMotion.bake(track, from: start, to: end, fps: project.fps, value: { time in
+                      if let shift = shifts[time] { return track.value(at: time) + shift }
+                      let shift = motion.groupOffset(at: time, from: group.origin ?? 0,
+                                                     driver: driver, phase: (group.phase ?? 0) * .pi / 180)
+                      shifts[time] = shift
+                      return track.value(at: time) + shift
+                  }) else { continue }
+            baked[pin] = keys
+        }
+        guard !baked.isEmpty else { return }
+        mutate("Bake Puppet Group") { project in
+            for (pin, keys) in baked {
+                project.layers[index].effects[slot].params["pinD\(pin)"] = .point(keys)
+                for prefix in ["pinSpring", "pinSpringShape", "pinSpringSway"] {
+                    project.layers[index].effects[slot].params["\(prefix)\(pin)"] = nil
+                }
+            }
+            if let target = project.layers[index].effects[slot].puppetGroups?.firstIndex(where: { $0.id == group.id }) {
+                project.layers[index].effects[slot].puppetGroups?[target].motion = nil
+            }
+        }
     }
 
     /// Puts every pin back to rest at the playhead (keeps the pins).
@@ -241,6 +290,8 @@ struct PuppetPanel: View {
     @ObservedObject var state: EditorState
     @State private var fine = false
     @State private var dynamics = false
+    @State private var editingGroups = false
+    @State private var activeGroup: UUID?
     @State private var recordPad = false
     @State private var padTake: MotionPadTake?
     @State private var pinInput: (origin: Vec2, inverse: simd_double3x3)?
@@ -249,11 +300,12 @@ struct PuppetPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             PanelHeader(state: state, title: "Puppet Studio", showKeyNav: false)
-            TSSegmented(options: ["Place Pins", "Pose", "Dynamics"].map { ($0, $0) },
-                        selection: state.puppetPlace ? "Place Pins" : (dynamics ? "Dynamics" : "Pose"),
+            TSSegmented(options: ["Place Pins", "Pose", "Groups", "Dynamics"].map { ($0, $0) },
+                        selection: state.puppetPlace ? "Place Pins" : (editingGroups ? "Groups" : (dynamics ? "Dynamics" : "Pose")),
                         label: "Puppet Workspace") { page in
                 state.puppetPlace = page == "Place Pins"
                 dynamics = page == "Dynamics"
+                editingGroups = page == "Groups"
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 5)
@@ -261,8 +313,10 @@ struct PuppetPanel: View {
                 LiveReader(live: state.live) { _ in
                     VStack(alignment: .leading, spacing: 7) {
                         if state.puppetPlace { placeControls }
+                        else if editingGroups { groupControls }
+                        else if dynamics, let group = currentGroup { groupDynamics(group) }
                         else { poseControls }
-                        if let effect = state.puppetEffect {
+                        if let effect = state.puppetEffect, state.puppetPlace || (!editingGroups && !dynamics) {
                             VStack(alignment: .leading, spacing: 5) {
                                 if !state.puppetUsesLocalDeformation {
                                     Button("Enable Local Deformation") { state.enableLocalPuppet() }
@@ -278,13 +332,158 @@ struct PuppetPanel: View {
                     .padding(.horizontal, 12).padding(.bottom, 14)
                 }
             }
-            .id(state.puppetPlace)
+            .id(state.puppetPlace ? 0 : editingGroups ? 1 : dynamics ? 2 : 3)
             .accessibilityIdentifier("puppet-studio-scroll")
             .disabled(state.selectedLayer?.isLocked != false)
         }
         .onAppear { resetSelection() }
-        .onChange(of: state.selectedLayerID) { _, _ in resetSelection() }
+        .onChange(of: state.selectedLayerID) { _, _ in activeGroup = nil; resetSelection() }
         .onDisappear { state.selectedPuppetPin = nil; state.puppetCursor = nil }
+    }
+
+    private var currentGroup: PuppetPinGroup? {
+        let groups = state.puppetEffect?.puppetGroups ?? []
+        return groups.first { $0.id == activeGroup } ?? groups.first
+    }
+
+    private var groupControls: some View {
+        let groups = state.puppetEffect?.puppetGroups ?? []
+        return VStack(alignment: .leading, spacing: 10) {
+            if !state.puppetUsesLocalDeformation {
+                TSButton(title: "Enable Local Deformation", icon: "circle.hexagongrid") { state.enableLocalPuppet() }
+            } else if state.puppetPins.isEmpty {
+                Text("Place pins on the artwork, then collect them into a group.")
+                    .font(.subheadline).foregroundStyle(Theme.textDim)
+            } else {
+                groupPicker(groups)
+                if let group = currentGroup { groupCard(group, all: groups) }
+                TSButton(title: "New Pin Group", icon: "plus.circle", tint: Theme.accentGlow) {
+                    let group = PuppetPinGroup(name: "Group \(groups.count + 1)", pins: [], origin: state.selectedLayer?.inPoint)
+                    state.editPuppetGroups("Add Pin Group") { $0.append(group) }
+                    activeGroup = group.id
+                }
+                .disabled(groups.count >= 32)
+            }
+        }
+    }
+
+    private func groupPicker(_ groups: [PuppetPinGroup]) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(groups) { group in
+                    Button {
+                        activeGroup = group.id
+                    } label: {
+                        Label(group.name, systemImage: "pin.circle")
+                            .font(.caption.weight(.semibold)).lineLimit(1)
+                            .padding(.horizontal, 11).frame(minHeight: 44)
+                            .background(group.id == currentGroup?.id ? Theme.accent.opacity(0.35) : Theme.surface,
+                                        in: RoundedRectangle(cornerRadius: 9))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(group.id == currentGroup?.id ? .isSelected : [])
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private func groupCard(_ group: PuppetPinGroup, all: [PuppetPinGroup]) -> some View {
+        let others = Set(all.filter { $0.id != group.id }.flatMap(\.pins))
+        let members = group.pins.filter(state.puppetPins.indices.contains)
+        let moving = members.filter { $0 != group.root && state.puppetKind($0).moves }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                TextField("Group Name", text: Binding(get: { group.name }, set: { name in
+                    editGroup(group.id, "Rename Pin Group") { $0.name = String(name.prefix(48)) }
+                }))
+                .font(.subheadline.weight(.semibold)).padding(8)
+                .background(Theme.stage.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
+                Menu {
+                    Button("Delete Group", role: .destructive) {
+                        state.editPuppetGroups("Delete Pin Group") { $0.removeAll { $0.id == group.id } }
+                        activeGroup = nil
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                }.accessibilityLabel("Pin Group Options")
+            }
+            ScrollView(.horizontal) {
+                HStack(spacing: 5) {
+                    ForEach(state.puppetPins.indices, id: \.self) { pin in
+                        let included = members.contains(pin)
+                        Button {
+                            editGroup(group.id, "Change Group Pins") {
+                                if included {
+                                    $0.pins.removeAll { $0 == pin }
+                                    if $0.root == pin { $0.root = nil }
+                                    if $0.driver == pin { $0.driver = nil }
+                                } else { $0.pins.append(pin) }
+                            }
+                        } label: {
+                            Label("Pin \(pin + 1)", systemImage: included ? "checkmark.circle.fill" : "circle")
+                                .font(.caption.weight(.semibold)).padding(.horizontal, 9).frame(minHeight: 44)
+                                .background(included ? Theme.accent.opacity(0.3) : Theme.surface,
+                                            in: RoundedRectangle(cornerRadius: 8))
+                        }.buttonStyle(.plain).disabled(others.contains(pin))
+                        .accessibilityAddTraits(included ? .isSelected : [])
+                    }
+                }
+            }.scrollIndicators(.hidden)
+            TSMenuRow(title: "Anchored Root", options: [(nil as Int?, "None")] + members.map { (Optional($0), "Pin \($0 + 1)") },
+                      selection: group.root) { value in
+                editGroup(group.id, "Anchor Group Root") {
+                    $0.root = value
+                    if $0.driver == value { $0.driver = nil }
+                }
+            }
+            TSMenuRow(title: "Motion Driver", options: [(nil as Int?, "Sway / Wind Only")] + moving.map { (Optional($0), "Pin \($0 + 1)") },
+                      selection: group.driver) { value in
+                editGroup(group.id, "Set Group Driver") { $0.driver = value }
+            }
+            TSButton(title: "Tune Dynamics", icon: "waveform.path", tint: Theme.accentGlow) {
+                activeGroup = group.id
+                editingGroups = false
+                dynamics = true
+            }
+        }
+        .padding(10)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.stroke))
+    }
+
+    private func groupDynamics(_ group: PuppetPinGroup) -> some View {
+        let phase = group.phase ?? 0
+        let fps = state.project.fps
+        let duration = state.selectedLayer.map { $0.outPoint - $0.inPoint } ?? 0
+        let canBake = group.motion != nil && group.bypassed != true && duration > 0 && duration * fps <= 3600
+            && group.pins.contains { $0 != group.root && $0 != group.driver && state.puppetKind($0).moves }
+        return VStack(alignment: .leading, spacing: 8) {
+            groupPicker(state.puppetEffect?.puppetGroups ?? [])
+            TSSection(title: group.name)
+            TSToggleRow(title: "Preview Group Motion", isOn: group.bypassed != true) { enabled in
+                editGroup(group.id, "Preview Group Motion") { $0.bypassed = enabled ? nil : true }
+            }
+            FollowMotionControls(settings: group.motion, update: { value in
+                editGroup(group.id, "Puppet Group Dynamics") { $0.motion = value }
+            }, bake: canBake ? { state.bakePuppetGroup(group) } : nil,
+               begin: { state.beginPanelGesture("Puppet Group Dynamics") }, end: state.endPanelGesture, groupForces: true)
+            if group.motion?.hasSway == true {
+                TSNumberRow(title: "Sway Phase", value: phase, range: -180...180, step: 1, unit: "°",
+                            onBegin: { state.beginPanelGesture("Group Sway Phase") },
+                            onChange: { phase in editGroup(group.id, "Group Sway Phase") { $0.phase = phase } },
+                            onEnd: state.endPanelGesture)
+            }
+            if let pin = state.selectedPuppetPin, let effect = state.puppetEffect {
+                DisclosureGroup("Individual Pin Motion") { pinDynamics(pin, effect: effect) }
+            }
+        }
+    }
+
+    private func editGroup(_ id: UUID, _ label: String, _ change: (inout PuppetPinGroup) -> Void) {
+        state.editPuppetGroups(label) { groups in
+            if let index = groups.firstIndex(where: { $0.id == id }) { change(&groups[index]) }
+        }
     }
 
     private var placeControls: some View {
@@ -517,9 +716,47 @@ struct PuppetOverlay: View {
         let s = fit.width / CGFloat(max(state.project.width, 1))
         Canvas { ctx, _ in
             func screen(_ c: Vec2) -> CGPoint { CGPoint(x: fit.minX + CGFloat(c.x) * s, y: fit.minY + CGFloat(c.y) * s) }
-            for (index, point) in state.puppetDisplayPoints.enumerated() {
-                guard let c = state.compPoint(fromLocal: point) else { continue }
-                let pt = screen(c)
+            let pins = state.puppetDisplayPoints
+            let screenPins: [CGPoint?] = pins.map { point in
+                guard let comp = state.compPoint(fromLocal: point), comp.x.isFinite, comp.y.isFinite,
+                      abs(comp.x) < 1_000_000, abs(comp.y) < 1_000_000 else { return nil }
+                return screen(comp)
+            }
+            let groups = state.puppetEffect?.puppetGroups ?? []
+            let authored = state.puppetPins
+            for group in groups {
+                guard let source = group.driver ?? group.root, screenPins.indices.contains(source),
+                      let start = screenPins[source] else { continue }
+                var links = Path()
+                for pin in group.pins where pin != source && screenPins.indices.contains(pin) {
+                    guard let end = screenPins[pin] else { continue }
+                    links.move(to: start)
+                    links.addLine(to: end)
+                }
+                ctx.stroke(links, with: .color(Theme.accentGlow.opacity(0.7)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            }
+            for index in pins.indices {
+                guard let pt = screenPins[index] else { continue }
+                if index == state.selectedPuppetPin, authored.indices.contains(index),
+                   let effect = state.puppetEffect, effect.bool("localDeform") {
+                    let pin = authored[index]
+                    let radius = min(20_000, max(1, effect.params["pinF\(index)"]?.number(at: state.currentTime) ?? 80))
+                    if let center = state.compPoint(fromLocal: pin.rest),
+                       let edge = state.compPoint(fromLocal: pin.rest + Vec2(radius, 0)) {
+                        let size = CGFloat(hypot(edge.x - center.x, edge.y - center.y)) * s
+                        if size.isFinite, size > 0, size < 4 * max(fit.width, fit.height) {
+                            let ring = Path(ellipseIn: CGRect(x: pt.x - size, y: pt.y - size, width: size * 2, height: size * 2))
+                            ctx.stroke(ring, with: .color(Theme.accentGlow.opacity(0.7)), lineWidth: 1)
+                        }
+                    }
+                    if let point = state.compPoint(fromLocal: pin.current), point.x.isFinite, point.y.isFinite,
+                       abs(point.x) < 1_000_000, abs(point.y) < 1_000_000 {
+                        var delta = Path()
+                        delta.move(to: screen(point))
+                        delta.addLine(to: pt)
+                        ctx.stroke(delta, with: .color(Theme.playhead), lineWidth: 1.6)
+                    }
+                }
                 let selected = state.selectedPuppetPin == index
                 let r: CGFloat = selected ? 4.5 : 3.5
                 let marker = Path(ellipseIn: CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2))

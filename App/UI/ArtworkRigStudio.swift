@@ -88,6 +88,7 @@ struct ArtworkRigStudio: View {
                     update("Key Rig Control") { $0.controller?.position.toggleKeyframe(at: time) }
                 }.accessibilityLabel("Key Rig Control X/Y")
                 Button("Center") { setControllerPoint(.zero) }.frame(minHeight: 44)
+                controlGraphButton("Look Graph", channel: "xy", animated: controller.position.isAnimated)
             }
             HStack {
                 NumberField(value: point.x, label: "X", step: 1) { setControllerPoint(Vec2($0, point.y)) }
@@ -112,6 +113,7 @@ struct ArtworkRigStudio: View {
                 state.endPanelGesture()
             }
             Toggle("Record Control Motion", isOn: $recordControl).tint(Theme.accent)
+            expressionControl(controller, at: time)
             if let bone = rig.bones.first(where: { $0.id == selectedID }) {
                 TSSection(title: bone.name)
                 TSToggleRow(title: "Bind Selected Bone", isOn: bone.controllerBinding != nil) { enabled in
@@ -122,6 +124,7 @@ struct ArtworkRigStudio: View {
                     bindingRow("Turn at Y", value: binding.turnY, unit: "°", range: -180...180, bone: bone.id, path: \.turnY)
                     bindingRow("Travel X", value: binding.moveX, unit: "px", range: -500...500, bone: bone.id, path: \.moveX)
                     bindingRow("Travel Y", value: binding.moveY, unit: "px", range: -500...500, bone: bone.id, path: \.moveY)
+                    if controller.expression != nil { expressionBindings(binding, bone: bone.id) }
                     TSToggleRow(title: "Gentle Response at Center", isOn: binding.ease) { enabled in
                         changeBone(bone.id, "Rig Control Response") { $0.controllerBinding?.ease = enabled }
                     }
@@ -133,6 +136,55 @@ struct ArtworkRigStudio: View {
             }.disabled(rig.bones.isEmpty || layer.isLocked)
             Text("Bind multiple bones to one pad and set how far each bone moves or turns.")
                 .font(.caption).foregroundStyle(Theme.textDim)
+        }
+    }
+
+    private func expressionControl(_ controller: ArtworkRigController, at time: Double) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let track = controller.expression {
+                TextField("Expression Name", text: Binding(get: { controller.expressionName ?? "Blink" }, set: { name in
+                    update("Rename Rig Expression") { $0.controller?.expressionName = String(name.prefix(48)) }
+                }))
+                .font(.subheadline.weight(.semibold)).padding(8)
+                .background(Theme.stage, in: RoundedRectangle(cornerRadius: 8))
+                TSNumberRow(title: controller.expressionName ?? "Blink", value: track.value(at: time),
+                            range: 0...100, step: 1, unit: "%",
+                            key: (track.hasKeyframe(at: time), track.isAnimated, {
+                                update("Key Rig Expression") { $0.controller?.expression?.toggleKeyframe(at: time) }
+                            }), onBegin: { state.beginPanelGesture("Rig Expression") },
+                            onChange: { value in
+                                update("Rig Expression") { $0.controller?.expression?.set(value, at: time) }
+                            }, onEnd: state.endPanelGesture)
+                controlGraphButton("Expression Graph", channel: "expression", animated: track.isAnimated)
+            } else {
+                TSButton(title: "Add Expression Channel", icon: "eye") {
+                    update("Add Rig Expression") { $0.controller?.expression = Animated(0) }
+                }
+            }
+        }
+        .padding(8).background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func controlGraphButton(_ title: String, channel: String, animated: Bool) -> some View {
+        TSIconButton(icon: "point.topleft.down.curvedto.point.bottomright.up", label: title) {
+            graphTarget = GraphTarget(layerID: layer.id, laneID: "artworkRig.control.\(channel)")
+        }.disabled(!animated)
+    }
+
+    private func expressionBindings(_ binding: ArtworkRigBinding, bone: UUID) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            let channels: [(String, Double?, ClosedRange<Double>, WritableKeyPath<ArtworkRigBinding, Double?>)] = [
+                ("Vertical Scale Δ", binding.expressionScaleY, -97...200, \.expressionScaleY),
+                ("Vertical Travel", binding.expressionMoveY, -500...500, \.expressionMoveY)
+            ]
+            ForEach(channels.indices, id: \.self) { index in
+                let (name, value, range, property) = channels[index]
+                TSNumberRow(title: name, value: value ?? 0, range: range, step: 0.1, unit: index == 0 ? "%" : "px",
+                            onBegin: { state.beginPanelGesture("Bind Rig Expression") },
+                            onChange: { value in
+                                changeBone(bone, "Bind Rig Expression") { $0.controllerBinding?[keyPath: property] = value }
+                            }, onEnd: state.endPanelGesture)
+            }
         }
     }
 
@@ -162,10 +214,14 @@ struct ArtworkRigStudio: View {
                 changeBone(bone.id, "Bake Bone Spring") { $0.rotation = keys; $0.follow = nil }
             } : nil
             TSSection(title: bone.name)
+            TSMenuRow(title: "Motion Driver", options: BoneFollowDriver.allCases.map { ($0, $0.rawValue) },
+                      selection: bone.followDriver ?? .combined) { driver in
+                changeBone(bone.id, "Set Bone Motion Driver") { $0.followDriver = driver == .combined ? nil : driver }
+            }
             FollowMotionControls(settings: bone.follow, unit: "°", update: { value in
                 changeBone(bone.id, "Bone Spring Follow") { $0.follow = value }
             }, bake: bake, begin: { state.beginEdit("Bone Spring Follow") }, end: state.endEdit)
-            Text("Responds to the rotation keys on this bone and its parent.")
+            Text("Bake the secondary motion into the bone’s rotation keys when the pose is ready.")
                 .font(.caption).foregroundStyle(Theme.textDim)
         } else {
             Text("Select a bone to tune follow-through.").font(.caption).foregroundStyle(Theme.textDim)

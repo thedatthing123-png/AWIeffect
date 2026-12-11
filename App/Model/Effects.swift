@@ -103,9 +103,10 @@ struct EffectInstance: Codable, Equatable, Identifiable {
     /// Text settings that aren't numbers (e.g. the chosen LUT file of a grade).
     var text: [String: String]? = nil
     var imported: ImportedEffect? = nil
+    var puppetGroups: [PuppetPinGroup]? = nil
     var sceneSmoothing = 0.0
 
-    private enum CodingKeys: String, CodingKey { case id, typeID, isEnabled, params, text, imported }
+    private enum CodingKeys: String, CodingKey { case id, typeID, isEnabled, params, text, imported, puppetGroups }
 
     func value(_ key: String) -> ParamValue? { params[key] }
     func number(_ key: String, _ t: Double) -> Double { params[key]?.number(at: t) ?? 0 }

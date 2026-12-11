@@ -24,7 +24,7 @@ SCOPES = {
                     'Text3DTests', 'TextPresetLibraryTests', 'TextWorkspaceUITests', 'RenewCanvasTests'],
     'spatial-light': ['RelightStudioTests', 'ThreeDTests', 'EditorPolishUITests', 'Model3DSceneTests', 'Text3DTests'],
     'motion-rig': ['AnimationTimingTests', 'AnimationTimingUITests', 'ArtworkRigTests', 'RigOverhaulTests',
-                   'RigAuthoringUITests', 'PhysicsModelTests', 'ThreeDTests'],
+                   'RigAuthoringUITests', 'PhysicsModelTests', 'ThreeDTests', 'PriorityEditingTests'],
     'home': ['RenewMediaTests', 'HomeLibraryUITests', 'SourceProjectImportTests'],
     'ui-remaster': ['HomeLibraryUITests', 'EditorPolishUITests', 'AnimationTimingTests',
                     'AnimationTimingUITests', 'InlineToolsUITests', 'DrawStudioTests', 'RigAuthoringUITests',

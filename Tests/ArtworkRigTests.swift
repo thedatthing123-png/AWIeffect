@@ -2,6 +2,26 @@ import XCTest
 @testable import AWIeffect
 
 final class ArtworkRigTests: XCTestCase {
+    func testRigGazeAndBlinkStayIndependentAndEditable() throws {
+        let left = ArtworkBone(name: "Left Eye", start: .zero, end: Vec2(20, 0),
+                               controllerBinding: ArtworkRigBinding(moveX: 12, expressionScaleY: -80))
+        let right = ArtworkBone(name: "Right Eye", start: Vec2(40, 0), end: Vec2(60, 0),
+                                controllerBinding: ArtworkRigBinding(moveX: 8, expressionMoveY: 6))
+        var blink = Animated(0.0)
+        blink.insertKeyframe(Keyframe(time: 0, value: 0, interpolation: .linear))
+        blink.insertKeyframe(Keyframe(time: 1, value: 100, interpolation: .linear))
+        let control = ArtworkRigController(position: Animated(Vec2(50, 0)), expression: blink)
+        let rig = ArtworkRig(bones: [left, right], controller: control)
+        let closed = rig.pose(at: 1)
+        assertPoint(try XCTUnwrap(closed[left.id]).apply(Vec2(0, 10)), Vec2(6, 2))
+        assertPoint(try XCTUnwrap(closed[right.id]).apply(right.start), Vec2(44, 6))
+        let open = rig.pose(at: 0)
+        assertPoint(try XCTUnwrap(open[left.id]).apply(Vec2(0, 10)), Vec2(6, 10))
+        assertPoint(try XCTUnwrap(open[right.id]).apply(right.start), Vec2(44, 0))
+        let restored = try JSONDecoder().decode(ArtworkRig.self, from: JSONEncoder().encode(rig))
+        XCTAssertEqual(restored.controller?.expression?.keyframeTimes, [0, 1])
+    }
+
     func testFKCarriesChildAndReparentPreservesCurrentPose() throws {
         let shoulder = ArtworkBone(name: "Shoulder", start: .zero, end: Vec2(40, 0), rotation: Animated(90))
         let elbow = ArtworkBone(name: "Elbow", start: shoulder.end, end: Vec2(80, 0), parentID: shoulder.id)

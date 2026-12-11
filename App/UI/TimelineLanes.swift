@@ -72,6 +72,20 @@ extension Layer {
                 if l.ik != nil { v.apply(&l.ik!.mix) }
             }
         }
+        if let controller = artworkRig?.controller {
+            add("artworkRig.control.xy", controller.name, "Rig Studio",
+                .vector(get: { $0.artworkRig?.controller?.position }, set: { $0.artworkRig?.controller?.position = $1 })) { layer, visit in
+                guard var control = layer.artworkRig?.controller else { return }
+                visit.apply(&control.position)
+                layer.artworkRig?.controller = control
+            }
+            add("artworkRig.control.expression", controller.expressionName ?? "Blink", "Rig Studio",
+                .scalar(get: { $0.artworkRig?.controller?.expression }, set: { $0.artworkRig?.controller?.expression = $1 })) { layer, visit in
+                guard var control = layer.artworkRig?.controller else { return }
+                visit.apply(&control.expression)
+                layer.artworkRig?.controller = control
+            }
+        }
         for bone in artworkRig?.bones ?? [] {
             let id = bone.id
             func boneIndex(_ layer: Layer) -> Int? { layer.artworkRig?.bones.firstIndex { $0.id == id } }

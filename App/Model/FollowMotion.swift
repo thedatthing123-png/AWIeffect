@@ -1,5 +1,31 @@
 import Foundation
 
+struct PuppetPinGroup: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var name: String
+    var pins: [Int]
+    var driver: Int? = nil
+    var root: Int? = nil
+    var motion: FollowMotion? = nil
+    var origin: Double? = nil
+    var phase: Double? = nil
+    var bypassed: Bool? = nil
+
+    mutating func removePin(_ index: Int) {
+        func remap(_ pin: Int) -> Int? { pin == index ? nil : (pin > index ? pin - 1 : pin) }
+        pins = pins.compactMap(remap)
+        driver = driver.flatMap(remap)
+        root = root.flatMap(remap)
+    }
+}
+
+enum BoneFollowDriver: String, CaseIterable, Codable {
+    case combined = "Bone + Parent"
+    case own = "Bone"
+    case parent = "Parent Chain"
+    case controller = "Rig Control"
+}
+
 struct FollowMotionWindow: Codable, Equatable {
     var start: Double
     var end: Double
@@ -33,19 +59,25 @@ struct FollowMotion: Codable, Equatable {
     var swayFrequency: Double? = nil
     var window: FollowMotionWindow? = nil
     var alongPath: Bool? = nil
+    var swayDirection: Double? = nil
+    var bias: Vec2? = nil
 
     var hasSway: Bool { (sway ?? 0) > 0 }
 
-    private func wave(at time: Double, from start: Double) -> Double {
+    private func wave(at time: Double, from start: Double, phase: Double = 0) -> Double {
         guard let sway, sway.isFinite, sway > 0, time >= start,
               time.isFinite, start.isFinite else { return 0 }
         let hz = min(4, max(0.1, swayFrequency ?? 0.75))
         let elapsed = time - start
-        return sway * sin(elapsed * hz * 2 * .pi)
+        return sway * sin(elapsed * hz * 2 * .pi + phase)
     }
 
     func rotationOffset(at time: Double, from start: Double, target: (Double) -> Double) -> Double {
-        offset(at: time, from: start) { Vec2(target($0), 0) }.x + wave(at: time, from: start)
+        let weight = window?.weight(at: time) ?? 1
+        guard weight > 0 else { return 0 }
+        let reset = max(start, window?.start ?? start)
+        let lag = offset(at: time, from: reset) { Vec2(target($0), 0) }.x
+        return (lag + wave(at: time, from: reset)) * weight
     }
 
     /// A bounded, fixed-step history keeps the result independent of scrub order.
@@ -87,6 +119,25 @@ struct FollowMotion: Codable, Equatable {
             }
         }
         return value + (lag + Vec2(0, wave(at: time, from: reset))) * weight
+    }
+
+    /// Group lag is driven by authored motion only. A group never samples another group's output.
+    func groupOffset(at time: Double, from start: Double, driver: Animated<Vec2>?, phase: Double) -> Vec2 {
+        let weight = window?.weight(at: time) ?? 1
+        guard time.isFinite, start.isFinite, time >= start, weight > 0 else { return .zero }
+        let reset = max(start, window?.start ?? start)
+        let spring = driver.map { track in
+            track.keyframes.count > 1
+                ? offset(at: time, from: max(reset, track.keyframes.first?.time ?? reset)) { track.value(at: $0) }
+                : .zero
+        } ?? .zero
+        let angle = (swayDirection ?? 90) * .pi / 180
+        let oscillation = Vec2(cos(angle), sin(angle)) * wave(at: time, from: reset, phase: phase)
+        let drift = (bias ?? .zero) * (1 - exp(-max(0, time - reset) * 5))
+        let delta = (spring + oscillation + drift) * weight
+        let length = hypot(delta.x, delta.y)
+        guard length.isFinite, length > 0, limit.isFinite else { return .zero }
+        return delta * min(1, max(0, limit) / length)
     }
 
     func depth(_ track: Animated<Double>, at time: Double) -> Double {

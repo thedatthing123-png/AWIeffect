@@ -10,6 +10,7 @@ struct ArtworkBone: Identifiable, Codable, Equatable {
     var rotation: Animated<Double>? = nil
     var offset: Animated<Vec2>? = nil
     var follow: FollowMotion? = nil
+    var followDriver: BoneFollowDriver? = nil
     var controllerBinding: ArtworkRigBinding? = nil
 
     var length: Double { hypot(end.x - start.x, end.y - start.y) }
@@ -27,6 +28,8 @@ struct ArtworkIK: Codable, Equatable {
 struct ArtworkRigController: Codable, Equatable {
     var name = "Look"
     var position = Animated(Vec2.zero)
+    var expression: Animated<Double>? = nil
+    var expressionName: String? = nil
 }
 
 struct ArtworkRigBinding: Codable, Equatable {
@@ -35,6 +38,14 @@ struct ArtworkRigBinding: Codable, Equatable {
     var moveX = 0.0
     var moveY = 0.0
     var ease = false
+    var expressionScaleY: Double? = nil
+    var expressionMoveY: Double? = nil
+
+    func expressionPose(_ value: Double) -> (scaleY: Double, moveY: Double) {
+        let amount = value.isFinite ? min(1, max(0, value / 100)) : 0
+        let stretch = max(0.03, 1 + amount * (expressionScaleY ?? 0) / 100)
+        return (stretch, amount * (expressionMoveY ?? 0))
+    }
 
     func response(_ point: Vec2) -> Vec2 {
         func axis(_ value: Double) -> Double {
@@ -92,7 +103,7 @@ struct ArtworkRig: Codable, Equatable {
         let parent = parentID.flatMap { oldPose[$0]?.matrix } ?? matrix_identity_double3x3
         let local = parent.inverse * old
         let start = bones[index].start
-        let drivenOffset = bones[index].controllerBinding?.offset(controller?.position.value(at: time) ?? .zero) ?? .zero
+        let drivenOffset = controlOffset(bones[index], at: time)
         let position = RigAffine(local).apply(start) - start - drivenOffset
         let rotation = atan2(local[0].y, local[0].x) * 180 / .pi - controllerTurn(bones[index], at: time)
         bones[index].parentID = parentID
@@ -205,17 +216,35 @@ struct ArtworkRig: Codable, Equatable {
         return binding.rotation(controller.position.value(at: time))
     }
 
+    func controlOffset(_ bone: ArtworkBone, at time: Double) -> Vec2 {
+        guard let controller, let binding = bone.controllerBinding else { return .zero }
+        let pose = binding.expressionPose(controller.expression?.value(at: time) ?? 0)
+        return binding.offset(controller.position.value(at: time)) + Vec2(0, pose.moveY)
+    }
+
     func authoredRotation(_ bone: ArtworkBone, at time: Double) -> Double {
         let rotation = bone.rotation?.value(at: time) ?? 0
         guard let follow = bone.follow else { return rotation }
-        let parent = bones.first { $0.id == bone.parentID }
-        let own = bone.rotation
-        let starts = [own?.keyframes.first?.time, parent?.rotation?.keyframes.first?.time,
-                      controller?.position.keyframes.first?.time].compactMap { $0 }
+        let driver = bone.followDriver ?? .combined
+        var sources: [ArtworkBone] = driver == .parent ? [] : [bone]
+        if driver == .combined || driver == .parent {
+            var visited = Set([bone.id])
+            var parent = bone.parentID
+            while let id = parent, visited.insert(id).inserted,
+                  let ancestor = bones.first(where: { $0.id == id }) {
+                sources.append(ancestor)
+                parent = driver == .parent ? ancestor.parentID : nil
+            }
+        }
+        var starts = driver == .controller ? [] : sources.compactMap { $0.rotation?.keyframes.first?.time }
+        if driver != .own, let start = controller?.position.keyframes.first?.time { starts.append(start) }
         guard follow.hasSway || !starts.isEmpty else { return rotation }
         return rotation + follow.rotationOffset(at: time, from: starts.min() ?? 0) { t in
-            let parentTurn = parent.map { ($0.rotation?.value(at: t) ?? 0) + controllerTurn($0, at: t) } ?? 0
-            return (own?.value(at: t) ?? 0) + parentTurn + controllerTurn(bone, at: t)
+            sources.reduce(0) { total, source in
+                let turn = driver == .controller ? 0 : (source.rotation?.value(at: t) ?? 0)
+                let steer = driver == .own ? 0 : controllerTurn(source, at: t)
+                return total + turn + steer
+            }
         }
     }
 
@@ -224,7 +253,8 @@ struct ArtworkRig: Codable, Equatable {
         guard bones.count <= 128 else { return [:] }
         let nodes = Dictionary(bones.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let rotations = nodes.mapValues { authoredRotation($0, at: time) + controllerTurn($0, at: time) }
-        let controllerPoint = controller?.position.value(at: time) ?? .zero
+        let drivenOffsets = nodes.mapValues { controlOffset($0, at: time) }
+        let expression = controller?.expression?.value(at: time) ?? 0
         func evaluate(_ turns: [UUID: Double] = [:], stretch: [UUID: Double] = [:]) -> [UUID: RigAffine] {
             var results: [UUID: RigAffine] = [:]
             var visiting = Set<UUID>()
@@ -234,11 +264,12 @@ struct ArtworkRig: Codable, Equatable {
                 defer { visiting.remove(id) }
                 let parent = bone.parentID.map(world) ?? .identity
                 let degrees = (rotations[id] ?? 0) + (turns[id] ?? 0)
-                let offset = bone.offset?.value(at: time) ?? .zero
+                let offset = (bone.offset?.value(at: time) ?? .zero) + (drivenOffsets[id] ?? .zero)
                 let angle = degrees * .pi / 180
                 let factor = stretch[id] ?? 1
                 let c = cos(angle) * factor, s = sin(angle) * factor
-                let rotation = simd_double3x3(columns: (SIMD3(c,s,0), SIMD3(-s,c,0), SIMD3(0,0,1)))
+                let scaleY = bone.controllerBinding?.expressionPose(expression).scaleY ?? 1
+                let rotation = simd_double3x3(columns: (SIMD3(c,s,0), SIMD3(-s * scaleY,c * scaleY,0), SIMD3(0,0,1)))
                 let matrix = parent.matrix * Self.translation(bone.start + offset) * rotation * Self.translation(bone.start * -1)
                 let frame = RigAffine(matrix)
                 results[id] = frame.isFinite ? frame : .identity
@@ -375,11 +406,13 @@ struct ArtworkRig: Codable, Equatable {
     mutating func traverse(_ visitor: inout AnimationTraversal) {
         if var control = controller {
             visitor.apply(&control.position)
+            visitor.apply(&control.expression)
             controller = control
         }
         for i in bones.indices {
             visitor.apply(&bones[i].rotation)
             visitor.apply(&bones[i].offset)
+            if let window = bones[i].follow?.window { bones[i].follow?.window = window.retimed(visitor.operation) }
         }
         if var items = constraints {
             for index in items.indices {

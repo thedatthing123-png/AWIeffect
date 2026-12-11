@@ -216,6 +216,9 @@ extension EffectRegistry {
     }
 
     static func puppetKind(_ effect: EffectInstance, _ index: Int, _ time: Double) -> PuppetPinKind {
+        if effect.bool("localDeform"), effect.puppetGroups?.contains(where: { $0.root == index && $0.pins.contains(index) }) == true {
+            return .starch
+        }
         if let kind = effect.params["pinK\(index)"]?.number(at: time),
            let value = PuppetPinKind.allCases.first(where: { Double($0.rawValue) == kind }) { return value }
         return (effect.params["pinS\(index)"]?.number(at: time) ?? 0) > 0.5 ? .starch : .position
@@ -232,12 +235,36 @@ extension EffectRegistry {
 
     static func puppetPins(_ e: EffectInstance, _ t: Double, useFollow: Bool = true) -> [SIMD4<Float>] {
         var out: [SIMD4<Float>] = []
+        var groupOffsets: [Int: Vec2] = [:]
+        let groups = e.bool("localDeform") ? (e.puppetGroups ?? []) : []
+        if useFollow {
+            for group in groups {
+                guard let motion = group.motion else { continue }
+                let driver: Animated<Vec2>?
+                if let source = group.driver, group.pins.contains(source),
+                   case .point(let track)? = e.params["pinD\(source)"] {
+                    driver = track
+                } else {
+                    driver = nil
+                }
+                let shift = group.bypassed == true ? .zero :
+                    motion.groupOffset(at: t, from: group.origin ?? 0, driver: driver,
+                                       phase: (group.phase ?? 0) * .pi / 180)
+                for pin in group.pins where pin != group.driver && pin != group.root {
+                    if groupOffsets[pin] == nil { groupOffsets[pin] = shift }
+                }
+            }
+        }
         var i = 0
         while let r = e.params["pinR\(i)"], out.count < 32 {
             let rest = r.point(at: t)
             var def = e.params["pinD\(i)"]?.point(at: t) ?? rest
-            if useFollow, case .point(let track)? = e.params["pinD\(i)"],
-               let follow = puppetFollow(e, i, at: t) {
+            if groups.contains(where: { $0.root == i && $0.pins.contains(i) }) {
+                def = rest
+            } else if let shift = groupOffsets[i] {
+                def = def + shift
+            } else if useFollow, case .point(let track)? = e.params["pinD\(i)"],
+                      let follow = puppetFollow(e, i, at: t) {
                 def = follow.position(track, at: t)
             }
             out.append(SIMD4(Float(rest.x), Float(rest.y), Float(def.x), Float(def.y)))
@@ -272,7 +299,8 @@ extension EffectRegistry {
             }
             let angle = Float((effect.params["pinA\(i)"]?.number(at: time) ?? 0) * .pi / 180)
             let scale = Float(min(4, max(0.25, (effect.params["pinZ\(i)"]?.number(at: time) ?? 100) / 100)))
-            return [pin, SIMD4(radii[i], Float(kind.rawValue), angle, scale)]
+            let root = effect.puppetGroups?.contains { $0.root == i && $0.pins.contains(i) } ?? false
+            return [pin, SIMD4(radii[i], root ? 4 : Float(kind.rawValue), angle, scale)]
         }
     }
 

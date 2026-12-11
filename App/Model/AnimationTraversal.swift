@@ -119,6 +119,18 @@ extension Layer {
     }
 
     private mutating func traverseEffect(_ i: Int, _ visit: inout AnimationTraversal) {
+        if var groups = effects[i].puppetGroups {
+            for index in groups.indices {
+                if let origin = groups[index].origin {
+                    let point = FollowMotionWindow(start: origin, end: origin)
+                    groups[index].origin = point.retimed(visit.operation).start
+                }
+                if let window = groups[index].motion?.window {
+                    groups[index].motion?.window = window.retimed(visit.operation)
+                }
+            }
+            effects[i].puppetGroups = groups
+        }
         if var source = effects[i].imported, let start = source.phaseOrigin {
             switch visit.operation {
             case .shift(let delta): source.phaseOrigin = start + delta
