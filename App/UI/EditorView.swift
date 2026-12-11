@@ -927,6 +927,7 @@ struct EditorView: View {
         state.orbit.pan = Vec2(p.x - Double(t.x) * k * cos(yaw), p.y - Double(t.y) * k)
     }
     @State private var puppetDragPin: Int?
+    @State private var puppetDragOffset = Vec2.zero
     @GestureState private var puppetTouchActive = false
     @State private var maskDrag: MaskDragSession?
     @State private var marqueeStart: CGPoint?
@@ -1007,14 +1008,19 @@ struct EditorView: View {
                         if let k = state.puppetPin(nearComp: point, reach: reach) {
                             state.selectedPuppetPin = k
                             if !state.puppetPlace, state.selectedLayer?.isLocked == false,
-                               !state.puppetUsesLocalDeformation || state.puppetKind(k).moves {
+                               !state.puppetUsesLocalDeformation || state.puppetKind(k).moves,
+                               let touch = state.layerLocal(fromComp: point), state.puppetPins.indices.contains(k) {
                                 puppetDragPin = k
+                                puppetDragOffset = state.puppetPins[k].current - touch
                                 state.beginPanelGesture("Move Pin")
                             }
                         }
                         if puppetDragPin == nil { puppetDragPin = -1 }
                     }
-                    if let k = puppetDragPin, k >= 0 { state.movePuppetPin(k, toComp: toComp(v.location, fit: fit)); return }
+                    if let k = puppetDragPin, k >= 0,
+                       let touch = state.layerLocal(fromComp: toComp(v.location, fit: fit)) {
+                        state.setPuppetPin(k, local: touch + puppetDragOffset)
+                    }
                     return
                 }
                 if canvasDragState == nil && panBase == nil && cameraStart == nil,
@@ -1062,6 +1068,7 @@ struct EditorView: View {
     private func finishPuppetDrag() {
         if let k = puppetDragPin, k >= 0, state.isLiveGesture { state.endPanelGesture() }
         puppetDragPin = nil
+        puppetDragOffset = .zero
     }
 
     /// Top-most layer under a point (other than the selected one).
