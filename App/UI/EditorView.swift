@@ -144,7 +144,7 @@ struct EditorView: View {
     private func startPen(_ target: PenTarget, _ style: PenStyle) {
         state.pause()
         penSession.reset()
-        if case .textGuide = target { state.canvasMode = .comp }
+        if case .textGuide = target, state.canvasMode == .orbit { state.viewMode = .comp }
         pen = (target, style)
     }
 
