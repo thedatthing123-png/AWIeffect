@@ -6,7 +6,7 @@ enum PenTarget: Equatable {
     case newShape
     case shapePath(UUID, UUID)
     case mask(UUID)
-    case textGuide(UUID)
+    case textGuide(UUID, editing: UUID?)
 }
 
 enum PenStyle: Equatable { case points, freehand }
@@ -48,21 +48,31 @@ extension EditorState {
         panel = .masks
     }
 
-    func addTextGuide(_ compPath: BezierPath, to id: UUID) {
+    func commitTextGuide(_ compPath: BezierPath, to id: UUID, editing guideID: UUID?) {
         guard let layer = project.layers.first(where: { $0.id == id }),
               layer.text != nil, !layer.isLocked else { return }
         let placement = displayPlacement(of: id)
             ?? Renderer.layerMatrix(layer, time: currentTime, renderScale: 1, includeEffects: false)
+        guard placement.determinant.isFinite, abs(placement.determinant) > 1e-12 else { return }
         let local = Self.maskLocal(compPath, placement: placement)
         guard local.vertices.allSatisfy({ vertex in
             [vertex.point, vertex.inTangent, vertex.outTangent].allSatisfy { $0.x.isFinite && $0.y.isFinite }
         }) else { return }
-        let guide = LayerMask(name: "Text Path", path: Animated(local), mode: .none)
-        mutate("Draw Text Path") { project in
-            guard let index = project.layers.firstIndex(where: { $0.id == id }) else { return }
-            project.layers[index].masks.append(guide)
-            project.layers[index].text?.pathMaskID = guide.id
-            project.layers[index].text?.onPath = true
+        if let guideID {
+            let time = currentTime
+            mutate("Edit Text Path") { project in
+                guard let index = project.layers.firstIndex(where: { $0.id == id }),
+                      let maskIndex = project.layers[index].masks.firstIndex(where: { $0.id == guideID }) else { return }
+                project.layers[index].masks[maskIndex].path.set(local, at: time)
+            }
+        } else {
+            let guide = LayerMask(name: "Text Path", path: Animated(local), mode: .none)
+            mutate("Draw Text Path") { project in
+                guard let index = project.layers.firstIndex(where: { $0.id == id }) else { return }
+                project.layers[index].masks.append(guide)
+                project.layers[index].text?.pathMaskID = guide.id
+                project.layers[index].text?.onPath = true
+            }
         }
     }
 
@@ -228,17 +238,33 @@ struct PenOverlay: View {
             }
         }
         .accessibilityElement(children: .ignore).accessibilityLabel("Pen canvas").accessibilityIdentifier("pen-canvas")
-        .onAppear { session.fit = fit; loadShapePath() }
+        .onAppear { session.fit = fit; loadPath() }
         .onChange(of: fit) { _, value in session.fit = value }
         }
         }
     }
 
-    private func loadShapePath() {
-        guard !session.loaded else { return }; session.loaded = true
-        if case .shapePath(let layer, let content) = target,
-           let p = state.shapePenPath(layer: layer, content: content) {
-            vertices = p.vertices; closed = p.closed
+    private func loadPath() {
+        guard !session.loaded else { return }
+        session.loaded = true
+        let path: BezierPath?
+        switch target {
+        case .shapePath(let layer, let content):
+            path = state.shapePenPath(layer: layer, content: content)
+        case .textGuide(let id, let guideID?):
+            if let transform = state.displayPlacement(of: id),
+               let layer = state.project.layers.first(where: { $0.id == id }),
+               let guide = layer.masks.first(where: { $0.id == guideID }) {
+                path = EditorState.maskLocal(guide.path.value(at: state.currentTime), placement: transform.inverse)
+            } else {
+                path = nil
+            }
+        default:
+            path = nil
+        }
+        if let path {
+            vertices = path.vertices
+            closed = path.closed
         }
     }
 
@@ -448,7 +474,7 @@ struct PenOverlay: View {
         case .newShape: state.addPathLayer(path)
         case .shapePath(let layer, let content): state.commitShapePen(path, layer: layer, content: content)
         case .mask(let id): state.addMask(path, to: id)
-        case .textGuide(let id): state.addTextGuide(path, to: id)
+        case .textGuide(let id, let guideID): state.commitTextGuide(path, to: id, editing: guideID)
         }
         done()
     }

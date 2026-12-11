@@ -144,26 +144,71 @@ struct TextStyleTab: View {
     }
 
     private func selectionCard(_ text: TextData, ids: [UInt32], sample: String) -> some View {
-        let index = TextStudioLogic.range(text, ids: ids)?.lowerBound ?? 0
-        let cs = text.charStyle(at: index) ?? TextCharStyle()
+        let styles = ids.map { text.charStyles?[$0] ?? TextCharStyle() }
+        let first = styles.first ?? TextCharStyle()
+        let selected = Set(ids)
+        let characterIDs = text.resolvedCharIDs
+        let time = state.currentTime
+        let layerColor = text.fill.value(at: time)
+        let colors = characterIDs.indices.compactMap { index -> RGBA? in
+            guard selected.contains(characterIDs[index]) else { return nil }
+            return text.baseColorOverride(forCharacter: index, ids: characterIDs) ?? layerColor
+        }
+        let firstColor = colors.first ?? layerColor
+        let mixedColor = Set(colors).count > 1
         return TSCard(title: sample, subtitle: "\(sample.count) selected") {
-            TSIconButton(icon: "arrow.uturn.backward", label: "Reset Selected Letters", tint: Theme.danger) {
-                setLetters(ids, "Reset Letters") { $0 = TextCharStyle() }
-            }
+            overrideMenu(ids, styles: styles)
             TSIconButton(icon: "xmark", label: "Deselect Letters") { session.selectedIDs = [] }
         } content: {
             fontButton(text, ids: ids, sample: sample)
-            if ids.contains(where: { text.charStyles?[$0]?.fontName != nil }) {
-                TSButton(title: "Use Layer Font", icon: "arrow.uturn.backward") {
-                    setLetters(ids, "Use Layer Font") { $0.fontName = nil }
-                }
+            TSColorRow(title: mixedColor ? "Color · Mixed" : "Color", color: firstColor) { color in
+                setLetters(ids, "Letter Color") { $0.fill = color }
             }
-            TSColorRow(title: "Color", color: text.baseColor(forCharacter: index, time: state.currentTime)) { c in setLetters(ids, "Letter Color") { $0.fill = c } }
-            letterScrub(ids, "Size", cs.sizePercent ?? 100, 10...400, unit: "%") { s, v in s.sizePercent = abs(v - 100) < 0.5 ? nil : v }
-            letterScrub(ids, "Raise", cs.baselineShift ?? 0, -300...300, unit: "px") { s, v in s.baselineShift = abs(v) < 0.01 ? nil : v }
-            TSColorRow(title: "Stroke Color", color: cs.strokeColor ?? .black) { c in setLetters(ids, "Letter Stroke") { $0.strokeColor = c } }
-            letterScrub(ids, "Stroke Width", cs.strokeWidth ?? 0, 0...60, unit: "px") { s, v in s.strokeWidth = v < 0.01 ? nil : v }
+            letterScrub(ids, Set(styles.map { $0.sizePercent ?? 100 }).count > 1 ? "Size · Mixed" : "Size",
+                        first.sizePercent ?? 100, 10...400, unit: "%") { style, value in
+                style.sizePercent = abs(value - 100) < 0.5 ? nil : value
+            }
+            letterScrub(ids, Set(styles.map { $0.baselineShift ?? 0 }).count > 1 ? "Raise · Mixed" : "Raise",
+                        first.baselineShift ?? 0, -300...300, unit: "px") { style, value in
+                style.baselineShift = abs(value) < 0.01 ? nil : value
+            }
+            TSColorRow(title: Set(styles.map { $0.strokeColor ?? .black }).count > 1 ? "Stroke Color · Mixed" : "Stroke Color",
+                       color: first.strokeColor ?? .black) { color in
+                setLetters(ids, "Letter Stroke") { $0.strokeColor = color }
+            }
+            letterScrub(ids, Set(styles.map { $0.strokeWidth ?? 0 }).count > 1 ? "Stroke Width · Mixed" : "Stroke Width",
+                        first.strokeWidth ?? 0, 0...60, unit: "px") { style, value in
+                style.strokeWidth = value < 0.01 ? nil : value
+            }
         }
+    }
+
+    private func overrideMenu(_ ids: [UInt32], styles: [TextCharStyle]) -> some View {
+        Menu {
+            Button("Use Layer Font") { setLetters(ids, "Use Layer Font") { $0.fontName = nil } }
+                .disabled(!styles.contains { $0.fontName != nil })
+            Button("Clear Letter Color") { setLetters(ids, "Clear Letter Color") { $0.fill = nil } }
+                .disabled(!styles.contains { $0.fill != nil })
+            Button("Reset Size") { setLetters(ids, "Reset Letter Size") { $0.sizePercent = nil } }
+                .disabled(!styles.contains { $0.sizePercent != nil })
+            Button("Reset Baseline") { setLetters(ids, "Reset Letter Baseline") { $0.baselineShift = nil } }
+                .disabled(!styles.contains { $0.baselineShift != nil })
+            Button("Clear Stroke") {
+                setLetters(ids, "Clear Letter Stroke") { $0.strokeWidth = nil; $0.strokeColor = nil }
+            }
+            .disabled(!styles.contains { $0.strokeWidth != nil || $0.strokeColor != nil })
+            Button("Reset Selected Letters", role: .destructive) {
+                setLetters(ids, "Reset Letters") { $0 = TextCharStyle() }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: TS.tap, height: TS.tap)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
+                .foregroundStyle(Theme.accentGlow)
+        }
+        .accessibilityLabel("Letter Style Overrides")
+        .disabled(styles.allSatisfy(\.isEmpty))
     }
 
     private func setLetters(_ ids: [UInt32], _ label: String, _ change: @escaping (inout TextCharStyle) -> Void) {
@@ -459,10 +504,10 @@ struct TextLayoutTab: View {
         let masks = layer?.masks ?? []
         HStack(spacing: 8) {
             TSButton(title: "Draw Path", icon: "pencil.line", tint: Theme.accentGlow) {
-                if let id = layer?.id { startPen(.textGuide(id), .freehand) }
+                if let id = layer?.id { startPen(.textGuide(id, editing: nil), .freehand) }
             }
             TSButton(title: "Pen Path", icon: "point.topleft.down.to.point.bottomright.curvepath") {
-                if let id = layer?.id { startPen(.textGuide(id), .points) }
+                if let id = layer?.id { startPen(.textGuide(id, editing: nil), .points) }
             }
         }
         TSToggleRow(title: "Text on Path", detail: masks.isEmpty ? "Draw a guide on the canvas to place text along it." : nil,
@@ -477,6 +522,11 @@ struct TextLayoutTab: View {
             if !choices.isEmpty {
                 TSMenuRow(title: "Guide Path", options: choices, selection: selection) { id in
                     state.editText("Choose Text Path") { $0.pathMaskID = id }
+                }
+            }
+            if let layer, let selection {
+                TSButton(title: "Edit Guide Points", icon: "slider.horizontal.below.rectangle") {
+                    startPen(.textGuide(layer.id, editing: selection), .points)
                 }
             }
             TSSegmented(options: [(TextAlignment.left, "Start"), (.center, "Center"), (.right, "End")],

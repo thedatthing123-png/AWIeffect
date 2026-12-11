@@ -367,6 +367,7 @@ struct AnimatorEditor: View {
                           selection: timing.resolvedOrder) { order in
                     editStagger("Stagger Order") { $0.order = order; $0.reversed = order == .reverse }
                 }
+                StaggerDistributionView(curve: timing.curve ?? .linear)
                 if timing.resolvedOrder == .shuffled {
                     TSNumberRow(title: "Seed", value: Double(timing.seed ?? 1), range: 0...9999, step: 1,
                                 onBegin: { state.beginEdit("Stagger Seed") },
@@ -374,6 +375,39 @@ struct AnimatorEditor: View {
                                 onEnd: { state.endEdit() })
                 }
             }
+        }
+    }
+
+    private struct StaggerDistributionView: View {
+        let curve: TextStagger.Curve
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 4) {
+                Canvas { context, size in
+                    let left: CGFloat = 10, right = size.width - 10
+                    let middle = size.height / 2
+                    var axis = Path()
+                    axis.move(to: CGPoint(x: left, y: middle))
+                    axis.addLine(to: CGPoint(x: right, y: middle))
+                    context.stroke(axis, with: .color(Theme.stroke), lineWidth: 1)
+                    for index in 0..<9 {
+                        let time = curve.progress(Double(index) / 8)
+                        let position = left + (right - left) * CGFloat(time)
+                        let mark = CGRect(x: position - 1.5, y: middle - 5, width: 3, height: 10)
+                        context.fill(Path(roundedRect: mark, cornerRadius: 1.5), with: .color(Theme.accentGlow))
+                    }
+                }
+                .frame(height: 22)
+                HStack {
+                    Text("First start")
+                    Spacer()
+                    Text("Last start")
+                }
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Theme.textDim)
+            }
+            .padding(.horizontal, 8)
+            .accessibilityHidden(true)
         }
     }
 
