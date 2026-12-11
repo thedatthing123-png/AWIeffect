@@ -251,7 +251,7 @@ extension EffectRegistry {
                     motion.groupOffset(at: t, from: group.origin ?? 0, driver: driver,
                                        phase: (group.phase ?? 0) * .pi / 180)
                 for pin in group.pins where pin != group.driver && pin != group.root {
-                    if groupOffsets[pin] == nil { groupOffsets[pin] = shift }
+                    if groupOffsets[pin] == nil { groupOffsets[pin] = shift * group.influence(of: pin) }
                 }
             }
         }

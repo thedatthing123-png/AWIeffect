@@ -237,11 +237,11 @@ extension EditorState {
         for pin in group.pins where pin != group.root && pin != group.driver && puppetKind(pin).moves {
             guard case .point(let track)? = effect.params["pinD\(pin)"],
                   let keys = FollowMotion.bake(track, from: start, to: end, fps: project.fps, value: { time in
-                      if let shift = shifts[time] { return track.value(at: time) + shift }
+                      if let shift = shifts[time] { return track.value(at: time) + shift * group.influence(of: pin) }
                       let shift = motion.groupOffset(at: time, from: group.origin ?? 0,
                                                      driver: driver, phase: (group.phase ?? 0) * .pi / 180)
                       shifts[time] = shift
-                      return track.value(at: time) + shift
+                      return track.value(at: time) + shift * group.influence(of: pin)
                   }) else { continue }
             baked[pin] = keys
         }
@@ -416,6 +416,7 @@ struct PuppetPanel: View {
                             editGroup(group.id, "Change Group Pins") {
                                 if included {
                                     $0.pins.removeAll { $0 == pin }
+                                    $0.weights?[pin] = nil
                                     if $0.root == pin { $0.root = nil }
                                     if $0.driver == pin { $0.driver = nil }
                                 } else { $0.pins.append(pin) }
@@ -441,6 +442,7 @@ struct PuppetPanel: View {
                       selection: group.driver) { value in
                 editGroup(group.id, "Set Group Driver") { $0.driver = value }
             }
+            followerWeight(group, pins: moving.filter { $0 != group.driver })
             TSButton(title: "Tune Dynamics", icon: "waveform.path", tint: Theme.accentGlow) {
                 activeGroup = group.id
                 editingGroups = false
@@ -450,6 +452,23 @@ struct PuppetPanel: View {
         .padding(10)
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.stroke))
+    }
+
+    @ViewBuilder private func followerWeight(_ group: PuppetPinGroup, pins: [Int]) -> some View {
+        if let pin = state.selectedPuppetPin.flatMap({ pins.contains($0) ? $0 : nil }) ?? pins.first {
+            TSMenuRow(title: "Follower Pin", options: pins.map { ($0, "Pin \($0 + 1)") }, selection: pin) {
+                state.selectedPuppetPin = $0
+            }
+            TSNumberRow(title: "Motion Weight", value: group.influence(of: pin) * 100, range: 0...100, step: 1, unit: "%",
+                        onBegin: { state.beginPanelGesture("Group Pin Weight") },
+                        onChange: { weight in
+                            editGroup(group.id, "Group Pin Weight") {
+                                var weights = $0.weights ?? [:]
+                                weights[pin] = weight
+                                $0.weights = weights
+                            }
+                        }, onEnd: state.endPanelGesture)
+        }
     }
 
     private func groupDynamics(_ group: PuppetPinGroup) -> some View {

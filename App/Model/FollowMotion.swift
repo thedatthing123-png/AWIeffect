@@ -10,12 +10,23 @@ struct PuppetPinGroup: Codable, Equatable, Identifiable {
     var origin: Double? = nil
     var phase: Double? = nil
     var bypassed: Bool? = nil
+    var weights: [Int: Double]? = nil
+
+    func influence(of pin: Int) -> Double {
+        let weight = weights?[pin] ?? 100
+        return weight.isFinite ? min(1, max(0, weight / 100)) : 1
+    }
 
     mutating func removePin(_ index: Int) {
         func remap(_ pin: Int) -> Int? { pin == index ? nil : (pin > index ? pin - 1 : pin) }
         pins = pins.compactMap(remap)
         driver = driver.flatMap(remap)
         root = root.flatMap(remap)
+        if let weights {
+            self.weights = weights.reduce(into: [:]) { updated, entry in
+                if let pin = remap(entry.key) { updated[pin] = entry.value }
+            }
+        }
     }
 }
 

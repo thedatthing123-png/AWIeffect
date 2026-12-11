@@ -84,7 +84,7 @@ final class PriorityEditingTests: XCTestCase {
         drive.insertKeyframe(Keyframe(time: 0, value: Vec2(0, 20)))
         drive.insertKeyframe(Keyframe(time: 0.5, value: Vec2(40, 20)))
         let fringe = PuppetPinGroup(name: "Fringe", pins: [0, 1, 2], driver: 1, root: 0,
-                                    motion: FollowMotion(sway: 9, bias: Vec2(0, 7)), origin: 0)
+                                    motion: FollowMotion(sway: 9, bias: Vec2(0, 7)), origin: 0, weights: [2: 35])
         let bow = PuppetPinGroup(name: "Bow", pins: [3], motion: FollowMotion(sway: 3), origin: 0)
         state.mutateLayer { layer in
             for pin in 0..<4 {
@@ -121,6 +121,7 @@ final class PriorityEditingTests: XCTestCase {
         XCTAssertEqual(remapped.pins, [0, 1])
         XCTAssertEqual(remapped.driver, 0)
         XCTAssertNil(remapped.root)
+        XCTAssertEqual(remapped.influence(of: 1), 0.35, accuracy: 1e-8)
     }
 
     @MainActor func testMoveToPlayheadPreservesLengthAndMovesAnimation() {
