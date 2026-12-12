@@ -6,6 +6,49 @@ final class RelightStudioTests: XCTestCase {
     private let width = 160
     private let height = 112
 
+    @MainActor func testLocalLightRendersOnlyOnItsOwnerAndKeepsAnimationOnReopen() throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("Metal unavailable") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try fixture(in: root)
+        var owner = project.layers[2]
+        owner.transform.position = Animated(Vec2(85, 70))
+        var spot = RelightLocalLight.starter(type: .spot, size: owner.size.staticValue, number: 1)
+        spot.position.insertKeyframe(Keyframe(time: 0, value: Vec2(-55, -12)))
+        spot.position.insertKeyframe(Keyframe(time: 1, value: Vec2(44, -12)))
+        spot.target.insertKeyframe(Keyframe(time: 0, value: Vec2(-38, 4)))
+        spot.target.insertKeyframe(Keyframe(time: 1, value: Vec2(32, 4)))
+        owner.relight?.localLights = [spot]
+        owner.relight?.sceneLights = false
+        owner.relight?.edgeRefinement = 0.65
+        owner.relight?.depthRange = 1.12
+        owner.relight?.reliefSoftness = 0.4
+        var neighbor = project.makeLayer(name: "Neighbor", content: .solid, size: Vec2(22, 22))
+        neighbor.transform.position = Animated(Vec2(182, 70))
+        neighbor.fill = Animated(RGBA(0.3, 0.6, 0.85))
+        neighbor.is3D = true
+        neighbor.receivesLightOverride = true
+        project.layers = [neighbor, owner]
+        let reopened = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(project))
+        XCTAssertEqual(reopened.layers[1].relight?.localLights, [spot])
+        var shifted = reopened.layers[1]
+        var edit = AnimationTraversal(operation: .shift(2))
+        shifted.traverseAnimations(&edit)
+        XCTAssertEqual(shifted.relight?.localLights?.first?.target.keyframeTimes, [2, 3])
+        let media: (String) -> URL = { root.appendingPathComponent($0) }
+        func render(_ time: Double) throws -> [UInt8] {
+            try XCTUnwrap(renderer.renderPixels(project: reopened, time: time, preserveAlpha: true, mediaURL: media)).rgba
+        }
+        let first = try render(0)
+        let last = try render(1)
+        let neighborPixel = (70 * 200 + 182) * 4
+        XCTAssertGreaterThan(first[neighborPixel + 3], 245)
+        XCTAssertEqual(Array(first[neighborPixel..<neighborPixel + 4]), Array(last[neighborPixel..<neighborPixel + 4]))
+        let change = zip(first, last).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+        XCTAssertGreaterThan(change, 1500)
+        XCTAssertTrue(stride(from: 3, to: first.count, by: 4).allSatisfy { first[$0] == last[$0] })
+    }
+
     @MainActor func testRelightComparisonLeavesAuthoredProjectIntact() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

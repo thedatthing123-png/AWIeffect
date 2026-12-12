@@ -695,7 +695,12 @@ struct EditorView: View {
                             .zIndex(50)
                     }
                 }
-                if state.canvasMode == .comp, pen == nil, state.panel == .transform || state.panel == .threeD || state.panel == .layerHome || state.panel == .scene3D || state.panel == .relight {
+                if state.panel == .relight, state.canvasMode == .comp, pen == nil {
+                    LiveReader(live: state.live) { _ in
+                        ClockReader(clock: state.clock) { _ in RelightCanvasControls(state: state, fit: fit) }
+                    }
+                }
+                if state.canvasMode == .comp, pen == nil, state.panel == .transform || state.panel == .threeD || state.panel == .layerHome || state.panel == .scene3D {
                     LiveReader(live: state.live) { _ in
                         ClockReader(clock: state.clock) { _ in AimGizmoOverlay(state: state, fit: fit) }
                     }

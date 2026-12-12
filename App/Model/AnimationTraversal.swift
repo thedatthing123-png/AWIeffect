@@ -114,6 +114,10 @@ extension Layer {
             visit.apply(&model3D!.lightAngle)
             visit.apply(&model3D!.lightIntensity)
         }
+        if var lights = relight?.localLights {
+            for i in lights.indices { lights[i].traverse(&visit) }
+            relight?.localLights = lights
+        }
         for i in effects.indices { traverseEffect(i, &visit) }
         traverseText(&visit)
     }

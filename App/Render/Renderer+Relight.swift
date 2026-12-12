@@ -1,7 +1,55 @@
 import Foundation
 import Metal
+import simd
 
 extension Renderer {
+    /// Match the plane basis used by the shading pass, including layer parenting and camera-independent motion.
+    static func relightWorld(_ layer: Layer, time: Double) -> simd_double4x4 {
+        var plane = layer
+        if !plane.is3D {
+            plane.transform.rotationX = Animated(0)
+            plane.transform.rotationY = Animated(0)
+        }
+        return layerWorld(plane, time: time)
+    }
+
+    static func relightLights(for layer: Layer, scene: [LightGPU], time: Double) -> [LightGPU] {
+        guard let surface = layer.activeRelight else { return scene }
+        let local = (surface.localLights ?? []).prefix(6).filter(\.enabled)
+        guard !local.isEmpty else { return surface.usesSceneLights ? scene : [] }
+        let basis = relightWorld(layer, time: time)
+        var result: [LightGPU] = local.compactMap { light in
+            let options = light.options
+            let xy = light.position.value(at: time)
+            let z = light.elevation.value(at: time)
+            let target = light.target.value(at: time)
+            let p = basis * SIMD4(xy.x, xy.y, -z, 1)
+            let aim = basis * SIMD4(target.x, target.y, 0, 1) - p
+            let n = SIMD3(aim.x, aim.y, aim.z)
+            let magnitude = simd_length(n)
+            let direction = magnitude > 1e-8 ? n / magnitude : SIMD3(0, 0, 1)
+            guard p.x.isFinite, p.y.isFinite, p.z.isFinite,
+                  abs(p.x) < 1e8, abs(p.y) < 1e8, abs(p.z) < 1e8 else { return nil }
+            let color = options.color.value(at: time)
+            let strength = min(8, max(0, options.intensity.value(at: time) / 100))
+            let radius = min(50_000, max(0, options.falloffRadius.value(at: time)))
+            let angle = min(175, max(1, options.coneAngle.value(at: time))) * .pi / 360
+            return LightGPU(posType: SIMD4(Float(p.x), Float(p.y), Float(p.z), options.type == .spot ? 1 : 0),
+                            dirCone: SIMD4(Float(direction.x), Float(direction.y), Float(direction.z), Float(cos(angle))),
+                            color: SIMD4(Float(color.r * strength), Float(color.g * strength), Float(color.b * strength),
+                                         Float(options.coneFeather.value(at: time) / 100)),
+                            falloff: SIMD4(Float(radius), 0, Float(options.shadowBlur), 0))
+        }
+        let fill = surface.localFill ?? 0.42
+        if !result.isEmpty, fill > 0 {
+            let value = Float(min(1, fill))
+            result.append(LightGPU(posType: SIMD4(0, 0, 0, 3), dirCone: .zero,
+                                   color: SIMD4(value, value, value, 0), falloff: .zero))
+        }
+        if surface.usesSceneLights { result.append(contentsOf: scene) }
+        return result
+    }
+
     func relightTexture(_ media: RelightMedia?, sourceTime: Double, layerID: UUID,
                         pass: RelightPass, mediaURL: (String) -> URL) -> MTLTexture? {
         guard let media else { return nil }

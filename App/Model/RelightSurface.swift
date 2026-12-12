@@ -39,6 +39,38 @@ struct GeneratedRelief: Codable, Equatable {
     var softness = 45.0
 }
 
+struct RelightLocalLight: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var name: String
+    var position: Animated<Vec2>
+    var elevation: Animated<Double>
+    var target = Animated(Vec2.zero)
+    var options: LightOptions
+    var enabled = true
+
+    static func starter(type: LightType, size: Vec2, number: Int) -> Self {
+        let extent = max(10, min(abs(size.x), abs(size.y)))
+        let name = number == 1 ? "Key Light" : "\(type.title) \(number)"
+        let position = Vec2(-abs(size.x) * 0.22, -abs(size.y) * 0.20)
+        let elevation = Animated(max(25, extent * 0.4))
+        let options = LightOptions(type: type, color: Animated(RGBA(1, 0.93, 0.84)), intensity: Animated(125),
+                                   coneAngle: Animated(85))
+        return Self(name: name, position: Animated(position), elevation: elevation, options: options)
+    }
+
+    mutating func traverse(_ visit: inout AnimationTraversal) {
+        visit.apply(&position)
+        visit.apply(&elevation)
+        visit.apply(&target)
+        visit.apply(&options.color)
+        visit.apply(&options.intensity)
+        visit.apply(&options.falloffRadius)
+        visit.apply(&options.coneAngle)
+        visit.apply(&options.coneFeather)
+        visit.apply(&options.shadowSpread)
+    }
+}
+
 struct RelightSurface: Codable, Equatable {
     var maps: [RelightPass: RelightMedia] = [:]
     var enabled = true
@@ -55,6 +87,14 @@ struct RelightSurface: Codable, Equatable {
     var reliefOcclusion: Double? = nil
     var preview: RelightPreview? = nil
     var splitPosition: Double? = nil
+    var localLights: [RelightLocalLight]? = nil
+    var sceneLights: Bool? = nil
+    var localFill: Double? = nil
+    var depthRange: Double? = nil
+    var edgeRefinement: Double? = nil
+    var reliefSoftness: Double? = nil
+
+    var usesSceneLights: Bool { sceneLights ?? (localLights == nil) }
 
     var hasSurface: Bool { generated != nil || !maps.isEmpty || preview != nil }
 }

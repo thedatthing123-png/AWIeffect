@@ -1,13 +1,14 @@
 import AVFoundation
 import ImageIO
 import SwiftUI
+import simd
 import UniformTypeIdentifiers
 
 struct RelightStudio: View {
     @ObservedObject var state: EditorState
     let layer: Layer
 
-    private enum Tab: String, CaseIterable { case prepare = "Prepare", light = "Light", compare = "Compare" }
+    private enum Tab: String, CaseIterable { case prepare = "Prepare", surface = "Surface", light = "Light", compare = "Compare" }
     @State private var tab: Tab = .prepare
     @State private var requestedPass: RelightPass?
     @State private var importing = false
@@ -16,13 +17,6 @@ struct RelightStudio: View {
     @State private var depthProgress = 0.0
     @State private var error: String?
     @State private var comparing = false
-    private var sceneLights: [Layer] {
-        (state.live.project ?? state.project).layers.filter { $0.content == .light && $0.light != nil }
-    }
-    private var activeSceneLight: Layer? {
-        let active = sceneLights.filter { $0.isActive(at: state.currentTime) }
-        return active.first { $0.light?.type == .point || $0.light?.type == .spot } ?? active.first
-    }
     private var material: RelightSurface { layer.relight ?? RelightSurface() }
 
     var body: some View {
@@ -36,9 +30,11 @@ struct RelightStudio: View {
                 VStack(alignment: .leading, spacing: 8) {
                     switch tab {
                     case .prepare: passes
-                    case .light:
+                    case .surface, .light:
                         LiveReader(live: state.live) { live in
-                            surface(live?.layers.first(where: { $0.id == layer.id })?.relight ?? material)
+                            let current = live?.layers.first(where: { $0.id == layer.id })?.relight ?? material
+                            if tab == .surface { surface(current) }
+                            else { lightWorkspace(current) }
                         }
                     case .compare: comparison
                     }
@@ -59,7 +55,7 @@ struct RelightStudio: View {
         .onChange(of: tab) { _, page in
             if page != .compare { endComparison() }
             if page != .light { state.relightLightID = nil }
-            else { state.relightLightID = activeSceneLight?.id }
+            else { state.relightLightID = material.localLights?.first?.id }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: layer.isImage ? [.image] : [.image, .movie]) { result in
             guard let pass = requestedPass else { return }
@@ -72,7 +68,7 @@ struct RelightStudio: View {
                     do {
                         try await state.importRelightPass(pass, from: url, layer: layer)
                         error = nil
-                        if pass == .depth || pass == .normal { showPass(pass == .depth ? .depth : .normals) }
+                        if pass == .depth || pass == .normal { showPass(.normals) }
                     }
                     catch { self.error = error.localizedDescription }
                 }
@@ -184,9 +180,11 @@ struct RelightStudio: View {
                 set("Relight Surface") { $0.enabled = value }
             })).frame(minHeight: 44)
                 .disabled(!material.hasSurface)
-            sceneLightControls
             if material.generated != nil || material.maps[.depth] != nil {
                 control("Relief Height", material, \.depth, 0...500, " px")
+                shapeControl("Depth Range", material, \.depthRange, fallback: 1, range: 10...200)
+                shapeControl("Relief Smoothness", material, \.reliefSoftness, fallback: 0)
+                shapeControl("Edge Refinement", material, \.edgeRefinement, fallback: 0)
                 Toggle("Invert Depth", isOn: toggle("Invert Depth", \.invertDepth)).frame(minHeight: 44)
                 Toggle("Relief Shadows", isOn: toggle("Relief Shadows", \.reliefShadows)).frame(minHeight: 44)
             }
@@ -213,90 +211,142 @@ struct RelightStudio: View {
         .disabled(layer.isLocked)
     }
 
-    @ViewBuilder private var sceneLightControls: some View {
-        TSSection(title: "Scene Light")
-        if activeSceneLight == nil {
-            Text("Add a light to see the surface respond.")
-                .font(.caption).foregroundStyle(Theme.textDim)
-        }
-        HStack(spacing: 6) {
-            TSButton(title: "Add Point", icon: "lightbulb", filled: activeSceneLight == nil) { addLight(.point) }
-            TSButton(title: "Add Spot", icon: "light.cylindrical.ceiling") { addLight(.spot) }
-        }
-        if !sceneLights.isEmpty {
-            Menu {
-                ForEach(sceneLights) { light in
-                    Button(light.name) { state.relightLightID = light.id }
+    private func lightWorkspace(_ surface: RelightSurface) -> some View {
+        let lights = surface.localLights ?? []
+        return VStack(alignment: .leading, spacing: 8) {
+            TSToggleRow(title: "Relight Surface", isOn: surface.hasSurface && surface.enabled) { enabled in
+                set("Relight Surface") { $0.enabled = enabled }
+            }.disabled(!surface.hasSurface)
+            if surface.hasSurface {
+                HStack(spacing: 7) {
+                    TSButton(title: lights.isEmpty ? "Add Key Light" : "Add Point", icon: "lightbulb",
+                             filled: lights.isEmpty) { addLight(.point) }
+                    TSButton(title: "Add Spot", icon: "light.cylindrical.ceiling") { addLight(.spot) }
+                }.disabled(lights.count >= 6)
+                if !lights.isEmpty { lightRail(lights) }
+                if let selected = lights.first(where: { $0.id == state.relightLightID }) {
+                    localLightCard(selected)
                 }
-            } label: {
-                Label(sceneLights.first(where: { $0.id == state.relightLightID })?.name ?? "Choose Light",
-                      systemImage: "lightbulb").frame(maxWidth: .infinity, minHeight: 44)
-                    .glass(radius: 9)
-            }
-            if let light = sceneLights.first(where: { $0.id == state.relightLightID }),
-               let options = light.light {
-                if !light.isActive(at: state.currentTime) {
-                    Text("This light is off or outside the playhead range.").font(.caption).foregroundStyle(Theme.textDim)
+                if !lights.isEmpty { shapeControl("Base Fill", surface, \.localFill, fallback: 0.42) }
+                TSToggleRow(title: "Use Scene Lights", detail: "Include the composition’s lights on this surface.",
+                            isOn: surface.usesSceneLights) { enabled in
+                    set("Use Scene Lights on Relight") { $0.sceneLights = enabled }
                 }
-                HStack {
-                    AWIColorWell("Light Color", selection: Binding(get: {
-                        Color(options.color.value(at: state.currentTime))
-                    }, set: { color in
-                        state.editSpatialLight(light.id, label: "Relight Color") { $0.light?.color.set(color.rgba, at: $1) }
-                    }))
-                    if options.type == .point || options.type == .spot {
-                        NumberField(value: light.transform.positionZ.value(at: state.currentTime), label: "Z", step: 1,
-                                    onDragBegin: { state.beginPanelGesture("Relight Depth") },
-                                    onDragEnd: state.endPanelGesture) { value in
-                            state.editSpatialLight(light.id, label: "Relight Depth") { $0.transform.positionZ.set(value, at: $1) }
-                        }
-                    }
-                }
-                .disabled(light.isLocked)
-                if options.type == .point || options.type == .spot {
-                    Text("Drag the light handle on the canvas to move it.")
-                        .font(.caption).foregroundStyle(Theme.textDim)
-                }
-                Group {
-                    lightControl("Intensity", light: light, key: \.intensity, range: 0...400, unit: "%")
-                    if options.type == .point || options.type == .spot {
-                        let radius = options.falloffRadius.value(at: state.currentTime)
-                        if radius > 0 {
-                            lightControl("Falloff Radius", light: light, key: \.falloffRadius,
-                                         range: 1...max(6000, ceil(radius)), unit: " px")
-                        }
-                        Button(radius > 0 ? "Unlimited Reach" : "Limit Reach") {
-                            let diagonal = hypot(Double(state.project.width), Double(state.project.height))
-                            let depth = abs(light.transform.positionZ.value(at: state.currentTime))
-                            let next = radius > 0 ? 0 : ceil(hypot(diagonal, depth) * 1.5)
-                            state.editSpatialLight(light.id, label: "Light Reach") { $0.light?.falloffRadius.set(next, at: $1) }
-                        }.frame(minHeight: 44)
-                    }
-                    if options.type == .spot {
-                        lightControl("Cone Angle", light: light, key: \.coneAngle, range: 1...180, unit: "°")
-                    }
-                }.disabled(light.isLocked)
-                TSButton(title: "Full Scene Lighting", icon: "slider.horizontal.3") {
-                    state.select(light.id)
-                    state.panel = .threeD
-                }
+            } else {
+                TSButton(title: "Prepare This Layer", icon: "square.3.layers.3d") { tab = .prepare }
             }
         }
+        .disabled(layer.isLocked)
     }
 
-    private func lightControl(_ title: String, light: Layer, key: WritableKeyPath<LightOptions, Animated<Double>>,
-                              range: ClosedRange<Double>, unit: String) -> some View {
-        let t = state.currentTime
-        let track = light.light?[keyPath: key] ?? Animated(0)
-        return TSNumberRow(title: title, value: track.value(at: t), range: range, step: 1, unit: unit,
-                           key: (track.hasKeyframe(at: t), track.isAnimated, {
-                               state.editSpatialLight(light.id, label: "Keyframe \(title)") { layer, time in
-                                   layer.light?[keyPath: key].toggleKeyframe(at: time)
-                               }
-                           }),
-                           onBegin: { state.beginEdit(title) }, onChange: { value in
-                               state.editSpatialLight(light.id, label: title) { $0.light?[keyPath: key].set(value, at: $1) }
-                           }, onEnd: state.endEdit)
+    private func lightRail(_ lights: [RelightLocalLight]) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(lights) { light in
+                    Button { state.relightLightID = light.id } label: {
+                        Label(light.name, systemImage: light.enabled ? "lightbulb.fill" : "lightbulb.slash")
+                            .font(.caption.weight(.semibold)).lineLimit(1)
+                            .padding(.horizontal, 12).frame(minHeight: 44)
+                            .background(state.relightLightID == light.id ? Theme.accent.opacity(0.35) : Theme.surface,
+                                        in: RoundedRectangle(cornerRadius: 9))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(state.relightLightID == light.id ? .isSelected : [])
+                }
+            }
+        }.scrollIndicators(.hidden)
+    }
+
+    private func localLightCard(_ light: RelightLocalLight) -> some View {
+        let time = state.currentTime
+        let xy = light.position.value(at: time)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                TSSection(title: light.name)
+                TSIconButton(icon: light.enabled ? "eye" : "eye.slash", label: "Toggle Local Light") {
+                    edit(light.id, "Toggle Local Light") { $0.enabled.toggle() }
+                }
+                TSIconButton(icon: "trash", label: "Remove Local Light", tint: Theme.danger) {
+                    set("Remove Local Light") { $0.localLights?.removeAll { $0.id == light.id } }
+                    state.relightLightID = material.localLights?.first(where: { $0.id != light.id })?.id
+                }
+            }
+            HStack(spacing: 6) {
+                NumberField(value: xy.x, label: "X", step: 0.1,
+                            onDragBegin: { state.beginPanelGesture("Move Local Light") },
+                            onDragEnd: state.endPanelGesture) { x in
+                    edit(light.id, "Move Local Light") {
+                        let xy = $0.position.value(at: time)
+                        $0.position.set(Vec2(x, xy.y), at: time)
+                    }
+                }
+                NumberField(value: xy.y, label: "Y", step: 0.1,
+                            onDragBegin: { state.beginPanelGesture("Move Local Light") },
+                            onDragEnd: state.endPanelGesture) { y in
+                    edit(light.id, "Move Local Light") {
+                        let xy = $0.position.value(at: time)
+                        $0.position.set(Vec2(xy.x, y), at: time)
+                    }
+                }
+                TSDiamond(filled: light.position.hasKeyframe(at: time), animated: light.position.isAnimated, label: "Light XY") {
+                    edit(light.id, "Key Local Light XY") { $0.position.toggleKeyframe(at: time) }
+                }
+            }
+            HStack {
+                AWIColorWell("Light Color", selection: Binding(get: { Color(light.options.color.value(at: time)) }, set: { color in
+                    edit(light.id, "Local Light Color") { $0.options.color.set(color.rgba, at: time) }
+                }))
+                TSDiamond(filled: light.options.color.hasKeyframe(at: time), animated: light.options.color.isAnimated, label: "Light Color") {
+                    edit(light.id, "Key Local Light Color") { $0.options.color.toggleKeyframe(at: time) }
+                }
+            }
+            lightTrack("Height", light, \.elevation, -5000...5000, " px")
+            lightTrack("Intensity", light, \.options.intensity, 0...600, "%")
+            let radius = light.options.falloffRadius.value(at: time)
+            if radius > 0 { lightTrack("Falloff Radius", light, \.options.falloffRadius, 1...50_000, " px") }
+            TSButton(title: radius > 0 ? "Unlimited Reach" : "Limit Reach", icon: "circle.dashed") {
+                let size = layer.size.value(at: time)
+                let next = radius > 0 ? 0 : max(10, hypot(hypot(size.x, size.y), light.elevation.value(at: time)) * 1.5)
+                edit(light.id, "Local Light Reach") { $0.options.falloffRadius.set(next, at: time) }
+            }
+            if light.options.type == .spot {
+                lightTrack("Cone Angle", light, \.options.coneAngle, 1...175, "°")
+                lightTrack("Cone Feather", light, \.options.coneFeather, 0...100, "%")
+                TSDiamond(filled: light.target.hasKeyframe(at: time), animated: light.target.isAnimated, label: "Spot Aim") {
+                    edit(light.id, "Key Spot Aim") { $0.target.toggleKeyframe(at: time) }
+                }
+            }
+            surfaceRow("Shadow Softness", light.options.shadowBlur, 0...60, " px") { value in
+                edit(light.id, "Local Shadow Softness") { $0.options.shadowBlur = value }
+            }
+        }
+        .padding(10)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.stroke))
+    }
+
+    private func lightTrack(_ name: String, _ light: RelightLocalLight,
+                            _ key: WritableKeyPath<RelightLocalLight, Animated<Double>>,
+                            _ range: ClosedRange<Double>, _ unit: String) -> some View {
+        let time = state.currentTime
+        let track = light[keyPath: key]
+        return TSNumberRow(title: name, value: track.value(at: time), range: range, step: 1, unit: unit,
+                           key: (track.hasKeyframe(at: time), track.isAnimated, {
+                               edit(light.id, "Key \(name)") { $0[keyPath: key].toggleKeyframe(at: time) }
+                           }), onBegin: { state.beginPanelGesture(name) },
+                           onChange: { value in edit(light.id, name) { $0[keyPath: key].set(value, at: time) } },
+                           onEnd: state.endPanelGesture)
+    }
+
+    private func edit(_ id: UUID, _ label: String, _ change: (inout RelightLocalLight) -> Void) {
+        state.editRelightLight(layer.id, id, label: label, change)
+    }
+
+    private func shapeControl(_ title: String, _ surface: RelightSurface, _ key: WritableKeyPath<RelightSurface, Double?>,
+                              fallback: Double, range: ClosedRange<Double> = 0...100) -> some View {
+        surfaceRow(title, (surface[keyPath: key] ?? fallback) * 100, range, "%") { value in
+            set(title) { $0[keyPath: key] = value / 100 }
+        }
     }
 
     private var comparison: some View {
@@ -316,7 +366,10 @@ struct RelightStudio: View {
                     .accessibilityLabel("Split Position")
             }
             if material.hasSurface {
-                TSButton(title: "Light This Layer", icon: "lightbulb", filled: true) { tab = .light }
+                TSButton(title: "Light This Layer", icon: "lightbulb", filled: true) {
+                    if material.localLights?.isEmpty != false && !layer.isLocked { addLight(.point) }
+                    else { tab = .light }
+                }
             }
             TSButton(title: comparing ? "Show Relight" : "Bypass Relight", icon: "eye") {
                 comparing.toggle()
@@ -333,7 +386,19 @@ struct RelightStudio: View {
     }
 
     private func addLight(_ type: LightType) {
-        state.relightLightID = state.addLight(type, select: false)
+        guard material.hasSurface, !layer.isLocked, (material.localLights?.count ?? 0) < 6 else { return }
+        let light = RelightLocalLight.starter(type: type, size: layer.size.value(at: state.currentTime),
+                                             number: (material.localLights?.count ?? 0) + 1)
+        set("Add Local Relight Light") {
+            $0.enabled = true
+            if $0.localLights == nil {
+                $0.sceneLights = false
+                $0.localLights = []
+            }
+            $0.localLights?.append(light)
+        }
+        tab = .light
+        state.relightLightID = light.id
     }
 
     private func estimateDepth() {
@@ -374,7 +439,7 @@ struct RelightStudio: View {
                     if $0.inkProtection == nil { $0.inkProtection = 65 }
                     if $0.lightWrap == nil { $0.lightWrap = 15 }
                 }
-                showPass(.depth)
+                showPass(.normals)
             } catch is CancellationError {
                 return
             } catch {
@@ -399,7 +464,7 @@ struct RelightStudio: View {
                 $0.lightWrap = 15
             }
         }
-        showPass(.depth)
+        showPass(.normals)
     }
 
     private func generationControl(_ title: String, _ key: WritableKeyPath<GeneratedRelief, Double>) -> some View {
@@ -436,8 +501,8 @@ struct RelightStudio: View {
                             _ change: @escaping (Double) -> Void) -> some View {
         HStack(spacing: 9) {
             Text(title).font(.caption).frame(width: 100, alignment: .leading)
-            ValueScrubber(value: value, range: range, step: 1, unit: unit, onBegin: { state.beginEdit(title) },
-                          onChange: change, onEnd: state.endEdit)
+            ValueScrubber(value: value, range: range, step: 1, unit: unit, onBegin: { state.beginPanelGesture(title) },
+                          onChange: change, onEnd: state.endPanelGesture)
                 .frame(height: 44)
                 .accessibilityLabel(title)
         }
@@ -453,7 +518,122 @@ struct RelightStudio: View {
     }
 }
 
+/// Handles stay on the artwork's XY plane. Height is edited independently in the inspector.
+struct RelightCanvasControls: View {
+    @ObservedObject var state: EditorState
+    let fit: CGRect
+    @State private var drag: Drag?
+    @GestureState private var touching = false
+
+    private struct Drag {
+        let offset: Vec2
+        let inverse: simd_double3x3
+        let light: UUID
+        let aim: Bool
+    }
+
+    var body: some View {
+        if let id = state.selectedLayerID,
+           let layer = (state.live.project ?? state.project).layers.first(where: { $0.id == id }),
+           let light = layer.relight?.localLights?.first(where: { $0.id == state.relightLightID }),
+           let matrix = state.displayPlacement(of: id),
+           abs(matrix.determinant) > 1e-10, fit.width > 0 {
+            let time = state.currentTime
+            let s = fit.width / CGFloat(max(state.project.width, 1))
+            let xy = light.position.value(at: time)
+            let aim = light.target.value(at: time)
+            let origin = point(xy, matrix: matrix, scale: s)
+            let target = light.options.type == .spot ? point(aim, matrix: matrix, scale: s) : nil
+            ZStack {
+                Canvas { context, size in
+                    if let origin, let target {
+                        context.stroke(ViewportStroke.path([origin, target], in: size), with: .color(Theme.warning),
+                                       style: StrokeStyle(lineWidth: 1.4, dash: [5, 4]))
+                    }
+                    let planeRadius = LightReachGeometry.section(radius: light.options.falloffRadius.value(at: time),
+                                                                  lightZ: light.elevation.value(at: time), planeZ: 0)
+                    if let radius = planeRadius {
+                        let points = (0...36).map { sample in
+                            let angle = Double(sample) * 2 * .pi / 36
+                            return point(xy + Vec2(cos(angle), sin(angle)) * radius, matrix: matrix, scale: s)
+                        }
+                        context.stroke(ViewportStroke.path(points, in: size), with: .color(Theme.playhead),
+                                       style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+                    }
+                }.allowsHitTesting(false)
+                if let origin {
+                    handle(isAim: false, position: origin, value: xy, layer: layer, light: light, matrix: matrix, scale: s)
+                }
+                if let target {
+                    handle(isAim: true, position: target, value: aim, layer: layer, light: light, matrix: matrix, scale: s)
+                }
+            }
+            .coordinateSpace(name: "relightCanvas")
+            .onChange(of: touching) { _, active in if !active { finish() } }
+            .onDisappear { finish() }
+        }
+    }
+
+    private func point(_ local: Vec2, matrix: simd_double3x3, scale: CGFloat) -> CGPoint? {
+        guard let comp = LayerPlacement.projected(local, by: matrix),
+              comp.x.isFinite, comp.y.isFinite, abs(comp.x) < 1e6, abs(comp.y) < 1e6 else { return nil }
+        return CGPoint(x: fit.minX + CGFloat(comp.x) * scale, y: fit.minY + CGFloat(comp.y) * scale)
+    }
+
+    private func handle(isAim: Bool, position: CGPoint, value: Vec2, layer: Layer, light: RelightLocalLight,
+                        matrix: simd_double3x3, scale: CGFloat) -> some View {
+        Image(systemName: isAim ? "scope" : "lightbulb.fill")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(isAim ? Theme.warning : Theme.stage)
+            .frame(width: 26, height: 26)
+            .background(isAim ? Theme.stage : Theme.warning, in: Circle())
+            .overlay(Circle().strokeBorder(Theme.warning, lineWidth: 1))
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+            .position(position)
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("relightCanvas"))
+                .updating($touching) { _, active, _ in active = true }
+                .onChanged { input in
+                    guard !layer.isLocked else { return }
+                    func comp(_ point: CGPoint) -> Vec2 {
+                        Vec2(Double((point.x - fit.minX) / scale), Double((point.y - fit.minY) / scale))
+                    }
+                    if drag == nil {
+                        let inverse = matrix.inverse
+                        guard let start = LayerPlacement.projected(comp(input.startLocation), by: inverse) else { return }
+                        drag = Drag(offset: value - start, inverse: inverse, light: light.id, aim: isAim)
+                        state.beginPanelGesture(isAim ? "Aim Local Light" : "Move Local Light")
+                    }
+                    guard let drag, drag.light == light.id, drag.aim == isAim,
+                          let point = LayerPlacement.projected(comp(input.location), by: drag.inverse) else { return }
+                    let next = point + drag.offset
+                    state.editRelightLight(layer.id, light.id, label: isAim ? "Aim Local Light" : "Move Local Light") {
+                        if isAim { $0.target.set(next, at: state.currentTime) }
+                        else { $0.position.set(next, at: state.currentTime) }
+                    }
+                }
+                .onEnded { _ in finish() })
+            .accessibilityLabel(isAim ? "Aim Local Spot" : "Move Local Light Position")
+    }
+
+    private func finish() {
+        guard drag != nil else { return }
+        drag = nil
+        state.endPanelGesture()
+    }
+}
+
 extension EditorState {
+    func editRelightLight(_ owner: UUID, _ light: UUID, label: String, _ change: (inout RelightLocalLight) -> Void) {
+        mutate(label) { project in
+            guard let index = project.layers.firstIndex(where: { $0.id == owner && !$0.isLocked }),
+                  let slot = project.layers[index].relight?.localLights?.firstIndex(where: { $0.id == light }) else { return }
+            if var value = project.layers[index].relight?.localLights?[slot] {
+                change(&value)
+                project.layers[index].relight?.localLights?[slot] = value
+            }
+        }
+    }
+
     func projectComparingRelight(_ source: Project) -> Project {
         guard panel == .relight, let id = selectedLayerID, relightComparisonLayer == id || relightPreview != nil,
               let index = source.layers.firstIndex(where: { $0.id == id && $0.supportsRelight }) else { return source }

@@ -179,6 +179,10 @@ final class EditorPolishUITests: XCTestCase {
         enabled.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         XCTAssertEqual(enabled.value as? String, "0")
         try XCUIScreen.main.screenshot().pngRepresentation.write(to: output.appendingPathComponent("relight-surface.png"))
+        app.buttons["Add Key Light"].firstMatch.tap()
+        XCTAssertTrue(app.images["Move Local Light Position"].firstMatch.waitForExistence(timeout: 5)
+                      || app.descendants(matching: .any)["Move Local Light Position"].firstMatch.exists)
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to: output.appendingPathComponent("relight-local-light.png"))
     }
 
     func testSmoothSceneIsDirectlyOnAdjustmentAndCamera() throws {

@@ -320,7 +320,7 @@ final class Renderer {
     struct LightPass {
         var w0: SIMD4<Float>; var w1: SIMD4<Float>; var w2: SIMD4<Float>; var normal: SIMD4<Float>
         var camPos: SIMD4<Float>; var tex: SIMD4<Float>; var count: SIMD4<UInt32>
-        var surface: SIMD4<Float>; var surfaceFlags: SIMD4<UInt32>; var finish: SIMD4<Float>
+        var surface: SIMD4<Float>; var surfaceFlags: SIMD4<UInt32>; var finish: SIMD4<Float>; var reliefShape: SIMD4<Float>
     }
 
     /// Active lights in world space for this frame.
@@ -417,7 +417,7 @@ final class Renderer {
         var pass = LightPass(w0: f4(W.columns.0), w1: f4(W.columns.1), w2: f4(W.columns.3), normal: f4(n), camPos: f4(camPos),
                              tex: SIMD4(Float(1 / density), Float(max(0.5, halfSize.x)), Float(-ext.x + 0.5 / density), Float(-ext.y + 0.5 / density)),
                              count: SIMD4(UInt32(min(lights.count, 8)), 0, 0, 0),
-                             surface: .zero, surfaceFlags: .zero, finish: .zero)
+                             surface: .zero, surfaceFlags: .zero, finish: .zero, reliefShape: SIMD4(1, 0, 0, 0))
         var normal: MTLTexture?
         var depth: MTLTexture?
         if let material = layer.activeRelight {
@@ -431,6 +431,9 @@ final class Renderer {
                                 Float(min(100, max(0, material.inkProtection ?? 0)) / 100),
                                 Float(min(100, max(0, material.reliefOcclusion ?? 80)) / 100),
                                 Float(min(1, max(0, material.splitPosition ?? 0.5))))
+            pass.reliefShape = SIMD4(Float(min(2, max(0.1, material.depthRange ?? 1))),
+                                     Float(min(1, max(0, material.edgeRefinement ?? 0))),
+                                     Float(min(1, max(0, material.reliefSoftness ?? 0))), 0)
             let estimatedDepth = material.maps[.depth]?.usesEstimatedDepth == true && depth != nil && normal == nil
             let maxNormalStrength = estimatedDepth ? 4.0 : 2.0
             pass.surface = SIMD4(Float(min(500, max(0, material.depth))), Float(min(maxNormalStrength, max(0, material.normalStrength / 100))),
@@ -982,7 +985,8 @@ final class Renderer {
                 }
             }
             let useRelight = layer.activeRelight != nil
-            let lit = (useRelight || layer.receivesLight) && !lights.isEmpty && layer.content != .model && layer.text?.text3D == nil
+            let layerLights = useRelight ? Self.relightLights(for: layer, scene: lights, time: time) : lights
+            let lit = (useRelight || layer.receivesLight) && !layerLights.isEmpty && layer.content != .model && layer.text?.text3D == nil
             let inspectRelight = layer.activeRelight?.preview != nil
             let needsLocal = inspectRelight || layer.boneMesh != nil || !pixelFX.isEmpty || !masks.isEmpty || layer.cutout != nil || dof > 0.5 || extrude > 0.5 || !blurMatrices.isEmpty || lit
             if !needsLocal, let path = Self.shapePath(layer, time: time) {
@@ -1069,7 +1073,7 @@ final class Renderer {
             // Shade the source before stylization and warps so the surface maps stay aligned.
             if useRelight && (lit || inspectRelight) {
                 let shaded = pool.acquire(width: local.width, height: local.height)
-                encodeLights(cb: cb, src: local, dst: shaded, layer: layer, time: time, camera: camera, lights: lights,
+                encodeLights(cb: cb, src: local, dst: shaded, layer: layer, time: time, camera: camera, lights: layerLights,
                              density: density, ext: ext, halfSize: hs, mediaURL: mediaURL)
                 current = shaded
             }
