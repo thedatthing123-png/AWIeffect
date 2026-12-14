@@ -98,7 +98,7 @@ struct MediaPickerView: View {
                 tabs
                 if failed > 0 { Text("\(failed) items could not be imported. Check that they are downloaded from iCloud and try again.").font(.caption).foregroundStyle(Theme.danger) }
                 grid
-                Button("\(libraryOnly ? "Import" : "Add") (\(selected.count)") { beginImport() }
+                Button("\(libraryOnly ? "Import" : "Add") (\(selected.count))") { beginImport() }
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(selected.isEmpty || busy)
                     .padding(.horizontal, 16)

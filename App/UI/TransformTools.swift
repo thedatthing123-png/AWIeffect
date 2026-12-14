@@ -61,18 +61,31 @@ struct TransformPanel: View {
                 transformTools
                 HStack(spacing: 0) {
                     keyTools
-                    LiveReader(live: state.live) { lp in
-                        if let l = (lp ?? state.project).layers.first(where: { $0.id == state.selectedLayerID }) {
-                            TransformToolBody(state: state, layer: l, tool: tool, positionAxisZ: $positionAxisZ)
+                    GeometryReader { area in
+                        let requiredHeight: CGFloat = tool == .position ? 158 : 138
+                        if area.size.height < requiredHeight {
+                            ScrollView {
+                                transformControl.frame(minHeight: requiredHeight)
+                            }
+                        } else {
+                            transformControl
                         }
                     }
-                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .padding(.bottom, 6)
             }
         }
         .onAppear { state.transformTool = tool.canvasTool }
         .awiSheet(isPresented: $showVelocity) { KeyframeVelocitySheet(state: state, property: tool.key).presentationDetents([.medium, .large]) }
+    }
+
+    private var transformControl: some View {
+        LiveReader(live: state.live) { project in
+            if let layer = (project ?? state.project).layers.first(where: { $0.id == state.selectedLayerID }) {
+                TransformToolBody(state: state, layer: layer, tool: tool, positionAxisZ: $positionAxisZ)
+            }
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// Keyframe + graph, always in the same spot.

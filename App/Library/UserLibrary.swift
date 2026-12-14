@@ -195,7 +195,7 @@ enum UserLibrary {
         let collection = Folder(name: "Molob 300k FREE Overlay Pack")
         let categories = packCategories.keys.sorted().map { Folder(name: $0, parent: collection.id) }
         let categoryIDs = Dictionary(uniqueKeysWithValues: categories.map { ($0.name, $0.id) })
-        let staging = root.appendingPathComponent(".pack-" + collection.id.uuidString, isDirectory: true)
+        let staging = fm.temporaryDirectory.appendingPathComponent("awi-overlay-pack-" + collection.id.uuidString, isDirectory: true)
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: staging) }
 

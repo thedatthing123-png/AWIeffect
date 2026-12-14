@@ -36,6 +36,8 @@ struct FlowGraphPanel: View {
     @State private var speedView = false
     @State private var family = "Easing"
     @State private var scrubbingHandle = false
+    @State private var clipboardEase: SavedEase?
+    @State private var presetRevision = 0
     @AppStorage("awi.myCurves") private var savedData = Data()
     private static var clipboard: SavedEase?
 
@@ -54,33 +56,41 @@ struct FlowGraphPanel: View {
             } else {
                 propertyChips
                 GeometryReader { available in
-                ScrollView {
-                    VStack(spacing: 10) {
-                        graph.frame(height: min(240, max(108, available.size.height - 52)))
-                        if current != nil {
-                            TSSegmented(options: [(false, "Value"), (true, "Speed")], selection: speedView) { speedView = $0 }
-                        }
-                        let families = state.graphTimeRemap ? ["Easing", "Motion"] : ["Easing", "Motion", "Loops"]
-                        TSSegmented(options: families.map { ($0, $0) }, selection: family) { family = $0 }
-                        presetColumn
-                        if let e = current, !speedView, e.interpolation != .bezier || e.curve != nil {
-                            Button("Edit Bézier Handles") {
-                                var custom = e
-                                custom.interpolation = .bezier
-                                custom.curve = nil
-                                custom.reversedSegment = nil
-                                if e.interpolation == .linear {
-                                    custom.out = .linearOut
-                                    custom.into = .linearIn
+                    ScrollViewReader { scroll in
+                        ScrollView {
+                            VStack(spacing: 10) {
+                                graph.frame(height: min(240, max(108, available.size.height - 52)))
+                                    .id("selected-curve")
+                                if current != nil {
+                                    TSSegmented(options: [(false, "Value"), (true, "Speed")], selection: speedView) { speedView = $0 }
                                 }
-                                apply(custom)
-                            }
-                            .frame(minHeight: 44)
+                                if let e = current, !speedView, e.interpolation != .bezier || e.curve != nil {
+                                    Button("Edit Bézier Handles") {
+                                        var custom = e
+                                        custom.interpolation = .bezier
+                                        custom.curve = nil
+                                        custom.reversedSegment = nil
+                                        if e.interpolation == .linear {
+                                            custom.out = .linearOut
+                                            custom.into = .linearIn
+                                        }
+                                        apply(custom)
+                                        presetRevision += 1
+                                    }
+                                    .frame(minHeight: 44)
+                                }
+                                let families = state.graphTimeRemap ? ["Easing", "Motion"] : ["Easing", "Motion", "Loops"]
+                                TSSegmented(options: families.map { ($0, $0) }, selection: family) { family = $0 }
+                                presetColumn
+                                controls
+                            }.padding(.horizontal, 12).padding(.bottom, 12)
+                                .frame(maxWidth: .infinity).contentShape(Rectangle())
                         }
-                        controls
-                    }.padding(.horizontal, 12).padding(.bottom, 12)
-                        .frame(maxWidth: .infinity).contentShape(Rectangle())
-                }.accessibilityIdentifier("graph-scroll")
+                        .accessibilityIdentifier("graph-scroll")
+                        .onChange(of: presetRevision) { _, _ in
+                            scroll.scrollTo("selected-curve", anchor: .top)
+                        }
+                    }
                 }
             }
         }
@@ -88,6 +98,7 @@ struct FlowGraphPanel: View {
         .onChange(of: state.graphTimeRemap) { _, remap in if remap && family == "Loops" { family = "Easing" } }
         .onChange(of: current?.curve?.kind) { _, _ in selectFamily() }
         .onAppear {
+            clipboardEase = Self.clipboard
             selectFamily()
             if let k = key, !state.animatedKeys.contains(k) { key = nil }
             if state.graphTimeRemap && state.selectedLayer?.timeRemap == nil { state.graphTimeRemap = false }
@@ -266,9 +277,11 @@ struct FlowGraphPanel: View {
                     paramRow(pb.0, value: c.b, range: pb.1) { v in var n = e; n.curve?.b = v; apply(n, continuous: true) }
                 }
                 HStack(spacing: 6) {
-                    small("Copy", "doc.on.doc") { Self.clipboard = e }
-                    small("Paste", "doc.on.clipboard") { if let c = Self.clipboard { apply(c) } }
-                        .disabled(Self.clipboard == nil || (state.graphTimeRemap && !Self.isAllowedForRemap(Self.clipboard?.curve?.kind)))
+                    small("Copy", "doc.on.doc") { Self.clipboard = e; clipboardEase = e }
+                    small("Paste", "doc.on.clipboard") {
+                        if let c = clipboardEase { apply(c); presetRevision += 1 }
+                    }
+                    .disabled(clipboardEase == nil || (state.graphTimeRemap && !Self.isAllowedForRemap(clipboardEase?.curve?.kind)))
                     small("Save", "star") {
                         var list = saved
                         var n = e; n.id = UUID(); n.name = "My Curve \(list.count + 1)"
@@ -373,7 +386,12 @@ struct FlowGraphPanel: View {
     private func presetTile(_ title: String, ease: SavedEase) -> some View {
         let on = current.map { $0.interpolation == ease.interpolation && $0.curve?.kind == ease.curve?.kind
             && (ease.curve != nil || ($0.out == ease.out && $0.into == ease.into)) } ?? false
-        return Button { if !on { apply(ease) } } label: {
+        return Button {
+            if !on {
+                apply(ease)
+                presetRevision += 1
+            }
+        } label: {
             HStack(spacing: 6) {
                 CurvePlot(ease: ease, speed: false, thumb: true).frame(width: 30, height: 22)
                 Text(title).font(.system(size: 11, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
