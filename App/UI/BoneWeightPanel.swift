@@ -22,7 +22,6 @@ struct BoneSkinControls: View {
                             }
                         }
                     } else {
-                        bindingCoverage
                         Button { state.bindBoneMesh() } label: {
                             Label(art.boneSkin == nil ? "Bind Mesh" : "Upgrade to Mesh",systemImage: "square.grid.3x3")
                                 .frame(maxWidth: .infinity,minHeight: 44)
@@ -30,6 +29,7 @@ struct BoneSkinControls: View {
                         }
                         .buttonStyle(PrimaryButtonStyle())
                         .accessibilityIdentifier("bone-weight-bind-mesh")
+                        bindingCoverage
                         if let legacy = art.boneSkin {
                             Text("Existing Puppet-based deformation is preserved until you rebind.").font(.caption2).foregroundStyle(Theme.textDim)
                             HStack {
@@ -98,6 +98,7 @@ struct BoneWeightPanel: View {
                     }
                     .buttonStyle(.plain)
                     if let owner = state.selectedIKLayer,owner.bone == nil {
+                        BoneSkinControls(state: state,workflow: .rigPieces)
                         if state.boneWeightArtworkID == nil {
                             Text("Artwork controlled by this rig").font(.caption.bold()).foregroundStyle(Theme.textDim)
                             ForEach(state.project.layers.filter { IKSolver.drivenIDs(owner: owner).contains($0.id) && !$0.isNull }) { piece in
@@ -106,7 +107,6 @@ struct BoneWeightPanel: View {
                                 }.buttonStyle(.plain)
                             }
                         }
-                        BoneSkinControls(state: state,workflow: .rigPieces)
                         if state.boneWeightArtworkID == nil { RigPositionControls(state: state) }
                     } else {
                         if state.boneWeightArtworkID == nil {

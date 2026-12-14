@@ -353,6 +353,7 @@ struct ArtworkRigStudio: View {
         let time = state.currentTime
         if let bone = poseRig.bones.first(where: { $0.id == selectedID }) {
             let ik = poseRig.constraint(on: bone.id)
+            posePad(bone.id, movesIK: ik != nil)
             if let ik {
                 let target = ik.target.value(at: time)
                 HStack {
@@ -363,11 +364,9 @@ struct ArtworkRigStudio: View {
                     }
                     .accessibilityLabel("Key IK Target")
                 }
-                posePad(bone.id, movesIK: true)
             } else {
                 Text("Bone Position").font(.caption.weight(.semibold)).foregroundStyle(Theme.textDim)
                 posePosition(bone, at: time)
-                posePad(bone.id, movesIK: false)
             }
             let angle = bone.rotation ?? Animated(0)
             TSNumberRow(title: "Rotation", value: angle.value(at: time), range: -360...360, step: 0.1, unit: "deg",
@@ -429,9 +428,8 @@ struct ArtworkRigStudio: View {
     private func posePad(_ id: UUID, movesIK: Bool) -> some View {
         let title = movesIK ? "Move IK Target" : "Move Bone"
         return VStack(alignment: .leading, spacing: 4) {
-        Toggle("Record Pad Motion", isOn: $recordPad).tint(Theme.accent)
         SwipePad(hint: recordPad ? "Swipe to record X/Y from the playhead" : (movesIK ? "Swipe to move the IK target" : "Swipe to move the selected bone"),
-                        gain: max(1, layer.size.value(at: state.currentTime).x), steady: true) { delta in
+                        gain: max(1, layer.size.value(at: state.currentTime).x), steady: true, minimumHeight: 66) { delta in
             let time = state.currentTime
             guard let projection = state.displayPlacement(of: layer.id),
                   let current = (state.live.project ?? state.project).layers.first(where: { $0.id == layer.id })?.artworkRig,
@@ -471,6 +469,7 @@ struct ArtworkRigStudio: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityIdentifier(movesIK ? "artwork-rig-ik-pad" : "artwork-rig-bone-pad")
+        Toggle("Record Pad Motion", isOn: $recordPad).tint(Theme.accent)
         }
         .disabled(layer.isLocked)
     }

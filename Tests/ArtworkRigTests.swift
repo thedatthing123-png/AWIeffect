@@ -15,7 +15,7 @@ final class ArtworkRigTests: XCTestCase {
         state.bindArtworkRig(try XCTUnwrap(state.selectedLayer), radius: nil)
         XCTAssertEqual(state.project.layers.map(\.id), [rectangle.id])
         let rig = try XCTUnwrap(state.selectedLayer?.artworkRig)
-        XCTAssertEqual(rig.mesh?.boneIDs, rig.bones.map(\.id))
+        XCTAssertEqual(rig.mesh?.boneIDs, [rectangle.id] + rig.bones.map(\.id))
 
         if let renderer = Renderer.shared {
             let artwork = state.project
