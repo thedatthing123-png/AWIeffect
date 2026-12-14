@@ -75,7 +75,7 @@ jobs:
         run: python3 -m unittest discover -s scripts/reference/tests
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: bash scripts/install_ci_xcodegen.sh
 
       - name: Prepare verified GLTFKit2 binary
         env:
@@ -250,7 +250,7 @@ jobs:
         run: python3 scripts/validate_metal.py
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: bash scripts/install_ci_xcodegen.sh
 
       - name: Prepare verified GLTFKit2 binary
         env:
