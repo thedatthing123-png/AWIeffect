@@ -26,8 +26,9 @@ kernel void fxBacklightScatter(texture2d<half, access::sample> src [[texture(0)]
     const float2 ray = light - pixel;
     const float distance = length((uv - p.b.xy) * size / max(size.x, size.y));
     const float cloud = exp(-pow(distance / max(p.b.z, 0.01), 1.65) * p.b.w);
+    if (cloud < 0.003 || (source.a == 0.0 && p.d.w == 0.0)) { dst.write(half4(source), gid); return; }
     float transmission = 1.0;
-    if (p.d.z > 0 && cloud > 0.003) {
+    if (p.d.z > 0) {
         float blocked = 0.0;
         for (uint i = 1; i <= 12; ++i) {
             const float u = float(i) / 13.0;

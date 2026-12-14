@@ -16,8 +16,12 @@ extension EffectRegistry {
             .number("haze", "Haze", 58, 0, 100, unit: "%"),
             .number("rim", "Edge Wrap", 38, 0, 100, unit: "%"),
             .number("occlusion", "Silhouette Blocking", 87, 0, 100, unit: "%"),
-            .toggle("extend", "Light in Transparent Space", true)
+            .toggle("extend", "Light in Transparent Space", true),
+            .number("bleed", "Air Padding", 96, 0, 512, unit: "px")
         ],
+        margin: { effect, time in
+            effect.bool("extend") && effect.number("intensity", time) > 0 ? effect.number("bleed", time) : 0
+        },
         stage: .pixels { ctx in
             guard ctx.num("intensity") > 0 else { return ctx.input }
             let origin = ctx.effect.point("center", ctx.time)

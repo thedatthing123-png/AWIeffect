@@ -182,6 +182,8 @@ struct RelightStudio: View {
                 .disabled(!material.hasSurface)
             if material.generated != nil || material.maps[.depth] != nil {
                 TSSection(title: "Depth and Shape")
+                Text("Range adjusts near-to-far contrast. Height sets how far the surface rises. Normal Strength changes how strongly it turns the light.")
+                    .font(.caption).foregroundStyle(Theme.textDim)
                 if material.maps[.depth]?.usesEstimatedDepth == true {
                     shapeControl("Depth Cleanup", material, \.depthCleanup, fallback: 0.72)
                     Text("Reduce blocky steps before turning depth into normals.")
