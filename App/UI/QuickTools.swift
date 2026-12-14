@@ -57,7 +57,7 @@ enum EffectSection: String, CaseIterable, Identifiable {
             ]),
             (.glow, [
                 "ae.glow", "ae.lensFlare", "awi.deepGlow", "awi.godRays", "awi.shapedLightSweep",
-                "awi10.lightSweep", "awi10.organicLightSweep", "awi10.volumetricBeam", "awi10.pointLight",
+                "awi10.lightSweep", "awi10.organicLightSweep", "awi10.volumetricBeam", "awi10.pointLight", "awi.volumetricBacklight",
                 "awi.edgeCurrent", "awi10.filmBloom", "awi15.prismGlow", "awi15.softGlow", "awi15.darkGlow", "awi15.hueGlow",
                 "awi15.lightWrap", "awi.outlineGlow", "awi.outerGlow", "awi.innerGlow", "awi16.glowScan", "awi7.energyBeam"
             ]),

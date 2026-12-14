@@ -83,6 +83,8 @@ final class DistortTransitionRemakeTests: XCTestCase {
         backlit.layers[0].effects = [light]
         let haze = try pixels(backlit)
         XCTAssertTrue(stride(from: 3, to: haze.count, by: 4).contains { plain[$0] == 0 && haze[$0] > 4 })
+        let extended = try XCTUnwrap(renderer.renderImage(project: backlit, time: 0.5, maxDimension: 160, mediaURL: media))
+        try XCTUnwrap(extended.pngData()).write(to: output.appendingPathComponent("backlight-extended.png"))
         light.params["extend"] = .toggle(false)
         backlit.layers[0].effects = [light]
         let confined = try pixels(backlit)

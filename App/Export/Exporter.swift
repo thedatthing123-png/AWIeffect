@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import AVFoundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -356,7 +357,16 @@ final class Exporter {
         // Audio pass: mix every audible layer to AAC, then mux with the video (no re-encode).
         guard let audioURL = try await Self.renderAudio(project: project, start: start, end: end, mediaURL: mediaURL, isCancelled: { self.cancelled }) else {
             if cancelled { throw ExportError.cancelled }
-            try FileManager.default.moveItem(at: videoURL, to: url)
+            // Both files are in the same temporary directory. Publish the finished video in one step.
+            let result = videoURL.withUnsafeFileSystemRepresentation { source in
+                url.withUnsafeFileSystemRepresentation { destination in
+                    guard let source, let destination else { return false }
+                    return Darwin.rename(source, destination) == 0
+                }
+            }
+            if !result {
+                throw ExportError.writer("Could not finalize the video file.")
+            }
             progress(1)
             return url
         }
