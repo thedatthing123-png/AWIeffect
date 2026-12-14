@@ -52,10 +52,14 @@ extension EditorState {
     }
 
     func bindArtworkRig(_ layer: Layer, radius: Double?) {
-        guard case let .image(fileName, _, _) = layer.content else { return }
-        let url = mediaURL(fileName)
+        guard Self.isSceneArtwork(layer) else { return }
         let halfSize = layer.size.value(at: currentTime) * 0.5
-        let mask = Self.artworkRigAlpha(at: url)
+        let mask: (alpha: [UInt8], width: Int, height: Int)?
+        if case let .image(fileName, _, _) = layer.content {
+            mask = Self.artworkRigAlpha(at: mediaURL(fileName))
+        } else {
+            mask = nil
+        }
         mutate("Bind Artwork") { project in
             guard let i = project.layers.firstIndex(where: { $0.id == layer.id }),
                   !project.layers[i].isLocked, var rig = project.layers[i].artworkRig else { return }

@@ -307,7 +307,7 @@ struct ArtworkRigStudio: View {
     private var weightControls: some View {
         VStack(alignment: .leading, spacing: 8) {
             let mesh = rig.mesh
-            TSSegmented(options: [(true, "Local Bind"), (false, "Whole Image")], selection: local, label: "Bind Coverage") { local = $0 }
+            TSSegmented(options: [(true, "Local Bind"), (false, "Whole Layer")], selection: local, label: "Bind Coverage") { local = $0 }
             if local {
                 ValueScrubber(value: bindRadius, range: 4...1200, step: 1, unit: " px",
                               onChange: { bindRadius = $0 })

@@ -50,7 +50,7 @@ enum EffectSection: String, CaseIterable, Identifiable {
         var result: [String: EffectSection] = [:]
         let families: [(EffectSection, [String])] = [
             (.threeD, EffectRegistry.batch17.map(\.id) + [
-                "awi20.flip", "awi10.cardTilt", "awi.amref.e3dc893f46bd6", "awi.amref.e52053df16be1",
+                "awi20.flip", "awi10.cardTilt", "awi.deskCRT", "awi.amref.e3dc893f46bd6", "awi.amref.e52053df16be1",
                 "awi.amref.ef1f2a785b8af", "awi.amref.efc60eccebd05", "awi.amref.e77bf324369ab",
                 "awi.amref.e54bb2887bbf3", "awi.amref.e81d6711ee96b", "awi.amref.e228c81dec835",
                 "awi.amref.e0fb0e4c76b45", "awi.amref.ec2da1b62e988", "awi.amref.e4cc43ae57f09"

@@ -994,7 +994,7 @@ struct RigPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PanelHeader(state: state, title: "Rig Studio", showKeyNav: false)
+            PanelHeader(state: state, title: "Legacy Rig", showKeyNav: false)
             if let l = state.selectedLayer {
                 let hasWeights = l.bone != nil || state.rigArtwork?.boneMesh != nil || state.selectedIKLayer != nil
                 HStack(spacing: 8) {

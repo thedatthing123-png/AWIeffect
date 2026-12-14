@@ -198,10 +198,17 @@ final class EditorState: ObservableObject {
     var canvasProject: Project { boneMeshDisplayProject(live.project ?? project) }
     var rigRestArtworkID: UUID? { boneWeightArtworkID ?? (boneRestEditing ? rigArtworkID : nil) }
     var usesArtworkRigStudio: Bool {
-        guard let layer = selectedLayer, layer.isImage else { return false }
-        if layer.artworkRig != nil { return true }
-        return layer.boneMesh == nil && selectedIKLayer == nil
-            && !project.layers.contains { $0.bone?.artworkID == layer.id }
+        guard let layer = selectedLayer, Self.isSceneArtwork(layer) else { return false }
+        return layer.artworkRig != nil || !usesLegacyRigStudio
+    }
+
+    var usesLegacyRigStudio: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-uiTesting-rigAuthoring") { return true }
+        #endif
+        guard let layer = selectedLayer, layer.artworkRig == nil else { return false }
+        return layer.bone != nil || layer.boneMesh != nil || selectedIKLayer != nil
+            || project.layers.contains { $0.bone?.artworkID == layer.id }
     }
     func boneMeshDisplayProject(_ original: Project) -> Project {
         var shown = original

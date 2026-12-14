@@ -224,6 +224,25 @@ extension EditorState {
         }
     }
 
+    var ungroupedPuppetPositionPins: [Int] {
+        let grouped = Set(puppetEffect?.puppetGroups?.flatMap(\.pins) ?? [])
+        return puppetPins.indices.filter { !grouped.contains($0) && puppetKind($0).moves }
+    }
+
+    /// Pins are assigned in placement order so the editor can lay down root, driver, then followers.
+    @discardableResult func addPuppetSpringGroup() -> UUID? {
+        let pins = ungroupedPuppetPositionPins
+        guard puppetUsesLocalDeformation, let layer = selectedLayer, !layer.isLocked,
+              pins.count >= 3, (puppetEffect?.puppetGroups?.count ?? 0) < 32 else { return nil }
+        let groups = puppetEffect?.puppetGroups ?? []
+        let span = min(layer.size.value(at: currentTime).x, layer.size.value(at: currentTime).y)
+        let group = PuppetPinGroup(name: "Spring \(groups.count + 1)", pins: pins, driver: pins[1], root: pins[0],
+                                   motion: FollowMotion(limit: min(100, max(8, span * 0.18))), origin: layer.inPoint)
+        editPuppetGroups("Add Puppet Spring Group") { $0.append(group) }
+        selectedPuppetPin = group.driver
+        return group.id
+    }
+
     func bakePuppetGroup(_ group: PuppetPinGroup) {
         guard let layer = selectedLayer, let index = selectedIndex, let slot = puppetEffectIndex,
               let effect = puppetEffect, group.motion != nil, group.bypassed != true, !layer.isLocked else { return }
@@ -292,6 +311,7 @@ struct PuppetPanel: View {
     @State private var dynamics = false
     @State private var editingGroups = false
     @State private var activeGroup: UUID?
+    @State private var scopeOpen = false
     @State private var recordPad = false
     @State private var padTake: MotionPadTake?
     @State private var pinInput: (origin: Vec2, inverse: simd_double3x3)?
@@ -314,8 +334,9 @@ struct PuppetPanel: View {
                     VStack(alignment: .leading, spacing: 7) {
                         if state.puppetPlace { placeControls }
                         else if editingGroups { groupControls }
-                        else if dynamics, let group = currentGroup { groupDynamics(group) }
+                        else if dynamics { dynamicsWorkspace }
                         else { poseControls }
+                        if let layer = state.selectedLayer { layerScope(layer) }
                         if let effect = state.puppetEffect, state.puppetPlace || (!editingGroups && !dynamics) {
                             VStack(alignment: .leading, spacing: 5) {
                                 if !state.puppetUsesLocalDeformation {
@@ -346,6 +367,56 @@ struct PuppetPanel: View {
         return groups.first { $0.id == activeGroup } ?? groups.first
     }
 
+    @ViewBuilder private var dynamicsWorkspace: some View {
+        if let group = currentGroup {
+            groupDynamics(group)
+        } else {
+            VStack(alignment: .leading, spacing: 7) {
+                TSSection(title: "Spring Groups")
+                Text("Place three Position pins in order. Start at the base, put the driver where you’ll animate, then add the follower on the loose end.")
+                    .font(.caption).foregroundStyle(Theme.textDim)
+                TSButton(title: "Add Spring Group", icon: "waveform.path", filled: true) {
+                    activeGroup = state.addPuppetSpringGroup()
+                }.disabled(!state.puppetUsesLocalDeformation || state.ungroupedPuppetPositionPins.count < 3)
+            }
+            poseControls
+        }
+    }
+
+    private func layerScope(_ layer: Layer) -> some View {
+        let parent = state.project.layers.first { $0.id == layer.parentID }
+        let candidates = state.project.layers.filter {
+            $0.groupID == layer.groupID && !$0.isAudioOnly && $0.content != .camera
+                && $0.content != .light && $0.content != .adjustment && state.canParent(to: $0.id)
+        }
+        return DisclosureGroup(isExpanded: $scopeOpen) {
+            VStack(alignment: .leading, spacing: 7) {
+                if case .precomp = layer.content {
+                    Text("Pins bend the combined picture from inside this precomp. Open it to pose its layers separately.")
+                        .font(.caption).foregroundStyle(Theme.textDim)
+                    TSButton(title: "Open Precomp", icon: "square.stack.3d.up") { state.openPrecomp() }
+                } else {
+                    Text("Pins bend this layer. To bend several layers together, multi-select them, pre-compose, then add pins to the precomp.")
+                        .font(.caption).foregroundStyle(Theme.textDim)
+                }
+                TSMenuRow(title: "Transform Parent", options: [(nil as UUID?, "None")] + candidates.map { (Optional($0.id), $0.name) },
+                          selection: layer.parentID) { id in
+                    if id != layer.parentID { state.setParent(id) }
+                }
+                Text("A parent moves, rotates, and scales this layer with it. Animate a pin to drive local spring follow-through.")
+                    .font(.caption).foregroundStyle(Theme.textDim)
+            }
+            .padding(.vertical, 6)
+        } label: {
+            Label(parent.map { "Scope · Parented to \($0.name)" } ?? "Layer Scope & Parenting", systemImage: "square.stack")
+                .lineLimit(1)
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44, alignment: .leading)
+        }
+        .padding(.horizontal, 9)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+    }
+
     private var groupControls: some View {
         let groups = state.puppetEffect?.puppetGroups ?? []
         return VStack(alignment: .leading, spacing: 10) {
@@ -363,6 +434,13 @@ struct PuppetPanel: View {
                     activeGroup = group.id
                 }
                 .disabled(groups.count >= 32)
+                if state.ungroupedPuppetPositionPins.count >= 3 && groups.count < 32 {
+                    TSButton(title: "Add Spring Group", icon: "waveform.path") {
+                        activeGroup = state.addPuppetSpringGroup()
+                        editingGroups = false
+                        dynamics = true
+                    }
+                }
             }
         }
     }
@@ -480,6 +558,7 @@ struct PuppetPanel: View {
         return VStack(alignment: .leading, spacing: 8) {
             groupPicker(state.puppetEffect?.puppetGroups ?? [])
             TSSection(title: group.name)
+            groupMotionGuide(group)
             TSToggleRow(title: "Preview Group Motion", isOn: group.bypassed != true) { enabled in
                 editGroup(group.id, "Preview Group Motion") { $0.bypassed = enabled ? nil : true }
             }
@@ -496,6 +575,26 @@ struct PuppetPanel: View {
             if let pin = state.selectedPuppetPin, let effect = state.puppetEffect {
                 DisclosureGroup("Individual Pin Motion") { pinDynamics(pin, effect: effect) }
             }
+        }
+    }
+
+    @ViewBuilder private func groupMotionGuide(_ group: PuppetPinGroup) -> some View {
+        if let driver = group.driver {
+            let track = state.puppetEffect?.params["pinD\(driver)"]
+            let keyed = (track?.keyframeTimes.count ?? 0) > 1
+            let action = keyed ? "Open Driver in Pose" : "Keyframe Driver in Pose"
+            TSButton(title: action, icon: "point.topleft.down.curvedto.point.bottomright.up") {
+                state.selectedPuppetPin = driver
+                if !keyed { state.puppetAnimate = true }
+                dynamics = false
+            }
+            Text(keyed
+                 ? "Play or scrub around the driver’s keys. Followers lag and settle while the anchored root holds."
+                 : "Pin \(driver + 1) drives this group. Set its position at two times, then play to see the followers lag.")
+                .font(.caption).foregroundStyle(Theme.textDim)
+        } else {
+            Text("Choose a Motion Driver in Groups to follow a pin, or turn on Continuous Sway for motion on its own.")
+                .font(.caption).foregroundStyle(Theme.textDim)
         }
     }
 

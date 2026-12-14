@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SHARDS = ['core', 'effects-a', 'effects-b', 'renders', 'ui', 'text-core',
           'text-motion-a', 'text-motion-b', 'general-premades']
 EFFECT_A = {'EffectTests', 'GlowLightRemakeTests', 'ShakeBlurRemakeTests',
-            'DistortTransitionRemakeTests', 'StylizeRetroRemakeTests',
+            'DistortTransitionRemakeTests', 'CinematicEffectsTests', 'StylizeRetroRemakeTests',
             'EffectsPhaseOneTests', 'RenewColorEffectsTests', 'BackgroundColorRemakeTests'}
 EFFECT_B = {'DataEffectTests', 'DCTEffectTests', 'DistanceEffectTests', 'Expansion50EffectTests',
             'FlowEffectTests', 'PoissonEffectTests', 'ProjectionEffectTests',
@@ -22,6 +22,8 @@ TEXT = {'CraftPresets33Tests', 'TextPresetLibraryTests', 'TextStudioTests',
 SCOPES = {
     'text-studio': ['TextStudioTests', 'TextStudioEngineTests', 'TextGraphEditorTests', 'TextTests',
                     'Text3DTests', 'TextPresetLibraryTests', 'TextWorkspaceUITests', 'RenewCanvasTests'],
+    'cinematic-rig': ['CinematicEffectsTests', 'DistortTransitionRemakeTests', 'ArtworkRigTests', 'RigAuthoringUITests',
+                      'PriorityEditingTests', 'RigOverhaulTests'],
     'core-polish': ['RelightStudioTests', 'DistortTransitionRemakeTests', 'SmoothSceneTests', 'AnimationTimingTests', 'EditorPolishUITests'],
     'spatial-light': ['RelightStudioTests', 'ThreeDTests', 'EditorPolishUITests', 'Model3DSceneTests', 'Text3DTests'],
     'motion-rig': ['AnimationTimingTests', 'AnimationTimingUITests', 'ArtworkRigTests', 'RigOverhaulTests',

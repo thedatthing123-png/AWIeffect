@@ -2,6 +2,31 @@ import XCTest
 @testable import AWIeffect
 
 final class ArtworkRigTests: XCTestCase {
+    @MainActor func testNewShapeUsesArtworkStudioAndBindsWithoutTimelineBones() throws {
+        var project = Project.new(name: "Shape Rig", width: 160, height: 160, fps: 30, duration: 2, background: RGBA(0, 0, 0, 0))
+        let rectangle = project.makeLayer(name: "Rectangle", content: .shape(.rectangle), size: Vec2(41, 105))
+        project.layers = [rectangle]
+        let store = ProjectStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let state = EditorState(project: project, store: store)
+        state.select(rectangle.id)
+        XCTAssertTrue(state.usesArtworkRigStudio)
+        XCTAssertFalse(state.usesLegacyRigStudio)
+        state.addArtworkBone(rectangle.id, from: Vec2(0, 0), to: Vec2(0, -42))
+        state.bindArtworkRig(try XCTUnwrap(state.selectedLayer), radius: nil)
+        XCTAssertEqual(state.project.layers.map(\.id), [rectangle.id])
+        let rig = try XCTUnwrap(state.selectedLayer?.artworkRig)
+        XCTAssertEqual(rig.mesh?.boneIDs, rig.bones.map(\.id))
+
+        if let renderer = Renderer.shared {
+            let artwork = state.project
+            let media: (String) -> URL = { URL(fileURLWithPath: $0) }
+            let rest = try XCTUnwrap(renderer.renderPixels(project: artwork, time: 0, preserveAlpha: true, mediaURL: media)).rgba
+            state.mutateLayer { $0.artworkRig?.bones[0].rotation = Animated(40) }
+            let pose = try XCTUnwrap(renderer.renderPixels(project: state.project, time: 0, preserveAlpha: true, mediaURL: media)).rgba
+            XCTAssertNotEqual(rest, pose)
+        }
+    }
+
     func testRigGazeAndBlinkStayIndependentAndEditable() throws {
         let left = ArtworkBone(name: "Left Eye", start: .zero, end: Vec2(20, 0),
                                controllerBinding: ArtworkRigBinding(moveX: 12, expressionScaleY: -80))

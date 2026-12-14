@@ -713,7 +713,7 @@ struct EditorView: View {
                                     ArtworkRigOverlay(state: state, layer: layer, fit: fit)
                                 } else if state.boneWeightArtworkID != nil {
                                     BoneWeightCanvasOverlay(state: state,fit: fit)
-                                } else {
+                                } else if state.panel == .boneWeight || state.usesLegacyRigStudio {
                                 BoneOverlay(state: state, fit: fit)
                                 RigJointSelectionOverlay(state: state, fit: fit)
                                 RigEndpointOverlay(state: state, fit: fit)

@@ -76,6 +76,39 @@ final class PriorityEditingTests: XCTestCase {
         XCTAssertNil(state.puppetEffect?.params["pinA1"])
     }
 
+    @MainActor func testQuickPuppetSpringKeepsItsPinRolesWhenParented() throws {
+        let state = editor(scene())
+        state.select(state.project.layers[0].id)
+        state.ensurePuppet()
+        state.mutateLayer {
+            for pin in 0..<3 {
+                let rest = Animated(Vec2(0, Double(pin * 5)))
+                $0.effects[0].params["pinR\(pin)"] = .point(rest)
+                $0.effects[0].params["pinD\(pin)"] = .point(rest)
+            }
+        }
+        let groupID = try XCTUnwrap(state.addPuppetSpringGroup())
+        state.mutateLayer {
+            var driver = Animated(Vec2(0, 5))
+            driver.keyframes = [Keyframe(time: 0, value: Vec2(0, 5), interpolation: .linear),
+                                Keyframe(time: 0.6, value: Vec2(16, 5), interpolation: .linear)]
+            $0.effects[0].params["pinD1"] = .point(driver)
+        }
+        let effect = try XCTUnwrap(state.puppetEffect)
+        let group = try XCTUnwrap(effect.puppetGroups?.first)
+        XCTAssertEqual(group.id, groupID)
+        XCTAssertEqual(group.root, 0)
+        XCTAssertEqual(group.driver, 1)
+        XCTAssertTrue(state.ungroupedPuppetPositionPins.isEmpty)
+        let parent = state.project.layers[1].id
+        state.setParent(parent)
+        XCTAssertEqual(state.selectedLayer?.parentID, parent)
+        XCTAssertEqual(state.puppetEffect, effect)
+        let pins = EffectRegistry.puppetPins(effect, 0.4)
+        XCTAssertEqual(pins[0].x, pins[0].z)
+        XCTAssertNotEqual(pins[2].x, pins[2].z)
+    }
+
     @MainActor func testGroupedPuppetKeepsRootsAndDriverStableAndBakesFollowers() throws {
         let state = editor(scene())
         state.selectedLayerID = state.project.layers[0].id

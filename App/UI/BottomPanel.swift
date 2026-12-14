@@ -95,8 +95,15 @@ struct BottomPanel: View {
                 case .rig:
                     if state.usesArtworkRigStudio, let layer = state.selectedLayer {
                         ArtworkRigStudio(state: state, layer: layer).id(layer.id)
-                    } else {
+                    } else if state.usesLegacyRigStudio {
                         RigPanel(state: state)
+                    } else {
+                        VStack(spacing: 8) {
+                            PanelHeader(state: state, title: "Rig Studio", showKeyNav: false)
+                            Text("Select artwork to place bones and bind a mesh.")
+                                .font(.subheadline).foregroundStyle(Theme.textDim)
+                                .padding(.bottom, 12)
+                        }
                     }
                 case .boneWeight: BoneWeightPanel(state: state)
                 case .relight:
