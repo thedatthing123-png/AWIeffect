@@ -122,37 +122,41 @@ struct TextPanel: View {
             if state.selectedLayer?.text != nil {
                 tabBar
                 Divider().overlay(Theme.stroke)
-                ScrollViewReader { scroll in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 10) {
-                            switch tab {
-                            case .style: TextStyleTab(state: state)
-                            case .layout: TextLayoutTab(state: state, startPen: startPen)
-                            case .animate:
-                                if let text = state.selectedLayer?.text, text.animators.contains(where: { $0.importedStart != nil }) {
-                                    HStack {
-                                        Text("Imported Motion Speed").font(.caption).foregroundStyle(Theme.textDim)
-                                        ValueScrubber(value: (text.importedAnimationSpeed ?? 1) * 100, range: 10...400, step: 1,
-                                                      unit: "%", onBegin: { state.beginEdit("Imported Text Speed") },
-                                                      onChange: { percent in state.mutateLayer { $0.text?.importedAnimationSpeed = percent / 100 } },
-                                                      onEnd: { state.endEdit() })
-                                            .frame(height: 44)
-                                            .accessibilityLabel("Imported Motion Speed")
+                if tab == .presets {
+                    TextPresetBrowser(state: state)
+                } else {
+                    ScrollViewReader { scroll in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 10) {
+                                switch tab {
+                                case .style: TextStyleTab(state: state)
+                                case .layout: TextLayoutTab(state: state, startPen: startPen)
+                                case .animate:
+                                    if let text = state.selectedLayer?.text, text.animators.contains(where: { $0.importedStart != nil }) {
+                                        HStack {
+                                            Text("Imported Motion Speed").font(.caption).foregroundStyle(Theme.textDim)
+                                            ValueScrubber(value: (text.importedAnimationSpeed ?? 1) * 100, range: 10...400, step: 1,
+                                                          unit: "%", onBegin: { state.beginEdit("Imported Text Speed") },
+                                                          onChange: { percent in state.mutateLayer { $0.text?.importedAnimationSpeed = percent / 100 } },
+                                                          onEnd: { state.endEdit() })
+                                                .frame(height: 44)
+                                                .accessibilityLabel("Imported Motion Speed")
+                                        }
                                     }
+                                    TextAnimateTab(state: state) { id in
+                                        withAnimation(.easeOut(duration: 0.2)) { scroll.scrollTo(id, anchor: .top) }
+                                    }
+                                case .presets: EmptyView()
+                                case .threeD: Text3DTab(state: state)
                                 }
-                                TextAnimateTab(state: state) { id in
-                                    withAnimation(.easeOut(duration: 0.2)) { scroll.scrollTo(id, anchor: .top) }
-                                }
-                            case .presets: TextPresetBrowser(state: state, scrolls: false)
-                            case .threeD: Text3DTab(state: state)
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 24)
+                            .disabled(state.selectedLayer?.isLocked == true)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 24)
-                        .disabled(state.selectedLayer?.isLocked == true)
+                        .id(tabRaw)
+                        .transaction { $0.animation = nil }
                     }
-                    .id(tabRaw)
-                    .transaction { $0.animation = nil }
                 }
             }
         }

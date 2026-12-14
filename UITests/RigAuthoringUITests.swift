@@ -254,6 +254,33 @@ final class RigAuthoringUITests: XCTestCase {
 
 
 final class TextWorkspaceUITests: XCTestCase {
+    func testPremadeApplyStaysVisibleWhileBrowsing() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTesting", "-uiTesting-letterAuthoring"]
+        app.launch()
+        let presets = app.buttons["Text Studio Tab Presets"]
+        XCTAssertTrue(presets.waitForExistence(timeout: 15))
+        app.buttons["Expand Text Studio"].tap()
+        presets.tap()
+        let browser = app.scrollViews["text-premades-scroll"]
+        XCTAssertTrue(browser.waitForExistence(timeout: 6))
+        let apply = app.buttons["text-premade-apply"]
+        XCTAssertTrue(apply.exists)
+        let footerY = apply.frame.midY
+        browser.swipeUp()
+        XCTAssertEqual(apply.frame.midY, footerY, accuracy: 1)
+        browser.swipeDown()
+        let first = app.buttons["Page Rise"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        if !first.isHittable { browser.swipeUp() }
+        first.tap()
+        XCTAssertTrue(apply.isEnabled)
+        try capture("text-premades-motion")
+        apply.tap()
+        XCTAssertTrue(app.buttons["Remove"].firstMatch.isEnabled)
+    }
+
     func testScopedFontsAndWorkspaceTabsKeepOneTextLayer() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

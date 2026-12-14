@@ -5,8 +5,6 @@ import SwiftUI
 /// Applying adds a removable preset group; the user's own animators and styles are never deleted.
 struct TextPresetBrowser: View {
     @ObservedObject var state: EditorState
-    /// false when the host already scrolls (the grid then lays out at full height).
-    var scrolls: Bool = true
 
     @State private var kind: TextPresetKind = .animation
     @State private var category: String? = nil
@@ -28,22 +26,31 @@ struct TextPresetBrowser: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            TSSegmented(options: TextPresetKind.allCases.map { ($0, $0.title) }, selection: kind,
-                        label: "Text Premades") { kind = $0 }
-            searchField
-            chips
-            if kind != .look { timingControls }
-            if scrolls {
-                ScrollView(.vertical, showsIndicators: true) { grid.padding(.bottom, 8) }
-            } else {
-                grid
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 9) {
+                    TSSegmented(options: TextPresetKind.allCases.map { ($0, $0.title) }, selection: kind,
+                                label: "Text Premades") { kind = $0 }
+                    searchField
+                    chips
+                    if kind != .look { timingControls }
+                    grid
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
             }
+            .accessibilityIdentifier("text-premades-scroll")
+            .scrollDismissesKeyboard(.interactively)
+            Divider().overlay(Theme.stroke)
             actionBar
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(Theme.panel)
         }
-        .padding(.horizontal, 16)
+        .disabled(layer?.isLocked == true)
         .onChange(of: kind) { _, _ in category = nil; selectedID = nil }
         .onChange(of: search) { _, _ in selectedID = nil }
+        .onChange(of: layer?.id) { _, _ in selectedID = nil; duration = nil }
     }
 
     // MARK: Parts
@@ -181,6 +188,7 @@ struct TextPresetBrowser: View {
                     .foregroundStyle(Color.white)
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("text-premade-apply")
             .disabled(id == nil || layer == nil)
 
             Button { if let appliedGroup { state.removeTextPresetGroup(appliedGroup) } } label: {
