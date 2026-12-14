@@ -332,11 +332,11 @@ struct PuppetPanel: View {
             ScrollView {
                 LiveReader(live: state.live) { _ in
                     VStack(alignment: .leading, spacing: 7) {
+                        if let layer = state.selectedLayer { layerScope(layer) }
                         if state.puppetPlace { placeControls }
                         else if editingGroups { groupControls }
                         else if dynamics { dynamicsWorkspace }
                         else { poseControls }
-                        if let layer = state.selectedLayer { layerScope(layer) }
                         if let effect = state.puppetEffect, state.puppetPlace || (!editingGroups && !dynamics) {
                             VStack(alignment: .leading, spacing: 5) {
                                 if !state.puppetUsesLocalDeformation {
@@ -581,16 +581,23 @@ struct PuppetPanel: View {
     @ViewBuilder private func groupMotionGuide(_ group: PuppetPinGroup) -> some View {
         if let driver = group.driver {
             let track = state.puppetEffect?.params["pinD\(driver)"]
-            let keyed = (track?.keyframeTimes.count ?? 0) > 1
+            let keyCount = track?.keyframeTimes.count ?? 0
+            let keyed = keyCount > 1
             let action = keyed ? "Open Driver in Pose" : "Keyframe Driver in Pose"
             TSButton(title: action, icon: "point.topleft.down.curvedto.point.bottomright.up") {
                 state.selectedPuppetPin = driver
-                if !keyed { state.puppetAnimate = true }
+                if !keyed {
+                    state.puppetAnimate = true
+                    let pins = state.puppetPins
+                    if keyCount == 0, pins.indices.contains(driver) {
+                        state.setPuppetPin(driver, local: pins[driver].current)
+                    }
+                }
                 dynamics = false
             }
             Text(keyed
                  ? "Play or scrub around the driver’s keys. Followers lag and settle while the anchored root holds."
-                 : "Pin \(driver + 1) drives this group. Set its position at two times, then play to see the followers lag.")
+                 : "Pin \(driver + 1) drives this group. Open it in Pose, move to a different frame, then drag the pin and play.")
                 .font(.caption).foregroundStyle(Theme.textDim)
         } else {
             Text("Choose a Motion Driver in Groups to follow a pin, or turn on Continuous Sway for motion on its own.")

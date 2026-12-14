@@ -100,13 +100,60 @@ final class PriorityEditingTests: XCTestCase {
         XCTAssertEqual(group.root, 0)
         XCTAssertEqual(group.driver, 1)
         XCTAssertTrue(state.ungroupedPuppetPositionPins.isEmpty)
+        let child = try XCTUnwrap(state.selectedLayerID)
         let parent = state.project.layers[1].id
         state.setParent(parent)
         XCTAssertEqual(state.selectedLayer?.parentID, parent)
         XCTAssertEqual(state.puppetEffect, effect)
+        state.select(parent)
+        state.mutateLayer {
+            var travel = Animated(Vec2(80, 64))
+            travel.keyframes = [Keyframe(time: 0, value: Vec2(80, 64), interpolation: .linear),
+                                Keyframe(time: 0.4, value: Vec2(110, 64), interpolation: .linear)]
+            $0.transform.position = travel
+        }
+        let composed = Renderer.resolveParenting(state.project, time: 0.4)
+        let placement = try XCTUnwrap(composed.layers.first { $0.id == child })
+        XCTAssertEqual(placement.transform.position.value(at: 0.4).x, 70, accuracy: 0.01)
+        XCTAssertEqual(placement.effects.first, effect)
+
+        state.select(child)
         let pins = EffectRegistry.puppetPins(effect, 0.4)
         XCTAssertEqual(pins[0].x, pins[0].z)
         XCTAssertNotEqual(pins[2].x, pins[2].z)
+        state.bakePuppetGroup(group)
+        let baked = try XCTUnwrap(state.puppetEffect)
+        XCTAssertNil(baked.puppetGroups?.first?.motion)
+        XCTAssertEqual(EffectRegistry.puppetPins(baked, 0.4)[2].z, pins[2].z, accuracy: 0.001)
+        XCTAssertEqual(state.selectedLayer?.parentID, parent)
+    }
+
+    @MainActor func testPuppetOnPrecompBendsBothPiecesWithoutEditingTheirPins() throws {
+        let renderer = try XCTUnwrap(Renderer.shared)
+        var contents = scene()
+        contents.layers[0].fill = Animated(RGBA(1, 0.1, 0.2))
+        contents.layers[1].fill = Animated(RGBA(0.1, 0.35, 1))
+        var project = scene()
+        project.precomps = [contents]
+        let layer = project.makeLayer(name: "Two Pieces", content: .precomp(id: contents.id), size: Vec2(128, 128))
+        project.layers = [layer]
+        let state = editor(project)
+        state.select(layer.id)
+        let media: (String) -> URL = { URL(fileURLWithPath: $0) }
+        let before = try XCTUnwrap(renderer.renderPixels(project: state.project, time: 0.4, preserveAlpha: true, mediaURL: media)).rgba
+
+        state.ensurePuppet()
+        state.mutateLayer {
+            $0.effects[0].params["pinR0"] = .point(Animated(.zero))
+            $0.effects[0].params["pinD0"] = .point(Animated(Vec2(0, 28)))
+            $0.effects[0].params["pinF0"] = .number(Animated(70))
+        }
+        let after = try XCTUnwrap(renderer.renderPixels(project: state.project, time: 0.4, preserveAlpha: true, mediaURL: media)).rgba
+        for x in [40, 80] {
+            let column = (0..<128).map { ($0 * 128 + x) * 4 + 3 }
+            XCTAssertTrue(column.contains { before[$0] != after[$0] }, "Artwork at x=\(x) should move")
+        }
+        XCTAssertEqual(state.project.precomps.first?.layers, contents.layers)
     }
 
     @MainActor func testGroupedPuppetKeepsRootsAndDriverStableAndBakesFollowers() throws {
