@@ -218,10 +218,7 @@ enum TextPresetLibrary {
             cue.group = group
             layer.text!.fontCues = (layer.text!.fontCues ?? []) + [cue]
         }
-        if layer.text!.text3D == nil, let material = preset.material {
-            layer.text!.text3D = material
-            layer.text!.text3DGroup = group
-        }
+        if let material = preset.material { applyMaterial(material, group: group, to: &layer.text!) }
         if let effects = preset.effects?(s, d) {
             layer.effects += effects.map { effect in
                 var effect = effect
@@ -252,7 +249,7 @@ enum TextPresetLibrary {
             st.glow = glow
         }
         t.style = st.isEmpty ? nil : st
-        if let o = look.text3D { t.text3D = o; t.text3DGroup = g }
+        if let o = look.text3D { applyMaterial(o, group: g, to: &t) }
         layer.text = t
         layer.effects += look.makeEffects()
     }
@@ -265,6 +262,13 @@ enum TextPresetLibrary {
     /// Removes a preset group: its animators, or the look parts it added. Everything else stays.
     static func removePresetGroup(_ group: String, from layer: inout Layer) {
         removeGroups(where: { $0 == group }, from: &layer)
+    }
+
+    private static func applyMaterial(_ material: Text3DOptions, group: String, to text: inout TextData) {
+        let backup = Text3DPremadeBackup(group: group, previous: text.text3D, previousGroup: text.text3DGroup)
+        text.text3DPremadeBackups = (text.text3DPremadeBackups ?? []) + [backup]
+        text.text3D = material
+        text.text3DGroup = group
     }
 
     private static func removeGroups(where match: (String) -> Bool, from layer: inout Layer) {
@@ -281,6 +285,20 @@ enum TextPresetLibrary {
             st.shadows.removeAll { $0.group.map(match) ?? false }
             if let g = st.glow?.group, match(g) { st.glow = nil }
             t.style = st.isEmpty ? nil : st
+        }
+        if var backups = t.text3DPremadeBackups {
+            for index in backups.indices.reversed() where match(backups[index].group) {
+                let backup = backups.remove(at: index)
+                if t.text3DGroup == backup.group {
+                    t.text3D = backup.previous
+                    t.text3DGroup = backup.previousGroup
+                }
+                if index < backups.count, backups[index].previousGroup == backup.group {
+                    backups[index].previous = backup.previous
+                    backups[index].previousGroup = backup.previousGroup
+                }
+            }
+            t.text3DPremadeBackups = backups.isEmpty ? nil : backups
         }
         if let g = t.text3DGroup, match(g) { t.text3D = nil; t.text3DGroup = nil }
         layer.text = t

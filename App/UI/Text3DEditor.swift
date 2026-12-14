@@ -28,7 +28,11 @@ struct Text3DTab: View {
                             let existing = layer.text?.text3D
                             layer.text?.text3D = existing ?? Text3DOptions()
                             layer.is3D = true
-                        } else { layer.text?.text3D = nil }
+                        } else {
+                            layer.text?.text3D = nil
+                            layer.text?.text3DGroup = nil
+                            layer.text?.text3DPremadeBackups = nil
+                        }
                     }
                     state.endEdit()
                 }

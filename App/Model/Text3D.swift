@@ -50,6 +50,11 @@ struct Text3DMaterial: Codable, Equatable {
         transmission = try c.decodeIfPresent(Animated<Double>.self, forKey: .transmission) ?? d.transmission
     }
 
+    mutating func traverse(_ visit: inout AnimationTraversal) {
+        visit.apply(&color); visit.apply(&metalness); visit.apply(&roughness); visit.apply(&emission)
+        visit.apply(&clearcoat); visit.apply(&opacity); visit.apply(&transmission)
+    }
+
     /// Named looks for the 3D text presets (front, bevel and sides use the same look unless edited).
     static let presets: [(name: String, material: Text3DMaterial)] = [
         ("Chrome", chrome), ("Gold", gold), ("Glass", glass), ("Toon", toonLook),
@@ -64,6 +69,12 @@ struct Text3DMaterial: Codable, Equatable {
     static let neon = Text3DMaterial(color: RGBA(0.2, 0.95, 1.0), metalness: 0, roughness: 0.5, emission: 2.5)
     static let stone = Text3DMaterial(color: RGBA(0.52, 0.5, 0.47), metalness: 0, roughness: 0.92)
     static let plastic = Text3DMaterial(color: RGBA(0.16, 0.42, 1.0), metalness: 0, roughness: 0.35, clearcoat: 0.6)
+}
+
+struct Text3DPremadeBackup: Codable, Equatable {
+    var group: String
+    var previous: Text3DOptions?
+    var previousGroup: String?
 }
 
 /// Real extruded 3D text settings for a text layer (`text3D`). Distances are in layer pixels at 100% scale.
@@ -88,6 +99,16 @@ struct Text3DOptions: Codable, Equatable {
         front = material; bevel = material; side = material
         self.extrusion = Animated(extrusion); self.bevelSize = Animated(bevelSize)
         self.bevelSegments = bevelSegments; self.bevelProfile = bevelProfile
+    }
+
+    mutating func traverse(_ visit: inout AnimationTraversal) {
+        visit.apply(&extrusion)
+        visit.apply(&bevelSize)
+        visit.apply(&environmentIntensity)
+        visit.apply(&environmentRotation)
+        front.traverse(&visit)
+        bevel.traverse(&visit)
+        side.traverse(&visit)
     }
 
     private enum CodingKeys: String, CodingKey {

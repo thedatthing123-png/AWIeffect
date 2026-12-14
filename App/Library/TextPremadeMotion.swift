@@ -17,6 +17,7 @@ enum TextPremadeMotion {
         TextPreset(id: "premade.\(id)", name: name, category: category,
                    effects: effects, fontCue: font, material: material) { start, duration in
             var animator = TextAnimator(name: name)
+            animator.selector.basedOn = unit
             if span > 0 {
                 animator.stagger = TextStagger(unit: unit, order: order, seed: 23, span: span * duration, curve: .smooth)
             }

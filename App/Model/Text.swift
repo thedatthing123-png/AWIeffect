@@ -116,10 +116,11 @@ struct TextData: Codable, Equatable {
     var text3D: Text3DOptions? = nil
     /// Preset group (Look id) that set `text3D`; nil = set by the user.
     var text3DGroup: String? = nil
+    var text3DPremadeBackups: [Text3DPremadeBackup]? = nil
 
     enum CodingKeys: String, CodingKey {
         case string, fontName, fontCues, fontSize, fill, tracking, lineSpacing, alignment, colorSpans, animators, onPath, pathMaskID, pathOffset, pathReversed, pathAlignment, pathUpright, importedAnimationSpeed, importedFontReference
-        case counter, outline, spacingAnchor, style, charIDs, nextCharID, charStyles, boxWidth, autoFit, vertical, baselineShift, text3D, text3DGroup
+        case counter, outline, spacingAnchor, style, charIDs, nextCharID, charStyles, boxWidth, autoFit, vertical, baselineShift, text3D, text3DGroup, text3DPremadeBackups
     }
 
     /// The text as drawn at `time` (the counter's value when counting).
@@ -183,6 +184,7 @@ extension TextData {
         baselineShift = try c.decodeIfPresent(Animated<Double>.self, forKey: .baselineShift)
         text3D = try c.decodeIfPresent(Text3DOptions.self, forKey: .text3D)
         text3DGroup = try c.decodeIfPresent(String.self, forKey: .text3DGroup)
+        text3DPremadeBackups = try c.decodeIfPresent([Text3DPremadeBackup].self, forKey: .text3DPremadeBackups)
         // Older saves: give letters ids and move index / percent targets onto them. Counter text changes every
         // frame, so it keeps index targeting.
         if counter == nil { migrateToCharIDs() }

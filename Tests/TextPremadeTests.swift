@@ -65,6 +65,30 @@ final class TextPremadeTests: XCTestCase {
         XCTAssertEqual(layer.effects, [authored])
     }
 
+    func testStackedDimensionalPremadesRestoreTheManualMaterialAfterRemoval() throws {
+        let a = try XCTUnwrap(TextPresetLibrary.animation("premade.foundry-reveal"))
+        let b = try XCTUnwrap(TextPresetLibrary.animation("premade.ceramic-fold"))
+        let project = Project.new(name: "Material", width: 480, height: 270, fps: 30, duration: 3, background: .black)
+        var layer = project.makeLayer(name: "Title", content: .text, size: Vec2(1, 1))
+        layer.text = TextData(string: "Logo")
+        var manual = Text3DOptions(material: .plastic)
+        manual.extrusion = TPB.kf([(0, 25.0), (1, 33)])
+        layer.text?.text3D = manual
+        TextPresetLibrary.applyPreset(a, to: &layer, start: 0)
+        TextPresetLibrary.applyPreset(b, to: &layer, start: 1)
+        XCTAssertEqual(layer.text?.text3D, b.material)
+        XCTAssertEqual(layer.text?.text3DGroup, b.id)
+        TextPresetLibrary.removePresetGroup(a.id, from: &layer)
+        XCTAssertEqual(layer.text?.text3D, b.material)
+        var retime = AnimationTraversal(operation: .shift(2))
+        layer.traverseAnimations(&retime)
+        TextPresetLibrary.removePresetGroup(b.id, from: &layer)
+        XCTAssertEqual(layer.text?.text3D?.front, manual.front)
+        XCTAssertEqual(layer.text?.text3D?.extrusion.keyframeTimes, [2, 3])
+        XCTAssertNil(layer.text?.text3DGroup)
+        XCTAssertNil(layer.text?.text3DPremadeBackups)
+    }
+
     @MainActor func testEveryNewLookRendersAndMotionFamiliesChange() throws {
         let renderer = try XCTUnwrap(Renderer.shared)
         let output = try reviewFolder()
