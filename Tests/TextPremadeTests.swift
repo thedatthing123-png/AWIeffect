@@ -31,7 +31,7 @@ final class TextPremadeTests: XCTestCase {
 
     func testFontCutsAndLayerEffectsApplyRetimeAndRemoveAsOneGroup() throws {
         let preset = try XCTUnwrap(TextPresetLibrary.animation("premade.font-crash"))
-        let project = Project.new(name: "Text", width: 480, height: 270, fps: 30, duration: 7, background: .black)
+        var project = Project.new(name: "Text", width: 480, height: 270, fps: 30, duration: 7, background: .black)
         var layer = project.makeLayer(name: "Heading", content: .text, size: Vec2(1,1))
         var text = TextData(string: "Night Signal", fontName: "Helvetica-Bold", fontSize: 57)
         text.migrateToCharIDs()
@@ -68,7 +68,7 @@ final class TextPremadeTests: XCTestCase {
     func testStackedDimensionalPremadesRestoreTheManualMaterialAfterRemoval() throws {
         let a = try XCTUnwrap(TextPresetLibrary.animation("premade.foundry-reveal"))
         let b = try XCTUnwrap(TextPresetLibrary.animation("premade.ceramic-fold"))
-        let project = Project.new(name: "Material", width: 480, height: 270, fps: 30, duration: 3, background: .black)
+        var project = Project.new(name: "Material", width: 480, height: 270, fps: 30, duration: 3, background: .black)
         var layer = project.makeLayer(name: "Title", content: .text, size: Vec2(1, 1))
         layer.text = TextData(string: "Logo")
         var manual = Text3DOptions(material: .plastic)
