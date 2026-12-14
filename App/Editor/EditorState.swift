@@ -184,6 +184,19 @@ final class EditorState: ObservableObject {
     /// Grid over the canvas.
     @Published var showGrid = false
     /// Effect setting the Graph is showing (nil = transform properties).
+    @Published var inspectorGraph: InspectorGraph?
+    var graphReturnPanel: ToolPanel = .none
+
+    func openInspectorGraph(_ target: InspectorGraph? = nil) {
+        if panel != .graph { graphReturnPanel = panel }
+        inspectorGraph = target
+        panel = .graph
+    }
+
+    func closeInspectorGraph() {
+        panel = graphReturnPanel
+    }
+
     @Published var graphTimeRemap = false
     @Published var graphEffect: GraphEffectTarget? { didSet { if graphEffect != nil { graphTimeRemap = false } } }
     /// True while a canvas drag writes to `live` instead of `project`.
@@ -265,6 +278,10 @@ final class EditorState: ObservableObject {
     @Published var maskSelection: MaskSelection?
     @Published var panel: ToolPanel = .none {
         didSet {
+            if oldValue == .graph, panel != .graph {
+                inspectorGraph = nil
+                graphReturnPanel = .none
+            }
             if panel != oldValue { CrashReporter.note("Opened \(panel)"); endScrub() }
             if oldValue == .puppet, panel != .puppet, liveGesture { endPanelGesture() }
             if (oldValue == .rig || oldValue == .boneWeight),panel != .rig,panel != .boneWeight {

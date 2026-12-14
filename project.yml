@@ -18,6 +18,9 @@ packages:
   GLTFKit2:
     url: https://github.com/warrenm/GLTFKit2.git
     exactVersion: 0.5.15
+  ZIPFoundation:
+    url: https://github.com/weichsel/ZIPFoundation.git
+    exactVersion: 0.9.21
 targets:
   AWIeffect:
     type: application
@@ -34,6 +37,7 @@ targets:
         buildPhase: resources
     dependencies:
       - package: GLTFKit2
+      - package: ZIPFoundation
     info:
       path: App/Info.plist
       properties:

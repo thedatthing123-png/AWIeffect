@@ -2,14 +2,13 @@ import SwiftUI
 
 /// Alight Motion-style category strip at the bottom of the editor. With nothing selected it offers what you can add;
 /// with a layer selected it lists only the property groups that layer type actually has. Tapping one opens its panel
-/// above the strip (the panel is resizable, so nothing ever covers the canvas or timeline).
+/// above the strip, below the canvas and timeline.
 struct NavStrip: View {
     @ObservedObject var state: EditorState
     @Binding var showPhotoPicker: Bool
     var startPen: (PenTarget, PenStyle) -> Void
     @EnvironmentObject private var drawLauncher: DrawLauncher
     @EnvironmentObject private var mediaLauncher: MediaLauncher
-    @State private var showGraph = false
     @State private var showTools = false
     @State private var toolSearch = ""
 
@@ -69,7 +68,6 @@ struct NavStrip: View {
         .frame(height: 48)
         .background(Theme.panel)
         .awiSheet(isPresented: $showTools) { toolBrowser.presentationDetents([.medium, .large]) }
-        .awiSheet(isPresented: $showGraph) { GraphEditorSheet(state: state).presentationDetents([.large]) }
     }
 
     private var toolBrowser: some View {

@@ -1,0 +1,244 @@
+import Foundation
+import UniformTypeIdentifiers
+import ZIPFoundation
+
+enum UserLibrary {
+    struct Folder: Codable, Identifiable, Equatable, Sendable {
+        var id = UUID()
+        var name: String
+        var parent: UUID? = nil
+    }
+
+    struct Item: Identifiable, Sendable {
+        let url: URL
+        let name: String
+        let folder: UUID?
+        var id: String { url.lastPathComponent }
+    }
+
+    struct Index: Codable, Sendable {
+        struct Details: Codable, Sendable {
+            var name: String
+            var folder: UUID?
+        }
+
+        var folders: [Folder] = []
+        var details: [String: Details] = [:]
+        var installedPack: UUID?
+    }
+
+    struct Snapshot: Sendable {
+        var folders: [Folder] = []
+        var items: [Item] = []
+        var installedPack: UUID?
+    }
+
+    private static let lock = NSLock()
+    private static let fm = FileManager.default
+    static let videoExtensions: Set<String> = ["mov", "mp4", "m4v", "avi", "wmv"]
+    private static let packCategories = ["backgrounds": 50, "other overlays": 75, "particles": 29, "shockwaves": 27]
+
+    static var folder: URL {
+        fm.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("MyLibrary", isDirectory: true)
+    }
+
+    private static func readIndex(in root: URL) throws -> Index {
+        let url = root.appendingPathComponent(".library.json")
+        guard fm.fileExists(atPath: url.path) else { return Index() }
+        return try JSONDecoder().decode(Index.self, from: Data(contentsOf: url))
+    }
+
+    private static func update(in root: URL, _ change: (inout Index) throws -> Void) throws {
+        try lock.withLock {
+            try fm.createDirectory(at: root, withIntermediateDirectories: true)
+            var index = try readIndex(in: root)
+            try change(&index)
+            try JSONEncoder().encode(index).write(to: root.appendingPathComponent(".library.json"), options: .atomic)
+        }
+    }
+
+    static func snapshot(in root: URL = folder) throws -> Snapshot {
+        try lock.withLock {
+            let index = try readIndex(in: root)
+            guard fm.fileExists(atPath: root.path) else { return Snapshot() }
+            let files = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: .skipsHiddenFiles)
+            let items = files.filter { supported($0) && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }.map { url in
+                let details = index.details[url.lastPathComponent]
+                return Item(url: url, name: details?.name ?? legacyName(url), folder: details?.folder)
+            }
+            return Snapshot(folders: index.folders, items: items.sorted {
+                $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }, installedPack: index.installedPack)
+        }
+    }
+
+    private static func legacyName(_ url: URL) -> String {
+        let base = url.deletingPathExtension().lastPathComponent
+        let parts = base.split(separator: "-", maxSplits: 1)
+        if parts.count == 2, parts[0].count == 13, UUID(uuidString: String(parts[1])) != nil {
+            return (isVideo(url) ? "Imported Clip " : "Imported Image ") + parts[1].prefix(4)
+        }
+        return base
+    }
+
+    static func isVideo(_ url: URL) -> Bool {
+        videoExtensions.contains(url.pathExtension.lowercased())
+    }
+
+    private static func supported(_ url: URL) -> Bool {
+        isVideo(url) || UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
+    }
+
+    static func createFolder(_ name: String, parent: UUID?, in root: URL = folder) throws -> Folder {
+        let created = Folder(name: try cleanName(name), parent: parent)
+        try update(in: root) { $0.folders.append(created) }
+        return created
+    }
+
+    static func renameFolder(_ id: UUID, to name: String, in root: URL = folder) throws {
+        let name = try cleanName(name)
+        try update(in: root) { index in
+            guard let i = index.folders.firstIndex(where: { $0.id == id }) else { return }
+            index.folders[i].name = name
+        }
+    }
+
+    static func organize(_ item: Item, name: String, folder target: UUID?, in root: URL = folder) throws {
+        let name = try cleanName(name)
+        try update(in: root) { $0.details[item.id] = .init(name: name, folder: target) }
+    }
+
+    static func remove(_ item: Item, in root: URL = folder) throws {
+        try fm.removeItem(at: item.url)
+        try update(in: root) { $0.details.removeValue(forKey: item.id) }
+    }
+
+    private static func cleanName(_ value: String) throws -> String {
+        let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw Failure.emptyName }
+        return name
+    }
+
+    static func save(data: Data, ext: String, name: String, to target: UUID?, in root: URL = folder) throws {
+        try store(ext: ext, name: name, target: target, root: root) { try data.write(to: $0, options: .atomic) }
+    }
+
+    static func save(file: URL, name: String? = nil, to target: UUID?, in root: URL = folder) throws {
+        let granted = file.startAccessingSecurityScopedResource()
+        defer { if granted { file.stopAccessingSecurityScopedResource() } }
+        let ext = file.pathExtension.isEmpty ? "mov" : file.pathExtension
+        try store(ext: ext, name: name ?? file.deletingPathExtension().lastPathComponent, target: target, root: root) {
+            try fm.copyItem(at: file, to: $0)
+        }
+    }
+
+    /// Imports a Files selection under the current folder, retaining any selected directory structure.
+    static func importSelection(_ urls: [URL], to target: UUID?) -> Int {
+        var failures = 0
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
+        func copy(_ url: URL, to destination: UUID?) {
+            do {
+                let properties = try url.resourceValues(forKeys: keys)
+                guard properties.isSymbolicLink != true else { return }
+                if properties.isDirectory == true {
+                    let children = try fm.contentsOfDirectory(at: url, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
+                    let group = try createFolder(url.lastPathComponent, parent: destination)
+                    for child in children { copy(child, to: group.id) }
+                } else if properties.isRegularFile == true, supported(url) {
+                    try save(file: url, to: destination)
+                }
+            } catch {
+                failures += 1
+            }
+        }
+        for url in urls {
+            let granted = url.startAccessingSecurityScopedResource()
+            copy(url, to: target)
+            if granted { url.stopAccessingSecurityScopedResource() }
+        }
+        return failures
+    }
+
+    private static func store(ext: String, name: String, target: UUID?, root: URL, write: (URL) throws -> Void) throws {
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let id = UUID().uuidString + "." + ext
+        let staged = root.appendingPathComponent("." + id)
+        let visible = root.appendingPathComponent(id)
+        defer { try? fm.removeItem(at: staged) }
+        try write(staged)
+        try fm.moveItem(at: staged, to: visible)
+        do {
+            try update(in: root) { $0.details[id] = .init(name: try cleanName(name), folder: target) }
+        } catch {
+            try? fm.removeItem(at: visible)
+            throw error
+        }
+    }
+
+    static func installPack(from file: URL, in root: URL = folder, progress: Progress) throws {
+        let archive = try Archive(url: file, accessMode: .read)
+        var counts: [String: Int] = [:]
+        var files: [(Entry, String)] = []
+        let supportedRoot = "Molob 300k FREE overlay pack"
+        for entry in archive where entry.type == .file {
+            let parts = entry.path.split(separator: "/", omittingEmptySubsequences: false)
+            guard parts.count == 3, parts[0] == supportedRoot,
+                  packCategories[String(parts[1])] != nil,
+                  !parts[2].isEmpty, !parts[2].contains("\\"), parts[2] != ".", parts[2] != "..",
+                  supported(URL(fileURLWithPath: String(parts[2]))) else { throw Failure.unexpectedPack }
+            let category = String(parts[1])
+            counts[category, default: 0] += 1
+            files.append((entry, category))
+        }
+        guard counts == packCategories else { throw Failure.unexpectedPack }
+
+        let collection = Folder(name: "Molob 300k FREE Overlay Pack")
+        let categories = packCategories.keys.sorted().map { Folder(name: $0, parent: collection.id) }
+        let categoryIDs = Dictionary(uniqueKeysWithValues: categories.map { ($0.name, $0.id) })
+        let staging = root.appendingPathComponent(".pack-" + collection.id.uuidString, isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: staging) }
+
+        var details: [String: Index.Details] = [:]
+        progress.totalUnitCount = Int64(files.count)
+        for (entry, category) in files {
+            if progress.isCancelled { throw CancellationError() }
+            let original = URL(fileURLWithPath: entry.path)
+            let id = UUID().uuidString + "." + original.pathExtension
+            let checksum = try archive.extract(entry, to: staging.appendingPathComponent(id))
+            guard checksum == entry.checksum else { throw Failure.unexpectedPack }
+            details[id] = .init(name: original.deletingPathExtension().lastPathComponent, folder: categoryIDs[category])
+            progress.completedUnitCount += 1
+        }
+        var promoted: [URL] = []
+        do {
+            try update(in: root) { index in
+                guard index.installedPack == nil else { throw Failure.alreadyInstalled }
+                if progress.isCancelled { throw CancellationError() }
+                for id in details.keys {
+                    let destination = root.appendingPathComponent(id)
+                    try fm.moveItem(at: staging.appendingPathComponent(id), to: destination)
+                    promoted.append(destination)
+                }
+                index.folders.append(contentsOf: [collection] + categories)
+                index.details.merge(details) { _, new in new }
+                index.installedPack = collection.id
+            }
+        } catch {
+            for url in promoted { try? fm.removeItem(at: url) }
+            throw error
+        }
+    }
+
+    enum Failure: LocalizedError {
+        case emptyName, unexpectedPack, alreadyInstalled, unreadableMedia
+        var errorDescription: String? {
+            switch self {
+            case .emptyName: return "Enter a name."
+            case .unexpectedPack: return "The download doesn't match the Molob overlay pack."
+            case .alreadyInstalled: return "This overlay pack is already in My Library."
+            case .unreadableMedia: return "This file can't play on iPhone. Convert it to MP4 and import the copy."
+            }
+        }
+    }
+}

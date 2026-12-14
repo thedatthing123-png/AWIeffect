@@ -13,7 +13,7 @@ extension EditorState {
 
     func setRemapEase(segment: Int?, ease: SavedEase, continuous: Bool = false) {
         // Cyclic property easing must not turn source-time playback into repeated footage.
-        guard ![EaseCurve.Kind.cycleRepeat, .cyclePingPong].contains(ease.curve?.kind ?? .sineIn) else { return }
+        guard FlowGraphPanel.isAllowedForRemap(ease.curve?.kind) else { return }
         guard let i = selectedIndex, var a = project.layers[i].timeRemap, a.keyframes.count >= 2 else { return }
         if continuous { beginEdit("Remap Easing") }
         for k in segment.map({ [$0] }) ?? Array(0..<(a.keyframes.count - 1)) where k >= 0 && k + 1 < a.keyframes.count {
@@ -36,7 +36,6 @@ struct TimeRemapEditor: View {
     @State private var original: Animated<Double>?
     @State private var dragRange: ClosedRange<Double>?
     @GestureState private var draggingKey = false
-    @State private var showEase = false
     @State private var slow = 0.25
     @State private var fast = 1.6
     @State private var window = 0.4
@@ -64,7 +63,6 @@ struct TimeRemapEditor: View {
                 keyControls(layer, remap: remap)
                 rampControls
             }.foregroundStyle(Theme.text).tint(Theme.accent)
-            .awiSheet(isPresented: $showEase) { FlowGraphPanel(state: state, remapPopup: true).presentationDetents([.medium, .large]) }
             .onDisappear { original = nil; dragRange = nil; state.remapDragging = false; state.endEdit() }
             .onChange(of: draggingKey) { _, dragging in
                 // SwiftUI may cancel a key gesture when its live value changes the plot.
@@ -92,7 +90,7 @@ struct TimeRemapEditor: View {
                         .accessibilityLabel("Add source time keyframe")
                     Button { removeKey() } label: { Label("Remove", systemImage: "minus.diamond").frame(maxWidth: .infinity, minHeight: 44) }
                         .disabled(selectedKey(remap) == nil || layer.timeRemap == nil).accessibilityLabel("Remove source time keyframe")
-                    Button { state.graphTimeRemap = true; state.graphEffect = nil; showEase = true } label: {
+                    Button { state.graphEffect = nil; state.graphTimeRemap = true; state.openInspectorGraph() } label: {
                         Label("Easing", systemImage: "point.topleft.down.to.point.bottomright.curvepath").frame(maxWidth: .infinity, minHeight: 44)
                     }.disabled(remap.keyframes.count < 2 || layer.timeRemap == nil).accessibilityLabel("Edit Segment Easing")
                 }.font(.system(size: 11, weight: .semibold)).buttonStyle(.bordered)

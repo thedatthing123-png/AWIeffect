@@ -36,7 +36,7 @@ struct ParameterCurveEditor: View {
             .accessibilityValue(String(format: "%.2f", value))
             .accessibilityAdjustableAction { direction in
                 var next = curve
-                let step = first && [.cycleRepeat, .cyclePingPong, .bounceIn, .bounceOut].contains(curve.kind) ? 1 : (spec.1.upperBound - spec.1.lowerBound) / 20
+                let step = first && curve.kind.hasIntegerCount ? 1 : (spec.1.upperBound - spec.1.lowerBound) / 20
                 let v = min(spec.1.upperBound, max(spec.1.lowerBound, value + (direction == .increment ? step : -step)))
                 if first { next.a = v } else { next.b = v }; onChange(next, true)
             }
@@ -72,7 +72,7 @@ struct ParameterCurveEditor: View {
             let f = min(1, max(0, fraction(base, curve: source, first: first, range: spec.1) + travel))
             v = spec.1.lowerBound * pow(spec.1.upperBound / spec.1.lowerBound, f)
         } else { v = base + travel * (spec.1.upperBound - spec.1.lowerBound) }
-        if first && [.cycleRepeat, .cyclePingPong, .bounceIn, .bounceOut].contains(source.kind) { v = v.rounded() }
+        if first && source.kind.hasIntegerCount { v = v.rounded() }
         v = min(spec.1.upperBound, max(spec.1.lowerBound, v))
         if first { c.a = v } else { c.b = v }
         return c

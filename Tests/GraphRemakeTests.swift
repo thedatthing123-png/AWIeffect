@@ -14,6 +14,22 @@ final class GraphRemakeTests: XCTestCase {
         a.keyframes[0].curve = c
         return a
     }
+    func testStepsHoldAndLandExactlyAfterSerialization() throws {
+        let original = animation(.steps, cycles: 4)
+        let data = try JSONEncoder().encode(original)
+        let loaded = try JSONDecoder().decode(Animated<Double>.self, from: data)
+        XCTAssertEqual(loaded.value(at: 0.5), 10)
+        XCTAssertEqual(loaded.value(at: 0.75), 7.5)
+        XCTAssertEqual(loaded.value(at: 1.45), 7.5)
+        XCTAssertEqual(loaded.value(at: 2.99), 2.5)
+        XCTAssertEqual(loaded.value(at: 3), 0)
+        var shifted = EaseCurve(.steps)
+        shifted.b = 0.5
+        XCTAssertEqual(shifted.progress(0.2), 0.25)
+        XCTAssertEqual(shifted.progress(0), 0)
+        XCTAssertEqual(shifted.progress(1), 1)
+    }
+
     func testLongRepeatRetainsHundredsOfCyclesWithoutClampingToTwelve() {
         let a = animation(.cycleRepeat, cycles: 500, smoothness: 0)
         XCTAssertEqual(a.value(at: 3 * 100.25 / 500), 7.5, accuracy: 1e-7)

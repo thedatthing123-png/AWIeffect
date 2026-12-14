@@ -6,24 +6,18 @@ struct BottomPanel: View {
     @Binding var showPhotoPicker: Bool
     var startPen: (PenTarget, PenStyle) -> Void = { _, _ in }
 
-    /// Panel height is the user's: drag the grabber to give the panel or the canvas more room.
-    @AppStorage("awi.panelHeight") private var panelHeight: Double = 250
-    @State private var dragBase: Double?
-    @GestureState private var resizing = false
-    /// Height while the grabber is held (saved to panelHeight on release, so dragging never writes settings).
-    @State private var liveHeight: Double?
+    let inspectorHeight: CGFloat
 
     var body: some View {
         VStack(spacing: 0) {
             Divider().overlay(Theme.stroke)
             if state.panel != .none {
-                grabber
                 panelContent
                     // Pinned to the leading edge: a slightly-too-wide row can never push the header's buttons off-screen.
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .id(state.panel)                       // swap panels instantly: no overlapping cross-fade
                     .transaction { $0.animation = nil }
-                    .frame(height: CGFloat(min(liveHeight ?? panelHeight, Double(UIScreen.main.bounds.height) * 0.42)), alignment: .top)
+                    .frame(height: inspectorHeight, alignment: .top)
                     .clipped()
                 Divider().overlay(Theme.stroke)
             }
@@ -31,32 +25,6 @@ struct BottomPanel: View {
         }
         .background(Theme.panel)
         .animation(.spring(response: 0.2, dampingFraction: 0.9), value: state.panel == .none)
-    }
-
-    private var grabber: some View {
-        Capsule().fill(Theme.textDim.opacity(0.5)).frame(width: 40, height: 5)
-            .frame(maxWidth: .infinity).frame(height: 16)
-            .contentShape(Rectangle())
-            // Screen coordinates: the grabber moves with the panel, so local coordinates fed back into the drag (twitch).
-            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                .updating($resizing) { _, active, _ in active = true }
-                .onChanged { g in
-                    if dragBase == nil { dragBase = panelHeight }
-                    let cap = min(520, Double(UIScreen.main.bounds.height) * 0.42)
-                    var t = Transaction(); t.disablesAnimations = true
-                    withTransaction(t) { liveHeight = min(cap, max(150, (dragBase ?? 250) - Double(g.translation.height))) }
-                }
-                .onEnded { _ in
-                    finishResize()
-                })
-            .onChange(of: resizing) { _, active in if !active { finishResize() } }
-            .onDisappear { finishResize() }
-            .accessibilityLabel("Resize panel")
-    }
-
-    private func finishResize() {
-        if let h = liveHeight { panelHeight = h }
-        liveHeight = nil; dragBase = nil
     }
 
     @ViewBuilder private var panelContent: some View {
@@ -111,7 +79,15 @@ struct BottomPanel: View {
                         RelightStudio(state: state, layer: layer).id(layer.id)
                     }
                 case .layerHome: LayerHomePanel(state: state)
-                case .graph: FlowGraphPanel(state: state)
+                case .graph:
+                    switch state.inspectorGraph {
+                    case .lane(let target):
+                        TimelineGraphPanel(state: state, target: target).id(target.id)
+                    case .text(let id, let targets):
+                        TextGraphPanel(state: state, animatorID: id, targets: targets).id(id)
+                    case nil:
+                        FlowGraphPanel(state: state)
+                    }
                 case .none: EmptyView()
                 }
             }
@@ -126,10 +102,11 @@ struct PanelHeader: View {
     var showKeyNav = true
     /// Effects panel: Copy All / Paste All instead of the keyframe arrows.
     var effectTools = false
+    var onBack: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 4) {
-            Button { state.panel = .none } label: {
+            Button { if let onBack { onBack() } else { state.panel = .none } } label: {
                 Image(systemName: "chevron.down").font(.system(size: 15, weight: .semibold)).frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("Panel Back")

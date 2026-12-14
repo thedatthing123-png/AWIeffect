@@ -85,6 +85,7 @@ struct EaseCurve: Codable, Equatable, Hashable {
         case quartIn, quartOut, quartInOut, quintIn, quintOut, quintInOut, expoIn, expoOut, expoInOut
         case circIn, circOut, circInOut, backIn, backOut, backInOut, bounceOut, bounceIn, elasticOut, elasticIn
         case overshoot, smoothStop, snap, cycleRepeat, cyclePingPong
+        case steps, spring, swing, smoothStart, smoothInOut
         var id: String { rawValue }
 
         var title: String {
@@ -120,14 +121,30 @@ struct EaseCurve: Codable, Equatable, Hashable {
             case .overshoot: return "Overshoot"
             case .smoothStop: return "Smooth Stop"
             case .snap: return "Snap"
+            case .steps: return "Steps"
+            case .spring: return "Spring Settle"
+            case .swing: return "Swing"
+            case .smoothStart: return "Smooth Start"
+            case .smoothInOut: return "Smooth In-Out"
             case .cycleRepeat: return "Repeat"
             case .cyclePingPong: return "Back & Forth"
             }
         }
 
+        static let additionalTiming: [Self] = [.steps, .smoothStart, .smoothStop, .smoothInOut]
+        static let additionalMotion: [Self] = [.bounceOut, .bounceIn, .elasticOut, .elasticIn,
+                                                .backOut, .backIn, .spring, .swing]
+
+        var hasIntegerCount: Bool {
+            [.steps, .cycleRepeat, .cyclePingPong, .bounceIn, .bounceOut].contains(self)
+        }
+
         /// Settings the curve has (labels for a and b); nil = none.
         var paramA: (String, ClosedRange<Double>, Double)? {
             switch self {
+            case .steps: return ("Steps", 2...32, 4)
+            case .spring: return ("Damping", 0.25...1, 0.55)
+            case .swing: return ("Swing", 0...0.24, 0.12)
             case .cycleRepeat, .cyclePingPong: return ("Cycles", 1...1000, 3)
             case .bounceOut, .bounceIn: return ("Bounces", 1...8, 3)
             case .elasticOut, .elasticIn: return ("Wobbles", 1...10, 3)
@@ -137,6 +154,8 @@ struct EaseCurve: Codable, Equatable, Hashable {
         }
         var paramB: (String, ClosedRange<Double>, Double)? {
             switch self {
+            case .steps: return ("Timing", -0.9...0.9, 0)
+            case .spring: return ("Frequency", 1...4, 2)
             case .cycleRepeat, .cyclePingPong: return ("Smoothness", 0...1, 1)
             case .bounceOut, .bounceIn: return ("Bounciness", 0.15...0.8, 0.45)
             case .elasticOut, .elasticIn: return ("Settle", 1...14, 6)
@@ -200,6 +219,31 @@ struct EaseCurve: Codable, Equatable, Hashable {
         case .bounceIn: return 1 - Self.bounce(1 - x, count: Int(a.rounded()), r: b)
         case .elasticOut: return Self.elastic(x, wobbles: a, settle: b)
         case .elasticIn: return 1 - Self.elastic(1 - x, wobbles: a, settle: b)
+        case .steps:
+            let count = min(32, max(2, (a.isFinite ? a : 4).rounded()))
+            let offset = min(0.9, max(-0.9, b.isFinite ? b : 0))
+            if x == 0 || x == 1 { return x }
+            return min(count - 1, max(0, floor(x * count + offset))) / count
+        case .spring:
+            if x == 0 || x == 1 { return x }
+            let damping = min(1, max(0.25, a.isFinite ? a : 0.55))
+            let omega = 2 * Double.pi * min(4, max(1, b.isFinite ? b : 2))
+            let envelope = exp(-damping * omega * x)
+            let response: Double
+            if damping == 1 {
+                response = 1 - envelope * (1 + omega * x)
+            } else {
+                let ratio = sqrt(1 - damping * damping)
+                let phase = omega * ratio * x
+                response = 1 - envelope * (cos(phase) + damping / ratio * sin(phase))
+            }
+            let landing = pow(x, 6)
+            return response * (1 - landing) + landing
+        case .swing:
+            let amount = min(0.24, max(0, a.isFinite ? a : 0.12))
+            return x + amount * sin(2 * .pi * x)
+        case .smoothStart: return pow(x, 6)
+        case .smoothInOut: return x * x * x * (10 + x * (-15 + 6 * x))
         case .smoothStop: return 1 - pow(1 - x, 6)
         case .snap: return x < 0.5 ? 16 * pow(x, 5) : 1 - pow(-2 * x + 2, 5) / 2
         case .cycleRepeat, .cyclePingPong:

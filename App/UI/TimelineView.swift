@@ -47,7 +47,6 @@ struct TimelineView: View, Equatable {
     @State private var selDragOriginal: Layer?
     @State private var stretchShown = 100.0
     @State private var marquee: (layer: UUID, lane0: Int, t0: Double, lane1: Int, t1: Double)?
-    @State private var graphTarget: GraphTarget?
     @State private var showMarkers = false
     @State private var slipOriginal: Layer?
     @State private var snapGuide: Double?
@@ -193,9 +192,6 @@ struct TimelineView: View, Equatable {
             finishDirectDrag()
             multiDragStart = nil; marquee = nil; liftLayer = nil; liftOffset = 0; multiOriginals = []
         }
-        .awiSheet(isPresented: Binding(get: { graphTarget != nil }, set: { if !$0 { graphTarget = nil } })) {
-            if let g = graphTarget { TimelineGraphSheet(state: state, target: g) }
-        }
         .awiSheet(isPresented: $showMarkers) { TimelineMarkersSheet(state: state) }
     }
 
@@ -206,7 +202,7 @@ struct TimelineView: View, Equatable {
         let list = state.propertyLaneCache.lanes(layer)
         ForEach(Array(list.enumerated()), id: \.element.id) { index, lane in
             HStack(spacing: 0) {
-                Button { if lane.graphable { graphTarget = GraphTarget(layerID: layer.id, laneID: lane.id) } } label: {
+                Button { if lane.graphable { state.openInspectorGraph(.lane(GraphTarget(layerID: layer.id, laneID: lane.id))) } } label: {
                     HStack(spacing: 4) {
                         Text(lane.title).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.text)
                             .lineLimit(2).multilineTextAlignment(.leading).minimumScaleFactor(0.8)

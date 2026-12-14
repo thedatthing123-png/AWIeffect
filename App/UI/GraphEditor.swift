@@ -134,76 +134,6 @@ extension EditorState {
     var animatedKeys: [PropertyKey] { PropertyKey.allCases.filter { isAnimated($0) } }
 }
 
-/// Alight Motion-style easing graph: pick a property and segment, drag the two bezier handles.
-struct GraphEditorSheet: View {
-    @ObservedObject var state: EditorState
-    @State private var key: PropertyKey = .position
-    @State private var segment = 0
-    @State private var applyToAll = false
-
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
-                if state.animatedKeys.isEmpty {
-                    ContentUnavailableView("No keyframes", systemImage: "diamond",
-                                           description: Text("Add at least two keyframes on a property to edit its easing."))
-                } else {
-                    Picker("Property", selection: $key) {
-                        ForEach(state.animatedKeys) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    let segs = state.easeSegments(key)
-                    if segs.isEmpty {
-                        Text("This property needs two keyframes.").foregroundStyle(Theme.textDim)
-                    } else {
-                        let k = min(segment, segs.count - 1)
-                        HStack {
-                            Text("Segment").foregroundStyle(Theme.textDim)
-                            Picker("", selection: $segment) {
-                                ForEach(segs.indices, id: \.self) { i in
-                                    Text(String(format: "%.2fs → %.2fs", segs[i].t0, segs[i].t1)).tag(i)
-                                }
-                            }
-                            Spacer()
-                            Toggle("All", isOn: $applyToAll).tint(Theme.accent).fixedSize()
-                        }
-                        .font(.system(size: 13))
-                        CurveEditor(segment: segs[k]) { out, into, done in
-                            state.setEase(key, segment: applyToAll ? nil : k, interpolation: .bezier, out: out, into: into, continuous: true)
-                            if done { state.endEdit() }
-                        }
-                        .frame(height: 260)
-                        Text("Presets").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim)
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 8) {
-                            ForEach(EasePreset.all) { p in
-                                Button {
-                                    state.setEase(key, segment: applyToAll ? nil : k, interpolation: p.interpolation, out: p.out, into: p.into)
-                                } label: {
-                                    VStack(spacing: 4) {
-                                        CurveThumb(preset: p).frame(height: 34)
-                                        Text(p.name).font(.system(size: 9, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
-                                    }
-                                    .foregroundStyle(Theme.text)
-                                    .padding(6).glass(radius: 9)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-                Spacer()
-            }
-            .padding(16)
-            .background(Theme.shell)
-            .navigationTitle("Graph Editor")
-            .toolbarBackground(Theme.background, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .navigationBarTitleDisplayMode(.inline)
-        }
-        .onAppear { if let first = state.animatedKeys.first { key = first } }
-    }
-}
-
 /// Draggable cubic-bezier easing curve (x = time, y = progress; y may overshoot).
 struct CurveEditor: View {
     let segment: EaseSegment
@@ -217,7 +147,7 @@ struct CurveEditor: View {
 
     var body: some View {
         GeometryReader { geo in
-            let inset: CGFloat = 24
+            let inset: CGFloat = 26
             let box = CGRect(x: inset, y: geo.size.height * 0.2, width: geo.size.width - inset * 2, height: geo.size.height * 0.6)
             let out = dragOut ?? (segment.interpolation == .bezier ? segment.out : .linearOut)
             let into = dragIn ?? (segment.interpolation == .bezier ? segment.into : .linearIn)
@@ -246,7 +176,7 @@ struct CurveEditor: View {
                     p.move(to: Self.pt(EaseHandle(x: 1, y: 1), box, range: range)); p.addLine(to: Self.pt(into, box, range: range))
                 }
                 .stroke(Theme.textDim, lineWidth: 1)
-                knob(Self.pt(out, box, range: range)).accessibilityLabel("Outgoing easing handle").gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("easeGraph")).updating($dragging) { _, active, _ in active = true }.onChanged { v in
+                knob(Self.pt(out, box, range: range)).accessibilityLabel("Outgoing easing handle").highPriorityGesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("easeGraph")).updating($dragging) { _, active, _ in active = true }.onChanged { v in
                     if startOut == nil { startOut = out }
                     if dragRange == nil { dragRange = range }
                     let h = Self.translated(startOut ?? out, by: v.translation, box: box, range: dragRange ?? range)
@@ -255,7 +185,7 @@ struct CurveEditor: View {
                     let h = Self.translated(startOut ?? out, by: v.translation, box: box, range: dragRange ?? range)
                     onChange(h, into, true); dragOut = nil; startOut = nil; dragRange = nil
                 })
-                knob(Self.pt(into, box, range: range)).accessibilityLabel("Incoming easing handle").gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("easeGraph")).updating($dragging) { _, active, _ in active = true }.onChanged { v in
+                knob(Self.pt(into, box, range: range)).accessibilityLabel("Incoming easing handle").highPriorityGesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("easeGraph")).updating($dragging) { _, active, _ in active = true }.onChanged { v in
                     if startIn == nil { startIn = into }
                     if dragRange == nil { dragRange = range }
                     let h = Self.translated(startIn ?? into, by: v.translation, box: box, range: dragRange ?? range)
@@ -302,29 +232,8 @@ struct CurveEditor: View {
     private func knob(_ p: CGPoint) -> some View {
         Circle().fill(.white).frame(width: 18, height: 18)
             .overlay(Circle().stroke(Theme.accent, lineWidth: 3))
-            .frame(width: 44, height: 44).contentShape(Circle())
+            .frame(width: 48, height: 48).contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
             .position(p)
-    }
-}
-
-struct CurveThumb: View {
-    let preset: EasePreset
-    var body: some View {
-        Canvas { ctx, size in
-            var path = Path()
-            path.move(to: CGPoint(x: 0, y: size.height * 0.85))
-            for i in 1...30 {
-                let x = Double(i) / 30
-                let y: Double
-                switch preset.interpolation {
-                case .hold: y = x < 1 ? 0 : 1
-                case .linear: y = x
-                case .bezier: y = BezierTiming.progress(x: x, p1: preset.out, p2: preset.into)
-                }
-                path.addLine(to: CGPoint(x: CGFloat(x) * size.width, y: size.height * (0.85 - 0.7 * CGFloat(y))))
-            }
-            ctx.stroke(path, with: .color(Theme.accentGlow), lineWidth: 2)
-        }
     }
 }

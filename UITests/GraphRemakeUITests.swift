@@ -4,12 +4,12 @@ final class GraphRemakeUITests: XCTestCase {
     func testLoopAndBounceHaveTwoEditableHandles() {
         continueAfterFailure = false
         let app = XCUIApplication(); app.launchArguments = ["-uiTesting", "-uiTesting-animationTiming", "-uiTesting-graph"]; app.launch()
-        XCTAssertTrue(app.buttons["Loops"].firstMatch.waitForExistence(timeout: 15))
-        let resize = app.descendants(matching: .any)["Resize panel"].firstMatch
-        let grab = resize.coordinate(withNormalizedOffset: CGVector(dx: 0.5,dy: 0.5))
-        grab.press(forDuration: 0.1, thenDragTo: grab.withOffset(CGVector(dx: 0,dy: -180)))
         let scroll = app.scrollViews["graph-scroll"].firstMatch
-        app.buttons["Loops"].firstMatch.tap()
+        XCTAssertTrue(scroll.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.descendants(matching: .any)["Resize panel"].exists)
+        XCTAssertTrue(app.scrollViews["layer-timeline-scroll"].firstMatch.exists)
+        let loops = app.buttons["Loops"].firstMatch
+        bring(loops, scroll: scroll); loops.tap()
         let repeatButton = app.buttons["Repeat"].firstMatch
         bring(repeatButton, scroll: scroll); repeatButton.tap()
         let cycles = app.descendants(matching: .any)["Cycles handle"].firstMatch
@@ -42,6 +42,24 @@ final class GraphRemakeUITests: XCTestCase {
         save("graph-bounce")
         XCTAssertFalse(app.buttons["Sine In"].exists, "Duplicate fixed curves should not clutter the new catalog")
     }
+    func testStepsHasEditableCountWhileTimelineStaysOpen() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTesting", "-uiTesting-animationTiming", "-uiTesting-graph"]
+        app.launch()
+        let scroll = app.scrollViews["graph-scroll"].firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 15))
+        let steps = app.buttons["Steps"].firstMatch
+        bring(steps, scroll: scroll); steps.tap()
+        let handle = app.descendants(matching: .any)["Steps handle"].firstMatch
+        bring(handle, scroll: scroll)
+        let before = handle.value as? String
+        let point = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        point.press(forDuration: 0.1, thenDragTo: point.withOffset(CGVector(dx: 60, dy: 0)))
+        XCTAssertNotEqual(handle.value as? String, before)
+        XCTAssertTrue(app.scrollViews["layer-timeline-scroll"].firstMatch.exists)
+        save("graph-steps")
+    }
+
     private func bring(_ e: XCUIElement, scroll: XCUIElement) {
         for _ in 0..<18 {
             let viewport = scroll.frame.insetBy(dx: 0,dy: 24)

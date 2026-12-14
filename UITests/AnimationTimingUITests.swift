@@ -34,13 +34,10 @@ final class AnimationTimingUITests: XCTestCase {
         let scroll = app.scrollViews["clip-settings-scroll"].firstMatch
         for _ in 0..<8 { if remap.isHittable { break }; scrollPanel(scroll, up: true) }
         remap.tap()
-        let resize = app.descendants(matching: .any)["Resize panel"].firstMatch
-        if resize.exists {
-            let grab = resize.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            grab.press(forDuration: 0.1, thenDragTo: grab.withOffset(CGVector(dx: 0, dy: -180)))
-        }
         let sourceGraph = app.buttons["Source Time"].firstMatch
-        XCTAssertTrue(sourceGraph.waitForExistence(timeout: 5)); sourceGraph.tap()
+        for _ in 0..<8 where !sourceGraph.isHittable { scrollPanel(scroll, up: true) }
+        XCTAssertTrue(sourceGraph.isHittable)
+        sourceGraph.tap()
         let key = app.buttons["Add source time keyframe"].firstMatch
         for _ in 0..<20 {
             let viewport = scroll.frame.insetBy(dx: 0, dy: 28)
@@ -89,13 +86,13 @@ final class AnimationTimingUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Time Remap"].firstMatch.exists)
         save("remap-easing")
         let graph = app.descendants(matching: .any)["bezier-editor"].firstMatch
+        let graphScroll = app.scrollViews["graph-scroll"].firstMatch
         if !graph.exists {
             let custom = app.buttons["Edit Bézier Handles"].firstMatch
-            let graphScroll = app.scrollViews["graph-scroll"].firstMatch
             for _ in 0..<8 where !custom.isHittable { scrollPanel(graphScroll, up: true) }
             XCTAssertTrue(custom.isHittable, "Custom easing should be reachable for a linear segment")
             custom.tap()
-            for _ in 0..<8 where !graph.isHittable { scrollPanel(graphScroll, up: false) }
+            for _ in 0..<16 where !graph.isHittable { scrollPanel(graphScroll, up: false) }
         }
         XCTAssertTrue(graph.waitForExistence(timeout: 5))
         for label in ["Outgoing easing handle", "Incoming easing handle"] {

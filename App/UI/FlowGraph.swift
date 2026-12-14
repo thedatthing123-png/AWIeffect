@@ -11,7 +11,7 @@ struct SavedEase: Codable, Equatable, Identifiable {
     var reversedSegment: Bool? = nil
 
     func velocity(at x: Double, valueDelta: Double, duration: Double) -> Double {
-        guard duration > 1e-9, interpolation != .hold else { return 0 }
+        guard duration > 1e-9, interpolation != .hold, curve?.kind != .steps else { return 0 }
         let a = max(0, x - 0.0001), b = min(1, x + 0.0001)
         guard b > a else { return 0 }
         return (progress(b) - progress(a)) / (b - a) * valueDelta / duration
@@ -32,8 +32,6 @@ struct SavedEase: Codable, Equatable, Identifiable {
 /// then tap a curve or drag the handles. Changes apply live; the dot replays the motion so you feel the timing.
 struct FlowGraphPanel: View {
     @ObservedObject var state: EditorState
-    var remapPopup = false
-    @Environment(\.dismiss) private var dismiss
     @State private var key: PropertyKey?            // nil = all animated properties
     @State private var speedView = false
     @State private var family = "Easing"
@@ -45,10 +43,7 @@ struct FlowGraphPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if remapPopup {
-                HStack { Text("Graph").font(.headline); Spacer(); Button("Done") { dismiss() }.frame(minHeight: 44) }
-                    .foregroundStyle(Theme.text).padding(.horizontal, 12)
-            } else { PanelHeader(state: state, title: "Graph") }
+            PanelHeader(state: state, title: "Graph", showKeyNav: false, onBack: state.closeInspectorGraph)
             if state.animatedKeys.isEmpty && state.effectGraphTargets.isEmpty && state.selectedLayer?.timeRemap == nil {
                 VStack(spacing: 8) {
                     Image(systemName: "point.topleft.down.to.point.bottomright.curvepath").font(.system(size: 28)).foregroundStyle(Theme.textDim)
@@ -61,9 +56,13 @@ struct FlowGraphPanel: View {
                 GeometryReader { available in
                 ScrollView {
                     VStack(spacing: 10) {
+                        graph.frame(height: min(240, max(108, available.size.height - 52)))
+                        if current != nil {
+                            TSSegmented(options: [(false, "Value"), (true, "Speed")], selection: speedView) { speedView = $0 }
+                        }
                         let families = state.graphTimeRemap ? ["Easing", "Motion"] : ["Easing", "Motion", "Loops"]
                         TSSegmented(options: families.map { ($0, $0) }, selection: family) { family = $0 }
-                        graph.frame(height: min(240, max(104, available.size.height - 54)))
+                        presetColumn
                         if let e = current, !speedView, e.interpolation != .bezier || e.curve != nil {
                             Button("Edit Bézier Handles") {
                                 var custom = e
@@ -78,13 +77,7 @@ struct FlowGraphPanel: View {
                             }
                             .frame(minHeight: 44)
                         }
-                        if let c = current?.curve, let a = c.kind.paramA {
-                            Text("Bottom: " + a.0 + (c.kind.paramB.map { " · Top: " + $0.0 } ?? ""))
-                                .font(.caption).foregroundStyle(Theme.textDim)
-                        }
-                        if let c = current?.curve { Text(c.kind.title).font(.subheadline.bold()).foregroundStyle(Theme.text) }
                         controls
-                        presetColumn
                     }.padding(.horizontal, 12).padding(.bottom, 12)
                         .frame(maxWidth: .infinity).contentShape(Rectangle())
                 }.accessibilityIdentifier("graph-scroll")
@@ -151,30 +144,61 @@ struct FlowGraphPanel: View {
     // MARK: Pieces
 
     private var propertyChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+        HStack(spacing: 2) {
+            Menu {
                 if !state.animatedKeys.isEmpty {
-                    chip("All", selected: key == nil && state.graphEffect == nil && !state.graphTimeRemap) { key = nil; state.graphEffect = nil; state.graphTimeRemap = false }
+                    Button("All") { key = nil; state.graphEffect = nil; state.graphTimeRemap = false }
                 }
-                ForEach(state.animatedKeys) { k in chip(k.title, selected: key == k && state.graphEffect == nil && !state.graphTimeRemap) { key = k; state.graphEffect = nil; state.graphTimeRemap = false } }
+                ForEach(state.animatedKeys) { k in
+                    Button(k.title) { key = k; state.graphEffect = nil; state.graphTimeRemap = false }
+                }
                 ForEach(state.effectGraphTargets, id: \.target) { e in
-                    chip(e.title, selected: state.graphEffect == e.target && !state.graphTimeRemap) { state.graphEffect = e.target; state.graphTimeRemap = false }
+                    Button(e.title) { state.graphEffect = e.target; state.graphTimeRemap = false }
                 }
                 if state.selectedLayer?.timeRemap != nil {
-                    chip("Time Remap", selected: state.graphTimeRemap) { state.graphTimeRemap = true; state.graphEffect = nil }
+                    Button("Time Remap") { state.graphTimeRemap = true }
                 }
-                Divider().frame(height: 20)
-                Button { state.jumpKeyframe(forward: false) } label: { Image(systemName: "chevron.left.to.line") }
-                    .accessibilityLabel("Previous keyframe")
-                Text(segmentLabel).font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(Theme.textDim)
-                Button { state.jumpKeyframe(forward: true) } label: { Image(systemName: "chevron.right.to.line") }
-                    .accessibilityLabel("Next keyframe")
+            } label: {
+                Label(targetTitle, systemImage: "chevron.up.chevron.down")
+                    .lineLimit(1).font(.system(size: 12, weight: .semibold))
+                    .frame(minHeight: 44).padding(.horizontal, 8).contentShape(Rectangle())
             }
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Theme.text)
-            .padding(.horizontal, 10)
+            .accessibilityLabel(targetTitle)
+            .accessibilityHint("Choose the property to graph")
+            Spacer(minLength: 0)
+            segmentButton(-1)
+            Text(segmentLabel).font(.system(size: 10, weight: .medium, design: .monospaced))
+                .lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(Theme.textDim)
+            segmentButton(1)
         }
+        .foregroundStyle(Theme.text)
+        .padding(.horizontal, 10)
         .frame(height: 44)
+    }
+
+    private var targetTitle: String {
+        if state.graphTimeRemap { return "Time Remap" }
+        if let target = state.graphEffect {
+            return state.effectGraphTargets.first { $0.target == target }?.title ?? "Effect"
+        }
+        return key?.title ?? "All Properties"
+    }
+
+    private func segmentButton(_ direction: Int) -> some View {
+        let next = segmentIndex.map { $0 + direction }
+        return Button {
+            if let next, shownSegs.indices.contains(next) {
+                state.pause()
+                state.seek(shownSegs[next].t0)
+            }
+        } label: {
+            Image(systemName: direction < 0 ? "chevron.left" : "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(next.map { !shownSegs.indices.contains($0) } ?? true)
+        .accessibilityLabel(direction < 0 ? "Previous graph segment" : "Next graph segment")
     }
 
     private var currentSegmentDuration: Double {
@@ -192,16 +216,6 @@ struct FlowGraphPanel: View {
         guard let i = segmentIndex else { return "" }
         let s = shownSegs[i]
         return String(format: "%.2fs → %.2fs", s.t0, s.t1)
-    }
-
-    private func chip(_ title: String, selected: Bool, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).font(.system(size: 12, weight: .semibold))
-                .padding(.horizontal, 10).frame(minHeight: 44)
-                .background(Capsule().fill(selected ? Theme.accent : Theme.raised))
-                .foregroundStyle(selected ? .white : Theme.text)
-        }
-        .buttonStyle(.plain)
     }
 
     @ViewBuilder private var graph: some View {
@@ -223,7 +237,7 @@ struct FlowGraphPanel: View {
                     CurvePlot(ease: e, speed: speedView, valueDelta: remapValueDelta,
                               segmentDuration: currentSegmentDuration)
                 }
-                ReplayDot(ease: e).allowsHitTesting(false)
+                if !speedView { ReplayDot(ease: e).allowsHitTesting(false) }
             }
             .frame(minHeight: 100)
         } else {
@@ -241,13 +255,12 @@ struct FlowGraphPanel: View {
     @ViewBuilder private var controls: some View {
         if let e = current {
             VStack(spacing: 6) {
-                TSSegmented(options: [(false, "Value"), (true, "Speed")], selection: speedView) { speedView = $0 }
                 if e.curve == nil && e.interpolation == .bezier {
                     handleFields(e, outgoing: true)
                     handleFields(e, outgoing: false)
                 }
                 if let c = e.curve, let pa = c.kind.paramA {
-                    paramRow(pa.0, value: c.a, range: pa.1) { v in var n = e; n.curve?.a = [.cycleRepeat, .cyclePingPong, .bounceIn, .bounceOut].contains(c.kind) ? v.rounded() : v; apply(n, continuous: true) }
+                    paramRow(pa.0, value: c.a, range: pa.1) { v in var n = e; n.curve?.a = c.kind.hasIntegerCount ? v.rounded() : v; apply(n, continuous: true) }
                 }
                 if let c = e.curve, let pb = c.kind.paramB {
                     paramRow(pb.0, value: c.b, range: pb.1) { v in var n = e; n.curve?.b = v; apply(n, continuous: true) }
@@ -255,7 +268,7 @@ struct FlowGraphPanel: View {
                 HStack(spacing: 6) {
                     small("Copy", "doc.on.doc") { Self.clipboard = e }
                     small("Paste", "doc.on.clipboard") { if let c = Self.clipboard { apply(c) } }
-                        .disabled(Self.clipboard == nil || (state.graphTimeRemap && [.cycleRepeat, .cyclePingPong].contains(Self.clipboard?.curve?.kind ?? .sineIn)))
+                        .disabled(Self.clipboard == nil || (state.graphTimeRemap && !Self.isAllowedForRemap(Self.clipboard?.curve?.kind)))
                     small("Save", "star") {
                         var list = saved
                         var n = e; n.id = UUID(); n.name = "My Curve \(list.count + 1)"
@@ -289,7 +302,7 @@ struct FlowGraphPanel: View {
     private func paramRow(_ label: String, value: Double, range: ClosedRange<Double>, _ set: @escaping (Double) -> Void) -> some View {
         HStack(spacing: 8) {
             Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textDim).frame(width: 74, alignment: .leading)
-            ValueScrubber(value: value, range: range, step: ["Cycles", "Bounces"].contains(label) ? 1 : 0.01, onChange: set, onEnd: { state.endEdit() })
+            ValueScrubber(value: value, range: range, step: ["Cycles", "Bounces", "Steps"].contains(label) ? 1 : 0.01, onChange: set, onEnd: { state.endEdit() })
         }
     }
 
@@ -306,10 +319,15 @@ struct FlowGraphPanel: View {
         .buttonStyle(.plain)
     }
 
+    static func isAllowedForRemap(_ kind: EaseCurve.Kind?) -> Bool {
+        guard let kind else { return true }
+        return ![.cycleRepeat, .cyclePingPong, .spring, .swing].contains(kind)
+    }
+
     private func selectFamily() {
         guard let kind = current?.curve?.kind else { family = "Easing"; return }
         if [.cycleRepeat, .cyclePingPong].contains(kind) && !state.graphTimeRemap { family = "Loops" }
-        else if kind.paramA != nil { family = "Motion" }
+        else if EaseCurve.Kind.additionalMotion.contains(kind) { family = "Motion" }
         else { family = "Easing" }
     }
 
@@ -321,12 +339,13 @@ struct FlowGraphPanel: View {
                     ForEach(EasePreset.all.filter { ["linear", "easy", "in", "out", "hold"].contains($0.id) }) { p in
                         presetTile(p.name, ease: SavedEase(name: p.name, interpolation: p.interpolation, out: p.out, into: p.into, curve: nil))
                     }
+                    ForEach(EaseCurve.Kind.additionalTiming, id: \.self) { curveTile($0) }
                     presetTile("Custom", ease: SavedEase(name: "Custom", interpolation: .bezier, out: current?.out ?? .easyOut, into: current?.into ?? .easyIn, curve: nil))
                 }
             } else if family == "Motion" {
                 section("Motion")
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
-                    ForEach([EaseCurve.Kind.bounceOut, .bounceIn, .elasticOut, .elasticIn, .backOut, .backIn], id: \.self) { curveTile($0) }
+                    ForEach(EaseCurve.Kind.additionalMotion.filter { !state.graphTimeRemap || $0 != .spring && $0 != .swing }, id: \.self) { curveTile($0) }
                 }
             } else {
                 section("Loops between these keys")
@@ -337,7 +356,7 @@ struct FlowGraphPanel: View {
             if !saved.isEmpty {
                 section("My Curves")
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
-                    ForEach(saved.filter { !state.graphTimeRemap || ![.cycleRepeat, .cyclePingPong].contains($0.curve?.kind ?? .sineIn) }) { presetTile($0.name, ease: $0) }
+                    ForEach(saved.filter { !state.graphTimeRemap || Self.isAllowedForRemap($0.curve?.kind) }) { presetTile($0.name, ease: $0) }
                 }
             }
         }
@@ -410,7 +429,15 @@ struct CurvePlot: View {
             var path = Path()
             for (i, y) in ys.enumerated() {
                 let p = CGPoint(x: box.minX + CGFloat(i) / CGFloat(n) * box.width, y: box.maxY - CGFloat((y - low) / (high - low)) * box.height)
-                if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+                if i == 0 {
+                    path.move(to: p)
+                } else {
+                    if !speed, ease.curve?.kind == .steps || ease.interpolation == .hold {
+                        let previousY = box.maxY - CGFloat((ys[i - 1] - low) / (high - low)) * box.height
+                        path.addLine(to: CGPoint(x: p.x, y: previousY))
+                    }
+                    path.addLine(to: p)
+                }
             }
             ctx.stroke(path, with: .color(Theme.accentGlow), style: StrokeStyle(lineWidth: thumb ? 1.6 : 3, lineCap: .round, lineJoin: .round))
         }

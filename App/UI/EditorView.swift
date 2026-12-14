@@ -129,7 +129,9 @@ struct EditorView: View {
     var body: some View {
         let projectID = state.project.id
         CrashReporter.editorStage("Building editor workspace", projectID: projectID)
-        let workspace = AnyView(workspaceContent)
+        let workspace = AnyView(GeometryReader { workspace in
+            workspaceContent(height: workspace.size.height)
+        })
         CrashReporter.editorStage("Workspace constructed", projectID: projectID)
         let services = editorServices(workspace)
         CrashReporter.editorStage("Editor services configured", projectID: projectID)
@@ -148,7 +150,10 @@ struct EditorView: View {
         pen = (target, style)
     }
 
-    private var workspaceContent: some View {
+    private func workspaceContent(height: CGFloat) -> some View {
+        let inspector = min(360, max(168, height * 0.38))
+        let inspecting = state.panel != .none
+        let textFocus = pen == nil && textStudio.expanded && state.panel == .text && state.selectedLayer?.text != nil
         VStack(spacing: 0) {
             topBar
             preview
@@ -159,12 +164,12 @@ struct EditorView: View {
             if state.textTyping {
                 // Typing: the timeline and panels step aside so the canvas (your text) stays above the keyboard.
                 TypeBar(state: state)
-            } else if pen == nil, textStudio.expanded, state.panel == .text, state.selectedLayer?.text != nil {
+            } else if textFocus {
                 TransportBar(state: state, showHistory: $showHistory, viewZoom: $viewZoom, zoomBase: $zoomBase, viewPan: $viewPan)
                 TimelineView(state: state, compact: true).equatable()
                     .frame(height: 88)
                 TextPanel(state: state, startPen: startPen)
-                    .frame(height: UIScreen.main.bounds.height * 0.43)
+                    .frame(height: inspector)
                     .background(Theme.background)
             } else {
                 TransportBar(state: state, showHistory: $showHistory, viewZoom: $viewZoom, zoomBase: $zoomBase, viewPan: $viewPan)
@@ -173,14 +178,14 @@ struct EditorView: View {
                 timelineControls
                 let compact = focusTimeline && canFocusTimeline
                 TimelineView(state: state, compact: compact).equatable()
-                    .frame(height: compact ? 88 : timelineHeight)
+                    .frame(height: compact ? 88 : (inspecting ? min(132, max(88, height * 0.15)) : timelineHeight))
                 TrimStrip(state: state, clock: state.clock)
                 if let pen {
                     PenOverlay(state: state, target: pen.target, style: pen.style, fit: penSession.fit,
                                done: { self.pen = nil }, session: penSession, controlsOnly: true)
                         .accessibilityIdentifier("pen-tool-panel")
                 } else {
-                    BottomPanel(state: state, showPhotoPicker: $showPhotoPicker, startPen: startPen)
+                    BottomPanel(state: state, showPhotoPicker: $showPhotoPicker, startPen: startPen, inspectorHeight: inspector)
                 }
             }
         }
@@ -402,7 +407,7 @@ struct EditorView: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Theme.text)
                 .padding(.leading, 12)
-            timelineGrip
+            if state.panel == .none { timelineGrip } else { Spacer(minLength: 0) }
             if canFocusTimeline {
                 Button { focusTimeline.toggle() } label: {
                     Image(systemName: focusTimeline ? "rectangle.stack" : "scope")

@@ -67,9 +67,10 @@ struct MediaPickerView: View {
     @Binding var isPresented: Bool
     @StateObject private var lib = PhotoLibraryModel()
     var libraryOnly = false
+    var libraryFolder: UUID? = nil
     @State private var busy = false
     @State private var selected: [PHAsset] = []
-    @State private var pending: [PHAsset] = []
+    @State private var pending: ArraySlice<PHAsset> = []
     @State private var failed = 0
     @State private var currentAsset: PHAsset?
 
@@ -97,7 +98,7 @@ struct MediaPickerView: View {
                 tabs
                 if failed > 0 { Text("\(failed) items could not be imported. Check that they are downloaded from iCloud and try again.").font(.caption).foregroundStyle(Theme.danger) }
                 grid
-                Button("\(libraryOnly ? "Import" : "Add") (\(selected.count)/20)") { beginImport() }
+                Button("\(libraryOnly ? "Import" : "Add") (\(selected.count)") { beginImport() }
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(selected.isEmpty || busy)
                     .padding(.horizontal, 16)
@@ -151,7 +152,8 @@ struct MediaPickerView: View {
     }
 
     private var grid: some View {
-        ScrollView {
+        let selectedPositions = Dictionary(uniqueKeysWithValues: selected.enumerated().map { ($0.element.localIdentifier, $0.offset) })
+        return ScrollView {
             if lib.assets.isEmpty {
                 Text(lib.source == .favorites ? "No favorites yet: tap ♥ on a photo or video in the Photos app and it shows up here."
                                                : "Nothing here.")
@@ -159,16 +161,17 @@ struct MediaPickerView: View {
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 4), spacing: 3) {
                 ForEach(lib.assets, id: \.localIdentifier) { a in
+                    let selectionIndex = selectedPositions[a.localIdentifier]
                     AssetThumb(asset: a, manager: lib.images)
                         .overlay(alignment: .topLeading) {
-                            if let i = selected.firstIndex(where: { $0.localIdentifier == a.localIdentifier }) {
+                            if let i = selectionIndex {
                                 Text("\(i + 1)").font(.caption.bold()).padding(7).background(Circle().fill(Theme.accent)).foregroundStyle(.white)
                             }
                         }
                         .onTapGesture {
                             guard !busy else { return }
-                            if let i = selected.firstIndex(where: { $0.localIdentifier == a.localIdentifier }) { selected.remove(at: i) }
-                            else if selected.count < 20 { selected.append(a) }
+                            if let i = selectionIndex { selected.remove(at: i) }
+                            else { selected.append(a) }
                         }
                 }
             }
@@ -178,7 +181,7 @@ struct MediaPickerView: View {
 
     private func beginImport() {
         guard !busy, !selected.isEmpty else { return }
-        busy = true; failed = 0; pending = selected
+        busy = true; failed = 0; pending = selected[...]
         nextImport()
     }
 
@@ -195,13 +198,28 @@ struct MediaPickerView: View {
         nextImport()
     }
 
-    private func addMovie(_ url: URL) -> Bool {
-        if libraryOnly { return UserLibrary.save(file: url) }
-        return state.addVideo(from: url)
+    private func addMovie(_ url: URL, asset: PHAsset) async -> Bool {
+        guard libraryOnly else { return state.addVideo(from: url) }
+        let destination = libraryFolder
+        let title = PHAssetResource.assetResources(for: asset).first.map {
+            URL(fileURLWithPath: $0.originalFilename).deletingPathExtension().lastPathComponent
+        }
+        return await Task.detached(priority: .utility) {
+            do { try UserLibrary.save(file: url, name: title, to: destination); return true }
+            catch { return false }
+        }.value
     }
-    private func addImage(_ data: Data, ext: String) -> Bool {
-        if libraryOnly { return UserLibrary.save(data: data, ext: ext) }
-        state.addImage(data: data, ext: ext); return true
+
+    private func addImage(_ data: Data, ext: String, asset: PHAsset) async -> Bool {
+        guard libraryOnly else { state.addImage(data: data, ext: ext); return true }
+        let destination = libraryFolder
+        let title = PHAssetResource.assetResources(for: asset).first.map {
+            URL(fileURLWithPath: $0.originalFilename).deletingPathExtension().lastPathComponent
+        } ?? "Imported Image"
+        return await Task.detached(priority: .utility) {
+            do { try UserLibrary.save(data: data, ext: ext, name: title, to: destination); return true }
+            catch { return false }
+        }.value
     }
 
     private func pick(_ a: PHAsset) {
@@ -215,12 +233,14 @@ struct MediaPickerView: View {
                 guard let av else { Task { @MainActor in finish(false) }; return }
                 let out = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mov")
                 if let u = (av as? AVURLAsset)?.url {
-                    Task { @MainActor in finish(addMovie(u)) }
+                    Task { @MainActor in finish(await addMovie(u, asset: a)) }
                 } else if let ex = AVAssetExportSession(asset: av, presetName: AVAssetExportPresetHighestQuality) {
                     ex.outputURL = out; ex.outputFileType = .mov
                     ex.exportAsynchronously {
                         Task { @MainActor in
-                            finish(ex.status == .completed && addMovie(out))
+                            let success = ex.status == .completed ? await addMovie(out, asset: a) : false
+                            try? FileManager.default.removeItem(at: out)
+                            finish(success)
                         }
                     }
                 } else { Task { @MainActor in finish(false) } }
@@ -235,10 +255,10 @@ struct MediaPickerView: View {
                     if let data {
                         // HEIC etc. → PNG/JPEG so every part of the app can read it.
                         if let ui = UIImage(data: data), uti?.contains("heic") == true || uti?.contains("heif") == true, let j = ui.jpegData(compressionQuality: 0.95) {
-                            success = addImage(j, ext: "jpg")
+                            success = await addImage(j, ext: "jpg", asset: a)
                         } else {
                             let ext = (uti?.contains("png") == true) ? "png" : "jpg"
-                            success = addImage(data, ext: ext)
+                            success = await addImage(data, ext: ext, asset: a)
                         }
                     }
                     finish(success)

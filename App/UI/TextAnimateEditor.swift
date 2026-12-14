@@ -251,7 +251,6 @@ struct AnimatorEditor: View {
     @ObservedObject var session = TextStudioSession.shared
     let animatorID: UUID
     @State private var showEffects = false
-    @State private var showAnimatorGraph = false
     @State private var pane: Pane = .properties
 
     private enum Pane: String, CaseIterable { case properties = "Properties", timing = "Timing", effects = "Effects" }
@@ -315,14 +314,10 @@ struct AnimatorEditor: View {
                 }
                 .accessibilityIdentifier("text-animator-key-all")
                 TSButton(title: "Animator Graph", icon: "point.topleft.down.curvedto.point.bottomright.up") {
-                    showAnimatorGraph = true
+                    state.openInspectorGraph(.text(animatorID, graphKeys.map { .property($0) }))
                 }
                 .disabled(graphKeys.isEmpty)
                 .accessibilityIdentifier("text-animator-graph")
-            }
-            .sheet(isPresented: $showAnimatorGraph) {
-                TextGraphEditorSheet(state: state, animatorID: animatorID, targets: graphKeys.map { .property($0) })
-                    .presentationDetents([.medium, .large])
             }
         }
     }
@@ -509,7 +504,6 @@ struct SelectorEditor: View {
     let count: Int
     let selector: TextSelector
     let text: TextData
-    @State private var graphTargets: [TextEaseTarget] = []
 
     private var ed: AnimatorEdits { AnimatorEdits(state: state, animatorID: animatorID) }
 
@@ -647,14 +641,10 @@ struct SelectorEditor: View {
     @ViewBuilder private func timingGraphButton(_ s: TextSelector, _ k: Int) -> some View {
         let keyed = TextEaseTarget.SelectorValue.allCases.filter { s[keyPath: $0.path].keyframes.count >= 2 }
         TSButton(title: "Timing Graph", icon: "point.topleft.down.curvedto.point.bottomright.up") {
-            graphTargets = keyed.map { .selector(k, $0) }
+            state.openInspectorGraph(.text(animatorID, keyed.map { .selector(k, $0) }))
         }
         .disabled(keyed.isEmpty)
         .accessibilityLabel("Timing graph for selector \(k + 1)")
-        .sheet(isPresented: Binding(get: { !graphTargets.isEmpty }, set: { if !$0 { graphTargets = [] } })) {
-            TextGraphEditorSheet(state: state, animatorID: animatorID, targets: graphTargets)
-                .presentationDetents([.medium, .large])
-        }
     }
 
     private static func path(_ title: String) -> WritableKeyPath<TextSelector, Animated<Double>> {
@@ -843,7 +833,6 @@ struct PropertyEditor: View {
     let animatorID: UUID
     let key: TextPropKey
     let props: TextAnimatorProperties
-    @State private var showGraph = false
 
     private var ed: AnimatorEdits { AnimatorEdits(state: state, animatorID: animatorID) }
 
@@ -855,7 +844,7 @@ struct PropertyEditor: View {
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 // The real graph editor (drag the bezier handles, presets), same as for layer properties.
-                Button { showGraph = true } label: {
+                Button { state.openInspectorGraph(.text(animatorID, [.property(key)])) } label: {
                     Label("Graph", systemImage: "point.topleft.down.curvedto.point.bottomright.up").font(.system(size: 12, weight: .semibold))
                         .padding(.horizontal, 10).frame(minHeight: TS.tap)
                         .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surface)).foregroundStyle(Theme.text)
@@ -863,10 +852,6 @@ struct PropertyEditor: View {
                 .buttonStyle(.plain)
                 .disabled(!key.isAnimated(props))
                 .accessibilityLabel("Easing graph for \(key.title)")
-                .sheet(isPresented: $showGraph) {
-                    TextGraphEditorSheet(state: state, animatorID: animatorID, targets: [.property(key)])
-                        .presentationDetents([.medium, .large])
-                }
                 TSIconButton(icon: "minus.circle", label: "Remove \(key.title)", tint: Theme.danger) {
                     ed.edit("Remove \(key.title)") { key.remove(from: &$0.properties) }
                 }

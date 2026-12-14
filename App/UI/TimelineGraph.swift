@@ -1,5 +1,10 @@
 import SwiftUI
 
+enum InspectorGraph: Equatable {
+    case lane(GraphTarget)
+    case text(UUID, [TextEaseTarget])
+}
+
 /// The lane a value / speed graph shows.
 struct GraphTarget: Identifiable, Equatable {
     let layerID: UUID
@@ -85,11 +90,11 @@ enum ValueGraph {
 
 /// Value and speed graph of one lane across all its keys: drag keys (time and value) and bezier handles, type exact
 /// numbers below. The Graph panel stays the per-segment easing view.
-struct TimelineGraphSheet: View {
+struct TimelineGraphPanel: View {
     @ObservedObject var state: EditorState
     let target: GraphTarget
-    @Environment(\.dismiss) private var dismiss
     @State private var speedMode = false
+    @GestureState private var dragging = false
     @State private var dim = 0
     @State private var selectedKey: UUID?
     /// Channel and value range when a drag began (the range stays put while dragging).
@@ -111,8 +116,11 @@ struct TimelineGraphSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 10) {
+        VStack(spacing: 0) {
+            PanelHeader(state: state, title: lane?.title ?? "Graph", showKeyNav: false, onBack: state.closeInspectorGraph)
+            GeometryReader { available in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
                 if let l = layer, let lane, let ch = channel(l, lane, dim: dim), ch.keyframes.count >= 1 {
                     HStack(spacing: 8) {
                         Picker("Graph", selection: $speedMode) {
@@ -133,7 +141,7 @@ struct TimelineGraphSheet: View {
                     .glass(radius: 10)
                     graph(l, lane, ch)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 300)
+                        .frame(height: min(260, max(114, available.size.height - 50)))
                         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.stroke).allowsHitTesting(false))
                     keyFields(lane, ch)
                     Text(speedMode
@@ -145,15 +153,14 @@ struct TimelineGraphSheet: View {
                     ContentUnavailableView("No keys to graph", systemImage: "chart.xyaxis.line",
                                            description: Text("This property has no number keys left."))
                 }
-                Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12).padding(.bottom, 12)
+                }
+                .accessibilityIdentifier("value-graph-scroll")
             }
-            .padding(16)
-            .background(Theme.shell)
-            .navigationTitle(lane.map { "\($0.title)" } ?? "Graph")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .onDisappear { if dragStart != nil { dragStart = nil; state.endEdit() } }
+        .onChange(of: dragging) { _, active in if !active { finishDrag() } }
+        .onDisappear { finishDrag() }
     }
 
     // MARK: Graph
@@ -239,7 +246,9 @@ struct TimelineGraphSheet: View {
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                         .position(x: toX(key.time), y: y)
-                        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("valueGraph"))
+                        .onTapGesture { selectedKey = key.id }
+                        .highPriorityGesture(DragGesture(minimumDistance: 3, coordinateSpace: .named("valueGraph"))
+                            .updating($dragging) { _, active, _ in active = true }
                             .onChanged { g in
                                 selectedKey = key.id
                                 guard !speedMode else { return }
@@ -262,7 +271,8 @@ struct TimelineGraphSheet: View {
                                 .overlay(Circle().stroke(Theme.accent, lineWidth: 2.5))
                                 .frame(width: 44, height: 44).contentShape(Circle())
                                 .position(x: toX(hp.t), y: toY(hp.v))
-                                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("valueGraph"))
+                                .highPriorityGesture(DragGesture(minimumDistance: 3, coordinateSpace: .named("valueGraph"))
+                                    .updating($dragging) { _, active, _ in active = true }
                                     .onChanged { g in
                                         if dragStart == nil { dragStart = ch; frozenRange = range; state.pause(); state.beginEdit("Edit Graph Handle") }
                                         guard var a = dragStart, let start = ValueGraph.handlePoint(a, key: k, out: out) else { return }
