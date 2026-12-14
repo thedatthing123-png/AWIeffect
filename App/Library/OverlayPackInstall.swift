@@ -24,7 +24,7 @@ final class OverlayPackInstall: ObservableObject {
         task = Task {
             defer { task = nil; extraction = nil; status = nil }
             do {
-                let storage = try? UserLibrary.folder.deletingLastPathComponent().resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsage])
+                let storage = try? UserLibrary.folder.deletingLastPathComponent().resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
                 if let available = storage?.volumeAvailableCapacityForImportantUsage,
                    available < Int64(Self.archiveBytes) + Int64(Self.installedBytes) {
                     error = "This pack needs about 5.3 GB free to install. The temporary ZIP is removed after installation."
