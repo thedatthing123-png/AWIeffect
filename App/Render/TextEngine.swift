@@ -146,7 +146,9 @@ final class TextEngine {
 
     // MARK: Layout
 
-    func layout(_ t: TextData, time: Double) -> TextLayout {
+    func layout(_ text: TextData, time: Double) -> TextLayout {
+        var t = text
+        t.fontName = t.animatedFont(at: time)
         let tracking = t.tracking.value(at: time)
         let spacing = t.lineSpacing.value(at: time)
         var key = "\(t.string)|\(t.fontName)|\(t.fontSize)|\(tracking)|\(spacing)|\(t.alignment.rawValue)|\(t.spacingAnchor ?? -1)"

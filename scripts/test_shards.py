@@ -17,9 +17,10 @@ EFFECT_B = {'DataEffectTests', 'DCTEffectTests', 'DistanceEffectTests', 'Expansi
             'SegmentPixelSortTests', 'SurfaceEffectTests', 'SurfaceFinishTests',
             'TemporalAnalysisTests', 'TemporalEffectTests', 'TextGeometryEffectTests'}
 RENDERS = {'ReferenceFragmentAuditTests', 'ReferenceTransitionTests', 'ExpansionRenderTests', 'ContactSheetTests', 'BackgroundExpansionTests', 'SceneFinishTests'}
-TEXT = {'CraftPresets33Tests', 'TextPresetLibraryTests', 'TextStudioTests',
+TEXT = {'TextPremadeTests', 'CraftPresets33Tests', 'TextPresetLibraryTests', 'TextStudioTests',
         'TextStudioEngineTests', 'Text3DTests', 'TextTests'}
 SCOPES = {
+    'text-premades': ['TextPremadeTests', 'TextPresetLibraryTests', 'Text3DTests', 'TextWorkspaceUITests', 'AnimationTimingTests'],
     'text-studio': ['TextStudioTests', 'TextStudioEngineTests', 'TextGraphEditorTests', 'TextTests',
                     'Text3DTests', 'TextPresetLibraryTests', 'TextWorkspaceUITests', 'RenewCanvasTests'],
     'cinematic-rig': ['DeskCRTEffectTests', 'DistortTransitionRemakeTests', 'ArtworkRigTests', 'RigAuthoringUITests',

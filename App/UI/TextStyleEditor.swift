@@ -96,6 +96,7 @@ struct TextStyleTab: View {
                     switch pane {
                     case .type:
                         fontButton(text, ids: [], sample: text.string)
+                        if let cue = text.fontCues?.last { TextFontCueControls(state: state, cue: cue) }
                         rows.plain("Size", text.fontSize, 8...600, unit: "px", step: 1, beyond: true) { $0.fontSize = min(4000, max(1, $1)) }
                         if text.style?.fills.isEmpty ?? true {
                             rows.color("Fill", text.fill) { td, f in f(&td.fill) }

@@ -50,9 +50,31 @@ struct TextColorSpan: Codable, Equatable, Identifiable {
     var ids: [UInt32]? = nil
 }
 
+struct TextFontCue: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var group: String? = nil
+    var fonts: [String]
+    /// Hold keys select a font slot. -1 uses the text layer's own font.
+    var slot: Animated<Double>
+
+    func isActive(at time: Double) -> Bool {
+        guard let first = slot.keyframes.first?.time, let last = slot.keyframes.last?.time else { return false }
+        return time >= first && time <= last
+    }
+
+    func font(at time: Double) -> String? {
+        guard isActive(at: time) else { return nil }
+        let value = slot.value(at: time)
+        guard value.isFinite, value >= 0, value <= Double(fonts.count - 1) else { return nil }
+        let index = Int(value.rounded())
+        return fonts.indices.contains(index) ? fonts[index] : nil
+    }
+}
+
 struct TextData: Codable, Equatable {
     var string: String
     var fontName: String = "Helvetica-Bold"
+    var fontCues: [TextFontCue]? = nil
     var fontSize: Double = 120
     var fill = Animated(RGBA.white)
     var tracking = Animated(0.0)
@@ -96,7 +118,7 @@ struct TextData: Codable, Equatable {
     var text3DGroup: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case string, fontName, fontSize, fill, tracking, lineSpacing, alignment, colorSpans, animators, onPath, pathMaskID, pathOffset, pathReversed, pathAlignment, pathUpright, importedAnimationSpeed, importedFontReference
+        case string, fontName, fontCues, fontSize, fill, tracking, lineSpacing, alignment, colorSpans, animators, onPath, pathMaskID, pathOffset, pathReversed, pathAlignment, pathUpright, importedAnimationSpeed, importedFontReference
         case counter, outline, spacingAnchor, style, charIDs, nextCharID, charStyles, boxWidth, autoFit, vertical, baselineShift, text3D, text3DGroup
     }
 
@@ -106,6 +128,10 @@ struct TextData: Codable, Equatable {
         var x = self
         x.string = c.string(at: time)
         return x
+    }
+
+    func animatedFont(at time: Double) -> String {
+        fontCues?.last { $0.isActive(at: time) }?.font(at: time) ?? fontName
     }
 
     func baseColor(forCharacter i: Int, time: Double) -> RGBA {
@@ -129,6 +155,7 @@ extension TextData {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         string = try c.decode(String.self, forKey: .string)
         fontName = try c.decodeIfPresent(String.self, forKey: .fontName) ?? "Helvetica-Bold"
+        fontCues = try c.decodeIfPresent([TextFontCue].self, forKey: .fontCues)
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 120
         fill = try c.decodeIfPresent(Animated<RGBA>.self, forKey: .fill) ?? Animated(RGBA.white)
         tracking = try c.decodeIfPresent(Animated<Double>.self, forKey: .tracking) ?? Animated(0.0)
@@ -523,6 +550,9 @@ struct TextPreset: Identifiable {
     let id: String
     let name: String
     var category: String = "In"
+    var effects: ((_ start: Double, _ duration: Double) -> [EffectInstance])? = nil
+    var fontCue: ((_ start: Double, _ duration: Double) -> TextFontCue)? = nil
+    var material: Text3DOptions? = nil
     let make: (_ start: Double, _ duration: Double) -> [TextAnimator]
 
     /// Category shown in the library (TextPresetLibrary.categories). Older built-ins are refiled by what they do.

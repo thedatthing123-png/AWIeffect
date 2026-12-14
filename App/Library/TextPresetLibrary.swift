@@ -12,9 +12,15 @@ import UIKit
 //   looks own (tagged with a `look.` group); the user's own fills, strokes, shadows, glow and effects stay.
 
 enum TextPresetKind: String, CaseIterable, Identifiable {
-    case animation, look
+    case animation, dimensional, look
     var id: String { rawValue }
-    var title: String { self == .animation ? "Animation" : "Look" }
+    var title: String {
+        switch self {
+        case .animation: return "Motion"
+        case .dimensional: return "3D"
+        case .look: return "Looks"
+        }
+    }
 }
 
 /// A finished look: style stack + layer effects + font (+ real 3D materials). Applying keeps the user's animators.
@@ -51,7 +57,7 @@ enum TextPresetLibrary {
     /// Categories that hold presets right now (the full designed library arrives with the post-expansion preset pass).
     static let categories: [String] = allCategories.filter { c in animations.contains { $0.category == c } }
     /// Look categories, in browser order.
-    static let lookCategories = ["Manga/AMV", "Impact", "Sticker", "Neon", "Glitch", "Lyric", "Speed", "Cinematic", "Minimal", "3D"]
+    static let lookCategories = ["Editorial", "Manga/AMV", "Print", "Signal", "Light", "Metal", "Ink", "Cinematic", "Sticker", "Lyric"]
 
     /// Key in `EffectInstance.text` naming the look that added the effect.
     static let effectGroupKey = "presetGroup"
@@ -63,7 +69,7 @@ enum TextPresetLibrary {
     /// Every animation preset: studio set, classic built-ins, the pack and the new library. Names are unique and
     /// every id that older projects / AI Link may reference still resolves.
     static let animations: [TextPreset] = {
-        let sources: [TextPreset] = TextPresetStudio.all + TextPresets.all + TextPresetPack.all
+        let sources: [TextPreset] = TextPremadeMotion.flat + TextPremadeMotion.dimensional + TextPresetStudio.all + TextPresets.all + TextPresetPack.all
         var seenIDs = Set<String>()
         var seenNames = Set<String>()
         var out: [TextPreset] = []
@@ -78,7 +84,8 @@ enum TextPresetLibrary {
                 while seenNames.contains(name.lowercased()) { name = "\(base) \(n)"; n += 1 }
             }
             seenNames.insert(name.lowercased())
-            out.append(TextPreset(id: p.id, name: name, category: libraryCategory(id: p.id, sourceCategory: p.category), make: p.make))
+            out.append(TextPreset(id: p.id, name: name, category: libraryCategory(id: p.id, sourceCategory: p.category),
+                                  effects: p.effects, fontCue: p.fontCue, material: p.material, make: p.make))
         }
         return out
     }()
@@ -87,8 +94,7 @@ enum TextPresetLibrary {
         var seen = Set<String>()
         var names = Set<String>()
         var out: [TextLookPreset] = []
-        // Looks return with the post-expansion preset pass (designed together with the new effects).
-        let source: [TextLookPreset] = []
+        let source = TextPremadeLooks.all
         for l in source where !seen.contains(l.id) {
             seen.insert(l.id)
             var name = l.name
@@ -198,14 +204,33 @@ enum TextPresetLibrary {
             s = s2
             d = max(0.05, e2 - s2)
         }
-        let existing = layer.text!.animators.compactMap(\.group).filter { $0 == preset.id || $0.hasPrefix(preset.id + "#") }
-        let group = existing.isEmpty ? preset.id : preset.id + "#" + String(existing.count + 1)
+        let existing = Set(groups(in: layer))
+        var group = preset.id
+        var ordinal = 2
+        while existing.contains(group) { group = preset.id + "#\(ordinal)"; ordinal += 1 }
         var made = preset.make(s, d)
         for k in made.indices {
             made[k].id = UUID()
             made[k].group = group
         }
         layer.text!.animators += made
+        if var cue = preset.fontCue?(s, d) {
+            cue.group = group
+            layer.text!.fontCues = (layer.text!.fontCues ?? []) + [cue]
+        }
+        if layer.text!.text3D == nil, let material = preset.material {
+            layer.text!.text3D = material
+            layer.text!.text3DGroup = group
+        }
+        if let effects = preset.effects?(s, d) {
+            layer.effects += effects.map { effect in
+                var effect = effect
+                var tags = effect.text ?? [:]
+                tags[effectGroupKey] = group
+                effect.text = tags
+                return effect
+            }
+        }
         return true
     }
 
@@ -246,6 +271,10 @@ enum TextPresetLibrary {
         layer.effects.removeAll { e in e.text?[effectGroupKey].map(match) ?? false }
         guard var t = layer.text else { return }
         t.animators.removeAll { a in a.group.map(match) ?? false }
+        if let cues = t.fontCues {
+            let remaining = cues.filter { !($0.group.map(match) ?? false) }
+            t.fontCues = remaining.isEmpty ? nil : remaining
+        }
         if var st = t.style {
             st.fills.removeAll { $0.group.map(match) ?? false }
             st.strokes.removeAll { $0.group.map(match) ?? false }
@@ -262,6 +291,7 @@ enum TextPresetLibrary {
         var out: [String] = []
         func add(_ g: String?) { if let g, !out.contains(g) { out.append(g) } }
         layer.text?.animators.forEach { add($0.group) }
+        layer.text?.fontCues?.forEach { add($0.group) }
         layer.text?.style?.fills.forEach { add($0.group) }
         layer.text?.style?.strokes.forEach { add($0.group) }
         layer.text?.style?.shadows.forEach { add($0.group) }
@@ -272,6 +302,10 @@ enum TextPresetLibrary {
     }
 
     static func hasGroup(_ group: String, in layer: Layer) -> Bool { groups(in: layer).contains(group) }
+
+    static func latestGroup(for preset: String, in layer: Layer) -> String? {
+        groups(in: layer).last { $0 == preset || $0.hasPrefix(preset + "#") }
+    }
 }
 
 // MARK: - Editor actions (one undo step each)

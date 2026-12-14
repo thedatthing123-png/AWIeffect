@@ -9,8 +9,9 @@ struct TextPresetBrowser: View {
     var scrolls: Bool = true
 
     @State private var kind: TextPresetKind = .animation
-    @State private var category = TextPresetLibrary.categories[0]
-    @State private var lookCategory = TextPresetLibrary.lookCategories.first ?? ""
+    @State private var category: String? = nil
+    @State private var search = ""
+    @State private var showClassic = false
     @State private var selectedID: String?
     @State private var duration: Double?
     @State private var snapToBeats = false
@@ -28,13 +29,11 @@ struct TextPresetBrowser: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // Looks come back with the post-expansion preset pass; until then only animations show.
-            if !TextPresetLibrary.looks.isEmpty {
-                TSSegmented(options: TextPresetKind.allCases.map { ($0, $0.title) }, selection: kind) { kind = $0 }
-            }
-
+            TSSegmented(options: TextPresetKind.allCases.map { ($0, $0.title) }, selection: kind,
+                        label: "Text Premades") { kind = $0 }
+            searchField
             chips
-            if kind == .animation { timingControls }
+            if kind != .look { timingControls }
             if scrolls {
                 ScrollView(.vertical, showsIndicators: true) { grid.padding(.bottom, 8) }
             } else {
@@ -43,19 +42,53 @@ struct TextPresetBrowser: View {
             actionBar
         }
         .padding(.horizontal, 16)
-        .onChange(of: kind) { _, _ in selectedID = nil }
+        .onChange(of: kind) { _, _ in category = nil; selectedID = nil }
+        .onChange(of: search) { _, _ in selectedID = nil }
     }
 
     // MARK: Parts
 
+    private var candidateMotions: [TextPreset] {
+        TextPresetLibrary.animations.filter {
+            ($0.category.hasPrefix("3D") == (kind == .dimensional)) &&
+                (showClassic || $0.id.hasPrefix("premade."))
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Theme.textDim)
+            TextField("Search premades", text: $search)
+                .autocorrectionDisabled().submitLabel(.search)
+            if !search.isEmpty {
+                TSIconButton(icon: "xmark.circle.fill", label: "Clear Search") { search = "" }
+            }
+            if kind != .look {
+                Menu {
+                    Toggle("Include Classic Premades", isOn: $showClassic)
+                } label: {
+                    Image(systemName: "line.3.horizontal.decrease").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Premade Filters")
+                .onChange(of: showClassic) { _, _ in category = nil; selectedID = nil }
+            }
+        }
+        .padding(.leading, 10).frame(minHeight: 44)
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 10))
+    }
+
     private var chips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                let list = kind == .animation ? TextPresetLibrary.categories : TextPresetLibrary.lookCategories
-                ForEach(list, id: \.self) { c in
-                    let on = kind == .animation ? c == category : c == lookCategory
+                let motionCategories = Set(candidateMotions.map(\.category))
+                let list = kind == .look ? TextPresetLibrary.lookCategories :
+                    TextPresetLibrary.allCategories.filter { motionCategories.contains($0) }
+                ForEach(["All"] + list, id: \.self) { c in
+                    let choice = c == "All" ? nil : c
+                    let on = choice == category
                     Button {
-                        if kind == .animation { category = c } else { lookCategory = c }
+                        category = choice
+                        selectedID = nil
                     } label: {
                         Text(c)
                             .font(.system(size: 14, weight: .semibold))
@@ -94,22 +127,38 @@ struct TextPresetBrowser: View {
     }
 
     private var grid: some View {
-        let source=previewSource
-        return LazyVGrid(columns: columns, spacing: 10) {
-            if kind == .animation {
-                ForEach(TextPresetLibrary.presets(in: category)) { p in
-                    tile(id: p.id, name: p.name, preview: .animation(p), source:source)
-                }
+        let source = previewSource
+        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let items: [TextPresetPreviewItem]
+        if kind == .look {
+            items = TextPresetLibrary.looks
+                .filter { (category == nil || $0.category == category) && matches($0.name, $0.category, term) }
+                .map(TextPresetPreviewItem.look)
+        } else {
+            items = candidateMotions
+                .filter { (category == nil || $0.category == category) && matches($0.name, $0.category, term) }
+                .map(TextPresetPreviewItem.animation)
+        }
+        return Group {
+            if items.isEmpty {
+                Text("No matching premades").font(.subheadline)
+                    .foregroundStyle(Theme.textDim).frame(maxWidth: .infinity, minHeight: 86)
             } else {
-                ForEach(TextPresetLibrary.looks(in: lookCategory)) { l in
-                    tile(id: l.id, name: l.name, preview: .look(l), source:source)
+                LazyVGrid(columns: columns, spacing: 10) {
+                    ForEach(items, id: \.id) { item in
+                        tile(id: item.id, name: item.name, preview: item, source: source)
+                    }
                 }
             }
         }
     }
 
+    private func matches(_ name: String, _ family: String, _ term: String) -> Bool {
+        term.isEmpty || name.localizedCaseInsensitiveContains(term) || family.localizedCaseInsensitiveContains(term)
+    }
+
     private func tile(id: String, name: String, preview: TextPresetPreviewItem,source:TextPresetPreviewSource) -> some View {
-        let applied = layer.map { TextPresetLibrary.hasGroup(id, in: $0) } ?? false
+        let applied = layer.flatMap { TextPresetLibrary.latestGroup(for: id, in: $0) } != nil
         return Button { selectedID = selectedID == id ? nil : id } label: {
             TextPresetBrowserTile(item: preview, name: name, source: source,
                                   selected: selectedID == id, applied: applied)
@@ -121,7 +170,8 @@ struct TextPresetBrowser: View {
 
     private var actionBar: some View {
         let id = selectedID
-        let applied = id.flatMap { g in layer.map { TextPresetLibrary.hasGroup(g, in: $0) } } ?? false
+        let appliedGroup = id.flatMap { g in layer.flatMap { TextPresetLibrary.latestGroup(for: g, in: $0) } }
+        let applied = appliedGroup != nil
         return HStack(spacing: 10) {
             Button { apply() } label: {
                 Label(applied ? "Reapply" : "Apply", systemImage: "wand.and.stars")
@@ -133,7 +183,7 @@ struct TextPresetBrowser: View {
             .buttonStyle(.plain)
             .disabled(id == nil || layer == nil)
 
-            Button { if let id { state.removeTextPresetGroup(id) } } label: {
+            Button { if let appliedGroup { state.removeTextPresetGroup(appliedGroup) } } label: {
                 Label("Remove", systemImage: "minus.circle")
                     .font(.system(size: 15, weight: .semibold))
                     .frame(maxWidth: .infinity, minHeight: 44)
@@ -147,7 +197,7 @@ struct TextPresetBrowser: View {
 
     private func apply() {
         guard let id = selectedID else { return }
-        if kind == .animation, let p = TextPresetLibrary.animation(id) {
+        if kind != .look, let p = TextPresetLibrary.animation(id) {
             state.applyLibraryPreset(p, duration: duration, snapToBeats: snapToBeats)
         } else if let l = TextPresetLibrary.look(id) {
             state.applyTextLook(l)
@@ -160,6 +210,13 @@ struct TextPresetBrowser: View {
 enum TextPresetPreviewItem {
     case animation(TextPreset)
     case look(TextLookPreset)
+
+    var name: String {
+        switch self {
+        case .animation(let preset): return preset.name
+        case .look(let preset): return preset.name
+        }
+    }
 
     var id: String {
         switch self {
@@ -320,10 +377,6 @@ enum TextPresetBrowserPreviews {
         case .look(let look):
             TextPresetLibrary.applyLook(look, to: &l)
             l.text?.fontSize = size
-            // A gentle intro so look tiles are live too.
-            if let intro = TextPresetLibrary.animation("studio.softStagger") {
-                TextPresetLibrary.applyPreset(intro, to: &l, start: 0.05, duration: 0.8)
-            }
         }
         p.layers = [l]
         return p

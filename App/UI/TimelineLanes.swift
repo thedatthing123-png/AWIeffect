@@ -207,6 +207,13 @@ extension Layer {
                 if l.text!.counter != nil { v.apply(&l.text!.counter!.value) }
                 v.apply(&l.text!.baselineShift)
             }
+            for cue in text.fontCues ?? [] {
+                let id = cue.id
+                add("text.font.\(id)", "Font Changes", "Text") { l, v in
+                    guard let i = l.text?.fontCues?.firstIndex(where: { $0.id == id }) else { return }
+                    v.apply(&l.text!.fontCues![i].slot)
+                }
+            }
             if text.style != nil {
                 add("text.style", "Text Style", "Text") { l, v in
                     guard l.text?.style != nil else { return }

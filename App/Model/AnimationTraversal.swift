@@ -169,6 +169,10 @@ extension Layer {
             visit.apply(&text!.pathOffset)
             if text!.counter != nil { visit.apply(&text!.counter!.value) }
             visit.apply(&text!.baselineShift)
+            if var cues = text!.fontCues {
+                for i in cues.indices { visit.apply(&cues[i].slot) }
+                text!.fontCues = cues
+            }
             if text!.style != nil { text!.style!.traverse(&visit) }
             // Real 3D text: depth, bevel, materials and environment keyframes show on the timeline too.
             if var t3 = text!.text3D {
