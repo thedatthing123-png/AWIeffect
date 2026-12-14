@@ -154,7 +154,7 @@ struct EditorView: View {
         let inspector = min(360, max(168, height * 0.38))
         let inspecting = state.panel != .none
         let textFocus = pen == nil && textStudio.expanded && state.panel == .text && state.selectedLayer?.text != nil
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             topBar
             preview
                 .anchorPreference(key: EyedropperCanvasAnchor.self, value: .bounds) { $0 }
