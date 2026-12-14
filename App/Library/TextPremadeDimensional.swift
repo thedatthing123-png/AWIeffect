@@ -104,7 +104,7 @@ extension TextPremadeMotion {
         clip("match-cut-medal", "Medal Match Cut", "3D Out", effects: sweep(27,56,0xFFF3C0,peak:173),
              material: material(0xBD953F,0x573311,depth:23,bevel:5,metal:0.83,roughness:0.33),
              [yaw([(0,0),(0.21,-14),(0.71,93),(1,169)]), depth([(0,0),(0.43,-62),(1,-195)]), opacity([(0,100),(0.62,100),(0.84,0)],hold:true)]),
-        clip("brass-sidewipe", "Brass Sidewipe", "3D Out", order: .edgesIn, span: 0.35,
+        clip("brass-sidewipe", "Brass Sidewipe", "3D Out", span: 0.35, order: .edgesIn,
              material: material(0xDAC084,0x624A35,depth:55,bevel:1.7,metal:0.8,roughness:0.46,profile:.angle),
              [yaw([(0,0),(0.29,-17),(1,127)]), move([(0,0,0),(0.32,-13,0),(1,67,3)]), opacity([(0,100),(0.58,99),(1,0)])]),
         clip("enamel-sink", "Enamel Sink", "3D Out", span: 0.52,
