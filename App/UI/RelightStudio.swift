@@ -181,6 +181,12 @@ struct RelightStudio: View {
             })).frame(minHeight: 44)
                 .disabled(!material.hasSurface)
             if material.generated != nil || material.maps[.depth] != nil {
+                TSSection(title: "Depth and Shape")
+                if material.maps[.depth]?.usesEstimatedDepth == true {
+                    shapeControl("Depth Cleanup", material, \.depthCleanup, fallback: 0.72)
+                    Text("Reduce blocky steps before turning depth into normals.")
+                        .font(.caption).foregroundStyle(Theme.textDim)
+                }
                 control("Relief Height", material, \.depth, 0...500, " px")
                 shapeControl("Depth Range", material, \.depthRange, fallback: 1, range: 10...200)
                 shapeControl("Relief Smoothness", material, \.reliefSoftness, fallback: 0)
@@ -197,10 +203,14 @@ struct RelightStudio: View {
             }
             if material.hasSurface {
                 TSSection(title: "Surface Response")
+                Text("Roughness spreads highlights. Specular sets their strength. Wrap softens the light-to-shadow edge.")
+                    .font(.caption).foregroundStyle(Theme.textDim)
                 control("Roughness", material, \.roughness, 4...100, "%")
                 control("Specular", material, \.specular, 0...100, "%")
                 optionalControl("Light Wrap", material, \.lightWrap, fallback: 0)
                 optionalControl("Ink Protection", material, \.inkProtection, fallback: 0)
+                Text("Ink Protection preserves dark linework. Relief Shadow controls how much raised areas shade nearby surfaces.")
+                    .font(.caption).foregroundStyle(Theme.textDim)
                 if material.reliefShadows && (material.generated != nil || material.maps[.depth] != nil) {
                     optionalControl("Relief Shadow", material, \.reliefOcclusion, fallback: 80)
                 }

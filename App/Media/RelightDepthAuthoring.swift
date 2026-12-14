@@ -44,7 +44,7 @@ enum RelightDepthAuthoring {
             } else {
                 guard let image = CIImage(contentsOf: source, options: [.applyOrientationProperty: true]) else { throw Failure.unreadable }
                 try Task.checkCancellation()
-                let depth = try estimator.depth(image)
+                let depth = try estimator.depth(image, highPrecision: true)
                 try Task.checkCancellation()
                 guard let destination = CGImageDestinationCreateWithURL(result as CFURL, UTType.png.identifier as CFString, 1, nil) else { throw Failure.output }
                 CGImageDestinationAddImage(destination, depth, nil)
@@ -86,7 +86,9 @@ enum RelightDepthAuthoring {
         let writer = try AVAssetWriter(outputURL: result, fileType: .mp4)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
-            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 1_800_000]
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 5_000_000,
+                                              AVVideoAllowFrameReorderingKey: false,
+                                              AVVideoMaxKeyFrameIntervalDurationKey: 1]
         ])
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -142,7 +144,7 @@ enum RelightDepthAuthoring {
             extent = CGRect(x: 0, y: 0, width: CGFloat(spec.pixelsWide), height: CGFloat(spec.pixelsHigh))
         }
 
-        func depth(_ image: CIImage) throws -> CGImage {
+        func depth(_ image: CIImage, highPrecision: Bool = false) throws -> CGImage {
             let bounds = image.extent
             guard !bounds.isEmpty, !bounds.isInfinite else { throw Failure.unreadable }
             let k = min(extent.width / bounds.width, extent.height / bounds.height)
@@ -176,13 +178,22 @@ enum RelightDepthAuthoring {
             let next = (near: old.near * 0.86 + near * 0.14, far: old.far * 0.86 + far * 0.14)
             range = next
             let scale = max(0.0001, next.near - next.far)
-            let pixels = values.map { value -> UInt8 in
-                guard value.isFinite else { return 0 }
-                return UInt8((min(1, max(0, (value - next.far) / scale)) * 255).rounded())
+            let normalized = values.map { value in
+                value.isFinite ? min(1, max(0, (value - next.far) / scale)) : 0
             }
-            guard let provider = CGDataProvider(data: Data(pixels) as CFData),
-                  let map = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width,
-                                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: [],
+            let pixels: Data
+            if highPrecision {
+                let samples = normalized.map { UInt16(($0 * 65_535).rounded()).littleEndian }
+                pixels = samples.withUnsafeBufferPointer { Data(buffer: $0) }
+            } else {
+                pixels = Data(normalized.map { UInt8(($0 * 255).rounded()) })
+            }
+            let bits = highPrecision ? 16 : 8
+            let info: CGBitmapInfo = highPrecision ? .byteOrder16Little : []
+            guard let provider = CGDataProvider(data: pixels as CFData),
+                  let map = CGImage(width: width, height: height, bitsPerComponent: bits, bitsPerPixel: bits,
+                                    bytesPerRow: width * (bits / 8),
+                                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: info,
                                     provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else {
                 throw Failure.output
             }

@@ -63,6 +63,24 @@ extension Renderer {
         return imageTexture(url: url)
     }
 
+    /// Refine estimated maps at a bounded resolution before taking depth derivatives.
+    func cleanEstimatedRelief(_ depth: MTLTexture, source: MTLTexture, bounds: Vec2, halfSize: Vec2,
+                              density: Double, strength: Double, cb: MTLCommandBuffer) -> MTLTexture {
+        guard let pool = currentPool, strength.isFinite, strength > 0 else { return depth }
+        let scale = min(2, 640 / Double(max(1, max(depth.width, depth.height))))
+        let width = max(1, Int((Double(depth.width) * scale).rounded()))
+        let height = max(1, Int((Double(depth.height) * scale).rounded()))
+        let cleaned = pool.acquire(width: width, height: height)
+        var params = EffectParams()
+        params.a = SIMD4(Float((bounds.x - halfSize.x) * density / Double(source.width)),
+                         Float((bounds.y - halfSize.y) * density / Double(source.height)),
+                         Float(halfSize.x * 2 * density / Double(source.width)),
+                         Float(halfSize.y * 2 * density / Double(source.height)))
+        params.b.x = Float(min(1, strength))
+        fx.run("fxCleanEstimatedRelief", cb, textures: [depth, cleaned, source], params: params, grid: cleaned)
+        return cleaned
+    }
+
     /// One bounded height buffer from the same masked frame that will be shaded.
     func generateRelief(_ options: GeneratedRelief, source: MTLTexture, bounds: Vec2, halfSize: Vec2,
                         density: Double, cb: MTLCommandBuffer) -> MTLTexture? {

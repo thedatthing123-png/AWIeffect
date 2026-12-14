@@ -92,6 +92,43 @@ kernel void fxGenerateRelief(texture2d<half, access::sample> source [[texture(0)
     result.write(half4(half3(depth), 1), gid);
 }
 
+// Coverage and chroma protect boundaries. Image luminance never becomes a height signal.
+kernel void fxCleanEstimatedRelief(texture2d<half, access::sample> map [[texture(0)]],
+                                    texture2d<half, access::write> output [[texture(1)]],
+                                    texture2d<half, access::sample> guide [[texture(2)]],
+                                    constant RelightSourceParams& params [[buffer(0)]],
+                                    uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= output.get_width() || gid.y >= output.get_height()) return;
+    constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
+    const float2 uv = (float2(gid) + 0.5) / float2(output.get_width(), output.get_height());
+    const float2 step = mix(1.0, 2.8, params.b.x) / float2(map.get_width(), map.get_height());
+    const float center = float(map.sample(s, uv).r);
+    const float4 g = float4(guide.sample(s, params.a.xy + uv * params.a.zw));
+    const float3 raw = g.rgb / max(g.a, 0.001);
+    const float2 color = float2(raw.r - raw.g, raw.b - raw.g);
+    float sum = center * 2.0;
+    float weights = 2.0;
+    for (int y = -2; y <= 2; ++y) {
+        for (int x = -2; x <= 2; ++x) {
+            const int dist = x * x + y * y;
+            if (dist == 0 || dist > 4) continue;
+            const float2 at = uv + float2(x, y) * step;
+            const float depth = float(map.sample(s, at).r);
+            const float4 q = float4(guide.sample(s, params.a.xy + at * params.a.zw));
+            const float3 straight = q.rgb / max(q.a, 0.001);
+            const float2 chroma = color - float2(straight.r - straight.g, straight.b - straight.g);
+            const float dd = depth - center;
+            const float alpha = q.a - g.a;
+            const float weight = exp(-(float(dist) * 0.30 + dd * dd * 96.0 +
+                                      dot(chroma, chroma) * 7.0 + alpha * alpha * 16.0));
+            sum += weight * depth;
+            weights += weight;
+        }
+    }
+    const float result = mix(center, sum / weights, params.b.x);
+    output.write(half4(half3(result), 1), gid);
+}
+
 float reliefDepth(texture2d<half, access::sample> depth, float2 uv, uint flags, float range) {
     constexpr sampler sampleMap(coord::normalized, address::clamp_to_edge, filter::linear);
     const float d = saturate(float(depth.sample(sampleMap, uv).r));

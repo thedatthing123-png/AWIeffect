@@ -1,4 +1,5 @@
 import UIKit
+import ImageIO
 import XCTest
 @testable import AWIeffect
 
@@ -47,6 +48,41 @@ final class RelightStudioTests: XCTestCase {
         let change = zip(first, last).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
         XCTAssertGreaterThan(change, 1500)
         XCTAssertTrue(stride(from: 3, to: first.count, by: 4).allSatisfy { first[$0] == last[$0] })
+    }
+
+    @MainActor func testEstimatedDepthCleanupReducesTerracesWithoutChangingCoverage() throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("Metal unavailable") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var scene = try fixture(in: root)
+        scene.layers[2].relight?.maps[.depth] = RelightMedia(file: "stepped.png", name: "Estimated Depth", isVideo: false)
+        scene.layers[2].relight?.maps[.normal] = nil
+        scene.layers[2].relight?.maps[.alpha] = nil
+        scene.layers[2].relight?.preview = .depth
+        func render(_ cleanup: Double) throws -> [UInt8] {
+            scene.layers[2].relight?.depthCleanup = cleanup
+            return try XCTUnwrap(renderer.renderPixels(project: scene, time: 0, preserveAlpha: true,
+                                                        mediaURL: { root.appendingPathComponent($0) })).rgba
+        }
+        func ridgeEnergy(_ pixels: [UInt8]) -> Int {
+            (30..<170).reduce(0) { sum, x in
+                let i = (70 * 200 + x) * 4
+                return sum + abs(Int(pixels[i - 4]) - 2 * Int(pixels[i]) + Int(pixels[i + 4]))
+            }
+        }
+        let coarse = try render(0)
+        let refined = try render(1)
+        XCTAssertLessThan(ridgeEnergy(refined), ridgeEnergy(coarse))
+        XCTAssertTrue(stride(from: 3, to: coarse.count, by: 4).allSatisfy { coarse[$0] == refined[$0] })
+        scene.layers[2].relight?.preview = .normals
+        let output = URL(fileURLWithPath: "/tmp/awi-authoring/relight-cleanup", isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        for amount in [0.0, 1.0] {
+            scene.layers[2].relight?.depthCleanup = amount
+            let frame = try XCTUnwrap(renderer.renderImage(project: scene, time: 0, maxDimension: 200,
+                                                           mediaURL: { root.appendingPathComponent($0) }))
+            try XCTUnwrap(frame.pngData()).write(to: output.appendingPathComponent("normals-\(Int(amount)).png"))
+        }
     }
 
     @MainActor func testRelightComparisonLeavesAuthoredProjectIntact() throws {
@@ -105,6 +141,7 @@ final class RelightStudioTests: XCTestCase {
         }
         try write("alpha.png") { x, y in SIMD3(repeating: min(1, field(x, y) * 55)) }
         try write("depth.png") { x, y in SIMD3(repeating: field(x, y)) }
+        try write("stepped.png") { x, _ in SIMD3(repeating: floor(x * 18) / 18) }
         try write("normal.png") { x, y in
             let d = 0.004
             let nx = (field(x - d, y) - field(x + d, y)) * 35
@@ -230,7 +267,9 @@ final class RelightStudioTests: XCTestCase {
         let depth = try await RelightDepthAuthoring.generate(source: directory.appendingPathComponent("normal.png"),
                                                              video: false) { _ in }
         defer { try? FileManager.default.removeItem(at: depth) }
-        let image = try XCTUnwrap(UIImage(contentsOfFile: depth.path)?.cgImage)
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(depth as CFURL, nil))
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        XCTAssertEqual(image.bitsPerComponent, 16)
         XCTAssertGreaterThan(image.width, 64)
         XCTAssertGreaterThan(image.height, 64)
         XCTAssertEqual(Double(image.width) / Double(image.height), Double(width) / Double(height), accuracy: 0.025)

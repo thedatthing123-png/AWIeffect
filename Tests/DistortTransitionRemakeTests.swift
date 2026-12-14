@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 @testable import AWIeffect
 
 /// Render checks for the batch 28 Distort & Transitions remakes.
@@ -36,6 +37,110 @@ final class DistortTransitionRemakeTests: XCTestCase {
         var s = 0.0
         for i in 0..<min(a.count, b.count) { s += Double(abs(Int(a[i]) - Int(b[i]))) }
         return s / Double(max(1, a.count))
+    }
+
+    @MainActor func testElementalTransitionsReachCleanEndpointsAndAnimateDifferently() throws {
+        let renderer = try renderer()
+        var plate = scene(nil)
+        plate.layers = [plate.layers[0]]
+        plate.layers[0].size = Animated(Vec2(160, 160))
+        plate.background = RGBA(0, 0, 0, 0)
+        let media: (String) -> URL = { URL(fileURLWithPath: $0) }
+        func pixels(_ p: Project) throws -> [UInt8] {
+            try XCTUnwrap(renderer.renderPixels(project: p, time: 0.5, preserveAlpha: true, mediaURL: media)).rgba
+        }
+        let plain = try pixels(plate)
+        let output = URL(fileURLWithPath: "/tmp/awi-authoring/elemental-effects", isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        var results: [[UInt8]] = []
+        for id in ["awi.waterlineReveal", "awi.leafGustReveal"] {
+            var project = plate
+            var effect = try instance(id) { num(&$0, "progress", 0) }
+            project.layers[0].effects = [effect]
+            XCTAssertEqual(try pixels(project), plain)
+            num(&effect, "progress", 51)
+            project.layers[0].effects = [effect]
+            let middle = try pixels(project)
+            XCTAssertGreaterThan(diff(middle, plain), 1)
+            results.append(middle)
+            num(&effect, "progress", 100)
+            project.layers[0].effects = [effect]
+            let clear = try pixels(project)
+            XCTAssertTrue(stride(from: 3, to: clear.count, by: 4).allSatisfy { clear[$0] == 0 })
+            var animated = Animated(0.0)
+            animated.keyframes = [Keyframe(time: 0, value: 0, interpolation: .linear), Keyframe(time: 1.5, value: 100)]
+            effect.params["progress"] = .number(animated)
+            project.layers[0].effects = [effect]
+            project.background = RGBA(0.045, 0.075, 0.095)
+            for (index, time) in [0.25, 0.60, 0.95, 1.30].enumerated() {
+                let frame = try XCTUnwrap(renderer.renderImage(project: project, time: time, maxDimension: 160, mediaURL: media))
+                try XCTUnwrap(frame.pngData()).write(to: output.appendingPathComponent("\(id)-\(index).png"))
+            }
+        }
+        XCTAssertGreaterThan(diff(results[0], results[1]), 0.25)
+        var backlit = plate
+        var light = try instance("awi.volumetricBacklight")
+        backlit.layers[0].effects = [light]
+        let haze = try pixels(backlit)
+        XCTAssertTrue(stride(from: 3, to: haze.count, by: 4).contains { plain[$0] == 0 && haze[$0] > 4 })
+        light.params["extend"] = .toggle(false)
+        backlit.layers[0].effects = [light]
+        let confined = try pixels(backlit)
+        XCTAssertTrue(stride(from: 3, to: haze.count, by: 4).allSatisfy { plain[$0] == confined[$0] })
+        let image = try XCTUnwrap(renderer.renderImage(project: backlit, time: 0.5, maxDimension: 160, mediaURL: media))
+        try XCTUnwrap(image.pngData()).write(to: output.appendingPathComponent("backlight-confined.png"))
+    }
+
+    @MainActor func testKeyedWavePhaseRepeatGlowAndScopedSmoothingSurviveRetiming() async throws {
+        let r = try renderer()
+        var repeatLine = EffectRegistry.repeatLine11.makeInstance()
+        num(&repeatLine, "count", 3)
+        num(&repeatLine, "spacing", 22)
+        var glow = try instance("ae.glow")
+        num(&glow, "intensity", 1.5)
+        var wave = EffectRegistry.waveWarp.makeInstance()
+        num(&wave, "speed", 0)
+        num(&wave, "height", 24)
+        num(&wave, "width", 47)
+        var phase = Animated(0.0)
+        phase.keyframes = [Keyframe(time: 0.25, value: 0, interpolation: .linear), Keyframe(time: 1, value: 120)]
+        wave.params["phase"] = .number(phase)
+        var shot = scene(nil)
+        shot.layers[0].effects = [repeatLine, glow, wave]
+        var movement = Animated(shot.layers[0].transform.position.staticValue)
+        let center = movement.staticValue
+        movement.keyframes = [Keyframe(time: 0, value: center), Keyframe(time: 1, value: center + Vec2(27, 0))]
+        shot.layers[0].transform.position = movement
+        shot.layers[0].motionBlur = true
+        shot.motionBlurEnabled = true
+        shot.shutterAngle = 240
+        var adjust = shot.makeLayer(name: "Smooth Scene", content: .adjustment, size: Vec2(160, 160))
+        adjust.smoothSceneStrength = 65
+        shot.layers.insert(adjust, at: 0)
+        var camera = shot.makeLayer(name: "Camera", content: .camera, size: Vec2(160, 160))
+        camera.transform.position.keyframes = [Keyframe(time: 0, value: Vec2(80, 80)),
+                                               Keyframe(time: 1.5, value: Vec2(90, 83))]
+        var options = CameraOptions()
+        options.affects2D = true
+        camera.camera = options
+        shot.layers.insert(camera, at: 0)
+        let ordered = try render(r, shot, t: 0.55)
+        var reordered = shot
+        reordered.layers[2].effects = [wave, glow, repeatLine]
+        XCTAssertGreaterThan(diff(ordered, try render(r, reordered, t: 0.55)), 0.3)
+        var raw = scene(wave)
+        XCTAssertGreaterThan(diff(try render(r, raw, t: 0.25), try render(r, raw, t: 1)), 0.5)
+        var visit = AnimationTraversal(operation: .shift(0.25))
+        raw.layers[0].traverseAnimations(&visit)
+        XCTAssertEqual(raw.layers[0].effects[0].params["phase"]?.keyframeTimes, [0.5, 1.25])
+        let output = URL(fileURLWithPath: "/tmp/awi-authoring/core-effects", isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let url = try await Exporter().export(project: shot, settings: ExportSettings(format: .mp4),
+                                             mediaURL: { URL(fileURLWithPath: $0) }) { _ in }
+        defer { try? FileManager.default.removeItem(at: url) }
+        let data = try Data(contentsOf: url)
+        XCTAssertGreaterThan(data.count, 1000)
+        try data.write(to: output.appendingPathComponent("repeat-glow-warp.mp4"), options: .atomic)
     }
 
     func testNewControlsDefaultToPreviousBehavior() throws {

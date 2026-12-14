@@ -424,6 +424,10 @@ final class Renderer {
             let t = layer.sourceTime(at: time)
             normal = relightTexture(material.maps[.normal], sourceTime: t, layerID: layer.id, pass: .normal, mediaURL: mediaURL)
             depth = relightTexture(material.maps[.depth], sourceTime: t, layerID: layer.id, pass: .depth, mediaURL: mediaURL)
+            if let estimated = depth, material.maps[.depth]?.usesEstimatedDepth == true {
+                depth = cleanEstimatedRelief(estimated, source: src, bounds: ext, halfSize: halfSize, density: density,
+                                             strength: material.depthCleanup ?? 0.72, cb: cb)
+            }
             if depth == nil, let generated = material.generated {
                 depth = generateRelief(generated, source: src, bounds: ext, halfSize: halfSize, density: density, cb: cb)
             }

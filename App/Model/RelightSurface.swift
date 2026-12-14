@@ -93,6 +93,7 @@ struct RelightSurface: Codable, Equatable {
     var depthRange: Double? = nil
     var edgeRefinement: Double? = nil
     var reliefSoftness: Double? = nil
+    var depthCleanup: Double? = nil
 
     var usesSceneLights: Bool { sceneLights ?? (localLights == nil) }
 
