@@ -16,8 +16,10 @@ struct EnhanceSettings: Equatable {
     func stabilize(_ current: CIImage, previous: CIImage?) -> CIImage {
         guard temporal > 0, let previous, previous.extent == current.extent else { return current }
         let amount = CGFloat(min(1, temporal)) * 0.5
-        let slope = -amount / 0.09
-        let bias = -0.12 * slope
+        // Stop borrowing above 8% channel change, including at motion boundaries.
+        let cutoff: CGFloat = 0.08
+        let slope = -amount / (cutoff - 0.03)
+        let bias = -cutoff * slope
         let mask = current.applyingFilter("CIDifferenceBlendMode", parameters: [kCIInputBackgroundImageKey: previous])
             .applyingFilter("CIMaximumComponent")
             .clampedToExtent()
