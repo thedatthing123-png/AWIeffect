@@ -481,12 +481,22 @@ final class EffectTests: XCTestCase {
         return p
     }
 
+    // Select artwork independently of whether the tested effect is present.
+    // A dark silhouette and the standard pale star differ even at zero strength.
+    private func specialPlate(_ id: String, effect: EffectInstance?) -> Project? {
+        switch id {
+        case MotionTrail.id: return motionPlate(effect)
+        case "awi.volumetricBacklight", "awi.edgeCurrent": return silhouettePlate(effect)
+        case "awi23.drawProgress": return drawingScene(effect: effect)
+        case "awi.sortBands": return sortBandsScene(effect: effect)
+        default:
+            if EffectRegistry.definition(id)?.category == .text { return textScene(effect: effect) }
+            return nil
+        }
+    }
+
     private func scene(effect: EffectInstance?, onAdjustment: Bool = false) -> Project {
-        if effect?.typeID == MotionTrail.id { return motionPlate(effect) }
-        if effect?.typeID == "awi.volumetricBacklight" || effect?.typeID == "awi.edgeCurrent" { return silhouettePlate(effect) }
-        if effect?.typeID == "awi23.drawProgress" { return drawingScene(effect: effect) }
-        if effect?.typeID == "awi.sortBands" { return sortBandsScene(effect: effect) }
-        if let effect, EffectRegistry.definition(effect.typeID)?.category == .text { return textScene(effect: effect) }
+        if let effect, let plate = specialPlate(effect.typeID, effect: effect) { return plate }
         var p = Project.new(name: "fx", width: 160, height: 160, fps: 30, duration: 2, background: RGBA(0.08, 0.06, 0.12))
         var bg = p.makeLayer(name: "green", content: .solid, size: Vec2(160, 60))
         bg.fill = Animated(RGBA(0.1, 0.9, 0.2))
@@ -837,14 +847,7 @@ final class EffectTests: XCTestCase {
         let base = try render(r, scene(effect: nil))
         for d in EffectRegistry.all where !EffectRegistry.layerRefIDs.contains(d.id) && d.id != "awi20.softBody" && d.id != "awi11.unmultiply" {
             let out = try render(r, scene(effect: visible(d), onAdjustment: !d.isTransformEffect && !Self.alphaShaped.contains(d.id)))
-            let comparison = d.id == "awi23.drawProgress" ? try render(r, drawingScene(effect: nil)) : (d.category == .text ? try render(r, textScene(effect: nil)) : base)
-            let expected: [UInt8]
-            switch d.id {
-            case MotionTrail.id: expected = try render(r, motionPlate(nil))
-            case "awi.volumetricBacklight", "awi.edgeCurrent": expected = try render(r, silhouettePlate(nil))
-            case "awi.sortBands": expected = try render(r, sortBandsScene(effect: nil))
-            default: expected = comparison
-            }
+            let expected = try specialPlate(d.id, effect: nil).map { try render(r, $0) } ?? base
             XCTAssertGreaterThan(diff(expected, out), 0.5, "\(d.name) did not visibly change the image")
             XCTAssertTrue(out.contains { $0 > 10 }, "\(d.name) rendered black")
         }
@@ -855,7 +858,7 @@ final class EffectTests: XCTestCase {
         let base = try render(r, scene(effect: nil))
         for d in EffectRegistry.all where !d.isTransformEffect && !Self.alphaShaped.contains(d.id) && !EffectRegistry.layerRefIDs.contains(d.id) && d.id != "awi20.softBody" && d.id != "awi11.unmultiply" {
             let out = try render(r, scene(effect: visible(d), onAdjustment: true))
-            let expected = d.id == "awi.sortBands" ? try render(r, sortBandsScene(effect: nil)) : base
+            let expected = try specialPlate(d.id, effect: nil).map { try render(r, $0) } ?? base
             XCTAssertGreaterThan(diff(expected, out), 0.5, "\(d.name) did nothing on an adjustment layer")
         }
     }
@@ -866,14 +869,7 @@ final class EffectTests: XCTestCase {
         for d in EffectRegistry.all where !EffectRegistry.layerRefIDs.contains(d.id) && d.id != "awi20.softBody" {
             var e = visible(d)
             e.isEnabled = false
-            let comparison = d.id == "awi23.drawProgress" ? try render(r, drawingScene(effect: nil)) : (d.category == .text ? try render(r, textScene(effect: nil)) : base)
-            let expected: [UInt8]
-            switch d.id {
-            case MotionTrail.id: expected = try render(r, motionPlate(nil))
-            case "awi.volumetricBacklight": expected = try render(r, silhouettePlate(nil))
-            case "awi.sortBands": expected = try render(r, sortBandsScene(effect: nil))
-            default: expected = comparison
-            }
+            let expected = try specialPlate(d.id, effect: nil).map { try render(r, $0) } ?? base
             XCTAssertLessThan(diff(expected, try render(r, scene(effect: e))), 0.01, "disabled \(d.name) still changes output")
         }
     }
