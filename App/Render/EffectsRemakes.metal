@@ -47,7 +47,7 @@ kernel void fxEdgeCurrent(texture2d<half, access::sample> input [[texture(0)]],
         float3 tint = mix(p.c.rgb,float3(1),.45f*head);
         float3 light = saturate(p.c.rgb*haze + tint*core);
         float opacity = (1.f-src.a)*saturate(core+haze);
-        output.write(half4(src.rgb + light*(1.f-src.rgb),src.a+opacity),gid);
+        output.write(half4(float4(src.rgb + light*(1.f-src.rgb),src.a+opacity)),gid);
         return;
     }
     float low = src.a;
