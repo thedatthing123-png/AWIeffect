@@ -4,6 +4,27 @@ import UIKit
 
 /// Anti-stub tests: every registered effect must visibly change the image, and every control must do something.
 final class EffectTests: XCTestCase {
+    func testRevealsKeepCleanEndpointsAndRepeatWhenScrubbed() throws {
+        let r = try renderer()
+        let clean = try render(r, scene(effect: nil))
+        var plate = scene(effect: nil)
+        plate.layers.removeAll { $0.name == "star" }
+        let below = try render(r, plate)
+        for def in EffectRegistry.revealProcesses {
+            var effect = def.makeInstance()
+            func at(_ percent: Double) throws -> [UInt8] {
+                effect.params["progress"] = .number(Animated(percent))
+                return try render(r, scene(effect: effect))
+            }
+            XCTAssertEqual(try at(0), clean, def.name)
+            let middle = try at(45)
+            XCTAssertGreaterThan(diff(clean, middle), 0.5, def.name)
+            XCTAssertGreaterThan(diff(below, middle), 0.5, def.name)
+            XCTAssertEqual(try at(100), below, def.name)
+            XCTAssertEqual(try at(45), middle, def.name)
+        }
+    }
+
     func testOpticalProcessesMixFreezeMotionAndRoundTrip() throws {
         let r = try renderer()
         let original = try render(r, scene(effect: nil))
