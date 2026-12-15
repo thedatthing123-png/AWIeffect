@@ -7,6 +7,23 @@ import Metal
 
 /// Full export pipeline (render → H.264 → audio mix → mux) must finish, with both tracks present.
 final class ExportTests: XCTestCase {
+    func testStillVariantCropPreservesBoundsAndAlignment() {
+        for crop in FrameCrop.allCases {
+            for (w,h) in [(1920,1080), (1080,1920), (101,101), (1,23)] {
+                let original = CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h))
+                for offset in [-1.0, 0, 0.5, 1, 2, Double.nan] {
+                    let rect = crop.rect(width: w, height: h, alignment: offset)
+                    XCTAssertTrue(original.contains(rect))
+                    XCTAssertEqual(rect.integral, rect)
+                    if crop == .original { XCTAssertEqual(rect, original) }
+                    if offset == 1 { XCTAssertEqual(rect.maxX, original.maxX); XCTAssertEqual(rect.maxY, original.maxY) }
+                }
+            }
+        }
+        XCTAssertEqual(FrameCrop.square.rect(width: 1920, height: 1080, alignment: 0.5),
+                       CGRect(x: 420, y: 0, width: 1080, height: 1080))
+    }
+
     func testCutGuardAndVariableRateSlowMotion() {
         XCTAssertTrue(SlowMotion.isCut([0, 10, 20], [255, 245, 235], threshold: 0.25))
         XCTAssertFalse(SlowMotion.isCut([0, 10, 20], [3, 13, 22], threshold: 0.25))

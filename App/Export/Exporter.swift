@@ -87,6 +87,26 @@ struct ExportPreset: Identifiable, Hashable {
 }
 
 /// Still frame formats.
+enum FrameCrop: String, CaseIterable {
+    case original = "Original", landscape = "16:9", square = "1:1", portrait = "4:5", vertical = "9:16"
+
+    func rect(width: Int, height: Int, alignment: Double) -> CGRect {
+        let w = CGFloat(width), h = CGFloat(height)
+        let ratio: CGFloat
+        switch self {
+        case .original: return CGRect(x: 0, y: 0, width: w, height: h)
+        case .landscape: ratio = 16 / 9
+        case .square: ratio = 1
+        case .portrait: ratio = 4 / 5
+        case .vertical: ratio = 9 / 16
+        }
+        let cw = max(1, min(w, (h * ratio).rounded()))
+        let ch = max(1, min(h, (w / ratio).rounded()))
+        let t = CGFloat(alignment.isFinite ? min(1, max(0, alignment)) : 0.5)
+        return CGRect(x: ((w - cw) * t).rounded(), y: ((h - ch) * t).rounded(), width: cw, height: ch)
+    }
+}
+
 enum FrameFormat: String, CaseIterable, Identifiable {
     case pngAlpha = "PNG Transparent", png = "PNG", jpg = "JPG"
     var id: String { rawValue }
@@ -517,13 +537,22 @@ final class Exporter {
     }
 
     /// One still frame of the root comp: PNG with transparency, or opaque PNG / JPG on the project background.
-    static func renderFrame(project: Project, time: Double, scale: Double, format: FrameFormat, mediaURL: @escaping (String) -> URL) throws -> URL {
+    static func renderFrame(project: Project, time: Double, scale: Double, format: FrameFormat, crop: FrameCrop = .original, alignment: Double = 0.5, mediaURL: @escaping (String) -> URL) throws -> URL {
         guard let r = Renderer.shared else { throw ExportError.noRenderer }
         var p = project
         p.background.a = format == .pngAlpha ? 0 : 1
         let (w, h) = outputSize(p, scale: scale)
-        guard let img = r.renderImage(project: p, time: time, maxDimension: Double(max(w, h)), mediaURL: mediaURL) else {
+        guard let frame = r.renderImage(project: p, time: time, maxDimension: Double(max(w, h)), mediaURL: mediaURL) else {
             throw ExportError.writer("Couldn't render the frame.")
+        }
+        let img: UIImage
+        if crop == .original { img = frame }
+        else {
+            guard let source = frame.cgImage, let cropped = source.cropping(to:
+                crop.rect(width: source.width, height: source.height, alignment: alignment)) else {
+                throw ExportError.writer("Couldn't crop the frame.")
+            }
+            img = UIImage(cgImage: cropped)
         }
         let data: Data?
         switch format {

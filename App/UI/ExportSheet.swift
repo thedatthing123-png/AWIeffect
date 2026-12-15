@@ -63,6 +63,10 @@ struct ExportSheet: View {
     @State private var message: String?
     @State private var rangeMode = "All"
     @State private var preset: String?
+    @State private var stillBusy = false
+    @State private var crop: FrameCrop = .original
+    @State private var cropAlignment = 0.5
+    @State private var framePreview: UIImage?
     @State private var frameFormat: FrameFormat = .pngAlpha
     @State private var showPreview = false
     @Environment(\.dismiss) private var dismissSheet
@@ -160,8 +164,23 @@ struct ExportSheet: View {
                     }
 
                     section("Current Frame") {
-                        chips(FrameFormat.allCases, selected: frameFormat, title: { $0.rawValue }) { frameFormat = $0 }
-                        Button("Save Current Frame as \(frameFormat == .jpg ? "JPG" : "PNG")") { saveFrame() }
+                        chips(FrameFormat.allCases, selected: frameFormat, title: { $0.rawValue }) { format in
+                            frameFormat = format
+                            if framePreview != nil { prepareStill(preview: true) }
+                        }
+                        chips(FrameCrop.allCases, selected: crop, title: { $0.rawValue }) { chosen in
+                            crop = chosen
+                            cropAlignment = 0.5
+                            if framePreview == nil { prepareStill(preview: true) }
+                        }
+                        if let source = framePreview?.cgImage {
+                            StillCropPreview(source: source, crop: crop, alignment: $cropAlignment)
+                        } else if !stillBusy {
+                            Button("Preview Frame") { prepareStill(preview: true) }
+                                .frame(minHeight: 44)
+                        }
+                        if stillBusy { ProgressView("Rendering frame") }
+                        Button("Save Current Frame as \(frameFormat == .jpg ? "JPG" : "PNG")") { prepareStill(preview: false) }
                             .frame(maxWidth: .infinity, minHeight: 44).glass(radius: 12)
                             .foregroundStyle(Theme.text)
                     }
@@ -181,8 +200,8 @@ struct ExportSheet: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
             }
-            .disabled(exporting)
-            exportControls
+            .disabled(exporting || stillBusy)
+            exportControls.disabled(stillBusy)
           }
             .background(Theme.shell)
             .fullScreenCover(isPresented: $showPreview) {
@@ -366,15 +385,66 @@ struct ExportSheet: View {
         }
     }
 
-    private func saveFrame() {
-        let root = state.rootProject
-        let store = state.store
-        let pid = root.id
-        // The root comp at the matching root time (inside a group the open comp is only part of the picture).
-        do {
-            resultURL = try Exporter.renderFrame(project: root, time: state.rootTime(state.currentTime), scale: settings.scale,
-                                                 format: frameFormat, mediaURL: { store.mediaURL($0, projectID: pid) })
-            message = "Frame ready."
-        } catch { message = error.localizedDescription }
+    private func prepareStill(preview: Bool) {
+        guard !stillBusy, !exporting else { return }
+        var root = state.rootProject
+        let media = state.store.mediaFolder(for: root.id)
+        let t = state.rootTime(state.currentTime)
+        let format = frameFormat, framing = crop, offset = cropAlignment, scale = settings.scale
+        root.background.a = format == .pngAlpha ? 0 : 1
+        let snapshot = root
+        stillBusy = true
+        if preview { framePreview = nil }
+        else { resultURL = nil }
+        message = nil
+        Task { @MainActor in
+            defer { stillBusy = false }
+            do {
+                if preview {
+                    framePreview = await Task.detached(priority: .userInitiated) {
+                        autoreleasepool {
+                            Renderer.shared?.renderImage(project: snapshot, time: t, maxDimension: 720,
+                                                         mediaURL: { media.appendingPathComponent($0) })
+                        }
+                    }.value
+                    if framePreview == nil { message = "Couldn't preview this frame." }
+                } else {
+                    resultURL = try await Task.detached(priority: .userInitiated) {
+                        try autoreleasepool {
+                            try Exporter.renderFrame(project: snapshot, time: t, scale: scale, format: format,
+                                crop: framing, alignment: offset, mediaURL: { media.appendingPathComponent($0) })
+                        }
+                    }.value
+                    message = "Frame ready."
+                }
+            } catch { message = error.localizedDescription }
+        }
+    }
+}
+
+private struct StillCropPreview: View {
+    let source: CGImage
+    let crop: FrameCrop
+    @Binding var alignment: Double
+
+    var body: some View {
+        let rect = crop.rect(width: source.width, height: source.height, alignment: alignment)
+        let horizontal = rect.width < CGFloat(source.width)
+        VStack(spacing: 6) {
+            if let image = source.cropping(to: rect) {
+                Image(decorative: image, scale: 1)
+                    .resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 186)
+                    .background(Theme.background).clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            if horizontal || rect.height < CGFloat(source.height) {
+                HStack {
+                    Image(systemName: horizontal ? "arrow.left.and.right" : "arrow.up.and.down")
+                    Slider(value: $alignment, in: 0...1).accessibilityLabel("Crop position")
+                    Button("Center") { alignment = 0.5 }.frame(minHeight: 44)
+                }
+            }
+            Text("Still export only. Your project keeps its original framing.")
+                .font(.caption).foregroundStyle(Theme.textDim)
+        }
     }
 }
