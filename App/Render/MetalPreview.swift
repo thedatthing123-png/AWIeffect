@@ -460,12 +460,14 @@ struct MetalPreview: UIViewRepresentable {
             if full && !playing && cacheEnabled { schedulePrerender(from: frameIdx, size: (fw, fh), scale: fullScale) }
             if playing { prerenderWork?.cancel() }
             guard let texture = shown else { sem.signal(); return }
+            #if !targetEnvironment(simulator)
             if playing, let token = measureID {
                 let fromCache = !rendered
-                drawable.addPresentedHandler { shown in
-                    PlaybackMeasurement.shared.record(token,frame:frameIdx,time:shown.presentedTime,fromCache:fromCache)
+                AWIObservePresentation(drawable) { time in
+                    PlaybackMeasurement.shared.record(token,frame:frameIdx,time:time,fromCache:fromCache)
                 }
             }
+            #endif
             if let openingID { CrashReporter.editorStage("Queued first preview presentation", projectID: openingID) }
             // The worker owns encoding and submission order. The UI only hands it a bounded snapshot.
             Renderer.submitPreview { [weak self, weak view, compositePass, rendered, cacheCandidate] in

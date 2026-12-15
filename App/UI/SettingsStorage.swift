@@ -58,6 +58,7 @@ struct ProjectSettingsSections: View {
             Text("Caches hold rebuildable render and audio files and old exports. Your projects and media are never touched.")
         }
 
+        #if !targetEnvironment(simulator)
         Section {
             Toggle("Measure playback",isOn:$measurePlayback)
                 .onChange(of:measurePlayback) { _, enabled in
@@ -82,6 +83,7 @@ struct ProjectSettingsSections: View {
             }
         }
         .onAppear { recentPlayback = PlaybackMeasurement.shared.snapshot() }
+        #endif
 
         Section {
             Button("Back Up All Projects") {
