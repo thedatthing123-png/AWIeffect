@@ -83,8 +83,16 @@ enum InkRepair {
             scan(x, 0, -1, 1)
         }
         guard painted else { return nil }
-        continueLines(source, mask, width: width, height: height, horizontal: true, edges: rows, patch: &patch)
-        continueLines(source, mask, width: width, height: height, horizontal: false, edges: (starts, ends), patch: &patch)
+        let vertical = starts + ends
+        let horizontal = rows.0 + rows.1
+        // On a round boundary even a mostly horizontal line can enter from
+        // the top or bottom. Keep the extra search bounded on dense textures.
+        let crossV = vertical.count <= 128 ? vertical : []
+        let crossH = horizontal.count <= 128 ? horizontal : []
+        continueLines(source, mask, width: width, height: height, horizontal: true,
+                      edges: (rows.0 + crossV, rows.1 + crossV), patch: &patch)
+        continueLines(source, mask, width: width, height: height, horizontal: false,
+                      edges: (starts + crossH, ends + crossH), patch: &patch)
         return Task.isCancelled ? nil : patch
     }
 }
@@ -139,9 +147,9 @@ private extension InkRepair {
         func tip(_ u: Int, _ v: Int, _ sign: Int) -> Tip? {
             // A circular brush may cover half the line profile at the rim.
             // Step back to uncut paper before estimating the tangent.
-            for back in 0...4 {
+            for back in 0...6 {
                 let start = u-back*sign
-                for j in (v-back)...(v+back) {
+                for j in (v-back-1)...(v+back+1) {
                     guard let edge = profile(start,j), Int(edge.center.rounded()) == j else { continue }
                     var center = edge.center
                     var ink = edge.ink
@@ -158,8 +166,21 @@ private extension InkRepair {
                     let slope = (edge.center-center) / Double(5*sign)
                     let projected = edge.center + slope * Double(back*sign)
                     guard supported, abs(slope) <= 1.1, projected >= 0, projected <= Double(h-1),
-                          abs(projected - Double(v)) <= 0.54 else { continue }
-                    return Tip(u: u, v: projected, slope: slope, width: edge.mass, ink: ink)
+                          abs(projected - Double(v)) <= min(2.75, edge.mass * 0.5 + 0.85) else { continue }
+                    // A round mask can hit the side of an oblique stroke several
+                    // columns before its centre enters the hole. Walk the fitted
+                    // tangent to the first masked centre instead of assuming the
+                    // contact pixel is the centre of the visible ink profile.
+                    for step in 1...(back+6) {
+                        let x = start + sign*step
+                        let y = edge.center + slope * Double(step*sign)
+                        guard x >= 0, x < w, y >= 0, y <= Double(h-1) else { break }
+                        let k = index(x, Int(y.rounded()))
+                        if mask[k] > 0 {
+                            return Tip(u: x-sign, v: y-slope*Double(sign), slope: slope, width: edge.mass, ink: ink)
+                        }
+                        if src[k*4+3] != 255 || grey(k) > 195 { break }
+                    }
                 }
             }
             return nil
@@ -170,8 +191,19 @@ private extension InkRepair {
             let x = index % width, y = index / width
             return tip(horizontal ? x : y, horizontal ? y : x, sign)
         }
-        let starts = edges.0.compactMap { candidate($0, sign: 1) }
-        let ends = edges.1.compactMap { candidate($0, sign: -1) }
+        func tips(_ pixels: [Int], _ sign: Int) -> [Tip] {
+            var known = Set<Int>()
+            var result = [Tip]()
+            for pixel in pixels {
+                if Task.isCancelled { return [] }
+                if let t = candidate(pixel, sign: sign), known.insert(index(t.u,Int(t.v.rounded()))).inserted {
+                    result.append(t)
+                }
+            }
+            return result.sorted { $0.v < $1.v }
+        }
+        let starts = tips(edges.0, 1)
+        let ends = tips(edges.1, -1)
         guard !starts.isEmpty, !ends.isEmpty, starts.count*ends.count <= 262144 else { return }
         var left = Array(repeating: -1, count: starts.count)
         var right = Array(repeating: -1, count: ends.count)
@@ -205,11 +237,18 @@ private extension InkRepair {
         let pairs = left.indices.filter { left[$0] >= 0 && right[left[$0]] == $0 }
         for (i,j) in zip(pairs, pairs.dropFirst()) {
             let a = starts[i], b = ends[left[i]], c = starts[j], d = ends[left[j]]
-            guard a.u == c.u, b.u == d.u, abs((c.v-a.v)-(d.v-b.v)) < 1.0,
-                  c.v-a.v <= 16, d.v>b.v else { continue }
-            let v0 = Int(a.v.rounded()), v1 = Int(c.v.rounded())
-            let w0 = Int(b.v.rounded()), w1 = Int(d.v.rounded())
-            guard v0 < v1, w0 < w1 else { continue }
+            let start = min(a.u, c.u), end = max(b.u, d.u)
+            guard abs(a.u-c.u) <= 10, abs(b.u-d.u) <= 10,
+                  max(a.u,c.u) < min(b.u,d.u) else { continue }
+            func projected(_ first: Tip, _ last: Tip, _ u: Int) -> Double {
+                first.v+(last.v-first.v)*Double(u-first.u)/Double(last.u-first.u)
+            }
+            let ls = projected(a,b,start), le = projected(a,b,end)
+            let rs = projected(c,d,start), re = projected(c,d,end)
+            guard abs((rs-ls)-(re-le)) < 1.0, rs-ls <= 16, re>le else { continue }
+            let v0 = Int(ls.rounded()), v1 = Int(rs.rounded())
+            let w0 = Int(le.rounded()), w1 = Int(re.rounded())
+            guard v0 >= 0, w0 >= 0, v1 < h, w1 < h, v0 < v1, w0 < w1 else { continue }
             func whiteGap(_ u: Int, _ first: Int, _ last: Int) -> Bool {
                 var paper = 0, ended = false
                 for v in first...last {
@@ -222,11 +261,12 @@ private extension InkRepair {
                 }
                 return paper >= 2
             }
-            guard whiteGap(a.u,v0,v1), whiteGap(b.u,w0,w1) else { continue }
-            for u in (a.u+1)..<b.u {
-                let t = Double(u-a.u)/Double(b.u-a.u)
-                let top = Int((a.v+(b.v-a.v)*t).rounded(.up))
-                let bottom = Int((c.v+(d.v-c.v)*t).rounded(.down))
+            guard whiteGap(start,v0,v1), whiteGap(end,w0,w1) else { continue }
+            // Require white paper beyond the entire masked strip. Only erase
+            // diagonal bleed where BOTH fitted strokes have visible endpoints.
+            for u in (max(a.u,c.u)+1)..<min(b.u,d.u) {
+                let top = Int(projected(a,b,u).rounded(.up))
+                let bottom = Int(projected(c,d,u).rounded(.down))
                 guard top <= bottom else { continue }
                 for v in top...bottom {
                     let k = index(u,v)
