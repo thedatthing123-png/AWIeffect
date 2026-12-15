@@ -282,7 +282,7 @@ enum VideoEnhancer {
             dest.preferredTransform = orientation
             for track in tracks {
                 guard let audio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw Failure.audio }
-                let range = CMTimeRangeGetIntersection(try await track.load(.timeRange), CMTimeRange(start: .zero, duration: total))
+                let range = CMTimeRangeGetIntersection(try await track.load(.timeRange), otherRange: CMTimeRange(start: .zero, duration: total))
                 if !range.isEmpty { try audio.insertTimeRange(range, of: track, at: range.start) }
             }
             guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else { throw Failure.audio }

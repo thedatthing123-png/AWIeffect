@@ -195,7 +195,7 @@ private enum Interpolator {
         }
         let mix = AVMutableComposition()
         for sound in sounds {
-            let range = CMTimeRangeGetIntersection(try await sound.load(.timeRange), CMTimeRange(start: .zero, duration: total))
+            let range = CMTimeRangeGetIntersection(try await sound.load(.timeRange), otherRange: CMTimeRange(start: .zero, duration: total))
             guard !range.isEmpty else { continue }
             guard let channel = mix.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
             else { throw SlowMotion.Failure.writer("audio track") }
@@ -219,7 +219,7 @@ private enum Interpolator {
         else { throw SlowMotion.Failure.writer("missing rendered track") }
         try picture.insertTimeRange(try await v.load(.timeRange), of: v, at: .zero)
         picture.preferredTransform = transform
-        let audioRange = CMTimeRangeGetIntersection(try await a.load(.timeRange), CMTimeRange(start: .zero, duration: end))
+        let audioRange = CMTimeRangeGetIntersection(try await a.load(.timeRange), otherRange: CMTimeRange(start: .zero, duration: end))
         try soundtrack.insertTimeRange(audioRange, of: a, at: audioRange.start)
         let result = dest.deletingPathExtension().appendingPathExtension("mix.mov")
         guard let mux = AVAssetExportSession(asset: final, presetName: AVAssetExportPresetPassthrough)
