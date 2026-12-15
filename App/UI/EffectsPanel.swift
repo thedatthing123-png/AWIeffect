@@ -125,6 +125,7 @@ final class EffectThumbnails {
             let url = PreviewImage.url()
             var p = Self.previewProject(effect: Self.showcase(def))
             p.fps = 12
+            Self.animateReveal(&p, definition: def)
             let imgs = (0..<14).compactMap { i in r.renderImage(project: p, time: 0.1 + Double(i) / 12, maxDimension: 120, mediaURL: { _ in url }) }
             self.lock.lock()
             guard self.generation == generation else { self.lock.unlock(); return }
@@ -135,15 +136,32 @@ final class EffectThumbnails {
         }
     }
 
+    /// Preview a complete crossing on the thumbnail's own clock. Never
+    /// insert these example keys into the effect applied by the editor.
+    static func animateReveal(_ p: inout Project, definition: EffectDefinition) {
+        guard definition.category == .transition,
+              let progress = definition.params.first(where: { $0.id == "progress" }),
+              case .number(let lo, let hi, _, _) = progress.kind, lo == 0, hi == 100,
+              let index = p.layers.firstIndex(where: { $0.effects.first?.typeID == definition.id }) else { return }
+        var animation = Animated(0.0)
+        animation.keyframes = [Keyframe(time: 0.1, value: 0, interpolation: .linear),
+                               Keyframe(time: 0.1 + 13.0 / 12, value: 100)]
+        p.layers[index].effects[0].params["progress"] = .number(animation)
+    }
+
     static func previewProject(effect: EffectInstance?) -> Project {
         var p = Project.new(name: "thumb", width: 360, height: 360, fps: 30, duration: 2, background: RGBA(0.05, 0.04, 0.08))
         var l = p.makeLayer(name: "img", content: .image(fileName: "preview", pixelWidth: 720, pixelHeight: 720), size: Vec2(720, 720))
         l.transform.scale = Animated(Vec2(50, 50))
-        if effect?.typeID == "awi.edgeCurrent" {
-            l.content = .shape(.star)
-            l.size = Animated(Vec2(220, 220))
+        if effect?.typeID == "awi.edgeCurrent" || effect?.typeID == "awi.volumetricBacklight" {
+            let current = effect?.typeID == "awi.edgeCurrent"
+            l.content = .text
+            l.size = Animated(Vec2(340, 240))
             l.transform.scale = Animated(Vec2(100, 100))
-            l.fill = Animated(RGBA(0.24, 0.19, 0.40))
+            var type = TextData(string: current ? "EDGE" : "LIGHT", fontSize: current ? 108 : 94)
+            type.fontName = "HelveticaNeue-CondensedBlack"
+            type.fill = Animated(current ? RGBA(0.25, 0.28, 0.41) : RGBA(0.045, 0.034, 0.08))
+            l.text = type
         }
         if effect?.typeID == MotionTrail.id {
             l.content = .shape(.ellipse)

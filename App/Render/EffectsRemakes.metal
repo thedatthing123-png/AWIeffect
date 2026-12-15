@@ -27,6 +27,29 @@ kernel void fxEdgeCurrent(texture2d<half, access::sample> input [[texture(0)]],
         float2(0.7071, 0.7071), float2(-0.7071, 0.7071),
         float2(-0.7071, -0.7071), float2(0.7071, -0.7071)
     };
+    if (p.b.z > 0) {
+        // Coverage on concentric rings gives a narrow hot edge, a softer
+        // reflected shoulder and a diffuse lobe without blurring the artwork.
+        float3 coverage = float3(0);
+        for (uint k=0;k<8;k++) {
+            float2 ray = directions[k]*radius;
+            float3 a = float3(input.sample(sampleEdge,uv+ray*max(.12f,.85f/max(p.b.x,1.f))).a,
+                              input.sample(sampleEdge,uv+ray*.42f).a,
+                              input.sample(sampleEdge,uv+ray).a);
+            coverage += abs(a-src.a)*.125f;
+        }
+        float run = (fract(bearing-p.a.z+.5f)-.5f)*p.b.w/p.a.w;
+        float head = exp(-21.f*(run-.36f)*(run-.36f));
+        float pulse = (1.f-smoothstep(.46f,1.f,abs(run)))*(.48f+.29f*run+.8f*head);
+        float energy = p.b.y*p.c.a*pulse;
+        float core = saturate(coverage.x*3.7f*energy);
+        float haze = saturate(dot(coverage.yz,float2(1.28f,.66f))*energy);
+        float3 tint = mix(p.c.rgb,float3(1),.45f*head);
+        float3 light = saturate(p.c.rgb*haze + tint*core);
+        float opacity = (1.f-src.a)*saturate(core+haze);
+        output.write(half4(src.rgb + light*(1.f-src.rgb),src.a+opacity),gid);
+        return;
+    }
     float low = src.a;
     float high = src.a;
     for (uint index = 0; index < 8; ++index) {

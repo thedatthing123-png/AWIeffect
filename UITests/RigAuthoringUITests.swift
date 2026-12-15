@@ -267,15 +267,21 @@ final class TextWorkspaceUITests: XCTestCase {
         XCTAssertTrue(browser.waitForExistence(timeout: 6))
         let apply = app.buttons["text-premade-apply"]
         XCTAssertTrue(apply.exists)
+        // Select before scrolling the lazy grid. Swiping back by one screen
+        // is not guaranteed to restore the same row on every simulator.
+        let first = app.buttons["Page Rise"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        for _ in 0..<4 where !first.isHittable {
+            let start = browser.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+            start.press(forDuration: 0.08, thenDragTo: browser.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)))
+        }
+        XCTAssertTrue(first.isHittable)
+        first.tap()
+        XCTAssertTrue(apply.isEnabled)
         let footerY = apply.frame.midY
         browser.swipeUp()
         XCTAssertEqual(apply.frame.midY, footerY, accuracy: 1)
-        browser.swipeDown()
-        let first = app.buttons["Page Rise"].firstMatch
-        XCTAssertTrue(first.waitForExistence(timeout: 6))
-        if !first.isHittable { browser.swipeUp() }
-        first.tap()
-        XCTAssertTrue(apply.isEnabled)
+        XCTAssertTrue(apply.isHittable && apply.isEnabled)
         try capture("text-premades-motion")
         apply.tap()
         XCTAssertTrue(app.buttons["Remove"].firstMatch.isEnabled)

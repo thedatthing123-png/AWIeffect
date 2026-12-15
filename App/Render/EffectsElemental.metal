@@ -51,12 +51,58 @@ kernel void fxBacklightScatter(texture2d<half, access::sample> src [[texture(0)]
     dst.write(half4(result), gid);
 }
 
+// Smooth lattice noise. Wave height and foam share a material coordinate.
+static float fluidNoise(float2 q) {
+    float2 f = fract(q), a = floor(q);
+    f = f*f*(3.f-2.f*f);
+    return mix(mix(elementalHash(a),elementalHash(a+float2(1,0)),f.x),
+               mix(elementalHash(a+float2(0,1)),elementalHash(a+1.f),f.x),f.y);
+}
+
+static float4 rollingFront(texture2d<half,access::sample> src, float2 pixel, constant ElementalParams& p) {
+    float2 size = max(p.a.zw,float2(1)), axis = p.b.xy, side = float2(-axis.y,axis.x);
+    float2 rel = pixel-p.a.xy-size*.5f;
+    float span = max(1.f,dot(abs(axis),size)), unit = min(size.x,size.y);
+    float progress = p.b.z, t = p.d.z + progress*8.f;
+    float height = dot(rel,axis)/span + .5f-progress;
+    float fade = smoothstep(0.f,.16f,min(progress,1.f-progress));
+    float band = max(2.f,p.b.w*unit);
+    if (height*span > band*1.7f) return float4(src.read(uint2(pixel)));
+    if (height*span < -band*.7f) return float4(0);
+    float u = dot(rel,side)/unit;
+    float a = u*9.f-t, b = u*21.f+1.3f*t+.8f*sin(a);
+    float n = fluidNoise(float2(u*16.f,t*.65f))-.5f;
+    float swell = .36f*sin(a)+.17f*sin(b)+.19f*n;
+    float d = height*span - band*fade*p.d.y*swell;
+    float keep = smoothstep(-.85f,.85f,d);
+    if (keep<=0.f) return float4(0);
+    if (d>=band) return float4(src.read(uint2(pixel)));
+    float x = d/band, wet = fade*(1.f-smoothstep(.02f,1.f,x));
+    float2 q = float2(u*24.f-t, x*3.4f-t*.7f);
+    float ripple = fluidNoise(q + float2(n*3.f,sin(b)));
+    float wave = x*8.f-1.8f*ripple + .6f*cos(b)-t;
+    float slope = .52f*cos(a)+.33f*cos(b)+.35f*(ripple-.5f);
+    float lens = (1.f-2.f*smoothstep(0.f,.44f,x))*.52f+.25f*cos(wave);
+    float2 bend = (axis*lens+side*slope*.52f)*wet*p.d.x*band;
+    float4 c = float4(src.sample(elementalSampler,pixel+bend));
+    float3 tint = p.c.rgb;
+    float fresnel = pow(saturate(1.f-x),5.f);
+    float caustic = pow(saturate(.5f+.5f*sin(wave+2.3f*ripple)),9.f);
+    float foamField = fluidNoise(q*3.5f+float2(0,t))*.6f+.4f*ripple;
+    float foam = smoothstep(.26f,.58f,foamField-x*2.8f)*p.d.w;
+    float glint = pow(saturate(1.f-abs(lens-.25f)),8.f)*(.25f+.75f*ripple);
+    c.rgb *= mix(float3(1),.55f+.45f*tint,wet*p.c.a);
+    c.rgb += c.a*wet*((.14f*caustic+.2f*fresnel)*tint + .45f*glint + .65f*foam);
+    return c*keep;
+}
+
 kernel void fxWaterlineReveal(texture2d<half, access::sample> src [[texture(0)]],
                               texture2d<half, access::write> dst [[texture(1)]],
                               constant ElementalParams& p [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
     if (p.b.z >= 1.0) { dst.write(half4(0), gid); return; }
     const float2 pixel = float2(gid) + 0.5;
+    if (p.i.y != 0u) { dst.write(half4(rollingFront(src,pixel,p)),gid); return; }
     const float2 axis = p.b.xy;
     const float2 tangent = float2(-axis.y, axis.x);
     const float2 size = max(p.a.zw, float2(1));
@@ -83,6 +129,56 @@ kernel void fxWaterlineReveal(texture2d<half, access::sample> src [[texture(0)]]
     dst.write(half4(color * remain), gid);
 }
 
+// Three planes advect at different speeds. Project each folded blade about
+// its midrib. The ripple moves from stem to tip as the leaf rolls in the wind.
+static float4 canopy(float4 result, float2 field, float drift, float fade,
+                     float shortSide, constant ElementalParams& p) {
+    for (int plane=0;plane<3;plane++) {
+        float z = float(plane)*.5f;
+        float cells = mix(15.f,3.45f,z)*mix(1.42f,.74f,p.d.w);
+        float time = p.b.z*(.92f+.64f*z);
+        float2 grid = (field-float2(time,.085f*sin(time*5.f+z*3.f)))*cells;
+        grid.y += .24f*sin(grid.x*.83f+time*3.f);
+        float2 anchor = floor(grid);
+        for(int j=-1;j<=1;j++) for(int k=-1;k<=1;k++) {
+            float2 id = anchor+float2(k,j);
+            float2 key = id+float2(float(p.i.x)*3.13f,14.f*z);
+            float r = elementalHash(key);
+            if (r > .22f+.77f*p.c.w) continue;
+            float v = elementalHash(key+51.23f);
+            float tick = p.b.w+p.b.z*(7.f+6.f*v)+r*31.7f;
+            float2 d = grid-id-.5f;
+            if (dot(d,d)>1.38f) continue;
+            d -= .42f*(float2(v,elementalHash(key+8.f))-.5f)+.16f*float2(cos(tick),sin(tick));
+            float angle = v*4.7f + sin(tick*.7f)*1.3f;
+            float2 along = float2(cos(angle),sin(angle));
+            float scale = .58f+.55f*elementalHash(key+3.2f);
+            float u = dot(d,along)/scale+.5f;
+            if (u<-.11f || u>1.04f) continue;
+            float roll = cos(tick+u*.82f);
+            float bend = (.09f+.06f*sin(tick))*sin(u*3.14159f);
+            float y = dot(d,float2(-along.y,along.x))/scale-bend;
+            float width = .23f*pow(max(0.f,sin(3.14159f*saturate(u))),.8f)*(1.23f-.53f*u);
+            float facing = .18f+.82f*abs(roll);
+            width *= facing * (1.f+.056f*sin(58.f*u+sign(y)*.7f));
+            float aa = max(.001f,cells*(.65f+z*z*.73f)/(scale*shortSide));
+            float edge = min(min(u,1.f-u),width-abs(y));
+            float stem = min(min(u+.085f,-u),.008f-abs(y));
+            float shape = smoothstep(-aa,aa,max(edge,stem));
+            if (shape<=.001f) continue;
+            float rib = 1.f-smoothstep(0.f,max(.008f,aa),abs(y));
+            float veins = pow(saturate(cos((u-abs(y)*.93f)*45.f)),12.f);
+            float fold = smoothstep(-.02f,.02f,y)-.5f;
+            float light = .67f+.32f*roll+fold*.35f+.23f*rib+.09f*veins;
+            float3 albedo = mix(p.c.rgb,p.d.rgb,saturate(.14f+.63f*u+.34f*(v-.5f)));
+            float3 rgb = albedo*light + p.d.rgb*.35f*pow(saturate(1.f-abs(roll)),3.f);
+            float alpha = shape*fade*(1.f-smoothstep(.1f,.34f,abs(drift)))*(.65f+.35f*z);
+            result = elementalOver(float4(rgb*alpha,alpha),result);
+        }
+    }
+    return result;
+}
+
 kernel void fxLeafGustReveal(texture2d<half, access::sample> src [[texture(0)]],
                              texture2d<half, access::write> dst [[texture(1)]],
                              constant ElementalParams& p [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
@@ -98,6 +194,14 @@ kernel void fxLeafGustReveal(texture2d<half, access::sample> src [[texture(0)]],
     const float drift = dot(uv - 0.5, axis) - mix(-0.5, 0.5, p.b.z) * span;
     const float tip = drift + sin(dot(uv, tangent) * 18 + p.b.z * 9) * 0.041 * endFade;
     float4 result = float4(src.read(gid)) * smoothstep(-0.025, 0.026, tip);
+    if (p.i.y != 0u) {
+        if (abs(drift)<.34f && all(uv>=0.f) && all(uv<=1.f)) {
+            float shortSide = min(size.x,size.y);
+            float2 work = (pixel-p.a.xy)/shortSide;
+            result = canopy(result,float2(dot(work,axis),dot(work,tangent)),drift,endFade,shortSide,p);
+        }
+        dst.write(half4(result),gid); return;
+    }
     if (abs(drift) > 0.29 || any(uv < 0.0) || any(uv > 1.0)) { dst.write(half4(result), gid); return; }
 
     const float2 work = (pixel - p.a.xy) / min(size.x, size.y);

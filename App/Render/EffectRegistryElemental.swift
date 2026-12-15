@@ -47,7 +47,8 @@ extension EffectRegistry {
             .number("chop", "Choppiness", 42, 0, 100, unit: "%"),
             .number("phase", "Ripple Phase", 0, -3600, 3600, unit: "°"),
             .color("tint", "Water Tint", RGBA(0.15, 0.6, 0.65)),
-            .number("foam", "Foam", 65, 0, 100, unit: "%")
+            .number("foam", "Foam", 65, 0, 100, unit: "%"),
+            .toggle("surface", "Rolling Surface", true)
         ],
         stage: .pixels { ctx in
             let progress = ctx.num("progress") / 100
@@ -60,6 +61,7 @@ extension EffectRegistry {
             params.c = SIMD4(Float(tint.r), Float(tint.g), Float(tint.b), Float(tint.a))
             params.d = SIMD4(Float(ctx.num("refraction") / 100), Float(ctx.num("chop") / 100),
                              Float(ctx.num("phase") * .pi / 180), Float(ctx.num("foam") / 100))
+            params.i.y = ctx.effect.bool("surface") ? 1 : 0
             return elementalPass("fxWaterlineReveal", ctx, params)
         })
 
@@ -74,7 +76,8 @@ extension EffectRegistry {
             .number("phase", "Flutter Phase", 0, -3600, 3600, unit: "°"),
             .number("seed", "Seed", 4, 0, 1000, step: 1),
             .color("tint", "Leaf Color", RGBA(0.62, 0.44, 0.15)),
-            .color("tips", "Leaf Tips", RGBA(0.88, 0.68, 0.28))
+            .color("tips", "Leaf Tips", RGBA(0.88, 0.68, 0.28)),
+            .toggle("canopy", "Layered Canopy", true)
         ],
         stage: .pixels { ctx in
             let progress = ctx.num("progress") / 100
@@ -87,6 +90,7 @@ extension EffectRegistry {
             params.c = SIMD4(Float(tint.r), Float(tint.g), Float(tint.b), Float(ctx.num("density") / 100))
             params.d = SIMD4(Float(tips.r), Float(tips.g), Float(tips.b), Float(ctx.num("size") / 100))
             params.i.x = UInt32(clamping: Int(ctx.num("seed").rounded()))
+            params.i.y = ctx.effect.bool("canopy") ? 1 : 0
             return elementalPass("fxLeafGustReveal", ctx, params)
         })
 

@@ -290,7 +290,9 @@ final class ReferenceFragmentGPU {
 
 
 extension EffectRegistry {
-    static let reviewedReferenceEffects: [EffectDefinition] = ReferenceFragmentCatalog.promoted.map { $0.definition }
+    static let reviewedReferenceEffects: [EffectDefinition] = ReferenceFragmentCatalog.promoted.map {
+        $0.id == "awi.amref.ec69cd2450d1e" ? risingFilaments($0) : $0.definition
+    }
 }
 
 

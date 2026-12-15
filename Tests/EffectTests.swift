@@ -4,6 +4,28 @@ import UIKit
 
 /// Anti-stub tests: every registered effect must visibly change the image, and every control must do something.
 final class EffectTests: XCTestCase {
+    func testBrowserRevealUsesLocalClockAndPreservesAppliedSetting() throws {
+        let definition = EffectRegistry.impactGlass
+        let original = definition.makeInstance()
+        var demo = EffectThumbnails.previewProject(effect: original)
+        EffectThumbnails.animateReveal(&demo, definition: definition)
+        let fx = try XCTUnwrap(demo.layers.first?.effects.first)
+        XCTAssertEqual(fx.number("progress", 0.1), 0, accuracy: 0.01)
+        XCTAssertEqual(fx.number("progress", 0.1 + 13.0 / 12), 100, accuracy: 0.01)
+        XCTAssertEqual(original.number("progress", 0.1), 42)
+    }
+
+    func testRisingWakeBinsFitInlineStorageAndScrubExactly() {
+        let bins = EffectRegistry.filamentBins(count: 200, seed: 1, time: 3.4)
+        XCTAssertEqual(bins.count,216)
+        XCTAssertLessThan(bins.count * MemoryLayout<SIMD4<Float>>.stride,4096)
+        XCTAssertNotEqual(bins,EffectRegistry.filamentBins(count: 200, seed: 1, time: 3.5))
+        XCTAssertEqual(bins,EffectRegistry.filamentBins(count: 200, seed: 1, time: 3.4))
+        XCTAssertEqual(bins[0].x,16)
+        XCTAssertEqual(bins[15].y,216)
+        for i in 1..<16 { XCTAssertEqual(bins[i-1].y,bins[i].x) }
+    }
+
     func testHandDrawnCadenceFreezeAndIndependentFields() throws {
         let r = try renderer()
         var fx = EffectRegistry.contourRedraw.makeInstance()

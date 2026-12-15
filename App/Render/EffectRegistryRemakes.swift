@@ -14,7 +14,8 @@ extension EffectRegistry {
             .number("arc", "Arc Length", 25, 2, 95, unit: "%"),
             .number("width", "Edge Width", 7, 1, 60, unit: "px"),
             .number("intensity", "Intensity", 100, 0, 300, unit: "%"),
-            .color("tint", "Light Color", RGBA(0.66, 0.88, 1))
+            .color("tint", "Light Color", RGBA(0.66, 0.88, 1)),
+            .toggle("filament", "Filament & Bloom", true)
         ],
         margin: { effect, time in effect.value("width")?.number(at: time) ?? 7 },
         stage: .pixels { context in
@@ -30,6 +31,8 @@ extension EffectRegistry {
                              Float(phase.truncatingRemainder(dividingBy: 1)), Float(effectNumber(context, "arc", 25) / 200))
             params.b = SIMD4(Float(effectNumber(context, "width", 7) * context.unit), Float(amount), 0, 0)
             params.c = tint.simd
+            params.b.z = context.effect.bool("filament") ? 1 : 0
+            params.b.w = effectNumber(context,"speed",0.55) < 0 ? -1 : 1
             return renderRemadeEffect("fxEdgeCurrent", context, params)
         })
 
