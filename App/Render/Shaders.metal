@@ -124,6 +124,43 @@ static float3 blendChannel(float3 Cb, float3 Cs, uint mode) {
     }
 }
 
+
+// The source popup includes separators. Swift maps the AE menu to blendChannel
+// indices before encoding. Positions are layer pixels, even on padded textures.
+struct AEGradientUniforms { float4 a; float4 b; float4 rect; float4 d; uint4 mode; };
+kernel void fxSourceAEGradient(texture2d<half, access::read> src [[texture(0)]],
+                               texture2d<half, access::write> dst [[texture(1)]],
+                               constant AEGradientUniforms& p [[buffer(0)]],
+                               constant float4* stops [[buffer(1)]],
+                               uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    float4 c = float4(src.read(gid));
+    if (c.a <= 0.0f) { dst.write(half4(0),gid); return; }
+    float2 local = float2(gid) + 0.5f - p.rect.xy;
+    float4 distances;
+    for (int j=0; j<4; ++j) {
+        float2 v = local - stops[j*2].xy;
+        distances[j] = max(0.0625f,dot(v,v));
+    }
+    // Relative distances keep sharp blends stable and split coincident stops equally.
+    float closest = min(min(distances.x, distances.y),min(distances.z, distances.w));
+    float4 weights = pow(closest / distances, float4(p.a.x));
+    weights /= max(1.0f, dot(weights, float4(1)));
+    float3 ramp = stops[1].rgb*weights.x + stops[3].rgb*weights.y +
+                  stops[5].rgb*weights.z + stops[7].rgb*weights.w;
+    if (p.a.y > 0.0f) {
+        // Stable triangular dither, attenuated at the authored stops.
+        uint h = gid.x*1664525u + gid.y*1013904223u;
+        h = (h ^ (h >> 16)) * 2246822519u;
+        h = (h ^ (h >> 13)) * 3266489917u;
+        float d = (float(h & 65535u) - float(h >> 16)) / 65535.0f;
+        ramp = saturate(ramp + d * p.a.y * saturate(2.0f*(1.0f-dot(weights,weights))));
+    }
+    float3 base = c.rgb / max(c.a, 1e-6f);
+    float3 result = p.mode.y != 0u ? ramp : blendChannel(saturate(base),ramp,p.mode.x);
+    dst.write(half4(float4(mix(base, result, p.a.z) * c.a, c.a)),gid);
+}
+
 static half4 composite(half4 dstH, float4 src, uint mode) {
     float4 dst = float4(dstH);
     float as = src.a, ab = dst.a;

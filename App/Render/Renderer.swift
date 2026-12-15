@@ -159,9 +159,11 @@ final class Renderer {
         let copy = pool.acquire(width: comp.width, height: comp.height)
         fx.run("fxCopy", cb, textures: [comp, copy], grid: copy)
         var current = copy
+        var keySource: MTLTexture?
         for effect in effects.dropFirst(index) {
             guard let definition = EffectRegistry.definition(effect.typeID), case .pixels(let run) = definition.stage else { continue }
             var context = EffectContext(gpu: fx, cb: cb, input: current, effect: effect, time: time, unit: renderScale, pool: pool)
+            context.trackKeySource(&keySource)
             context.layerPixels = SIMD2(Double(comp.width), Double(comp.height))
             if let id = effect.text?["layer"].flatMap(UUID.init(uuidString:)), id != layer.id,
                let reference = project.layers.first(where: { $0.id == id }) {
@@ -1127,10 +1129,12 @@ final class Renderer {
             default:
                 backgroundFollowsArtwork = layer.isGroup || !masks.isEmpty || layer.cutout != nil
             }
+            var keySource: MTLTexture?
             for e in pixelFX {
                 if let pass = layer.activeRelight?.preview, pass != .split { break }
                 guard let def = EffectRegistry.definition(e.typeID), case .pixels(let run) = def.stage else { continue }
                 var ctx = EffectContext(gpu: fx, cb: cb, input: current, effect: e, time: time, unit: density, pool: pool)
+                ctx.trackKeySource(&keySource)
                 ctx.layerPixels = SIMD2(hs.x * 2 * density, hs.y * 2 * density)
                 ctx.layerPixelOrigin = SIMD2((ext.x - hs.x) * density, (ext.y - hs.y) * density)
                 ctx.compositionPixels = SIMD2(Double(project.width) * density, Double(project.height) * density)
@@ -1237,9 +1241,12 @@ final class Renderer {
                 let copy = pool.acquire(width: comp.width, height: comp.height)
                 fx.run("fxCopy", cb, textures: [comp, copy], grid: copy)
                 var current = copy
+                var keySource: MTLTexture?
                 for e in camFX {
                     guard let def = EffectRegistry.definition(e.typeID), case .pixels(let run) = def.stage else { continue }
-                    current = run(EffectContext(gpu: fx, cb: cb, input: current, effect: e, time: globalTime, unit: renderScale, pool: pool))
+                    var context = EffectContext(gpu: fx, cb: cb, input: current, effect: e, time: globalTime, unit: renderScale, pool: pool)
+                    context.trackKeySource(&keySource)
+                    current = run(context)
                 }
                 fx.run("fxCopy", cb, textures: [current, comp], grid: comp)
             }
@@ -1496,6 +1503,7 @@ final class Renderer {
         func process(at evaluationTime: Double) -> MTLTexture {
         var current = copy
         var tiledEdges: UInt32 = 0
+        var keySource: MTLTexture?
         for (effectIndex, e) in effects.enumerated() {
             guard let def = EffectRegistry.definition(e.typeID) else { continue }
             switch def.stage {
@@ -1520,6 +1528,7 @@ final class Renderer {
                 }
                 var context = EffectContext(gpu: fx, cb: cb, input: current, effect: e, time: evaluationTime, unit: renderScale, pool: pool)
                 context.layerPixels = SIMD2(Double(comp.width), Double(comp.height))
+                context.trackKeySource(&keySource)
                 context.compositionPixels = context.layerPixels
                 if (e.typeID == "awi.projectedLight" || e.typeID == "awi.fogBank"),
                    let id = e.text?["layer"].flatMap(UUID.init(uuidString:)), id != layer.id,

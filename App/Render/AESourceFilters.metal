@@ -135,6 +135,47 @@ kernel void fxSourceAE(texture2d<half,access::sample> src [[texture(0)]],
             float2 inLayer = xy-p.c.xy;
             c = all(inLayer >= 0.0f) && all(inLayer < p.c.zw) ? float4(c.aaa,1.0f) : float4(0);
         }
+    } else if (p.i.x == 10u) {
+        float4 original = float4(aux.sample(s,xy));
+        float3 source = saturate(original.rgb / max(original.a,1e-6f));
+        float3 key = saturate(p.a.rgb);
+        float dist = distance(key,source) * 0.577350269f;
+        if (p.a.w > 0.5f) {
+            // Project onto the plane perpendicular to neutral gray.
+            float2 x = float2(source.r - 0.5f*(source.g+source.b), 0.8660254f*(source.g-source.b));
+            float2 y = float2(key.r - 0.5f*(key.g+key.b), 0.8660254f*(key.g-key.b));
+            if (p.a.w > 1.5f) dist = 0.5f * distance(x,y);
+            else if (max(length(x),length(y)) < 1e-5f) dist = 0;
+            else if (min(length(x),length(y)) < 1e-5f) dist = 1;
+            else dist = atan2(abs(x.x*y.y-x.y*y.x),dot(x,y)) / M_PI_F;
+        }
+        float matched = dist <= p.b.x ? 1.0f : saturate(1.0f - (dist-p.b.x)/max(1e-6f,p.b.y));
+        if (p.b.z > 0.5f) c = mix(c,original,matched);
+        else c *= 1.0f-matched;
+        if (p.b.w > 0.5f) {
+            float2 uv = xy - p.c.xy;
+            c = all(uv >= 0.0f) && all(uv < p.c.zw) ? float4(c.aaa,1.0f) : float4(0);
+        }
+    } else if (p.i.x == 11u) {
+        float2 l = xy - p.a.xy, r = xy + p.a.xy;
+        if (p.i.w != 0u) {
+            float2 low = p.c.xy + 0.5f, high = max(low,p.c.xy+p.c.zw-0.5f);
+            if (any(xy < p.c.xy) || any(xy >= p.c.xy+p.c.zw)) { dst.write(half4(c),gid); return; }
+            l = clamp(l,low,high);
+            r = clamp(r,low,high);
+        }
+        float4 a = float4(src.sample(s,l)), b = float4(src.sample(s,r));
+        float3 ca = a.rgb / max(a.a,1e-6f), cb = b.rgb / max(b.a,1e-6f);
+        bool expand = p.i.y != 0u;
+        float3 value = expand ? max(rgb,max(ca,cb)) : min(rgb,min(ca,cb));
+        if (p.i.z == 1u || p.i.z == 5u) {
+            float alpha = expand ? max(c.a,max(a.a,b.a)) : min(c.a,min(a.a,b.a));
+            if (p.i.z == 5u && c.a <= 1e-6f) rgb = a.a > b.a ? ca : cb;
+            c.a = alpha;
+        }
+        if (p.i.z <= 1u) rgb = value;
+        else if (p.i.z <= 4u) rgb[p.i.z-2u] = value[p.i.z-2u];
+        c.rgb = rgb*c.a;
     } else {
         float2 wh = max(float2(1),p.c.zw);
         float span = 0.5f * (p.a.y < .5f ? wh.x : (p.a.y < 1.5f ? wh.y : length(wh)));

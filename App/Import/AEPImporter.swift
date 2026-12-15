@@ -767,6 +767,9 @@ enum AEPImporter {
                 // AE popups are 1-based.
                 guard !opts.isEmpty else { continue }
                 func index(_ value: Double) -> Int {
+                    if e.matchName == "ADBE 4ColorGradient", idx == 14 {
+                        return ImportedEffectRenderers.gradientMenu.firstIndex { Double($0) == value.rounded() } ?? 0
+                    }
                     if e.matchName == "ADBE Invert", idx == 1 {
                         return ImportedEffectRenderers.invertChannels.firstIndex { Double($0) == value.rounded() } ?? 0
                     }

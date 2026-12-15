@@ -16,7 +16,7 @@ extension ImportedEffectRenderers {
         p.a = a
         p.b = b
         p.c = EffectRegistry.layerRect(ctx)
-        if operation == 5, let origin = ctx.layerPixelOrigin {
+        if (operation == 5 || operation == 10), let origin = ctx.layerPixelOrigin {
             p.c.x = Float(origin.x)
             p.c.y = Float(origin.y)
         }
@@ -110,6 +110,113 @@ extension ImportedEffectRenderers {
                                      effect: ctx.effect, time: ctx.time, unit: ctx.unit, pool: ctx.pool,
                                      layerPixels: ctx.layerPixels, layerPixelOrigin: ctx.layerPixelOrigin)
             return sourcePass(vertical, 9, SIMD4(radius, 0, 1, matte))
+        })
+
+    static let gradientMenu = [1, 2, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 17, 19, 20, 21, 22]
+    static let linearKeyID = afterEffectsTypeID("ADBE Linear Color Key2")
+
+    static let aeFourColor = EffectDefinition(
+        id: afterEffectsTypeID("ADBE 4ColorGradient"), name: "4-Color Gradient", category: .color, aeMatchNames: [],
+        summary: "Position four colors independently, including beyond the layer. Adjust Blend to soften their boundaries.",
+        params: [
+            .point("p1", "Point 1", Vec2(0.25, 0.25), ae: 1), .color("c1", "Color 1", RGBA(1,1,0), ae: 2),
+            .point("p2", "Point 2", Vec2(0.75, 0.25), ae: 3), .color("c2", "Color 2", RGBA(0,1,0), ae: 4),
+            .point("p3", "Point 3", Vec2(0.25, 0.75), ae: 5), .color("c3", "Color 3", RGBA(1,0,1), ae: 6),
+            .point("p4", "Point 4", Vec2(0.75, 0.75), ae: 7), .color("c4", "Color 4", RGBA(0,0,1), ae: 8),
+            .number("blend", "Blend", 100, 5, 10000, unit: "%", ae: 9),
+            .number("jitter", "Jitter", 0, 0, 500, unit: "%", ae: 10),
+            .number("opacity", "Opacity", 100, 0, 100, unit: "%", ae: 13),
+            .choice("mode", "Blending Mode", ["None", "Normal", "Add", "Multiply", "Screen", "Overlay",
+                "Soft Light", "Hard Light", "Color Dodge", "Color Burn", "Darken", "Lighten", "Difference",
+                "Exclusion", "Hue", "Saturation", "Color", "Luminosity"], 0, ae: 14)
+        ], stage: .pixels { ctx in
+            guard ctx.effect.imported?.support != .unavailable, ctx.num("opacity") > 0 else { return ctx.input }
+            var params = EffectParams()
+            params.c = EffectRegistry.layerRect(ctx)
+            if let origin = ctx.layerPixelOrigin {
+                params.c.x = Float(origin.x)
+                params.c.y = Float(origin.y)
+            }
+            let modes: [UInt32] = [0,0,1,3,2,4,14,15,11,8,6,5,7,20,23,24,25,26]
+            let index = min(modes.count - 1, max(0, ctx.effect.choice("mode")))
+            params.i.x = modes[index]
+            params.i.y = index == 0 ? 1 : 0
+            params.a = SIMD4(Float(100 / min(10000, max(5, ctx.num("blend")))),
+                             Float(min(500, max(0, ctx.num("jitter"))) / 25500),
+                             Float(min(100, ctx.num("opacity")) / 100), 0)
+            var colors = [SIMD4<Float>]()
+            for n in 1...4 {
+                let uv = ctx.effect.point("p\(n)", ctx.time)
+                let x = Float(uv.x) * params.c.z, y = Float(uv.y) * params.c.w
+                colors.append(SIMD4(x,y,0,0))
+                colors.append(ctx.effect.color("c\(n)", ctx.time).simd)
+            }
+            let output = ctx.temp()
+            ctx.gpu.run("fxSourceAEGradient", ctx.cb, textures: [ctx.input, output], params: params,
+                        extra: colors, grid: output)
+            return output
+        })
+
+    static let aeLinearKey = EffectDefinition(
+        id: linearKeyID, name: "Linear Color Key", category: .keying, aeMatchNames: [],
+        summary: "Match a color by RGB, hue or chroma. Stack Keep Colors after Key Colors to recover matching detail.",
+        params: [
+            .choice("view", "View", ["Final Output", "Source Only", "Matte Only"], 0, ae: 2),
+            .color("key", "Key Color", RGBA(0,0,1), ae: 3),
+            .choice("space", "Match Colors", ["Using RGB", "Using Hue", "Using Chroma"], 0, ae: 4),
+            .number("tolerance", "Matching Tolerance", 0, 0, 100, step: 0.1, unit: "%", ae: 5),
+            .number("softness", "Matching Softness", 10, 0, 100, step: 0.1, unit: "%", ae: 6),
+            .choice("operation", "Key Operation", ["Key Colors", "Keep Colors"], 0, ae: 7)
+        ], stage: .pixels { ctx in
+            let original = ctx.reference ?? ctx.input
+            if ctx.effect.choice("view") == 1 { return original }
+            var key = ctx.effect.color("key", ctx.time).simd
+            key.w = Float(ctx.effect.choice("space"))
+            let knobs = SIMD4(Float(min(100,max(0,ctx.num("tolerance")))/100),
+                              Float(min(100,max(0,ctx.num("softness")))/100),
+                              Float(ctx.effect.choice("operation")), ctx.effect.choice("view") == 2 ? Float(1) : 0)
+            return sourcePass(ctx, 10, key, knobs, auxiliary: original)
+        })
+
+    static let aeMinimax = EffectDefinition(
+        id: afterEffectsTypeID("ADBE Minimax"), name: "Minimax", category: .keying, aeMatchNames: [],
+        summary: "Grow highlights or shadows in one channel or across the image. Chain the two operations to clean small gaps.",
+        params: [
+            .choice("operation", "Operation", ["Minimum", "Maximum", "Minimum Then Maximum", "Maximum Then Minimum"], 1, ae: 1),
+            .number("radius", "Radius", 0, 0, 127, unit: "px", ae: 2),
+            .choice("channel", "Channel", ["Color", "Alpha and Color", "Red", "Green", "Blue", "Alpha"], 0, ae: 3),
+            .choice("direction", "Direction", ["Horizontal & Vertical", "Just Horizontal", "Just Vertical"], 0, ae: 4),
+            .toggle("edges", "Don't Shrink Edges", false, ae: 5)
+        ], stage: .pixels { ctx in
+            guard ctx.effect.imported?.support != .unavailable else { return ctx.input }
+            let radius = Int(min(4096, max(0, min(127, ctx.num("radius")) * ctx.unit)).rounded())
+            guard radius > 0 else { return ctx.input }
+            let op = ctx.effect.choice("operation")
+            let direction = ctx.effect.choice("direction")
+            let scratch = [ctx.temp(), ctx.temp()]
+            guard scratch.allSatisfy({ $0.width == ctx.width && $0.height == ctx.height }) else { return ctx.input }
+            var input = ctx.input
+            var dst = 0
+            // Three taps span every integer offset in [-r,r] when each
+            // new shift is at most twice the prior coverage plus one.
+            for pass in 0..<(op >= 2 ? 2 : 1) {
+                for axis in 0...1 where direction == 0 || direction == axis + 1 {
+                    var span = 0
+                    while span < radius {
+                        let shift = min(radius - span, span * 2 + 1)
+                        var p = EffectParams()
+                        p.i = SIMD4(11, UInt32((op + pass) & 1), UInt32(min(5,max(0,ctx.effect.choice("channel")))),
+                                    ctx.effect.bool("edges") ? 1 : 0)
+                        p.a = SIMD4(axis == 0 ? Float(shift) : 0, axis == 1 ? Float(shift) : 0, 0, 0)
+                        p.c = EffectRegistry.layerRect(ctx)
+                        ctx.gpu.run("fxSourceAE", ctx.cb, textures: [input, scratch[dst], input], params: p, grid: scratch[dst])
+                        input = scratch[dst]
+                        dst = 1 - dst
+                        span += shift
+                    }
+                }
+            }
+            return input
         })
 
     static let aeInvert = EffectDefinition(

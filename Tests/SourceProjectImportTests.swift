@@ -52,6 +52,11 @@ final class SourceProjectImportTests: XCTestCase {
             XCTAssertEqual(EffectRegistry.definition(instance.typeID)?.id, instance.typeID)
             return try JSONDecoder().decode(EffectInstance.self, from: JSONEncoder().encode(instance))
         }
+        XCTAssertEqual(try read("ADBE 4ColorGradient", 14, 5).choice("mode"), 3)
+        XCTAssertEqual(try read("ADBE 4ColorGradient", 14, 22).choice("mode"), 17)
+        XCTAssertEqual(try read("ADBE Linear Color Key2", 5, 4).number("tolerance", 0), 4)
+        XCTAssertEqual(try read("ADBE Minimax", 1, 4).choice("operation"), 3)
+        XCTAssertEqual(try read("ADBE Minimax", 2, 31).number("radius", 0), 31)
         XCTAssertEqual(try read("ADBE Fill", 5, 0.61).number("opacity", 0), 61, accuracy: 0.001)
         XCTAssertEqual(try read("ADBE Tile", 4, 444).number("outW", 0), 444)
         XCTAssertTrue(try read("ADBE Tile", 6, 1).bool("mirror"))
@@ -85,6 +90,36 @@ final class SourceProjectImportTests: XCTestCase {
             return try XCTUnwrap(renderer.renderPixels(project: project, time: 0, preserveAlpha: true,
                                                        mediaURL: { URL(fileURLWithPath: $0) })).rgba
         }
+        let center = (48 * 96 + 48) * 4
+        var key = source("ADBE Linear Color Key2")
+        key.params["key"] = .color(Animated(.white))
+        key.params["tolerance"] = .number(Animated(1))
+        var keep = key
+        keep.params["operation"] = .choice(1)
+        let removed = try pixels([key])
+        let restored = try pixels([key,keep])
+        XCTAssertLessThan(removed[center + 3], 5)
+        XCTAssertGreaterThan(restored[center + 3], 250)
+        XCTAssertLessThan(restored[3], 5)
+        var gradient = source("ADBE 4ColorGradient")
+        gradient.params["mode"] = .choice(3) // Multiply over white
+        gradient.params["c1"] = .color(Animated(RGBA(1,0,0)))
+        let ramp = try pixels([gradient])
+        let stop = (40 * 96 + 40) * 4
+        XCTAssertGreaterThan(ramp[stop], 245)
+        XCTAssertLessThan(ramp[stop + 1], 8)
+        XCTAssertLessThan(ramp[stop + 2], 8)
+        XCTAssertEqual(ramp[3], 0)
+        var minimum = source("ADBE Minimax")
+        minimum.params["operation"] = .choice(0)
+        minimum.params["channel"] = .choice(5)
+        minimum.params["direction"] = .choice(1)
+        minimum.params["radius"] = .number(Animated(5))
+        let matte = try pixels([minimum])
+        XCTAssertLessThan(matte[(48 * 96 + 34) * 4 + 3], 8)
+        XCTAssertGreaterThan(matte[(34 * 96 + 48) * 4 + 3], 245)
+        XCTAssertGreaterThan(matte[center + 3], 245)
+
         var tile = source("ADBE Tile")
         XCTAssertFalse(tile.bool("mirror"))
         tile.params["outW"] = .number(Animated(200))
