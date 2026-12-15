@@ -13,3 +13,18 @@ Training uses simulated downsampling with blur at factors 2, 4, 6, 8, plus uncha
 On 99,360 sampled uncertain pixels, version one reduced mean absolute alpha error from 0.14879 to 0.07576 but raised threshold error from 3.40% to 4.07%. It was rejected. The revised fit measured 0.06555 mean error and 3.40% threshold error. The initially clean subset went from zero error to 0.00344, so the feature defaults off. These are pre-quantization Python estimates. The standalone Swift arithmetic check covered 4,352 pixel classifications.
 
 Still required are paired real Vision masks, photographs, hair, line art, translucent materials, moving subjects, independent test data, end-to-end RGB alignment and phone timing. This model cannot correct a missing subject or foreground/background classification.
+
+## Independent video frame check
+
+Run `python scripts/evaluate_davis_edges.py path/to/DAVIS-2017-trainval-480p.zip` using the
+[DAVIS 2017 train/validation set](https://davischallenge.org/davis2017/code.html)
+(Pont-Tuset et al., *The 2017 DAVIS Challenge on Video Object Segmentation*).
+The script uses the first four frames of ten sequences covering people, animals, moving vehicles
+and sports. It combines foreground instances and downsamples the reference masks by 2, 4 and 8,
+resizes them back and blurs them to simulate uncertain edges. The model weights stayed fixed.
+
+Across 1,682,517 uncertain pixel samples the mean absolute alpha error went from 0.22707
+to 0.14349, a 36.8% reduction. All ten sequences improved. No pixel crossed the foreground
+classification threshold. These are estimates from the CPU replica of the correction applied
+to simulated alpha errors. They measure neither Vision subject detection nor temporal consistency.
+The evaluation read ZIP ranges in memory. No DAVIS frames were saved in the repository.
