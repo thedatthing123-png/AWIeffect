@@ -2,6 +2,15 @@ import XCTest
 @testable import AWIeffect
 
 final class ResponsivePreviewTests:XCTestCase {
+    func testOnlyCompleteFrameRunsCanPlayAtCachedResolution() {
+        let all = [0: true, 1: true, 2: true]
+        let gap = [0: true, 2: true, 3: true]
+        XCTAssertTrue(MetalPreview.Coordinator.canPlayFromCache(duration: 0.05, fps: 60, keys: all.keys))
+        XCTAssertFalse(MetalPreview.Coordinator.canPlayFromCache(duration: 0.05, fps: 60, keys: gap.keys))
+        XCTAssertFalse(MetalPreview.Coordinator.canPlayFromCache(duration: 0.051, fps: 60, keys: all.keys))
+        XCTAssertFalse(MetalPreview.Coordinator.canPlayFromCache(duration: .infinity, fps: 60, keys: all.keys))
+    }
+
     func testEditorRevisionInvalidatesOnlyChangedContentAndExplicitRedraws() {
         let coordinator=MetalPreview.Coordinator()
         var project=Project.new(name:"Responsiveness",width:160,height:160,fps:60,duration:2)

@@ -75,15 +75,58 @@ extension VideoSources {
     }
 }
 
+/// Caller holds the engine lock. Both limits matter for mixed-resolution projects.
+struct MatteCache<Value> {
+    private let budget: Int
+    private let limit: Int
+    private var values: [String: (value: Value, bytes: Int)] = [:]
+    private var order: [String] = []
+    private(set) var used = 0
+
+    init(bytes: Int, entries: Int) {
+        budget = max(0, bytes)
+        limit = max(0, entries)
+    }
+
+    mutating func lookup(_ key: String) -> Value? {
+        guard let hit = values[key] else { return nil }
+        if order.last != key {
+            order.removeAll { $0 == key }
+            order.append(key)
+        }
+        return hit.value
+    }
+
+    mutating func store(_ value: Value, key: String, cost: Int) {
+        if let previous = values.removeValue(forKey: key) {
+            used -= previous.bytes
+            order.removeAll { $0 == key }
+        }
+        guard limit > 0, cost >= 0, cost <= budget else { return }
+        while used > budget - cost || order.count >= limit {
+            let oldest = order.removeFirst()
+            used -= values.removeValue(forKey: oldest)?.bytes ?? 0
+        }
+        values[key] = (value, cost)
+        order.append(key)
+        used += cost
+    }
+
+    mutating func removeAll() {
+        values.removeAll()
+        order.removeAll()
+        used = 0
+    }
+}
+
 /// Generates and caches cutout mattes as r8 textures (keyed by source file + frame + mode).
 final class CutoutEngine {
     static let shared = CutoutEngine()
-    private var cache: [String: MTLTexture] = [:]
-    private var order: [String] = []
     private let lock = NSLock()
-
-    private var raw: [String: (w: Int, h: Int, bytes: [UInt8])] = [:]
-    private var rawOrder: [String] = []
+    private let context = CIContext(options: [.cacheIntermediates: false])
+    private var cache = MatteCache<MTLTexture>(bytes: 48 << 20, entries: 48)
+    private var raw = MatteCache<(w: Int, h: Int, bytes: [UInt8])>(bytes: 32 << 20, entries: 96)
+    private var srcCache = MatteCache<[UInt8]>(bytes: 16 << 20, entries: 24)
 
     private func sourceKey(_ file: String, mediaURL: (String) -> URL) -> String {
         let url = mediaURL(file)
@@ -95,7 +138,7 @@ final class CutoutEngine {
     private func rawMatte(_ layer: Layer, file: String, frame: Int, mode: CutoutMode, pick: Vec2? = nil, mediaURL: (String) -> URL) -> (w: Int, h: Int, bytes: [UInt8])? {
         let key = "\(sourceKey(file, mediaURL: mediaURL))|\(frame)|\(mode.rawValue)|\(pick.map { "\(Int($0.x * 1000)),\(Int($0.y * 1000))" } ?? "-")"
         lock.lock()
-        if let r = raw[key] { lock.unlock(); return r }
+        if let r = raw.lookup(key) { lock.unlock(); return r }
         lock.unlock()
         let url = mediaURL(file)
         let cg: CGImage?
@@ -103,7 +146,7 @@ final class CutoutEngine {
         case .video: cg = VideoSources.shared.cgImage(url: url, time: (Double(frame) + 0.5) / 30)
         case .image: cg = CIImage(contentsOf: url).flatMap { ci in
             let scale = min(1, 1024 / max(ci.extent.width, ci.extent.height))
-            return CIContext().createCGImage(ci.transformed(by: CGAffineTransform(scaleX: scale, y: scale)),
+            return self.context.createCGImage(ci.transformed(by: CGAffineTransform(scaleX: scale, y: scale)),
                                              from: ci.extent.applying(CGAffineTransform(scaleX: scale, y: scale)))
         }
         default: cg = nil
@@ -111,12 +154,11 @@ final class CutoutEngine {
         guard let cg, let pb = Self.mask(cg, mode: mode, pick: pick.map { CGPoint(x: $0.x, y: $0.y) }) else { return nil }
         let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
         var bytes = [UInt8](repeating: 0, count: w * h)
-        CIContext().render(CIImage(cvPixelBuffer: pb), toBitmap: &bytes, rowBytes: w, bounds: CGRect(x: 0, y: 0, width: w, height: h),
+        context.render(CIImage(cvPixelBuffer: pb), toBitmap: &bytes, rowBytes: w, bounds: CGRect(x: 0, y: 0, width: w, height: h),
                            format: .L8, colorSpace: CGColorSpaceCreateDeviceGray())
         let r = (w: w, h: h, bytes: bytes)
         lock.lock()
-        raw[key] = r; rawOrder.append(key)
-        if rawOrder.count > 96 { raw[rawOrder.removeFirst()] = nil }
+        raw.store(r, key: key, cost: bytes.count)
         lock.unlock()
         return r
     }
@@ -133,7 +175,7 @@ final class CutoutEngine {
         let active = s.strokes.filter { st in st.time.map { abs($0 - frameTime) <= st.span } ?? true }
         let key = "\(sourceKey(file, mediaURL: mediaURL))|\(frameKey)|\(s.mode.rawValue)|\(Int(stab * 100))|\(s.pick.map { "\($0.x),\($0.y)" } ?? "-")|\(active.hashValue)"
         lock.lock()
-        if let t = cache[key] { lock.unlock(); return t }
+        if let t = cache.lookup(key) { lock.unlock(); return t }
         lock.unlock()
         guard var cur = rawMatte(layer, file: file, frame: frameKey, mode: s.mode, pick: s.pick, mediaURL: mediaURL) else { return nil }
         if stab > 0.001 {
@@ -164,9 +206,7 @@ final class CutoutEngine {
         guard let tex = device.makeTexture(descriptor: d) else { return nil }
         tex.replace(region: MTLRegionMake2D(0, 0, cur.w, cur.h), mipmapLevel: 0, withBytes: cur.bytes, bytesPerRow: cur.w)
         lock.lock()
-        cache[key] = tex
-        order.append(key)
-        if order.count > 48 { cache[order.removeFirst()] = nil }
+        cache.store(tex, key: key, cost: max(tex.allocatedSize, tex.width * tex.height))
         lock.unlock()
         return tex
     }
@@ -178,19 +218,18 @@ final class CutoutEngine {
         if case .video = layer.content { frame = Int((sourceTime * (s.bakeRate ?? 30)).rounded(.down)) }
         let namespace = s.bakeOverrides?[String(frame)] ?? id
         guard !namespace.isEmpty else { return nil }
-        let key = "baked|\(namespace)|\(frame)|\(s.bakeRevision ?? 0)"
+        let url = mediaURL(CutoutBake.fileName(namespace, frame: frame))
+        let key = "baked|\(url.path)|\(s.bakeRevision ?? 0)"
         lock.lock()
-        if let t = cache[key] { lock.unlock(); return t }
+        if let t = cache.lookup(key) { lock.unlock(); return t }
         lock.unlock()
-        guard let m = CutoutBake.load(mediaURL(CutoutBake.fileName(namespace, frame: frame))) else { return nil }
+        guard let m = CutoutBake.load(url) else { return nil }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: m.width, height: m.height, mipmapped: false)
         d.usage = [.shaderRead]
         guard let tex = device.makeTexture(descriptor: d) else { return nil }
         tex.replace(region: MTLRegionMake2D(0, 0, m.width, m.height), mipmapLevel: 0, withBytes: m.bytes, bytesPerRow: m.width)
         lock.lock()
-        cache[key] = tex
-        order.append(key)
-        if order.count > 48 { cache[order.removeFirst()] = nil }
+        cache.store(tex, key: key, cost: max(tex.allocatedSize, tex.width * tex.height))
         lock.unlock()
         return tex
     }
@@ -202,7 +241,7 @@ final class CutoutEngine {
         if case .video = layer.content { frameKey = Int((sourceTime * 30).rounded(.down)) }
         let key = "\(sourceKey(file, mediaURL: mediaURL))|\(frameKey)|\(s.mode.rawValue)"
         lock.lock()
-        if let t = cache[key] { lock.unlock(); return t }
+        if let t = cache.lookup(key) { lock.unlock(); return t }
         lock.unlock()
         let url = mediaURL(file)
         let cg: CGImage?
@@ -210,7 +249,7 @@ final class CutoutEngine {
         case .video: cg = VideoSources.shared.cgImage(url: url, time: sourceTime)
         case .image: cg = CIImage(contentsOf: url).flatMap { ci in
             let scale = min(1, 1024 / max(ci.extent.width, ci.extent.height))
-            return CIContext().createCGImage(ci.transformed(by: CGAffineTransform(scaleX: scale, y: scale)),
+            return self.context.createCGImage(ci.transformed(by: CGAffineTransform(scaleX: scale, y: scale)),
                                              from: ci.extent.applying(CGAffineTransform(scaleX: scale, y: scale)))
         }
         default: cg = nil
@@ -218,24 +257,21 @@ final class CutoutEngine {
         guard let cg, let buffer = Self.mask(cg, mode: s.mode) else { return nil }
         guard let tex = Self.texture(from: buffer, device: device) else { return nil }
         lock.lock()
-        cache[key] = tex
-        order.append(key)
-        if order.count > 48 { cache[order.removeFirst()] = nil }
+        cache.store(tex, key: key, cost: max(tex.allocatedSize, tex.width * tex.height))
         lock.unlock()
         return tex
     }
 
-    private var srcCache: [String: [UInt8]] = [:]
 
     /// The frame's pixels at the matte's size (for edge-aware refine strokes).
     private func sourcePixels(_ layer: Layer, file: String, frame: Int, w: Int, h: Int, mediaURL: (String) -> URL) -> [UInt8]? {
         let key = "\(sourceKey(file, mediaURL: mediaURL))|\(frame)|\(w)x\(h)"
-        lock.lock(); if let c = srcCache[key] { lock.unlock(); return c }; lock.unlock()
+        lock.lock(); if let c = srcCache.lookup(key) { lock.unlock(); return c }; lock.unlock()
         let url = mediaURL(file)
         let cg: CGImage?
         switch layer.content {
         case .video: cg = VideoSources.shared.cgImage(url: url, time: (Double(frame) + 0.5) / 30)
-        case .image: cg = CIImage(contentsOf: url).flatMap { CIContext().createCGImage($0, from: $0.extent) }
+        case .image: cg = CIImage(contentsOf: url).flatMap { self.context.createCGImage($0, from: $0.extent) }
         default: cg = nil
         }
         guard let cg else { return nil }
@@ -247,8 +283,7 @@ final class CutoutEngine {
             ctx?.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
         }
         lock.lock()
-        if srcCache.count > 24 { srcCache.removeAll() }
-        srcCache[key] = px
+        srcCache.store(px, key: key, cost: px.count)
         lock.unlock()
         return px
     }
@@ -259,7 +294,8 @@ final class CutoutEngine {
         let side = Double(max(w, h))
         for st in strokes {
             let r = max(1.5, st.radius * side)
-            let pts = st.points.map { (Int($0.x * Double(w)), Int($0.y * Double(h))) }.filter { $0.0 >= 0 && $0.1 >= 0 && $0.0 < w && $0.1 < h }
+            let samples = st.points.map { (Int($0.x * Double(w)), Int($0.y * Double(h))) }
+            let pts = samples.filter { $0.0 >= 0 && $0.1 >= 0 && $0.0 < w && $0.1 < h }
             guard !pts.isEmpty else { continue }
             // Reach: the stroke's box grown by a few brush sizes (so one stroke on an eye fills the eye, not the face).
             let reach = Int(r * 4)
@@ -274,39 +310,60 @@ final class CutoutEngine {
             var spread = 0
             for (x, y) in pts { let o = (y * w + x) * 4; spread = max(spread, abs(Int(px[o]) - tr) + abs(Int(px[o + 1]) - tg) + abs(Int(px[o + 2]) - tb)) }
             let tol = 60 + min(120, spread)
-            var seen = [Bool](repeating: false, count: w * h)
-            var stack = pts
-            var region: [Int] = []
-            while let (x, y) = stack.popLast() {
-                guard x >= x0, x <= x1, y >= y0, y <= y1 else { continue }
-                let i = y * w + x
-                if seen[i] { continue }
-                seen[i] = true
-                let o = i * 4
+            // The padded border represents untouched pixels just outside the flood window.
+            // A stroke can end at UV 1 or cross the canvas boundary. Its painted
+            // footprint still counts even when the last point cannot seed a flood.
+            let left = max(0, min(x0, (samples.map(\.0).min() ?? 0) - reach))
+            let top = max(0, min(y0, (samples.map(\.1).min() ?? 0) - reach))
+            let right = min(w - 1, max(x1, (samples.map(\.0).max() ?? 0) + reach))
+            let bottom = min(h - 1, max(y1, (samples.map(\.1).max() ?? 0) + reach))
+            let stride = right - left + 3
+            var mask = [UInt8](repeating: 0, count: stride * (bottom - top + 3))
+            var stack = [Int]()
+            func enqueue(_ x: Int, _ y: Int) {
+                guard x >= x0, x <= x1, y >= y0, y <= y1 else { return }
+                let local = (y - top + 1) * stride + x - left + 1
+                guard mask[local] == 0 else { return }
+                mask[local] = 1
+                let i = y * w + x, o = i * 4
                 let d = abs(Int(px[o]) - tr) + abs(Int(px[o + 1]) - tg) + abs(Int(px[o + 2]) - tb)
-                if d > tol { continue }
-                region.append(i)
-                stack.append((x + 1, y)); stack.append((x - 1, y)); stack.append((x, y + 1)); stack.append((x, y - 1))
+                if d <= tol {
+                    mask[local] = 255
+                    stack.append(i)
+                }
             }
-            // The painted stroke itself always counts, then the grown region with a soft 1px edge.
-            var m = [UInt8](repeating: 0, count: w * h)
-            for i in region { m[i] = 255 }
-            paint([CutoutStroke(points: st.points, radius: st.radius, subtract: false)], into: &m, w: w, h: h)
-            let soft = m
-            for y in max(1, y0)..<min(h - 1, y1 + 1) { for x in max(1, x0)..<min(w - 1, x1 + 1) {
+            for (x, y) in pts { enqueue(x, y) }
+            while let i = stack.popLast() {
+                let x = i % w, y = i / w
+                enqueue(x + 1, y); enqueue(x - 1, y)
+                enqueue(x, y + 1); enqueue(x, y - 1)
+            }
+            for i in mask.indices where mask[i] == 1 { mask[i] = 0 }
+            paintWindow([CutoutStroke(points: st.points, radius: st.radius, subtract: false)],
+                        into: &mask, w: w, h: h, left: left - 1, top: top - 1, stride: stride)
+            for y in top...bottom { for x in left...right {
+                let j = (y - top + 1) * stride + x - left + 1
+                var alpha = mask[j]
+                if x >= x0 && x <= x1 && y >= y0 && y <= y1 && x > 0 && x < w - 1 && y > 0 && y < h - 1 {
+                    let sides = Int(mask[j - 1]) + Int(mask[j + 1]) + Int(mask[j - stride]) + Int(mask[j + stride])
+                    alpha = UInt8((Int(alpha) * 4 + sides) / 8)
+                }
+                if alpha == 0 { continue }
                 let i = y * w + x
-                let center: Int = Int(soft[i]) * 4
-                let sides: Int = Int(soft[i - 1]) + Int(soft[i + 1]) + Int(soft[i - w]) + Int(soft[i + w])
-                m[i] = UInt8((center + sides) / 8)
+                bytes[i] = st.subtract ? min(bytes[i], 255 - alpha) : max(bytes[i], alpha)
             } }
-            for i in 0..<(w * h) where m[i] > 0 {
-                bytes[i] = st.subtract ? min(bytes[i], 255 - m[i]) : max(bytes[i], m[i])
-            }
         }
     }
 
     /// Refine-brush strokes rasterized onto a matte (soft round brush; add = max, remove = min).
     static func paint(_ strokes: [CutoutStroke], into bytes: inout [UInt8], w: Int, h: Int) {
+        paintWindow(strokes, into: &bytes, w: w, h: h, left: 0, top: 0, stride: w)
+    }
+
+    private static func paintWindow(_ strokes: [CutoutStroke], into bytes: inout [UInt8],
+                                    w: Int, h: Int, left: Int, top: Int, stride: Int) {
+        guard stride > 0, h > 0 else { return }
+        let right = min(w - 1, left + stride - 1), bottom = min(h - 1, top + bytes.count / stride - 1)
         let side = Double(max(w, h))
         for st in strokes {
             let r = max(1.5, st.radius * side), r2 = r * r
@@ -321,13 +378,14 @@ final class CutoutEngine {
                 pts.append(q)
             }
             for c in pts {
-                let x0 = max(0, Int(c.x - r)), x1 = min(w - 1, Int(c.x + r)), y0 = max(0, Int(c.y - r)), y1 = min(h - 1, Int(c.y + r))
+                let x0 = max(0, left, Int(c.x - r)), x1 = min(right, Int(c.x + r))
+                let y0 = max(0, top, Int(c.y - r)), y1 = min(bottom, Int(c.y + r))
                 guard x1 >= x0, y1 >= y0 else { continue }
                 for y in y0...y1 { for x in x0...x1 {
                     let dx = Double(x) + 0.5 - c.x, dy = Double(y) + 0.5 - c.y, dd = dx * dx + dy * dy
                     guard dd <= r2 else { continue }
                     let a = UInt8(255 * min(1, (r - dd.squareRoot()) / max(1.5, r * 0.25)))
-                    let i = y * w + x
+                    let i = (y - top) * stride + x - left
                     bytes[i] = st.subtract ? min(bytes[i], 255 - a) : max(bytes[i], a)
                 } }
             }
@@ -381,7 +439,7 @@ final class CutoutEngine {
         return tex
     }
 
-    func clear() { lock.lock(); cache.removeAll(); order.removeAll(); raw.removeAll(); rawOrder.removeAll(); srcCache.removeAll(); lock.unlock() }
+    func clear() { lock.lock(); cache.removeAll(); raw.removeAll(); srcCache.removeAll(); lock.unlock() }
 }
 
 // MARK: - Motion tracking

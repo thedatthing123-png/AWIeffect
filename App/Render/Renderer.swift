@@ -544,11 +544,12 @@ final class Renderer {
         }
         if let t {
             let cost = max(t.allocatedSize, t.width * t.height * 4 * 4 / 3)
+            guard cost <= Self.imageCacheBudget else { return t }
             while !imageOrder.isEmpty && (imageCacheBytes + cost > Self.imageCacheBudget || imageOrder.count >= 64) {
                 let old = imageOrder.removeFirst()
                 if let texture = imageCache.removeValue(forKey: old) { imageCacheBytes -= max(texture.allocatedSize, texture.width * texture.height * 4 * 4 / 3) }
             }
-            if cost <= Self.imageCacheBudget { imageCache[key] = t; imageOrder.append(key); imageCacheBytes += cost }
+            imageCache[key] = t; imageOrder.append(key); imageCacheBytes += cost
         }
         return t
     }

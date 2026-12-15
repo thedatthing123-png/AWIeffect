@@ -229,7 +229,16 @@ struct MetalPreview: UIViewRepresentable {
             "\(renderRevision)|\(p.id)|\(p.modifiedAt.timeIntervalSinceReferenceDate)|\(p.layers.count)|\(w)x\(h)"
         }
 
+        // Use a sharp cached run only if every frame, including a loop back to zero,
+        // is ready. A single missing frame would cause a sharp/soft jump.
+        static func canPlayFromCache<T>(duration: Double, fps: Double, keys: Dictionary<Int, T>.Keys) -> Bool {
+            guard let required = Int(exactly: (duration * fps).rounded(.up)), required > 0,
+                  required <= keys.count else { return false }
+            return (0..<required).allSatisfy { keys.contains($0) }
+        }
+
         private func remember(_ tex: MTLTexture, frame idx: Int) {
+            guard tex.allocatedSize <= cacheBudget else { return }
             if let previous = cache[idx] { cacheBytes -= previous.allocatedSize }
             else { cacheOrder.append(idx) }
             cacheBytes += tex.allocatedSize
@@ -263,7 +272,10 @@ struct MetalPreview: UIViewRepresentable {
             guard allowsLookahead, cacheEnabled, !isPlaying, !suspended,
                   ProcessInfo.processInfo.systemUptime >= suppressFullUntil, let project else { return }
             let fps = max(project.fps, 1)
-            let last = min(Int((project.duration * fps).rounded(.down)) - 1, start + Int(fps * 3))
+            guard let count = Int(exactly: (project.duration * fps).rounded(.up)),
+                  let ahead = Int(exactly: (fps * 3).rounded(.down)),
+                  count > 0, start >= 0, start < count - 1 else { return }
+            let last = start + min(count - 1 - start, ahead)
             enqueuePrerender(from: start + 1, through: last, size: size, scale: scale,
                              generation: requestGeneration, delay: 0.4)
         }
@@ -289,9 +301,14 @@ struct MetalPreview: UIViewRepresentable {
             }
             var index = start
             while index <= last, cache[index] != nil { index += 1 }
-            guard index <= last, inFlight.wait(timeout: .now()) == .success else { return }
+            // Exceeding the budget evicts the playhead and can re-render minutes of
+            // unusable lookahead. A half-float RGBA texel costs at least eight bytes.
+            guard size.0 > 0, size.1 > 0,
+                  (cacheBudget - cacheBytes) / size.1 / 8 >= size.0,
+                  index <= last, inFlight.wait(timeout: .now()) == .success else { return }
             let slot = inFlight
             guard let texture = renderer.makeCompTexture(width: size.0, height: size.1),
+                  texture.allocatedSize <= cacheBudget - cacheBytes,
                   let buffer = renderer.queue.makeCommandBuffer() else { slot.signal(); return }
             let pool = prerenderPool ?? renderer.makePool(spareLimit: 12 * 1024 * 1024)
             prerenderPool = pool
@@ -367,8 +384,10 @@ struct MetalPreview: UIViewRepresentable {
             // While playing at reduced quality (heavy effects), don't mix in sharp cached frames: alternating sharp / soft
             // frames looked like a twitch. Every frame of the playback stays the same sharpness.
             let playing = isPlaying
-            let mixesQuality = playing
-            var shown: MTLTexture? = cacheEnabled && !mixesQuality ? cache[frameIdx] : nil
+            if !playing { playQuality = nil; wasPlaying = false }
+            let useCache = cacheEnabled && (!playing || (!wasPlaying &&
+                Self.canPlayFromCache(duration: project.duration, fps: project.fps, keys: cache.keys)))
+            var shown: MTLTexture? = useCache ? cache[frameIdx] : nil
             var renderedFull = false
             var rendered = false
             var cacheCandidate: MTLTexture?

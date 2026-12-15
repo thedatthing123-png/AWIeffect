@@ -5,6 +5,37 @@ import Metal
 final class CutoutStudioTests: XCTestCase {
     private func tempFile() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) }
 
+    func testSmartBrushKeepsTerminalDabOnRightBoundary() {
+        let w = 80, h = 48
+        let stroke = CutoutStroke(points: [Vec2(0.1, 0.5), Vec2(1, 0.5)], radius: 0.04, subtract: false)
+        var alpha = [UInt8](repeating: 0, count: w * h)
+        CutoutEngine.smartPaint([stroke], source: [UInt8](repeating: 0, count: w * h * 4),
+                               into: &alpha, w: w, h: h)
+        XCTAssertEqual(alpha[(h / 2) * w + w - 1], 255)
+        XCTAssertEqual(alpha[w - 1], 0)
+    }
+
+    func testMixedResolutionCacheProtectsHotFramesAndBoundsBytes() {
+        var cache = MatteCache<Int>(bytes: 10, entries: 3)
+        cache.store(1, key: "a", cost: 4)
+        cache.store(2, key: "b", cost: 4)
+        XCTAssertEqual(cache.lookup("a"), 1)
+        cache.store(3, key: "c", cost: 6)
+        XCTAssertNil(cache.lookup("b"))
+        XCTAssertEqual(cache.used, 10)
+        cache.store(4, key: "large", cost: 11)
+        XCTAssertEqual(cache.lookup("a"), 1)
+        cache.store(5, key: "a", cost: 1)
+        XCTAssertEqual(cache.used, 7)
+        cache.store(6, key: "d", cost: 1)
+        cache.store(7, key: "e", cost: 1)
+        XCTAssertNil(cache.lookup("c"))
+        XCTAssertEqual(cache.lookup("a"), 5)
+        cache.removeAll()
+        XCTAssertEqual(cache.used, 0)
+        XCTAssertNil(cache.lookup("a"))
+    }
+
     func testMatteFileRoundTrips() throws {
         var m = MatteFrame.filled(40, 30, 0)
         m.bytes[5] = 200
