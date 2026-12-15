@@ -15,6 +15,17 @@ final class EffectTests: XCTestCase {
         XCTAssertEqual(original.number("progress", 0.1), 42)
     }
 
+    func testLightPreviewMovesWithoutChangingAppliedControls() throws {
+        let def = EffectRegistry.projectedLight
+        let original = def.makeInstance()
+        var demo = EffectThumbnails.previewProject(effect: original)
+        EffectThumbnails.animateReveal(&demo, definition: def)
+        let fx = try XCTUnwrap(demo.layers.first?.effects.first)
+        XCTAssertNotEqual(fx.point("center",0.1), fx.point("center",0.6))
+        XCTAssertTrue(original.keyframeTimes.isEmpty)
+        XCTAssertEqual(original.point("center",0), Vec2(0.42,0.37))
+    }
+
     func testRisingWakeBinsFitInlineStorageAndScrubExactly() {
         let bins = EffectRegistry.filamentBins(count: 200, seed: 1, time: 3.4)
         XCTAssertEqual(bins.count,216)

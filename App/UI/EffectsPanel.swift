@@ -90,55 +90,101 @@ enum PreviewImage {
 /// Renders and caches effect thumbnails on the preview image.
 final class EffectThumbnails {
     static let shared = EffectThumbnails()
-    private var cache: [String: UIImage] = [:]
+    private var cache = FrameBudgetCache<String, UIImage>(bytes: 12 << 20, entries: 96)
+    private var frameCache = FrameBudgetCache<String, [UIImage]>(bytes: 20 << 20, entries: 32)
     private let queue = DispatchQueue(label: "awi.thumbnails", qos: .userInitiated)
     private let lock = NSLock()
-
     private var generation = 0
-    func clear() { lock.lock(); generation += 1; cache.removeAll(); frameCache.removeAll(); frameOrder.removeAll(); lock.unlock() }
+    private var requests: Set<UUID> = []
 
-    func cached(_ id: String) -> UIImage? { lock.lock(); defer { lock.unlock() }; return cache[id] }
+    func begin() -> UUID {
+        lock.lock(); defer { lock.unlock() }
+        let token = UUID()
+        requests.insert(token)
+        return token
+    }
 
-    func thumbnail(for def: EffectDefinition, completion: @escaping (UIImage?) -> Void) {
+    func cancel(_ token: UUID) {
+        lock.lock(); defer { lock.unlock() }
+        requests.remove(token)
+    }
+
+    private func active(_ token: UUID, _ version: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return version == generation && requests.contains(token)
+    }
+
+    private static func bytes(_ image: UIImage) -> Int {
+        guard let cg = image.cgImage else { return 256 * 256 * 4 }
+        return cg.bytesPerRow * cg.height
+    }
+
+    func clear() {
+        lock.lock(); defer { lock.unlock() }
+        generation += 1
+        cache.removeAll()
+        frameCache.removeAll()
+    }
+
+    func cached(_ id: String) -> UIImage? { lock.lock(); defer { lock.unlock() }; return cache.lookup(id) }
+
+    func thumbnail(for def: EffectDefinition, token: UUID, completion: @escaping (UIImage?) -> Void) {
         if let c = cached(def.id) { completion(c); return }
-        lock.lock(); let generation = generation; lock.unlock()
+        lock.lock(); let version = generation; lock.unlock()
         queue.async {
-            let img = Self.render(def)
+            guard self.active(token, version) else { return }
+            let img = self.cached(def.id) ?? autoreleasepool { Self.render(def) }
             self.lock.lock()
-            guard self.generation == generation else { self.lock.unlock(); return }
-            self.cache[def.id] = img; self.lock.unlock()
-            DispatchQueue.main.async { completion(img) }
+            guard self.generation == version else { self.lock.unlock(); return }
+            if let img { self.cache.store(img, key: def.id, cost: Self.bytes(img)) }
+            self.lock.unlock()
+            DispatchQueue.main.async { if self.active(token, version) { completion(img) } }
         }
     }
 
-    // Animated previews (looping GIF-like frames), kept for the most recently viewed effects.
-    private var frameCache: [String: [UIImage]] = [:]
-    private var frameOrder: [String] = []
-
-    func frames(for def: EffectDefinition, completion: @escaping ([UIImage]) -> Void) {
+    func frames(for def: EffectDefinition, token: UUID, completion: @escaping ([UIImage]) -> Void) {
         lock.lock()
-        if let f = frameCache[def.id] { lock.unlock(); completion(f); return }
-        let generation = generation
+        if let f = frameCache.lookup(def.id) { lock.unlock(); completion(f); return }
+        let version = generation
         lock.unlock()
         queue.async {
-            guard let r = Renderer.shared else { return }
+            guard self.active(token, version), let r = Renderer.shared else { return }
             let url = PreviewImage.url()
             var p = Self.previewProject(effect: Self.showcase(def))
             p.fps = 12
             Self.animateReveal(&p, definition: def)
-            let imgs = (0..<14).compactMap { i in r.renderImage(project: p, time: 0.1 + Double(i) / 12, maxDimension: 120, mediaURL: { _ in url }) }
+            var imgs = [UIImage]()
+            for i in 0..<14 {
+                guard self.active(token, version) else { return }
+                let frame = autoreleasepool {
+                    r.renderInspectorImage(project: p, time: 0.1 + Double(i) / 12, maxDimension: 120, mediaURL: { _ in url })
+                }
+                guard let frame else { return }
+                imgs.append(frame)
+            }
+            let loop = imgs
             self.lock.lock()
-            guard self.generation == generation else { self.lock.unlock(); return }
-            self.frameCache[def.id] = imgs; self.frameOrder.append(def.id)
-            while self.frameOrder.count > 48 { self.frameCache[self.frameOrder.removeFirst()] = nil }
+            guard self.generation == version else { self.lock.unlock(); return }
+            self.frameCache.store(loop, key: def.id, cost: loop.reduce(0) { $0 + Self.bytes($1) })
             self.lock.unlock()
-            DispatchQueue.main.async { completion(imgs) }
+            DispatchQueue.main.async { if self.active(token, version) { completion(loop) } }
         }
     }
 
     /// Preview a complete crossing on the thumbnail's own clock. Never
     /// insert these example keys into the effect applied by the editor.
     static func animateReveal(_ p: inout Project, definition: EffectDefinition) {
+        if definition.id == "awi.projectedLight",
+           let i = p.layers.firstIndex(where: { $0.effects.first?.typeID == definition.id }) {
+            var center = Animated(Vec2(0.42, 0.37))
+            for k in 0...14 {
+                let phase = Double(k) * 2 * .pi / 14
+                center.insertKeyframe(Keyframe(time: 0.1 + Double(k)/12,
+                    value: Vec2(0.45 + 0.18*cos(phase), 0.42 + 0.085*sin(phase)), interpolation: .linear))
+            }
+            p.layers[i].effects[0].params["center"] = .point(center)
+            return
+        }
         guard definition.category == .transition,
               let progress = definition.params.first(where: { $0.id == "progress" }),
               case .number(let lo, let hi, _, _) = progress.kind, lo == 0, hi == 100,
@@ -191,7 +237,7 @@ final class EffectThumbnails {
         guard let r = Renderer.shared else { return nil }
         let url = PreviewImage.url()
         let p = previewProject(effect: showcase(def))
-        return r.renderImage(project: p, time: 0.37, maxDimension: 180, mediaURL: { _ in url })
+        return r.renderInspectorImage(project: p, time: 0.37, maxDimension: 180, mediaURL: { _ in url })
     }
 
     /// Default instance with settings pushed far enough that a still thumbnail shows what the effect does.
@@ -955,8 +1001,8 @@ struct EffectTile: View {
     /// Looping preview frames: the tile plays the effect (shakes shake, glitches glitch).
     @State private var frames: [UIImage] = []
     @State private var frameIndex = 0
-    @State private var visible = false
-    private let timer = Timer.publish(every: 1.0 / 12, on: .main, in: .common).autoconnect()
+    @State private var request: UUID?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 6) {
@@ -977,17 +1023,33 @@ struct EffectTile: View {
             Text(def.name).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.text)
                 .lineLimit(2).multilineTextAlignment(.center).frame(height: 28)
         }
-        .onReceive(timer) { _ in if visible && !frames.isEmpty { frameIndex += 1 } }
-        .onAppear {
-            visible = true
-            if image == nil, !def.isTransformEffect { EffectThumbnails.shared.thumbnail(for: def) { image = $0 } }
-            // Animate once the tile has been on screen for a moment (scrolling past stays cheap).
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                guard visible, frames.isEmpty, !isUITesting else { return }
-                EffectThumbnails.shared.frames(for: def) { f in if visible { frames = f } }
+        .task(id: frames.count) {
+            guard frames.count > 1 else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 83_333_333) } catch { return }
+                frameIndex = (frameIndex + 1) % max(1,frames.count)
             }
         }
-        .onDisappear { visible = false; frames = [] }
+        .onAppear {
+            let previews = EffectThumbnails.shared
+            if let request { previews.cancel(request) }
+            frames = []
+            frameIndex = 0
+            let token = previews.begin()
+            request = token
+            previews.thumbnail(for: def, token: token) { image = $0 }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                guard request == token, frames.isEmpty, !isUITesting, !reduceMotion else { return }
+                previews.frames(for: def, token: token) { frames = $0 }
+            }
+        }
+        .onDisappear {
+            if let request { EffectThumbnails.shared.cancel(request) }
+            request = nil
+            frames = []
+            frameIndex = 0
+            image = nil
+        }
     }
 }
 
