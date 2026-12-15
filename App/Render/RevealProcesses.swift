@@ -20,13 +20,24 @@ extension EffectRegistry {
         id: "awi.impactGlass", name: "Impact Glass", category: .transition, aeMatchNames: [],
         summary: "Crack a pane at the impact point. The cracks race ahead of the opening, then the glass slips outward to uncover the layer below.",
         params: [.number("progress", "Progress", 42, 0, 100, unit: "%"),
-                 .point("origin", "Impact Point", Vec2(0.42, 0.46)),
+                 .point("origin", "Impact Point", Vec2(0.5, 0.5)),
                  .number("spokes", "Primary Cracks", 14, 4, 48, step: 1),
                  .number("rings", "Fracture Bands", 6, 2, 18, step: 1),
                  .number("slip", "Glass Slip", 34, 0, 150, unit: "px"),
                  .number("edge", "Edge Glint", 67, 0, 100, unit: "%"),
-                 .number("seed", "Pattern Seed", 17, 0, 999, step: 1)],
+                 .number("seed", "Pattern Seed", 17, 0, 999, step: 1),
+                 .toggle("pieces", "Individual Shards", true),
+                 .toggle("holdGlass", "Crack Only", false),
+                 .number("fork", "Branching", 52, 0, 100, unit: "%"),
+                 .number("tumble", "Tumble", 118, 0, 360, unit: "°"),
+                 .number("gravity", "Drop", 110, -500, 1000, unit: "px"),
+                 .number("gauge", "Thickness", 2.8, 0, 24, step: 0.1, unit: "px"),
+                 .number("lens", "Facet Refraction", 4, 0, 30, step: 0.1, unit: "px"),
+                 .angle("keyAngle", "Light Angle", -54),
+                 .color("shine", "Reflection", RGBA(hex: 0xC5E6FF))],
         stage: .pixels { ctx in
+            // Preserve the original radial transition in already saved stacks.
+            if ctx.effect.bool("pieces"), let out = GlassRenderer.shared.render(ctx) { return out }
             let o = ctx.effect.point("origin", ctx.time)
             return revealOutput(ctx, "fxImpactGlass",
                 SIMD4(Float(o.x), Float(o.y), Float(ctx.num("spokes").rounded()), Float(ctx.num("rings").rounded())),

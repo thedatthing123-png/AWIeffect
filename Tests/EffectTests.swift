@@ -4,6 +4,31 @@ import UIKit
 
 /// Anti-stub tests: every registered effect must visibly change the image, and every control must do something.
 final class EffectTests: XCTestCase {
+    func testImpactGlassCoverageAndFractureHold() throws {
+        let r = try renderer()
+        var e = EffectRegistry.impactGlass.makeInstance()
+        XCTAssertEqual(e.point("origin", 0), Vec2(0.5,0.5))
+        for size in [GlassPane.V(1920,1080), GlassPane.V(1170,2532), GlassPane.V(720,720)] {
+            for origin in [size*0.5, .zero, GlassPane.V(size.x,size.y*0.3)] {
+                let pane = GlassPane(size:size,origin:origin,spokes:14,bands:6,seed:17,branching:0.52)
+                let pieces = pane.shards()
+                XCTAssertGreaterThan(pieces.count, 4)
+                XCTAssertEqual(pieces.reduce(0.0) { $0+$1.area },size.x*size.y,accuracy:0.001)
+                XCTAssertEqual(pieces.map(\.vertices),pane.shards().map(\.vertices))
+            }
+        }
+        e.params["holdGlass"] = .toggle(true)
+        e.params["progress"] = .number(Animated(100.0))
+        let cracked = try render(r,scene(effect:e,onAdjustment:true))
+        let clean = try render(r,scene(effect:nil))
+        XCTAssertGreaterThan(diff(cracked,clean),0.15)
+        e.params["pieces"] = .toggle(false)
+        let legacy = try render(r,scene(effect:e,onAdjustment:true))
+        XCTAssertGreaterThan(diff(cracked,legacy),0.5)
+        e.params["pieces"] = nil
+        XCTAssertEqual(legacy,try render(r,scene(effect:e,onAdjustment:true)))
+    }
+
     func testIgnitionUsesSourceAndScrubsIndependently() throws {
         let r = try renderer()
         var e = EffectRegistry.ignition.makeInstance()
@@ -33,7 +58,7 @@ final class EffectTests: XCTestCase {
         let url = PreviewImage.url()
         let output = URL(fileURLWithPath: "/tmp/awi-authoring/motion-review", isDirectory: true)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let ids = ["awi.edgeCurrent", "awi.leafGustReveal", "awi.waterlineReveal",
+        let ids = ["awi.impactGlass", "awi.edgeCurrent", "awi.leafGustReveal", "awi.waterlineReveal",
                    "awi.amref.ec69cd2450d1e", "awi.projectedLight", "awi.ignition", "awi.volumetricBacklight"]
         for id in ids {
             let definition = try XCTUnwrap(EffectRegistry.definition(id))
