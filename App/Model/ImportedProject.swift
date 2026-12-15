@@ -33,6 +33,35 @@ struct ImportedEffect: Codable, Equatable {
     var rateScale: Double? = nil
 
     var sourceID: String { "\(format.rawValue):\(matchName)" }
+
+    /// Format only the fallback XML identifier. A supplied title, plug-in name
+    /// or vendor ID in the source record must survive a save unchanged.
+    var stackTitle: String {
+        let label = displayName.isEmpty ? matchName : displayName
+        guard format == .alightMotion, label == matchName, matchName.contains("."),
+              let tail = matchName.split(separator: ".").last else { return label }
+        var title = ""
+        var previous: Character?
+        for c in tail.prefix(128) {
+            if c == "_" || c == "-" || c.isWhitespace {
+                previous = " "
+                continue
+            }
+            let boundary = previous == " " || (c.isUppercase && previous?.isLowercase == true)
+            if boundary && !title.isEmpty { title.append(" ") }
+            title += title.isEmpty || boundary ? c.uppercased() : String(c)
+            previous = c
+        }
+        return title.isEmpty ? label : title
+    }
+
+    /// Read from the immutable original only when inspecting a source. Keep
+    /// duplicate properties, unknown keys and their order, including easing.
+    var xmlControls: [ImportedProperty] {
+        guard format == .alightMotion else { return [] }
+        return properties.flatMap { $0.children.filter { $0.name == "property" } }
+    }
+
 }
 
 struct ImportedFootage: Codable, Equatable {

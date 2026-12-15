@@ -2,6 +2,41 @@ import XCTest
 @testable import AWIeffect
 
 final class SourceProjectImportTests: XCTestCase {
+    func testImportedStackTitleAndOriginalXMLDoNotChangeOnEdit() throws {
+        let xml = """
+        <scene width="320" height="240" fps="30" totalTime="2000">
+          <shape startTime="0" endTime="2000">
+            <effect id="com.customfx.effects.sourceExample">
+              <property name="amount" value="0.40"/>
+              <property name="offset" type="float">
+                <kf t="0.2" v="0.125" e="cubicBezier 0.1 0 0.3 1"/>
+                <kf t="0.95" v="0.79"/>
+              </property>
+              <property name="amount" value="0.30"/>
+            </effect>
+          </shape>
+        </scene>
+        """
+        let project = try AMImporter.load(data: Data(xml.utf8), fallbackName: "Inspect").project
+        var slot = try XCTUnwrap(project.layers.first?.effects.first)
+        slot.isEnabled.toggle()
+        let data = try JSONEncoder().encode(slot)
+        let saved = try JSONDecoder().decode(EffectInstance.self, from: data)
+        var source = try XCTUnwrap(saved.imported)
+        XCTAssertEqual(source.stackTitle, "Source Example")
+        XCTAssertEqual(source.matchName, "com.customfx.effects.sourceExample")
+        let controls = source.xmlControls
+        XCTAssertEqual(controls.compactMap { $0.attributes?["name"] }, ["amount", "offset", "amount"])
+        XCTAssertEqual(controls.compactMap { $0.attributes?["value"] }, ["0.40", "0.30"])
+        let keys = try XCTUnwrap(controls.first { $0.attributes?["name"] == "offset" }).children
+        XCTAssertEqual(keys.compactMap { $0.attributes?["t"] }, ["0.2", "0.95"])
+        XCTAssertEqual(keys.first?.attributes?["e"], "cubicBezier 0.1 0 0.3 1")
+        source.displayName = "FX.1"
+        XCTAssertEqual(source.stackTitle, "FX.1")
+        source.format = .afterEffects
+        XCTAssertTrue(source.xmlControls.isEmpty)
+    }
+
     func testAESourceFilterUnitsAndChannelsSurviveReopening() throws {
         func read(_ match: String, _ index: Int, _ value: Double) throws -> EffectInstance {
             var bits = value.bitPattern.bigEndian

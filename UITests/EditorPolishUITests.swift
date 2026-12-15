@@ -176,6 +176,14 @@ final class EditorPolishUITests: XCTestCase {
         let output = URL(fileURLWithPath: "/tmp/awi-ui", isDirectory: true)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         try XCUIScreen.main.screenshot().pngRepresentation.write(to: output.appendingPathComponent("source-effect-slot.png"))
+        let original = app.buttons["source-xml-settings"].firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 4))
+        original.tap()
+        XCTAssertTrue(app.staticTexts["0.4"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["amount"].firstMatch.isHittable)
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to: output.appendingPathComponent("source-original-xml.png"))
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(expand.waitForExistence(timeout: 4))
     }
 
     func testRelightStudioFitsPassesAndSurfaceControls() throws {
