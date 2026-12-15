@@ -23,7 +23,17 @@ final class EffectTests: XCTestCase {
         XCTAssertNotEqual(fine, first)
         fx.params["rough"] = .number(Animated(0))
         XCTAssertNotEqual(try frame(0), fine)
-        XCTAssertEqual(try frame(0), try render(r, scene(effect: nil)))
+        assertSamePlate(try frame(0), try render(r, scene(effect: nil)), "Zero redraw")
+    }
+
+    // A rendered effect adds an intermediate half-float pass. Check the worst
+    // channel and the total error so rounding at silhouette edges is bounded.
+    private func assertSamePlate(_ a: [UInt8], _ b: [UInt8], _ label: String,
+                                 file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(a.count, b.count, label, file: file, line: line)
+        let peak = zip(a, b).reduce(0) { max($0, abs(Int($1.0) - Int($1.1))) }
+        XCTAssertLessThanOrEqual(peak, 1, label, file: file, line: line)
+        XCTAssertLessThan(diff(a, b), 0.001, label, file: file, line: line)
     }
 
     func testRevealsKeepCleanEndpointsAndRepeatWhenScrubbed() throws {
@@ -38,7 +48,7 @@ final class EffectTests: XCTestCase {
                 effect.params["progress"] = .number(Animated(percent))
                 return try render(r, scene(effect: effect))
             }
-            XCTAssertEqual(try at(0), clean, def.name)
+            assertSamePlate(try at(0), clean, def.name)
             let middle = try at(45)
             XCTAssertGreaterThan(diff(clean, middle), 0.5, def.name)
             XCTAssertGreaterThan(diff(below, middle), 0.5, def.name)
@@ -59,7 +69,7 @@ final class EffectTests: XCTestCase {
         effect.text = ["layer": guide.id.uuidString]
         effect.params["progress"] = .number(Animated(50.0))
         p.layers[1].effects = [effect]
-        XCTAssertEqual(try render(r, p), clean)
+        assertSamePlate(try render(r, p), clean, "Far edge")
         effect.params["invert"] = .toggle(true)
         p.layers[1].effects = [effect]
         let cleared = try render(r, p)
@@ -106,7 +116,7 @@ final class EffectTests: XCTestCase {
     }
 
     /// Effects that work from the layer's alpha shape (no visible change on an opaque adjustment layer, like in AE).
-    static let alphaShaped: Set<String> = ["awi.edgeCurrent", "awi.amref.e616b758142ef", "awi.amref.e7b0d60717ad7", "awi.amref.e656bf85e2a2e", "ae.dropShadow", "ae.simpleChoker", "ae.roughenEdges", "awi.outlineGlow", "awi.energyAura", "awi.rimLight", "awi.outerGlow", "awi.innerGlow", "awi.neonStroke", "awi.border", "awi8.longShadow", "awi11.featherEdges", "awi11.matteChoker", "awi11.alphaLevels", "awi11.edgeRefine", "awi10.bevelAlpha", "awi10.smoothBevel", "awi10.glass", "awi10.edgeAO", "awi10.innerShadow", "awi10.fresnel", "awi16.tornEdges", "awi17.extrudeFlat"]
+    static let alphaShaped: Set<String> = [MotionTrail.id, "awi.volumetricBacklight", "awi.edgeCurrent", "awi.amref.e616b758142ef", "awi.amref.e7b0d60717ad7", "awi.amref.e656bf85e2a2e", "ae.dropShadow", "ae.simpleChoker", "ae.roughenEdges", "awi.outlineGlow", "awi.energyAura", "awi.rimLight", "awi.outerGlow", "awi.innerGlow", "awi.neonStroke", "awi.border", "awi8.longShadow", "awi11.featherEdges", "awi11.matteChoker", "awi11.alphaLevels", "awi11.edgeRefine", "awi10.bevelAlpha", "awi10.smoothBevel", "awi10.glass", "awi10.edgeAO", "awi10.innerShadow", "awi10.fresnel", "awi16.tornEdges", "awi17.extrudeFlat"]
 
     private func renderer() throws -> Renderer {
         guard let r = Renderer.shared else { throw XCTSkip("SKIP-GPU: no Metal device available; effect tests not run") }
@@ -148,7 +158,26 @@ final class EffectTests: XCTestCase {
     }
 
     /// Colorful test scene with hard edges, brights, darks and a green "screen" area.
+    private func motionPlate(_ effect: EffectInstance?) -> Project {
+        var p = Project.new(name: "Motion", width: 160, height: 160, fps: 30, duration: 2, background: .black)
+        var head = p.makeLayer(name: "Head", content: .shape(.ellipse), size: Vec2(10, 10))
+        head.transform.position.insertKeyframe(Keyframe(time: 0, value: Vec2(16, 80), interpolation: .linear))
+        head.transform.position.insertKeyframe(Keyframe(time: 0.4, value: Vec2(144, 80), interpolation: .linear))
+        if let effect { head.effects = [effect] }
+        p.layers = [head]
+        return p
+    }
+
+    private func silhouettePlate(_ effect: EffectInstance?) -> Project {
+        var p = scene(effect: nil)
+        p.layers[1].fill = Animated(RGBA(0.07, 0.09, 0.14))
+        if let effect { p.layers[1].effects = [effect] }
+        return p
+    }
+
     private func scene(effect: EffectInstance?, onAdjustment: Bool = false) -> Project {
+        if effect?.typeID == MotionTrail.id { return motionPlate(effect) }
+        if effect?.typeID == "awi.volumetricBacklight" { return silhouettePlate(effect) }
         if effect?.typeID == "awi23.drawProgress" { return drawingScene(effect: effect) }
         if effect?.typeID == "awi.sortBands" { return sortBandsScene(effect: effect) }
         if let effect, EffectRegistry.definition(effect.typeID)?.category == .text { return textScene(effect: effect) }
@@ -500,7 +529,13 @@ final class EffectTests: XCTestCase {
         for d in EffectRegistry.all where !EffectRegistry.layerRefIDs.contains(d.id) && d.id != "awi20.softBody" && d.id != "awi11.unmultiply" {
             let out = try render(r, scene(effect: visible(d), onAdjustment: !d.isTransformEffect && !Self.alphaShaped.contains(d.id)))
             let comparison = d.id == "awi23.drawProgress" ? try render(r, drawingScene(effect: nil)) : (d.category == .text ? try render(r, textScene(effect: nil)) : base)
-            let expected = d.id == "awi.sortBands" ? try render(r, sortBandsScene(effect: nil)) : comparison
+            let expected: [UInt8]
+            switch d.id {
+            case MotionTrail.id: expected = try render(r, motionPlate(nil))
+            case "awi.volumetricBacklight": expected = try render(r, silhouettePlate(nil))
+            case "awi.sortBands": expected = try render(r, sortBandsScene(effect: nil))
+            default: expected = comparison
+            }
             XCTAssertGreaterThan(diff(expected, out), 0.5, "\(d.name) did not visibly change the image")
             XCTAssertTrue(out.contains { $0 > 10 }, "\(d.name) rendered black")
         }
@@ -523,7 +558,13 @@ final class EffectTests: XCTestCase {
             var e = visible(d)
             e.isEnabled = false
             let comparison = d.id == "awi23.drawProgress" ? try render(r, drawingScene(effect: nil)) : (d.category == .text ? try render(r, textScene(effect: nil)) : base)
-            let expected = d.id == "awi.sortBands" ? try render(r, sortBandsScene(effect: nil)) : comparison
+            let expected: [UInt8]
+            switch d.id {
+            case MotionTrail.id: expected = try render(r, motionPlate(nil))
+            case "awi.volumetricBacklight": expected = try render(r, silhouettePlate(nil))
+            case "awi.sortBands": expected = try render(r, sortBandsScene(effect: nil))
+            default: expected = comparison
+            }
             XCTAssertLessThan(diff(expected, try render(r, scene(effect: e))), 0.01, "disabled \(d.name) still changes output")
         }
     }
@@ -701,9 +742,33 @@ final class EffectTests: XCTestCase {
                         if pd.id.hasSuffix("scale") { compare(0.6,1.6) }
                     }
                 }
+                if d.id == MotionTrail.id {
+                    a.params["middleEnabled"] = .toggle(true)
+                    b.params["middleEnabled"] = .toggle(true)
+                    if ["offsetX","offsetY","length","headWidth","tailWidth"].contains(pd.id) {
+                        a.params[pd.id] = .number(Animated(4))
+                        b.params[pd.id] = .number(Animated(36))
+                    }
+                }
+                if d.id == "awi.volumetricBacklight" {
+                    if pd.id != "intensity" { a.params["intensity"] = .number(Animated(220)); b.params["intensity"] = a.params["intensity"] }
+                    if pd.id == "bleed" { a.params["bleed"] = .number(Animated(0)); b.params["bleed"] = .number(Animated(32)) }
+                }
                 // Adjustment layer = effect sees the whole varied scene, not just one flat shape.
                 let adj = !d.isTransformEffect && !Self.alphaShaped.contains(d.id)
-                let ra = try render(r, scene(effect: a, onAdjustment: adj)), rb = try render(r, scene(effect: b, onAdjustment: adj))
+                // The CRT explicitly filters scanlines out below 350 pixels.
+                func controlPlate(_ effect: EffectInstance) -> Project {
+                    var p = scene(effect: effect, onAdjustment: adj)
+                    if d.id == "awi.deskCRT", pd.id == "scan" {
+                        p.width = 640
+                        p.height = 640
+                        p.background = .white
+                        p.layers[0].size = Animated(Vec2(640, 640))
+                        p.layers[0].transform.position = Animated(Vec2(320, 320))
+                    }
+                    return p
+                }
+                let ra = try render(r, controlPlate(a)), rb = try render(r, controlPlate(b))
                 var response=diff(ra,rb)
                 // Reference shaders expose mode-specific controls (lighting,
                 // noise families, blend modes). Exercise those modes rather
