@@ -19,6 +19,46 @@ final class DrawStudioTests: XCTestCase {
         XCTAssertNil(InkRepair.patch([], mask: mask, width: w, height: h))
     }
 
+
+    func testSlantedInkRepairPreservesSpaceBetweenStrokesAndStaysInsideBrush() throws {
+        let w = 81, center = w / 2
+        for round in [false, true] {
+            for vertical in [false, true] {
+                var image = [UInt8](repeating: 255, count: w * w * 4)
+                var mask = [UInt8](repeating: 0, count: w * w)
+                var actual = [UInt8](repeating: 255, count: w * w)
+                for y in 0..<w {
+                    for x in 0..<w {
+                        let u = (vertical ? y : x) - center
+                        let v = (vertical ? x : y) - center
+                        let i = y*w+x
+                        let d = abs(abs(Double(v)-0.5*Double(u))-4)
+                        let grey = UInt8((min(1, max(0, d-0.5))*255).rounded())
+                        actual[i] = grey
+                        let brush = round ? (u*u+v*v <= 16*16) : (abs(u) <= 7 && abs(v) <= 17)
+                        if brush { mask[i] = 255 }
+                        else { for c in 0..<3 { image[4*i+c] = grey } }
+                    }
+                }
+                let patch = try XCTUnwrap(InkRepair.patch(image, mask: mask, width: w, height: w))
+                var hit = 0, missed = 0, extra = 0, outside = 0
+                for i in mask.indices {
+                    if mask[i] == 0 {
+                        if patch[i*4+3] != 0 { outside += 1 }
+                        continue
+                    }
+                    let ink = patch[i*4] < 128 && patch[i*4+3] != 0
+                    if actual[i] < 128 {
+                        if ink { hit += 1 } else { missed += 1 }
+                    } else if ink { extra += 1 }
+                }
+                XCTAssertEqual(outside, 0)
+                XCTAssertGreaterThan(hit, 0)
+                XCTAssertGreaterThan(2*hit, 3*(missed+extra))
+            }
+        }
+    }
+
     private func engine(_ w: Int = 64, _ h: Int = 64) throws -> DrawEngine {
         guard let e = DrawEngine(width: w, height: h) else { throw XCTSkip("SKIP-GPU: no Metal device") }
         return e

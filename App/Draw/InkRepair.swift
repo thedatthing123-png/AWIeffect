@@ -8,6 +8,7 @@ enum InkRepair {
         var patch = [UInt8](repeating: 0, count: source.count)
         var best = [UInt16](repeating: .max, count: mask.count)
         var painted = false
+        var starts = [Int](), ends = [Int]()
         func scan(_ x0: Int, _ y0: Int, _ dx: Int, _ dy: Int) {
             var x = x0, y = y0, length = 0
             let stride = dy * width + dx
@@ -21,12 +22,34 @@ enum InkRepair {
                     if n <= 129, x - n * dx >= 0, x - n * dx < width, y - n * dy >= 0,
                        source[left * 4 + 3] == 255, source[i * 4 + 3] == 255 {
                         let a = left * 4, b = i * 4
+                        // Remember only narrow-gap boundaries while scanning.
+                        // Highly fragmented masks fall back to the linear scan.
+                        if n >= 3, dx == 0 || dy == 0 {
+                            if starts.count <= 2048 && source[a+1] < 180 { starts.append(left) }
+                            if ends.count <= 2048 && source[b+1] < 180 { ends.append(i) }
+                        }
                         var mismatch = 0
                         for c in 0..<3 { mismatch += abs(Int(source[a+c]) - Int(source[b+c])) }
                         // Prefer matching endpoints and short spans. In tied directions
                         // keep the darker stroke running through a uniform paper field.
                         let ink = Int(source[a]) + Int(source[a+1]) + Int(source[a+2])
-                        let cost = UInt16(16 * mismatch + n * (dx != 0 && dy != 0 ? 7 : 5) + ink / 3)
+                        var cost = UInt16(16 * mismatch + n * (dx != 0 && dy != 0 ? 7 : 5) + ink / 3)
+                        // A diagonal across two parallel outlines can look like a
+                        // match. Prefer nearby paper when both tangents disagree.
+                        if n >= 4, ink < 330, mismatch < 96 {
+                            func paperBeyond(_ direction: Int) -> Bool {
+                                let origin = direction < 0 ? -n : 0
+                                for distance in 3...4 {
+                                    let step = origin + distance * direction
+                                    let px = x + step * dx, py = y + step * dy
+                                    if px < 0 || py < 0 || px >= width || py >= height { return false }
+                                    let j = i + step * stride
+                                    if mask[j] > 0 || source[j*4+3] != 255 || source[j*4+1] < 236 { return false }
+                                }
+                                return true
+                            }
+                            if paperBeyond(-1) && paperBeyond(1) { cost += 1500 }
+                        }
                         for offset in 1..<n {
                             let index = left + stride * offset
                             guard cost < best[index] else { continue }
@@ -50,12 +73,189 @@ enum InkRepair {
             scan(0, y, 1, 0)
             if y > 0 { scan(0, y, 1, 1); scan(width - 1, y, -1, 1) }
         }
+        let rows = (starts, ends)
+        starts = []
+        ends = []
         for x in 0..<width {
             if Task.isCancelled { return nil }
             scan(x, 0, 0, 1)
             scan(x, 0, 1, 1)
             scan(x, 0, -1, 1)
         }
-        return painted ? patch : nil
+        guard painted else { return nil }
+        continueLines(source, mask, width: width, height: height, horizontal: true, edges: rows, patch: &patch)
+        continueLines(source, mask, width: width, height: height, horizontal: false, edges: (starts, ends), patch: &patch)
+        return Task.isCancelled ? nil : patch
+    }
+}
+
+
+// Infer narrow strokes from visible ink on both sides of a gap. Work in each
+// stroke's major axis, so a shallow slope doesn't need to be rounded to 0 degrees
+// or 45 degrees. A candidate needs a narrow dark profile, visible continuation and
+// a partner whose direction agrees. Unsupported material keeps the base patch.
+private extension InkRepair {
+    struct Tip {
+        let u: Int
+        let v: Double
+        let slope: Double
+        let width: Double
+        let ink: Int
+    }
+
+    static func continueLines(_ src: [UInt8], _ mask: [UInt8], width: Int, height: Int,
+                              horizontal: Bool, edges: ([Int], [Int]), patch: inout [UInt8]) {
+        let w = horizontal ? width : height, h = horizontal ? height : width
+        let du = horizontal ? 1 : width, dv = horizontal ? width : 1
+        guard w >= 14, h >= 9 else { return }
+        func index(_ u: Int, _ v: Int) -> Int { u * du + v * dv }
+        func grey(_ i: Int) -> Int {
+            (Int(src[4*i]) + 2 * Int(src[4*i+1]) + Int(src[4*i+2])) / 4
+        }
+        // Measure the centroid including antialiased ink, using white paper
+        // only. Reject photos, transparent paper and broad regions of solid ink.
+        func profile(_ u: Int, _ v: Int) -> (center: Double, mass: Double, ink: Int)? {
+            guard u >= 0, u < w, v >= 1, v < h-1 else { return nil }
+            var k = v
+            for j in max(0,v-1)...min(h-1,v+1) where grey(index(u,j)) < grey(index(u,k)) { k = j }
+            let core = index(u,k)
+            if mask[core] != 0 || src[4*core+3] != 255 || grey(core) > 169 { return nil }
+            var low = k, high = k
+            while low > 0 && k-low < 6 && grey(index(u,low)) < 236 { low -= 1 }
+            while high < h-1 && high-k < 6 && grey(index(u,high)) < 236 { high += 1 }
+            guard high-low <= 7, grey(index(u,low)) >= 236, grey(index(u,high)) >= 236 else { return nil }
+            var mass = 0, moment = 0, darkest = core
+            for j in low...high {
+                let i = index(u,j)
+                guard mask[i] == 0, src[4*i+3] == 255 else { return nil }
+                if grey(i) < grey(darkest) { darkest = i }
+                let weight = 255-grey(i)
+                mass += weight
+                moment += weight*j
+            }
+            guard mass > 100 else { return nil }
+            return (Double(moment)/Double(mass),Double(mass)/255, darkest)
+        }
+        func tip(_ u: Int, _ v: Int, _ sign: Int) -> Tip? {
+            // A circular brush may cover half the line profile at the rim.
+            // Step back to uncut paper before estimating the tangent.
+            for back in 0...4 {
+                let start = u-back*sign
+                for j in (v-back)...(v+back) {
+                    guard let edge = profile(start,j), Int(edge.center.rounded()) == j else { continue }
+                    var center = edge.center
+                    var ink = edge.ink
+                    var supported = true
+                    for step in 1...5 {
+                        guard let sample = profile(start-step*sign, Int(center.rounded())),
+                              abs(sample.mass-edge.mass) < 1.2, abs(sample.center-center) <= 1.35 else {
+                            supported = false
+                            break
+                        }
+                        center = sample.center
+                        if grey(sample.ink) < grey(ink) { ink = sample.ink }
+                    }
+                    let slope = (edge.center-center) / Double(5*sign)
+                    let projected = edge.center + slope * Double(back*sign)
+                    guard supported, abs(slope) <= 1.1, projected >= 0, projected <= Double(h-1),
+                          abs(projected - Double(v)) <= 0.54 else { continue }
+                    return Tip(u: u, v: projected, slope: slope, width: edge.mass, ink: ink)
+                }
+            }
+            return nil
+        }
+        guard !Task.isCancelled, !edges.0.isEmpty, !edges.1.isEmpty,
+              edges.0.count <= 2048, edges.1.count <= 2048 else { return }
+        func candidate(_ index: Int, sign: Int) -> Tip? {
+            let x = index % width, y = index / width
+            return tip(horizontal ? x : y, horizontal ? y : x, sign)
+        }
+        let starts = edges.0.compactMap { candidate($0, sign: 1) }
+        let ends = edges.1.compactMap { candidate($0, sign: -1) }
+        guard !starts.isEmpty, !ends.isEmpty, starts.count*ends.count <= 262144 else { return }
+        var left = Array(repeating: -1, count: starts.count)
+        var right = Array(repeating: -1, count: ends.count)
+        var lCost = Array(repeating: Double.infinity, count: starts.count)
+        var rCost = Array(repeating: Double.infinity, count: ends.count)
+        for (i,a) in starts.enumerated() {
+            if Task.isCancelled { return }
+            for (j,b) in ends.enumerated() {
+                let n = b.u-a.u
+                guard (3...129).contains(n), abs(a.width-b.width) < 1.25 else { continue }
+                let m = (b.v-a.v)/Double(n)
+                guard abs(m) <= 1.001, abs(m-a.slope) <= 0.18, abs(m-b.slope) <= 0.18 else { continue }
+                let cost = abs(m-a.slope)+abs(m-b.slope)+0.1*abs(a.width-b.width)+0.001*Double(n)
+                guard cost < lCost[i] || cost < rCost[j] else { continue }
+                // Never join two different selections through a gap in the mask.
+                guard (1..<n).allSatisfy({ step in
+                    let v = a.v+m*Double(step)
+                    let center = Int(v.rounded())
+                    if mask[index(a.u+step,center)] > 0 { return true }
+                    if abs(v-Double(center)) < 0.45 { return false }
+                    let other = center + (v > Double(center) ? 1 : -1)
+                    return other >= 0 && other < h && mask[index(a.u+step,other)] > 0
+                }) else { continue }
+                if cost < lCost[i] { lCost[i] = cost; left[i] = j }
+                if cost < rCost[j] { rCost[j] = cost; right[j] = i }
+            }
+        }
+        // Two parallel strokes can trick a diagonal scan into joining the
+        // upper line to the lower one. Clear only the supported paper between
+        // adjacent pairs with aligned ends. Preserve any intervening ink.
+        let pairs = left.indices.filter { left[$0] >= 0 && right[left[$0]] == $0 }
+        for (i,j) in zip(pairs, pairs.dropFirst()) {
+            let a = starts[i], b = ends[left[i]], c = starts[j], d = ends[left[j]]
+            guard a.u == c.u, b.u == d.u, abs((c.v-a.v)-(d.v-b.v)) < 1.0,
+                  c.v-a.v <= 16, d.v>b.v else { continue }
+            let v0 = Int(a.v.rounded()), v1 = Int(c.v.rounded())
+            let w0 = Int(b.v.rounded()), w1 = Int(d.v.rounded())
+            guard v0 < v1, w0 < w1 else { continue }
+            func whiteGap(_ u: Int, _ first: Int, _ last: Int) -> Bool {
+                var paper = 0, ended = false
+                for v in first...last {
+                    let k = index(u,v)
+                    if mask[k] != 0 || src[k*4+3] != 255 { return false }
+                    if grey(k) >= 236 {
+                        if ended { return false }
+                        paper += 1
+                    } else if paper > 0 { ended = true }
+                }
+                return paper >= 2
+            }
+            guard whiteGap(a.u,v0,v1), whiteGap(b.u,w0,w1) else { continue }
+            for u in (a.u+1)..<b.u {
+                let t = Double(u-a.u)/Double(b.u-a.u)
+                let top = Int((a.v+(b.v-a.v)*t).rounded(.up))
+                let bottom = Int((c.v+(d.v-c.v)*t).rounded(.down))
+                guard top <= bottom else { continue }
+                for v in top...bottom {
+                    let k = index(u,v)
+                    guard mask[k] != 0, patch[4*k+3] == mask[k] else { continue }
+                    for component in 0...2 { patch[4*k+component] = mask[k] }
+                }
+            }
+        }
+        for (i,j) in left.enumerated() where j >= 0 && right[j] == i {
+            let a = starts[i], b = ends[j]
+            for u in (a.u+1)..<b.u {
+                let t = Double(u-a.u)/Double(b.u-a.u)
+                let center = a.v+(b.v-a.v)*t
+                let mass = a.width+(b.width-a.width)*t
+                let density = Double(255-min(grey(a.ink),grey(b.ink)))/255
+                let radius = 0.5*mass/density
+                for v in max(0,Int(center)-4)...min(h-1,Int(center)+5) {
+                    let k = index(u,v)
+                    let alpha = Int(mask[k])
+                    guard alpha > 0, patch[4*k+3] > 0 else { continue }
+                    let coverage = min(1,max(0,radius+0.5-abs(Double(v)-center)))
+                    for c in 0..<3 {
+                        let l = Double(src[4*a.ink+c]), r = Double(src[4*b.ink+c])
+                        let color = 255 + coverage * ((1-t)*l+t*r-255)
+                        let component = UInt8(clamping: Int((color*Double(alpha)/255).rounded()))
+                        patch[4*k+c] = min(patch[4*k+c],component)
+                    }
+                }
+            }
+        }
     }
 }
