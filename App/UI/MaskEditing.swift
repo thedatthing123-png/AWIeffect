@@ -460,6 +460,15 @@ struct MaskPathEditSection: View {
                 Text("Tap a point to edit it · tap the outline to add a point · drag the outline to move the mask")
                     .font(.caption).foregroundStyle(Theme.textDim).frame(maxWidth: .infinity, alignment: .leading)
             }
+            ContourMappingControls(path: mask.path, time: t) { edited in
+                state.beginEdit("Map Mask Morph")
+                state.mutateLayer { layer in
+                    guard let i = layer.masks.firstIndex(where: { $0.id == mask.id }) else { return }
+                    layer.masks[i].path = edited
+                }
+                state.endEdit()
+                if state.maskSelection?.maskID == mask.id { state.maskSelection = nil }
+            }
             // Whole mask: relative scale / rotation about its centre (the bar returns to 100 % / 0° after each move).
             relRow("Scale", 100, 1...400, "%") { v, b in b.transformed(scale: v, about: b.vertexCentroid) }
             relRow("Rotate", 0, -180...180, "°") { v, b in b.transformed(rotation: v, about: b.vertexCentroid) }

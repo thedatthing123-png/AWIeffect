@@ -5,6 +5,26 @@ import simd
 /// R2 renewals: mask point editing, pen helpers, shape operator stack.
 @MainActor
 final class RenewCanvasTests: XCTestCase {
+    func testContourMatchKeepsCubicAndRestoresDirection() {
+        let curve = BezierPath(vertices: [
+            PathVertex(point: .zero, outTangent: Vec2(0, 20)),
+            PathVertex(point: Vec2(30, 0), inTangent: Vec2(0, 20))], closed: false)
+        let split = curve.subdividedForMorph(to: 3)
+        XCTAssertEqual(split.vertices.count, 3)
+        XCTAssertEqual(split.vertices[1].point.y, 15, accuracy: 1e-8)
+        XCTAssertEqual(split.point(onSegment: 0, t: 0.5)!.x, curve.point(onSegment: 0, t: 0.25)!.x, accuracy: 1e-8)
+        var path = Animated(curve)
+        path.insertKeyframe(Keyframe(time: 0, value: curve, interpolation: .linear))
+        path.insertKeyframe(Keyframe(time: 1, value: split.reordered(start: 0, backwards: true), interpolation: .linear))
+        path.matchContours()
+        XCTAssertEqual(path.keyframes[0].value, path.keyframes[1].value)
+        XCTAssertEqual(path.value(at: 0.5).vertices.count, 3)
+        let rect = BezierPath.rectangle(size: Vec2(50, 100))
+        XCTAssertEqual(rect.reordered(start: -1, backwards: true).alignedForMorph(to: rect), rect)
+        path.keyframes[1].value = rect
+        XCTAssertFalse(path.canMatchContours)
+    }
+
     private func project() -> Project { Project.new(name: "renew-r2", width: 1000, height: 1000, fps: 30, duration: 4, background: .black) }
     private func state(_ p: Project) -> EditorState {
         EditorState(project: p, store: ProjectStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))

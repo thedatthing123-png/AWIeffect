@@ -85,6 +85,11 @@ struct ShapeContentsSection: View {
                                 Label("Edit Points", systemImage: "point.topleft.down.curvedto.point.bottomright.up").frame(maxWidth: .infinity, minHeight: 44)
                             }.buttonStyle(.bordered)
                         }
+                        if c.kind == .path {
+                            ContourMappingControls(path: c.path, time: state.currentTime) { edited in
+                                state.editShapeContent(item.id, "Map Shape Morph") { $0.component?.path = edited }
+                            }
+                        }
                         ShapeComponentControls(state: state, id: item.id, component: c)
                         StrokeSection(state: state, contentID: item.id)
                         Picker("Trim Multiple Paths", selection: Binding(get: { c.trimMode }, set: { mode in
