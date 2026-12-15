@@ -69,8 +69,12 @@ extern "C" void probe(float *p, float *q, float (*c)(float), float (*s)(float)) 
 def compile_field(folder):
     source = (Path(__file__).resolve().parents[1]/"App/Render/AESourceFilters.metal").read_text()
     field = source[source.index("static float4 awiTurbCell"):source.index("kernel void fxSourceTurbulence")]
+    return compile_shared(folder, SHIM+field+CALL)
+
+
+def compile_shared(folder, code):
     path = folder/"probe.cpp"
-    path.write_text(SHIM+field+CALL)
+    path.write_text(code,encoding="utf8")
     lib = folder/("field.dll" if os.name == "nt" else "field.so")
     cmd = ["clang++", "-O2", "-std=c++17", "-fno-math-errno", str(path)]
     if os.name == "nt":
