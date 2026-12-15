@@ -9,6 +9,7 @@ import UIKit
 struct LaidGlyph {
     var glyph: CGGlyph
     var font: CTFont
+    var variationKey: String = ""
     /// Glyph bounding box center (local px).
     var center: Vec2
     /// Half size of the glyph bounding box (local px), before padding.
@@ -149,10 +150,13 @@ final class TextEngine {
     func layout(_ text: TextData, time: Double) -> TextLayout {
         var t = text
         t.fontName = t.animatedFont(at: time)
+        let coordinates = t.fontAxes?.mapValues { $0.value(at: time) } ?? [:]
+        if !coordinates.isEmpty { t.fontAxes = coordinates.mapValues { Animated($0) } }
         let tracking = t.tracking.value(at: time)
         let spacing = t.lineSpacing.value(at: time)
         var key = "\(t.string)|\(t.fontName)|\(t.fontSize)|\(tracking)|\(spacing)|\(t.alignment.rawValue)|\(t.spacingAnchor ?? -1)"
         key += "|\(t.boxWidth ?? -1)|\(t.autoFit == true)|\(t.vertical == true)"
+        if !coordinates.isEmpty { key += "|axes=" + EditableFontAxis.key(coordinates) }
         let ids = t.resolvedCharIDs
         if let cs = t.charStyles, !cs.isEmpty {
             // Only the layout-relevant overrides, in character order (dictionary order is not stable).
@@ -165,7 +169,11 @@ final class TextEngine {
         var cached = layoutCache.get(key)
         lock.unlock()
         if cached == nil {
-            let l = Self.computeLayout(t, tracking: tracking, spacing: spacing)
+            var l = Self.computeLayout(t, tracking: tracking, spacing: spacing)
+            if !coordinates.isEmpty {
+                let signature = EditableFontAxis.key(coordinates)
+                for i in l.glyphs.indices { l.glyphs[i].variationKey = signature }
+            }
             lock.lock()
             layoutCache.set(key, l)
             lock.unlock()
@@ -203,7 +211,8 @@ final class TextEngine {
 
     private static func buildLayout(_ t: TextData, tracking: Double, spacing: Double, sizeScale: Double, wrap: Bool) -> TextLayout {
         let size = max(1, t.fontSize) * sizeScale
-        let font = CTFontCreateWithName(t.fontName as CFString, CGFloat(size), nil)
+        let axes = t.fontAxes?.mapValues { $0.staticValue } ?? [:]
+        let font = EditableFontAxis.font(t.fontName, size: CGFloat(size), coordinates: axes)
         let chars = Array(t.string)
         let ids = t.resolvedCharIDs
         let styles = t.charStyles ?? [:]
@@ -211,7 +220,7 @@ final class TextEngine {
         func fontFor(_ s: TextCharStyle?) -> CTFont? {
             guard let s, s.fontName != nil || s.sizePercent != nil else { return nil }
             let pct = max(1, min(1000, s.sizePercent ?? 100)) / 100
-            return CTFontCreateWithName((s.fontName ?? t.fontName) as CFString, CGFloat(size * pct), nil)
+            return EditableFontAxis.font(s.fontName ?? t.fontName, size: CGFloat(size * pct), coordinates: axes)
         }
         // UTF16 offset -> Character index.
         var utf16ToChar: [Int] = []
@@ -707,7 +716,7 @@ final class TextEngine {
         let dir = Self.q(rawDir, 1, 400)
         let angle = dir > 0 ? (rawAngle / 5).rounded() * 5 : 0
         let colorRaster = allowColor && g.isColor && op == .fill && blur * b <= 0.25 && dir == 0
-        let fontName = CTFontCopyPostScriptName(g.font) as String
+        let fontName = (CTFontCopyPostScriptName(g.font) as String) + "|" + g.variationKey
         let size = Double(CTFontGetSize(g.font))
         let key = "\(ObjectIdentifier(device))|\(fontName)|\(size)|\(g.glyph)|\(b)|\(blur)|\(op)|\(dir)|\(angle)|\(colorRaster)"
         lock.lock()

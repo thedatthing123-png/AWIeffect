@@ -1,10 +1,51 @@
 import XCTest
+import CoreText
 import simd
 @testable import AWIeffect
 
 /// Text Studio Part 1: ids, migration, selectors, animated bounds, style stack, real per-letter 3D.
 final class TextStudioEngineTests: XCTestCase {
     private let green = RGBA(0, 1, 0)
+
+    func testFontAxisTimingCachesAndReopen() throws {
+        let weight = 0x77676874
+        var a = Animated(100.0)
+        a.insertKeyframe(Keyframe(time: 0, value: 100, interpolation: .linear))
+        a.insertKeyframe(Keyframe(time: 1, value: 900, interpolation: .linear))
+        var text = TextData(string: "Wave")
+        text.fontAxes = [weight: a]
+        let saved = try JSONEncoder().encode(text)
+        let restored = try JSONDecoder().decode(TextData.self, from: saved)
+        XCTAssertEqual(restored.fontAxes?[weight]?.value(at: 0.5), 500)
+        let first = TextEngine.shared.layout(restored, time: 0)
+        let last = TextEngine.shared.layout(restored, time: 1)
+        XCTAssertNotEqual(first.glyphs.first?.variationKey, last.glyphs.first?.variationKey)
+        var project = Project.new(name: "axes", width: 500, height: 500, fps: 30, duration: 4, background: .black)
+        var layer = project.makeLayer(name: "title", content: .text, size: Vec2(300, 120))
+        layer.text = restored
+        var visit = AnimationTraversal(operation: .scaleTime(0, 2))
+        layer.traverseAnimations(&visit)
+        XCTAssertEqual(layer.text?.fontAxes?[weight]?.keyframes.last?.time, 2)
+        XCTAssertEqual(EditableFontAxis.key([1: 3, 2: 4]), EditableFontAxis.key([2: 4, 1: 3]))
+    }
+
+    func testInstalledVariableFontChangesGlyphOutline() throws {
+        let weight = 0x77676874
+        for name in CTFontManagerCopyAvailablePostScriptNames() as? [String] ?? [] {
+            let font = CTFontCreateWithName(name as CFString, 100, nil)
+            guard let axis = EditableFontAxis.available(font).first(where: { $0.id == weight }) else { continue }
+            var ch = UniChar(65), glyph = CGGlyph(0)
+            guard CTFontGetGlyphsForCharacters(font, &ch, &glyph, 1), glyph != 0 else { continue }
+            let thin = EditableFontAxis.font(name, size: 100, coordinates: [weight: axis.range.lowerBound])
+            let heavy = EditableFontAxis.font(name, size: 100, coordinates: [weight: axis.range.upperBound])
+            XCTAssertNotEqual(EditableFontAxis.coordinates(thin), EditableFontAxis.coordinates(heavy), name)
+            let a = try XCTUnwrap(CTFontCreatePathForGlyph(thin, glyph, nil))
+            let b = try XCTUnwrap(CTFontCreatePathForGlyph(heavy, glyph, nil))
+            XCTAssertFalse(a == b, name)
+            return
+        }
+        throw XCTSkip("No installed variable Latin weight font")
+    }
 
     // MARK: Stable ids
 

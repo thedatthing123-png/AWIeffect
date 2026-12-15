@@ -5,6 +5,7 @@ import simd
 
 /// Cache key for one glyph's extruded mesh. Values are quantized so tiny keyframe changes reuse meshes.
 struct Text3DMeshKey: Hashable {
+    var coordinates: [Int: Double] = [:]
     var fontName: String
     var fontSize: Int      // 1/100 pt
     var glyph: CGGlyph
@@ -55,20 +56,25 @@ final class Text3DMesh {
 
     // MARK: Cache
 
-    private static var cache: [Text3DMeshKey: Text3DMesh] = [:]
+    var storageBytes: Int {
+        let vertexBytes = (positions.count + normals.count) * MemoryLayout<SIMD3<Float>>.stride
+        let indexBytes = (front.count + back.count + bevel.count + side.count) * MemoryLayout<UInt32>.stride
+        return vertexBytes + indexBytes
+    }
+    private static var cache = FrameBudgetCache<Text3DMeshKey, Text3DMesh>(bytes: 24 << 20, entries: 384)
     private static var missing: Set<Text3DMeshKey> = []
     private static let cacheLock = NSLock()
 
     /// Cached mesh for a glyph (nil for glyphs without outline, e.g. space).
     static func mesh(for key: Text3DMeshKey) -> Text3DMesh? {
         cacheLock.lock()
-        if let m = cache[key] { cacheLock.unlock(); return m }
+        if let m = cache.lookup(key) { cacheLock.unlock(); return m }
         if missing.contains(key) { cacheLock.unlock(); return nil }
         cacheLock.unlock()
         let built = build(key)
         cacheLock.lock()
-        if cache.count >= 768 { cache.removeAll(); missing.removeAll() }
-        if let built { cache[key] = built } else { missing.insert(key) }
+        if missing.count >= 512 { missing.removeAll() }
+        if let built { cache.store(built, key: key, cost: built.storageBytes) } else { missing.insert(key) }
         cacheLock.unlock()
         return built
     }
@@ -275,7 +281,7 @@ final class Text3DMesh {
 
     private static func build(_ key: Text3DMeshKey) -> Text3DMesh? {
         let fontSize = Double(key.fontSize) / 100
-        let font = CTFontCreateWithName(key.fontName as CFString, CGFloat(fontSize), nil)
+        let font = EditableFontAxis.font(key.fontName, size: CGFloat(fontSize), coordinates: key.coordinates)
         guard let path = CTFontCreatePathForGlyph(font, key.glyph, nil) else { return nil }
         return build(contours: contours(of: path, fontSize: fontSize), fontSize: fontSize,
                      extrusion: Double(key.extrusion) / 4, bevelSize: Double(key.bevelSize) / 20,

@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreText
 
 /// Row builders for keyframable text values. `write` hands the caller's Animated value to the edit.
 @MainActor struct TextRows {
@@ -96,6 +97,7 @@ struct TextStyleTab: View {
                     switch pane {
                     case .type:
                         fontButton(text, ids: [], sample: text.string)
+                        variableAxes(text)
                         if let cue = text.fontCues?.last { TextFontCueControls(state: state, cue: cue) }
                         rows.plain("Size", text.fontSize, 8...600, unit: "px", step: 1, beyond: true) { $0.fontSize = min(4000, max(1, $1)) }
                         if text.style?.fills.isEmpty ?? true {
@@ -115,6 +117,28 @@ struct TextStyleTab: View {
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder private func variableAxes(_ text: TextData) -> some View {
+        let font = CTFontCreateWithName(text.animatedFont(at: state.currentTime) as CFString, CGFloat(max(1, text.fontSize)), nil)
+        let axes = EditableFontAxis.available(font)
+        if !axes.isEmpty {
+            DisclosureGroup("Variable font") {
+                ForEach(axes) { axis in
+                    rows.number(axis.name, text.fontAxes?[axis.id] ?? Animated(axis.initial), axis.range) { td, write in
+                        var tracks = td.fontAxes ?? [:]
+                        var track = tracks[axis.id] ?? Animated(axis.initial)
+                        write(&track)
+                        tracks[axis.id] = track
+                        td.fontAxes = tracks
+                    }
+                }
+            }
+        }
+        if text.fontAxes?.isEmpty == false {
+            Button("Reset all font axes and keys") { state.editText("Reset Font Axes") { $0.fontAxes = nil } }
+                .font(.caption).frame(minHeight: 44)
         }
     }
 

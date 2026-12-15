@@ -207,6 +207,15 @@ extension Layer {
                 if l.text!.counter != nil { v.apply(&l.text!.counter!.value) }
                 v.apply(&l.text!.baselineShift)
             }
+            for axis in (text.fontAxes ?? [:]).keys.sorted() {
+                let bytes = [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: axis >> $0) }
+                let tag = String(bytes: bytes, encoding: .ascii) ?? String(axis)
+                add("text.axis.\(axis)", "Font \(tag)", "Text") { l, v in
+                    guard var track = l.text?.fontAxes?[axis] else { return }
+                    v.apply(&track)
+                    l.text?.fontAxes?[axis] = track
+                }
+            }
             for cue in text.fontCues ?? [] {
                 let id = cue.id
                 add("text.font.\(id)", "Font Changes", "Text") { l, v in

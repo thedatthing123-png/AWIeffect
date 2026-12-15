@@ -165,6 +165,10 @@ extension Layer {
         if text != nil {
             visit.apply(&text!.fill)
             visit.apply(&text!.tracking)
+            if var axes = text!.fontAxes {
+                for id in axes.keys.sorted() { visit.apply(&axes[id]!) }
+                text!.fontAxes = axes
+            }
             visit.apply(&text!.lineSpacing)
             visit.apply(&text!.pathOffset); visit.apply(&text!.pathLift); visit.apply(&text!.pathTurn)
             if text!.counter != nil { visit.apply(&text!.counter!.value) }

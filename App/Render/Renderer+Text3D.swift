@@ -32,6 +32,7 @@ extension Renderer {
             let color = st.tintMix > 0 ? st.color : nil
             out.append(Text3DGlyph(glyph: g.glyph, fontName: fontName, fontSize: fontSize, transform: floatMatrix(full),
                                    opacity: min(1, max(0, st.opacity)), frontColor: color))
+            if text.fontAxes != nil { out[out.count - 1].coordinates = EditableFontAxis.coordinates(g.font) }
         }
         return out
     }

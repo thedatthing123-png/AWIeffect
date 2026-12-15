@@ -13,6 +13,7 @@ struct Text3DGlyph {
     var transform: simd_float4x4
     /// Per-letter opacity (0-1) for letter animators.
     var opacity: Double = 1
+    var coordinates: [Int: Double] = [:]
     var frontColor: RGBA?
 
     init(glyph: CGGlyph, fontName: String, fontSize: Double, transform: simd_float4x4 = matrix_identity_float4x4,
@@ -76,8 +77,8 @@ final class Text3DRenderer {
     private var unfinishedBuffer: MTLCommandBuffer?
     private struct Target { let color: MTLTexture; let view: MTLTexture; let depth: MTLTexture }
     private var targets: [String: Target] = [:]
-    private var geometries: [Text3DMeshKey: SCNGeometry] = [:]
-    private var outlines: [Text3DMeshKey: SCNGeometry] = [:]
+    // Estimate both SceneKit copies. Driver allocations are measured separately.
+    private var geometries = FrameBudgetCache<Text3DMeshKey, (SCNGeometry, SCNGeometry)>(bytes: 40 << 20, entries: 256)
     private let frontMaterial = SCNMaterial(), bevelMaterial = SCNMaterial(), sideMaterial = SCNMaterial()
     private let outlineMaterial = SCNMaterial()
     private lazy var environment: UIImage? = Self.studioEnvironment()
@@ -98,7 +99,7 @@ final class Text3DRenderer {
 
     func clear() {
         lock.lock()
-        geometries.removeAll(); outlines.removeAll(); targets.removeAll(); renderers.removeAll()
+        geometries.removeAll(); targets.removeAll(); renderers.removeAll()
         lock.unlock()
         Text3DMesh.clearCache()
     }
@@ -120,12 +121,11 @@ final class Text3DRenderer {
     }
 
     private func cachedGeometry(_ key: Text3DMeshKey) -> (SCNGeometry, SCNGeometry)? {
-        if let g = geometries[key], let o = outlines[key] { return (g, o) }
+        if let pair = geometries.lookup(key) { return pair }
         guard let mesh = Text3DMesh.mesh(for: key), !mesh.isEmpty else { return nil }
         let g = Self.geometry(mesh, materials: [frontMaterial, frontMaterial, bevelMaterial, sideMaterial])
         let o = Self.geometry(mesh, materials: [outlineMaterial])
-        if geometries.count >= 512 { geometries.removeAll(); outlines.removeAll() }
-        geometries[key] = g; outlines[key] = o
+        geometries.store((g, o), key: key, cost: 2 * mesh.storageBytes)
         return (g, o)
     }
 
@@ -276,8 +276,9 @@ final class Text3DRenderer {
         var outlineSet = false
         var tintedMaterials: [RGBA: SCNMaterial] = [:]
         for g in glyphs where g.opacity > 0.001 {
-            let key = Text3DMeshKey(fontName: g.fontName, fontSize: g.fontSize, glyph: g.glyph, extrusion: extrusion,
+            var key = Text3DMeshKey(fontName: g.fontName, fontSize: g.fontSize, glyph: g.glyph, extrusion: extrusion,
                                     bevelSize: bevelSize, bevelSegments: options.bevelSegments, profile: options.bevelProfile)
+            key.coordinates = g.coordinates
             guard let pair = cachedGeometry(key) else { continue }
             var geometry = pair.0
             if let color = g.frontColor, let colored = geometry.copy() as? SCNGeometry {

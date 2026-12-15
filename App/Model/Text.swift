@@ -75,6 +75,7 @@ struct TextData: Codable, Equatable {
     var string: String
     var fontName: String = "Helvetica-Bold"
     var fontCues: [TextFontCue]? = nil
+    var fontAxes: [Int: Animated<Double>]? = nil
     var fontSize: Double = 120
     var fill = Animated(RGBA.white)
     var tracking = Animated(0.0)
@@ -122,7 +123,7 @@ struct TextData: Codable, Equatable {
     var text3DPremadeBackups: [Text3DPremadeBackup]? = nil
 
     enum CodingKeys: String, CodingKey {
-        case string, fontName, fontCues, fontSize, fill, tracking, lineSpacing, alignment, colorSpans, animators, onPath, pathMaskID, pathOffset, pathReversed, pathAlignment, pathUpright, pathLoop, pathLift, pathTurn, importedAnimationSpeed, importedFontReference
+        case string, fontName, fontCues, fontAxes, fontSize, fill, tracking, lineSpacing, alignment, colorSpans, animators, onPath, pathMaskID, pathOffset, pathReversed, pathAlignment, pathUpright, pathLoop, pathLift, pathTurn, importedAnimationSpeed, importedFontReference
         case counter, outline, spacingAnchor, style, charIDs, nextCharID, charStyles, boxWidth, autoFit, vertical, baselineShift, text3D, text3DGroup, text3DPremadeBackups
     }
 
@@ -176,6 +177,7 @@ extension TextData {
         pathUpright = try c.decodeIfPresent(Bool.self, forKey: .pathUpright)
         pathLoop = try c.decodeIfPresent(Bool.self, forKey: .pathLoop)
         pathLift = try c.decodeIfPresent(Animated<Double>.self, forKey: .pathLift)
+        fontAxes = try c.decodeIfPresent([Int: Animated<Double>].self, forKey: .fontAxes)
         pathTurn = try c.decodeIfPresent(Animated<Double>.self, forKey: .pathTurn)
         counter = try c.decodeIfPresent(TextCounter.self, forKey: .counter)
         outline = try c.decodeIfPresent(Double.self, forKey: .outline)
