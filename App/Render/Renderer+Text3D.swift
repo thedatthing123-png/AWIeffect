@@ -19,9 +19,14 @@ extension Renderer {
         // Glyph space (CoreText: y up, z toward the viewer) -> layer local orientation.
         let glyphFlip = simd_double4x4(diagonal: SIMD4(1, -1, -1, 1))
         var out: [Text3DGlyph] = []
-        out.reserveCapacity(lay.glyphs.count)
-        for (gi, g) in lay.glyphs.enumerated() where !g.isSpace {
-            let st = gi < states.count ? states[gi] : Renderer.GlyphState()
+        let copies = TextEngine.repeats(text, layout: lay, states: states, time: time)
+        out.reserveCapacity(lay.glyphs.count + copies.count)
+        for drawIndex in 0..<(copies.count + lay.glyphs.count) {
+            let gi = drawIndex < copies.count ? copies[drawIndex].source : drawIndex - copies.count
+            let g = lay.glyphs[gi]
+            if g.isSpace { continue }
+            let st = drawIndex < copies.count ? copies[drawIndex].state :
+                (gi < states.count ? states[gi] : Renderer.GlyphState())
             guard st.opacity > 0.001 else { continue }
             let pathPose = track?.pose(for: g, state: st, bounds: lay.bounds)
             let m = letterMatrix(g, st, pathPose: pathPose)

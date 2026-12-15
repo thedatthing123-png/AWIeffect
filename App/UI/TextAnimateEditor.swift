@@ -15,6 +15,7 @@ struct TextAnimateTab: View {
             VStack(alignment: .leading, spacing: 8) {
                 if session.hasSelection, TextStudioLogic.range(text, ids: session.selectedIDs) != nil { selectionCard(text) }
                 addRow(text)
+                LetterRepeatEditor(state: state, text: text, selection: session.selectedIDs)
                 groups(text)
                 if text.animators.isEmpty {
                     Text("No animators yet. Add one, pick a preset, or select letters on the canvas and drag them.")

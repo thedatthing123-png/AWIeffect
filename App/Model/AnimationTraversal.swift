@@ -171,6 +171,7 @@ extension Layer {
             }
             visit.apply(&text!.lineSpacing)
             visit.apply(&text!.pathOffset); visit.apply(&text!.pathLift); visit.apply(&text!.pathTurn)
+            text!.letterRepeat?.traverse(&visit)
             if text!.counter != nil { visit.apply(&text!.counter!.value) }
             visit.apply(&text!.baselineShift)
             if var cues = text!.fontCues {

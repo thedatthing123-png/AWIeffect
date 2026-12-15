@@ -2,6 +2,59 @@ import XCTest
 @testable import AWIeffect
 
 final class SourceProjectImportTests: XCTestCase {
+    func testImportedTextRepeatFollowsOnlyLastEAcrossSaveRetimeAnd3D() throws {
+        let xml = """
+        <scene width="1080" height="1080" fps="60" totalTime="2000">
+          <text id="3" label="Title" startTime="0" endTime="2000" size="42" wrapWidth="900">
+            <content>FREE</content>
+          </text>
+        </scene>
+        """
+        let project = try AMImporter.load(data: Data(xml.utf8), fallbackName: "Letters").project
+        var layer = try XCTUnwrap(project.layers.first { $0.content == .text })
+        var text = try XCTUnwrap(layer.text)
+        XCTAssertEqual(text.string, "FREE")
+        text.ensureCharIDs()
+        let id = try XCTUnwrap(text.resolvedCharIDs.last)
+        var r = LetterRepeat(targets: [id])
+        r.count = Animated(2.5)
+        r.spacing = Animated(90)
+        r.depth = Animated(12)
+        r.rotation = Animated(-5)
+        r.falloff = Animated(0)
+        r.spread.insertKeyframe(Keyframe(time: 0, value: 0))
+        r.spread.insertKeyframe(Keyframe(time: 1, value: 100))
+        var adjustment = LetterRepeat.Adjustment()
+        adjustment.y.insertKeyframe(Keyframe(time: 0.5, value: 22))
+        r.adjustments[2] = adjustment
+        text.letterRepeat = r
+        layer.text = text
+        var saved = try JSONDecoder().decode(Layer.self, from: JSONEncoder().encode(layer))
+        let restored = try XCTUnwrap(saved.text)
+        XCTAssertEqual(restored.letterRepeat, r)
+        let layout = TextEngine.shared.layout(restored, time: 1)
+        let states = TextEngine.glyphStates(restored, layout: layout, time: 1)
+        let draws = TextEngine.repeats(restored, layout: layout, states: states, time: 1)
+        XCTAssertEqual(draws.map(\.copy), [3,2,1])
+        XCTAssertTrue(draws.allSatisfy { layout.glyphs[$0.source].charID == id })
+        let second = try XCTUnwrap(draws.first { $0.copy == 2 })
+        XCTAssertEqual(second.state.offset.x, 180, accuracy: 0.001)
+        XCTAssertEqual(second.state.offset.y, 22, accuracy: 0.001)
+        XCTAssertEqual(second.state.z, 24, accuracy: 0.001)
+        XCTAssertEqual(second.state.rotation, -10, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(draws.first).state.opacity, 0.5, accuracy: 0.001)
+        XCTAssertTrue(TextEngine.repeats(restored, layout: layout, states: states, time: 0).isEmpty)
+        XCTAssertEqual(Renderer.text3DGlyphs(saved, time: 1, beats: []).count, 7)
+        let bounds = TextEngine.animatedBounds(restored, layout: layout, time: 1)
+        XCTAssertGreaterThan(bounds.maxX, layout.bounds.maxX + 100)
+        var shift = AnimationTraversal(operation: .shift(2))
+        saved.traverseAnimations(&shift)
+        let moved = try XCTUnwrap(saved.text?.letterRepeat)
+        XCTAssertEqual(moved.spread.keyframeTimes, [2,3])
+        XCTAssertEqual(moved.adjustments[2]?.y.keyframeTimes, [2.5])
+        XCTAssertEqual(saved.text?.string, "FREE")
+    }
+
     func testImportedStackTitleAndOriginalXMLDoNotChangeOnEdit() throws {
         let xml = """
         <scene width="320" height="240" fps="30" totalTime="2000">

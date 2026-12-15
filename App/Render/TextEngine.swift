@@ -652,8 +652,12 @@ final class TextEngine {
         }
         var minX = Double(layout.bounds.minX), maxX = Double(layout.bounds.maxX)
         var minY = Double(layout.bounds.minY), maxY = Double(layout.bounds.maxY)
-        for (gi, g) in layout.glyphs.enumerated() where !g.isSpace {
-            let st = states[gi]
+        let copies = repeats(text, layout: layout, states: states, time: time)
+        for i in 0..<(copies.count + layout.glyphs.count) {
+            let gi = i < copies.count ? copies[i].source : i - copies.count
+            let g = layout.glyphs[gi]
+            if g.isSpace { continue }
+            let st = i < copies.count ? copies[i].state : states[gi]
             if st.opacity <= 0.0005 { continue }
             let m = glyphMargin(text, st, time: time, effectMargin: fxMargin)
             let hs = Vec2(g.halfSize.x + m, g.halfSize.y + m)
@@ -962,8 +966,12 @@ extension Renderer {
         let boxHalf = Vec2(Double(lay.bounds.width) / 2, Double(lay.bounds.height) / 2)
         let frameStep = Int((time * 20).rounded(.down))
 
-        for (gi, g0) in lay.glyphs.enumerated() where !g0.isSpace {
-            let st = states[gi]
+        let copies = TextEngine.repeats(text, layout: lay, states: states, time: time)
+        for drawIndex in 0..<(copies.count + lay.glyphs.count) {
+            let gi = drawIndex < copies.count ? copies[drawIndex].source : drawIndex - copies.count
+            let g0 = lay.glyphs[gi]
+            if g0.isSpace { continue }
+            let st = drawIndex < copies.count ? copies[drawIndex].state : states[gi]
             let a = opacity * st.opacity
             if a <= 0.001 { continue }
             var g = g0

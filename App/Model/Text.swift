@@ -95,6 +95,7 @@ struct TextData: Codable, Equatable {
     var pathLoop: Bool? = nil
     var pathLift: Animated<Double>? = nil
     var pathTurn: Animated<Double>? = nil
+    var letterRepeat: LetterRepeat? = nil
     /// Counter / timer mode: the shown text comes from an animated number (keyframe it, shape it with the graph).
     var counter: TextCounter? = nil
     /// Outline the whole text instead of filling it (stroke width px, 0 = solid).
@@ -123,7 +124,7 @@ struct TextData: Codable, Equatable {
     var text3DPremadeBackups: [Text3DPremadeBackup]? = nil
 
     enum CodingKeys: String, CodingKey {
-        case string, fontName, fontCues, fontAxes, fontSize, fill, tracking, lineSpacing, alignment, colorSpans, animators, onPath, pathMaskID, pathOffset, pathReversed, pathAlignment, pathUpright, pathLoop, pathLift, pathTurn, importedAnimationSpeed, importedFontReference
+        case string, fontName, fontCues, fontAxes, fontSize, fill, tracking, lineSpacing, alignment, colorSpans, animators, onPath, pathMaskID, pathOffset, pathReversed, pathAlignment, pathUpright, pathLoop, pathLift, pathTurn, letterRepeat, importedAnimationSpeed, importedFontReference
         case counter, outline, spacingAnchor, style, charIDs, nextCharID, charStyles, boxWidth, autoFit, vertical, baselineShift, text3D, text3DGroup, text3DPremadeBackups
     }
 
@@ -179,6 +180,7 @@ extension TextData {
         pathLift = try c.decodeIfPresent(Animated<Double>.self, forKey: .pathLift)
         fontAxes = try c.decodeIfPresent([Int: Animated<Double>].self, forKey: .fontAxes)
         pathTurn = try c.decodeIfPresent(Animated<Double>.self, forKey: .pathTurn)
+        letterRepeat = try c.decodeIfPresent(LetterRepeat.self, forKey: .letterRepeat)
         counter = try c.decodeIfPresent(TextCounter.self, forKey: .counter)
         outline = try c.decodeIfPresent(Double.self, forKey: .outline)
         spacingAnchor = try c.decodeIfPresent(Int.self, forKey: .spacingAnchor)

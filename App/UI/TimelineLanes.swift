@@ -207,6 +207,11 @@ extension Layer {
                 if l.text!.counter != nil { v.apply(&l.text!.counter!.value) }
                 v.apply(&l.text!.baselineShift)
             }
+            if text.letterRepeat != nil {
+                add("text.repeat", "Letter Repeat", "Text") { l, v in
+                    l.text?.letterRepeat?.traverse(&v)
+                }
+            }
             for axis in (text.fontAxes ?? [:]).keys.sorted() {
                 let bytes = [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: axis >> $0) }
                 let tag = String(bytes: bytes, encoding: .ascii) ?? String(axis)
