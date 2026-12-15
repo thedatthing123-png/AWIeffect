@@ -175,3 +175,23 @@ Rework Puppet after the Text Studio overhaul. Keep the dedicated Puppet workspac
 8. Redesign the home screen and build the standalone Video Enhance studio together.
 9. Finish the curated premades. Judge them by what they let editors make and review them in motion.
 10. Finish the trained cutout model. Keep the current auto-cutout available and retain the model and training data during development.
+
+## Production implementation checkpoint
+
+These changes are in source. Device quality, simulator results and release packaging are separate checks.
+
+| Workflow | Changes to exercise | Verification still needed |
+| --- | --- | --- |
+| Open and play | Home metadata loading, staged editor startup, frame and matte cache limits, audio-only preview identity | Measure tap to first frame, memory after repeated opens and frame pacing on iPhone |
+| Type and paths | Loop a title around a guide, key its distance, animate available font axes, change solid letters to flat two-sided planes and back | Reopen with the same font installed, rotate through 180 degrees, check character selection and compare exported glyphs |
+| Artwork | Map mismatched contours, repair small gaps on a new layer and compare optional Illustration Edges | Test masks, hands and overlapping hair on original images and real moving shots. See [model evidence](ILLUSTRATION_EDGES.md) |
+| Effects | Composite Crosstalk, Lenticular Print, Split Diopter, Impact Glass, Ink Pull and Fog Bank | Check static, moving, transparent and nested inputs. Use a hidden depth layer in Fog Bank and reverse its near/far control |
+| Sound and timing | Crossfade overlapping clips in Clip, retain volume keys and short fades, compare guarded slow motion across hard cuts | Listen at the edit and check exported duration, drift and frame order |
+| Import | XML group storage, nested markers, animated media gain and text shadows | Compare against source renders. Unresolved desktop plug-ins and unsupported source controls remain open |
+| Video Enhance | Compare a frame or two seconds, choose original resolution or 2x, check optional temporal denoise, halo protection and compatible hardware scaling | Verify on phone with grain, cuts, thin type, facial detail and audio. Current delivery is SDR |
+
+### Later effects expansion
+
+- [ ] **Hand Drawn Effect (later effects expansion).** In 3986359139085888161.mp4 the preset is applied around 5.5 s. At 10.97 s two Turbulent Displace passes are visible. Broad contour motion uses amount 8, size 50, complexity 2. Fine edge chatter uses amount 30, size 5, complexity 5. Both show Pin All and matching evolution. The four master controls read Overall Displacement 8, Rough Edges 30, Effect Speed 8 and Wiggle Amount 1500. Treat these as reference readings. The clip does not expose the expressions or units for the last two.
+  - Compare against the existing Line Boil renderer before deciding whether this warrants a separate effect. Give artists independent coarse motion and fine roughness, optional stepped redraw, a stable seed, animated evolution, edge pinning and a static speed-zero state. Keep the subject registered while small contours redraw. Do not add a duplicate catalog entry for a preset.
+  - Verify on thin transparent lettering, a cutout holding a small prop, opaque footage and a nested comp. Check facial details, temporal holds, silhouette alpha, resolution scaling, reverse scrubbing, 60 fps playback cost and export parity.
