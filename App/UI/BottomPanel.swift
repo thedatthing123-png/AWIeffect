@@ -153,44 +153,67 @@ struct AddPanel: View {
     @EnvironmentObject private var drawLauncher: DrawLauncher
     @EnvironmentObject private var mediaLauncher: MediaLauncher
 
+    @State private var atPlayhead = false
+
+    private var start: Double {
+        atPlayhead ? state.project.insertionTime(state.currentTime) : 0
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             PanelHeader(state: state, title: "Add", showKeyNav: false)
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if layerClipboard.payload != nil {
-                        section("Clipboard") {
-                            ToolTile(icon: "doc.on.clipboard", title: layerClipboard.busy ? "Pasting…" : "Paste Layer") { state.pasteLayer() }.disabled(layerClipboard.busy)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Label(state.project.name, systemImage: "square.stack.3d.up")
+                            .lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        if layerClipboard.payload != nil {
+                            Button { state.pasteLayer() } label: {
+                                Label(layerClipboard.busy ? "Pasting\u{2026}" : "Paste Layer", systemImage: "doc.on.clipboard")
+                                    .frame(minHeight: 44)
+                            }.disabled(layerClipboard.busy)
                         }
-                    }
-                    section("Basic") {
-                        ToolTile(icon: "textformat", title: "Text") { state.addText() }
-                        ForEach(ShapeKind.allCases.filter { $0 != .path }) { k in
-                            ToolTile(icon: k.symbol, title: k.title) { state.addShape(k) }
-                        }
-                        ToolTile(icon: "circle.dashed", title: "Null") { state.addNull() }
-                        ToolTile(icon: "rectangle.fill", title: "Solid") { state.addSolid() }
-                        ToolTile(icon: "slider.horizontal.below.rectangle", title: "Adjustment") { state.addAdjustmentLayer() }
-                        ToolTile(icon: "sparkles", title: "Particles") { state.addParticleLayer() }
-                    }
-                    section("Draw") {
-                        ToolTile(icon: "paintbrush.pointed.fill", title: "Draw Studio") { drawLauncher.open(nil) }
-                        ToolTile(icon: "pencil.tip", title: "Vector Shape") { startPen(.newShape, .points) }
-                        ToolTile(icon: "scribble", title: "Draw Path") { startPen(.newShape, .freehand) }
-                    }
-                    section("Media") {
+                    }.font(.caption.weight(.semibold)).foregroundStyle(Theme.textDim)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
                         ToolTile(icon: "photo.on.rectangle", title: "Media") { showPhotoPicker = true }
                         ToolTile(icon: "music.note", title: "Audio") { mediaLauncher.pickAudio = true }
                         ToolTile(icon: "sun.haze", title: "Overlays") { state.panel = .overlays }
+                        ToolTile(icon: "paintbrush.pointed.fill", title: "Draw Studio") { drawLauncher.open(nil) }
                     }
-                    section("3D") {
+                    .padding(.vertical, 4)
+                    .background(Theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                    HStack {
+                        Text("New layers").font(.caption.weight(.semibold))
+                        Spacer()
+                        Menu {
+                            Button("Composition start") { atPlayhead = false }
+                            Button("At playhead") { atPlayhead = true }
+                        } label: {
+                            Label(atPlayhead ? formatTimecode(start, fps: state.project.fps) : "Composition start",
+                                  systemImage: "clock").font(.caption.weight(.semibold)).monospacedDigit().frame(minHeight: 44)
+                        }.accessibilityLabel("Layer start")
+                    }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                        ToolTile(icon: "textformat", title: "Text") { state.addText(startingAt: start) }
+                        ToolTile(icon: "slider.horizontal.below.rectangle", title: "Adjustment") { state.addAdjustmentLayer(startingAt: start) }
+                        ToolTile(icon: "video", title: "Camera") { state.addCamera(startingAt: start) }
+                        ToolTile(icon: "lightbulb.fill", title: "Light") { state.addLight(startingAt: start) }
+                        ForEach(ShapeKind.allCases.filter { $0 != .path }) { k in
+                            ToolTile(icon: k.symbol, title: k.title) { state.addShape(k, startingAt: start) }
+                        }
+                        ToolTile(icon: "circle.dashed", title: "Null") { state.addNull(startingAt: start) }
+                        ToolTile(icon: "rectangle.fill", title: "Solid") { state.addSolid(startingAt: start) }
+                        ToolTile(icon: "sparkles", title: "Particles") { state.addParticleLayer(startingAt: start) }
+                        ToolTile(icon: "video.badge.plus", title: "3D Camera") { state.addCamera(spatial: true, startingAt: start) }
+                    }
+                    section("Drawing & models") {
+                        ToolTile(icon: "pencil.tip", title: "Vector Shape") { startPen(.newShape, .points) }
+                        ToolTile(icon: "scribble", title: "Draw Path") { startPen(.newShape, .freehand) }
                         ToolTile(icon: "cube.transparent", title: "3D Text") { state.addModelLayer(text: "AWI", fileURL: nil) }
                         ToolTile(icon: "shippingbox", title: "3D Model") { mediaLauncher.pickModel = true }
-                        ToolTile(icon: "video", title: "Camera") { state.addCamera() }
-                        ToolTile(icon: "lightbulb.fill", title: "Light") { state.addLight() }
                     }
-                }
-                .padding(.horizontal, 12).padding(.bottom, 14)
+                }.padding(.horizontal, 12).padding(.bottom, 14)
             }
         }
     }

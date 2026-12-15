@@ -25,6 +25,17 @@ final class RenewCanvasTests: XCTestCase {
         XCTAssertFalse(path.canMatchContours)
     }
 
+    func testInsertAtPlayheadClampsAndKeepsPreviousDefault() {
+        let s = state(project())
+        s.addShape(.rectangle, startingAt: 1.251)
+        XCTAssertEqual(s.selectedLayer!.inPoint, 38.0 / 30, accuracy: 1e-8)
+        s.addCamera(spatial: true, startingAt: 4)
+        XCTAssertEqual(s.selectedLayer!.inPoint, 119.0 / 30, accuracy: 1e-8)
+        s.addSolid()
+        XCTAssertEqual(s.selectedLayer!.inPoint, 0)
+        XCTAssertEqual(s.project.insertionTime(.nan), 0)
+    }
+
     private func project() -> Project { Project.new(name: "renew-r2", width: 1000, height: 1000, fps: 30, duration: 4, background: .black) }
     private func state(_ p: Project) -> EditorState {
         EditorState(project: p, store: ProjectStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))

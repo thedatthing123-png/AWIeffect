@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension EditorState {
-    func addCamera(spatial: Bool = false) {
+    func addCamera(spatial: Bool = false, startingAt: Double = 0) {
         mutate("Add Camera") { p in
             var l = p.makeLayer(name: "Camera \(p.layers.filter { $0.content == .camera }.count + 1)", content: .camera, size: Vec2(1, 1))
             let zoom = CameraState.defaultZoom(p)
@@ -11,6 +11,7 @@ extension EditorState {
             // switched to a 3D camera (Lens & 3D).
             l.camera?.affects2D = !spatial && !p.layers.contains { $0.is3D }
             l.tag = .amber
+            l.inPoint = p.insertionTime(startingAt)
             p.layers.insert(l, at: 0)
             selectedLayerID = l.id
         }
@@ -27,7 +28,7 @@ extension EditorState {
 
     /// Adds a light without changing the composition geometry.
     @discardableResult
-    func addLight(_ type: LightType = .spot, select: Bool = true, intensity: Double = 100) -> UUID {
+    func addLight(_ type: LightType = .spot, select: Bool = true, intensity: Double = 100, startingAt: Double = 0) -> UUID {
         let id = UUID()
         mutate("Add Light") { p in
             var l = p.makeLayer(name: "\(type.title) Light", content: .light, size: Vec2(1, 1))
@@ -36,6 +37,7 @@ extension EditorState {
             l.id = id
             l.light = LightOptions(type: type, intensity: Animated(intensity))
             l.tag = .amber
+            l.inPoint = p.insertionTime(startingAt)
             p.layers.insert(l, at: 0)
             if select { selectedLayerID = l.id }
             for i in p.layers.indices where select && Self.isLightingArtwork(p.layers[i]) {

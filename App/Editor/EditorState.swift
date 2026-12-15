@@ -579,23 +579,25 @@ final class EditorState: ObservableObject {
 
     // MARK: Layers
 
-    func addShape(_ kind: ShapeKind) {
+    func addShape(_ kind: ShapeKind, startingAt: Double = 0) {
         let side = Double(min(project.width, project.height)) * 0.3
         mutate("Add \(kind.title)") { p in
             var l = p.makeLayer(name: "\(kind.title) \(p.layers.count + 1)", content: .shape(kind), size: Vec2(side, side))
             l.fill = Animated(RGBA(hex: [0x9B5CFF, 0x5CC8FF, 0xFF5CA8, 0xFFC75C, 0x5CFFB0][p.layers.count % 5]))
             if kind == .polygon { l.sides = Animated(6) }
             if kind == .star { l.sides = Animated(5) }
+            l.inPoint = p.insertionTime(startingAt)
             p.layers.insert(l, at: 0)
             selectedLayerID = l.id
         }
         panel = .transform
     }
 
-    func addSolid() {
+    func addSolid(startingAt: Double = 0) {
         mutate("Add Solid") { p in
             var l = p.makeLayer(name: "Solid \(p.layers.count + 1)", content: .solid, size: Vec2(Double(p.width), Double(p.height)))
             l.fill = Animated(RGBA(hex: 0x211A2D))
+            l.inPoint = p.insertionTime(startingAt)
             p.layers.insert(l, at: 0)
             selectedLayerID = l.id
         }
@@ -840,11 +842,12 @@ final class EditorState: ObservableObject {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }
 
-    func addAdjustmentLayer() {
+    func addAdjustmentLayer(startingAt: Double = 0) {
         mutate("Add Adjustment Layer") { p in
             var l = p.makeLayer(name: "Adjustment \(p.layers.count + 1)", content: .adjustment,
                                 size: Vec2(Double(p.width), Double(p.height)))
             l.fill = Animated(RGBA(1, 1, 1, 0))
+            l.inPoint = p.insertionTime(startingAt)
             p.layers.insert(l, at: 0)
             selectedLayerID = l.id
         }

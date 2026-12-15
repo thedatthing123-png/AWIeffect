@@ -133,12 +133,13 @@ struct PreviewQualityMenu: View {
 
 extension EditorState {
     /// AE null object: an invisible handle for parenting / driving other layers.
-    func addNull() {
+    func addNull(startingAt: Double = 0) {
         mutate("Add Null") { p in
             var l = p.makeLayer(name: "Null \(p.layers.filter(\.isNull).count + 1)", content: .solid, size: Vec2(100, 100))
             l.isNull = true
             l.fill = Animated(RGBA(1, 1, 1, 0))
             l.tag = .pink
+            l.inPoint = p.insertionTime(startingAt)
             p.layers.insert(l, at: 0)
             selectedLayerID = l.id
         }

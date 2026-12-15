@@ -2,12 +2,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension EditorState {
-    func addText() {
+    func addText(startingAt: Double = 0) {
         mutate("Add Text") { p in
             var l = p.makeLayer(name: "Text \(p.layers.count + 1)", content: .text, size: Vec2(10, 10))
             let size = Double(min(p.width, p.height)) * 0.12
             l.text = TextData(string: "Text", fontSize: size)
             l.text?.ensureCharIDs()
+            l.inPoint = p.insertionTime(startingAt)
             p.layers.insert(l, at: 0)
             selectedLayerID = l.id
         }

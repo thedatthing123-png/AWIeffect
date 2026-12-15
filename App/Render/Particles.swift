@@ -142,13 +142,14 @@ extension EffectRegistry {
 
 extension EditorState {
     /// A transparent full-frame layer carrying a Particle System (emitter in the middle of the frame).
-    func addParticleLayer() {
+    func addParticleLayer(startingAt: Double = 0) {
         mutate("Add Particles") { p in
             var l = p.makeLayer(name: "Particles", content: .solid, size: Vec2(Double(p.width), Double(p.height)))
             l.fill = Animated(RGBA(0, 0, 0, 0))
             l.effects = [EffectRegistry.particles18.makeInstance()]
             l.tag = .pink
             l.outPoint = p.duration
+            l.inPoint = p.insertionTime(startingAt)
             p.layers.insert(l, at: 0)
             selectedLayerID = l.id
         }

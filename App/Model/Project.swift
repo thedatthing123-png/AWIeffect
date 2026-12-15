@@ -585,3 +585,12 @@ struct Project: Codable, Equatable, Identifiable {
         )
     }
 }
+
+extension Project {
+    /// Keep a new layer visible for at least one frame at the end of a shot.
+    func insertionTime(_ requested: Double) -> Double {
+        guard requested.isFinite, fps.isFinite, fps > 0, duration.isFinite else { return 0 }
+        let lastFrame = max(0, ceil(duration * fps - 1e-8) - 1)
+        return min(lastFrame, max(0, (requested * fps).rounded())) / fps
+    }
+}
