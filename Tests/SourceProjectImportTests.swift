@@ -52,6 +52,12 @@ final class SourceProjectImportTests: XCTestCase {
             XCTAssertEqual(EffectRegistry.definition(instance.typeID)?.id, instance.typeID)
             return try JSONDecoder().decode(EffectInstance.self, from: JSONEncoder().encode(instance))
         }
+        XCTAssertEqual(try read("ADBE Fill", 5, 0.61).number("opacity", 0), 61, accuracy: 0.001)
+        XCTAssertEqual(try read("ADBE Tile", 4, 444).number("outW", 0), 444)
+        XCTAssertTrue(try read("ADBE Tile", 6, 1).bool("mirror"))
+        XCTAssertEqual(try read("ADBE Exposure2", 3, -0.5).number("stops", 0), -0.5)
+        XCTAssertEqual(try read("ADBE Tint", 3, 72).number("amount", 0), 72)
+        XCTAssertEqual(try read("ADBE Simple Choker", 2, 1.2).number("choke", 0), 1.2, accuracy: 0.001)
         XCTAssertEqual(try read("ADBE Invert", 1, 16).choice("channel"), 12)
         XCTAssertEqual(try read("ADBE Invert", 1, 12).choice("channel"), 9)
         XCTAssertEqual(try read("ADBE Drop Shadow", 2, 127.5).number("opacity", 0), 50, accuracy: 0.001)
@@ -59,6 +65,79 @@ final class SourceProjectImportTests: XCTestCase {
         XCTAssertEqual(try read("ADBE Brightness & Contrast 2", 1, 115).number("brightness", 0), 115)
         XCTAssertEqual(try read("ADBE Optics Compensation", 1, 64.8).number("fov", 0), 64.8, accuracy: 0.001)
         XCTAssertEqual(try read("ADBE Unsharp Mask2", 3, 17).number("threshold", 0), 17)
+    }
+
+
+    func testAETileAndFillUseSourceBoundsAndAlpha() throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
+        var project = Project.new(name: "Source tiles", width: 96, height: 96, fps: 30,
+                                  duration: 1, background: RGBA(0, 0, 0, 0))
+        var art = project.makeLayer(name: "Ink", content: .solid, size: Vec2(32, 32))
+        art.fill = Animated(.white)
+        var report = ImportReport()
+        func source(_ match: String) -> EffectInstance {
+            AEPImporter.importEffect(AEProp(matchName: match, kind: .group([])), timebase: 24576,
+                                     layerStart: 0, layer: "Ink", report: &report)
+        }
+        func pixels(_ stack: [EffectInstance]) throws -> [UInt8] {
+            art.effects = stack
+            project.layers = [art]
+            return try XCTUnwrap(renderer.renderPixels(project: project, time: 0, preserveAlpha: true,
+                                                       mediaURL: { URL(fileURLWithPath: $0) })).rgba
+        }
+        var tile = source("ADBE Tile")
+        XCTAssertFalse(tile.bool("mirror"))
+        tile.params["outW"] = .number(Animated(200))
+        tile.params["mirror"] = .toggle(true)
+        let fill = source("ADBE Fill")
+        let a = try pixels([tile, fill])
+        let repeatPixel = (48 * 96 + 21) * 4
+        XCTAssertGreaterThan(a[repeatPixel], 245)
+        XCTAssertLessThan(a[repeatPixel + 1], 8)
+        XCTAssertGreaterThan(a[repeatPixel + 3], 245)
+        XCTAssertLessThan(a[(21 * 96 + 48) * 4 + 3], 8)
+        XCTAssertLessThan(a[(48 * 96 + 10) * 4 + 3], 8)
+        var tint = source("ADBE Tint")
+        tint.params["white"] = .color(Animated(RGBA(0, 1, 0)))
+        let b = try pixels([tint, source("ADBE Exposure2")])
+        XCTAssertLessThan(b[(48 * 96 + 48) * 4], 8)
+        XCTAssertGreaterThan(b[(48 * 96 + 48) * 4 + 1], 245)
+        XCTAssertLessThan(b[repeatPixel + 3], 8)
+        var choker = source("ADBE Simple Choker")
+        choker.params["choke"] = .number(Animated(4))
+        let thin = try pixels([choker])
+        choker.params["choke"] = .number(Animated(-4))
+        let thick = try pixels([choker])
+        XCTAssertLessThan(thin[(48 * 96 + 33) * 4 + 3], 8)
+        XCTAssertGreaterThan(thick[(48 * 96 + 30) * 4 + 3], 245)
+        XCTAssertGreaterThan(thick[(48 * 96 + 30) * 4], 245)
+    }
+
+    func testXMLFlameResolvesExactIDAndRestoresItsOwnUnits() throws {
+        let xml = """
+        <scene width="64" height="64" fps="30" totalTime="2000">
+          <shape s="rect" startTime="0" endTime="2000">
+            <property name="size" type="vec2" value="32,32"/>
+            <effect id="com.alightcreative.effects.flame">
+              <property name="progress" type="float"><kf t="0" v="0.2"/><kf t="1" v="1.4"/></property>
+              <property name="scale" type="float" value="1.15"/>
+              <property name="angle" type="float" value="53"/>
+              <property name="blendMode" type="int" value="2"/>
+            </effect>
+          </shape>
+        </scene>
+        """
+        let p = try AMImporter.load(data: Data(xml.utf8), fallbackName: "Flame").project
+        let result = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+        let flame = try XCTUnwrap(result.layers.first?.effects.first)
+        XCTAssertEqual(flame.typeID, "source.am.v1.com.alightcreative.effects.flame")
+        let ref = try XCTUnwrap(ImportedEffectRenderers.xmlFragments["com.alightcreative.effects.flame"])
+        XCTAssertEqual(EffectRegistry.definition(flame.typeID)?.id, ref.id)
+        XCTAssertEqual(flame.number("progress", 0), 20, accuracy: 0.001)
+        XCTAssertEqual(flame.number("progress", 2), 140, accuracy: 0.001)
+        XCTAssertEqual(flame.number("scale", 0), 115, accuracy: 0.001)
+        XCTAssertEqual(flame.number("angle", 0), 53, accuracy: 0.001)
+        XCTAssertEqual(flame.choice("blendMode"), 2)
     }
 
     func testXMLTextShadowUsesSourceOffsetAndNeverInventsDefaultBlur() throws {

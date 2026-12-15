@@ -84,6 +84,11 @@ enum ImportedEffectRenderers {
     // Entries are exact source IDs, with source defaults and units. Shared GPU
     // primitives are independent of the AWI effect browser and its defaults.
     private static let aeDefinitions: [String: EffectDefinition] = [
+        "ADBE Tile": aeTile,
+        "ADBE Tint": aeTint,
+        "ADBE Fill": aeFill,
+        "ADBE Simple Choker": aeChoker,
+        "ADBE Exposure2": aeExposure,
         "ADBE Invert": aeInvert,
         "ADBE Brightness & Contrast 2": aeBrightness,
         "ADBE Drop Shadow": aeShadow,

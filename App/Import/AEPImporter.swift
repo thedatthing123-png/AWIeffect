@@ -746,9 +746,14 @@ enum AEPImporter {
             let v = readValue(c, timebase: timebase, layerStart: layerStart)
             switch pd.kind {
             case .number, .angle:
-                // Drop Shadow stores opacity in 0...255. Convert both static
-                // and animated samples, preserving the source timing handles.
-                let scale = e.matchName == "ADBE Drop Shadow" && idx == 2 ? 100.0 / 255.0 : 1.0
+                // The native file stores Fill opacity as a fraction and Drop
+                // Shadow opacity as a byte. The inspectors display percentages.
+                let scale: Double
+                switch (e.matchName, idx) {
+                case ("ADBE Drop Shadow", 2): scale = 100.0 / 255.0
+                case ("ADBE Fill", 5): scale = 100
+                default: scale = 1
+                }
                 inst.params[pd.id] = .number(animated(v, fallback: inst.number(pd.id, 0)) { $0.map { $0 * scale } })
             case .color:
                 inst.params[pd.id] = .color(animated(v, fallback: .white))

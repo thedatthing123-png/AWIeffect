@@ -79,6 +79,62 @@ kernel void fxSourceAE(texture2d<half,access::sample> src [[texture(0)]],
         float3 delta = rgb - b.rgb / max(b.a, 1e-6f);
         if (p.a.z < .5f) delta = float3(dot(delta,float3(.2126f,.7152f,.0722f)));
         c.rgb = c.a * saturate(rgb + p.a.x * delta * step(float3(p.a.y), abs(delta)));
+    } else if (p.i.x == 5u) {
+        // All extents and phase are relative to the *unpadded* artwork. Form
+        // alternating row/column parity with floor so negative tiles agree.
+        float2 size = max(p.c.zw, float2(1.0f));
+        float2 uv = (xy-p.c.xy)/size;
+        float2 cover = saturate((0.5f*p.b.xy-abs(uv-0.5f))*size + 0.5f);
+        if (any(cover <= float2(0))) { dst.write(half4(0),gid); return; }
+        float2 q = (uv-p.a.xy)/p.a.zw + 0.5f;
+        bool horizontal = p.b.w >= 2.0f;
+        if (horizontal) q.x -= p.b.z * (2.0f*fract(floor(q.y)*0.5f));
+        else q.y -= p.b.z * (2.0f*fract(floor(q.x)*0.5f));
+        float2 u = fract(q);
+        if (fract(p.b.w*0.5f) > 0.25f) {
+            u = mix(u,1.0f-u,2.0f*fract(floor(q)*0.5f));
+        }
+        // Sample the border pixel itself rather than blending exterior clear
+        // padding into repeated edges on subpixel camera moves.
+        float2 sampleAt = p.c.xy + clamp(u*size, float2(0.5f), size-0.5f);
+        c = float4(src.sample(s,sampleAt)) * cover.x*cover.y;
+    } else if (p.i.x == 6u) {
+        float luma = dot(rgb,float3(0.299f,0.587f,0.114f));
+        c.rgb = mix(c.rgb, mix(p.a.rgb,p.b.rgb,luma)*c.a,p.a.w);
+    } else if (p.i.x == 7u) {
+        c.rgb = mix(c.rgb,p.a.rgb*c.a,p.a.w);
+    } else if (p.i.x == 8u) {
+        // AWI's unassociated SDR colors are encoded, exposure operates in light.
+        float3 v = abs(rgb);
+        float3 light = select(pow((v+0.055f)/1.055f,float3(2.4f)),v/12.92f,v<=0.04045f);
+        light = sign(rgb)*light*exp2(p.a.x) + p.a.y;
+        v = pow(abs(light),float3(1.0f/p.a.z));
+        v = select(1.055f*pow(v,float3(1.0f/2.4f))-0.055f,12.92f*v,v<=0.0031308f);
+        c.rgb = clamp(sign(light)*v,-65504.0f,65504.0f)*c.a;
+    } else if (p.i.x == 9u) {
+        // Fractional separable erosion/dilation. Extend premultiplied edge
+        // color with its alpha instead of leaving a dark outline on expansion.
+        float radius = min(abs(p.a.x),64.0f);
+        float4 best = c;
+        for (int i = 1; i <= int(ceil(radius)); ++i) {
+            float2 delta = p.a.yz*float(i);
+            float4 lo = float4(src.sample(s,xy-delta));
+            float4 hi = float4(src.sample(s,xy+delta));
+            float4 next = best;
+            if (p.a.x < 0) {
+                if (lo.a > next.a) next = lo;
+                if (hi.a > next.a) next = hi;
+            } else {
+                next.a = min(next.a,min(lo.a,hi.a));
+                next.rgb = rgb * next.a;
+            }
+            best = mix(best,next,saturate(radius + 1.0f - float(i)));
+        }
+        c = best;
+        if (p.a.w > 0) {
+            float2 inLayer = xy-p.c.xy;
+            c = all(inLayer >= 0.0f) && all(inLayer < p.c.zw) ? float4(c.aaa,1.0f) : float4(0);
+        }
     } else {
         float2 wh = max(float2(1),p.c.zw);
         float span = 0.5f * (p.a.y < .5f ? wh.x : (p.a.y < 1.5f ? wh.y : length(wh)));

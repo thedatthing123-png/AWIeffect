@@ -1074,7 +1074,10 @@ final class Renderer {
             var density = min(1.5, max(0.05, pxPerLocal))
             if let samples = previewBlurSampleCap, samples <= 6, hasExpandedOutput {
                 density = Self.playbackDensity(density, extent: ext, width: comp.width, height: comp.height,
-                    previewSamples: samples, tiles: pixelFX.contains { $0.imported?.matchName == ImportedEffectRenderers.tilesSourceID })
+                    previewSamples: samples, tiles: pixelFX.contains {
+                        $0.imported?.matchName == ImportedEffectRenderers.tilesSourceID ||
+                        $0.typeID == "source.ae.v2.ADBE Tile"
+                    })
             }
             let maxSide = max(ext.x, ext.y) * 2 * density
             if maxSide > Double(Self.maxLayerTexture) { density *= Double(Self.maxLayerTexture) / maxSide }
