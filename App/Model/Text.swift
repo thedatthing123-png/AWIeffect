@@ -91,6 +91,9 @@ struct TextData: Codable, Equatable {
     var pathReversed: Bool? = nil
     var pathAlignment: TextAlignment? = nil
     var pathUpright: Bool? = nil
+    var pathLoop: Bool? = nil
+    var pathLift: Animated<Double>? = nil
+    var pathTurn: Animated<Double>? = nil
     /// Counter / timer mode: the shown text comes from an animated number (keyframe it, shape it with the graph).
     var counter: TextCounter? = nil
     /// Outline the whole text instead of filling it (stroke width px, 0 = solid).
@@ -119,7 +122,7 @@ struct TextData: Codable, Equatable {
     var text3DPremadeBackups: [Text3DPremadeBackup]? = nil
 
     enum CodingKeys: String, CodingKey {
-        case string, fontName, fontCues, fontSize, fill, tracking, lineSpacing, alignment, colorSpans, animators, onPath, pathMaskID, pathOffset, pathReversed, pathAlignment, pathUpright, importedAnimationSpeed, importedFontReference
+        case string, fontName, fontCues, fontSize, fill, tracking, lineSpacing, alignment, colorSpans, animators, onPath, pathMaskID, pathOffset, pathReversed, pathAlignment, pathUpright, pathLoop, pathLift, pathTurn, importedAnimationSpeed, importedFontReference
         case counter, outline, spacingAnchor, style, charIDs, nextCharID, charStyles, boxWidth, autoFit, vertical, baselineShift, text3D, text3DGroup, text3DPremadeBackups
     }
 
@@ -171,6 +174,9 @@ extension TextData {
         pathReversed = try c.decodeIfPresent(Bool.self, forKey: .pathReversed)
         pathAlignment = try c.decodeIfPresent(TextAlignment.self, forKey: .pathAlignment)
         pathUpright = try c.decodeIfPresent(Bool.self, forKey: .pathUpright)
+        pathLoop = try c.decodeIfPresent(Bool.self, forKey: .pathLoop)
+        pathLift = try c.decodeIfPresent(Animated<Double>.self, forKey: .pathLift)
+        pathTurn = try c.decodeIfPresent(Animated<Double>.self, forKey: .pathTurn)
         counter = try c.decodeIfPresent(TextCounter.self, forKey: .counter)
         outline = try c.decodeIfPresent(Double.self, forKey: .outline)
         spacingAnchor = try c.decodeIfPresent(Int.self, forKey: .spacingAnchor)

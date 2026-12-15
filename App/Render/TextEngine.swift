@@ -1152,6 +1152,9 @@ struct PathTrack {
     let offset: Double
     let alignment: TextAlignment
     let upright: Bool
+    let loop: Bool
+    let lift: Double
+    let turn: Double
     var length: Double { cum.last ?? 0 }
 
     /// The glyph coordinates before rotation, so both flat and extruded text pivot on the same guide.
@@ -1160,7 +1163,7 @@ struct PathTrack {
         let (point, tangent) = self.point(at: distance(for: offset, textWidth: Double(bounds.width)))
         let angle = upright ? 0 : tangent
         let normal = Vec2(-sin(angle), cos(angle))
-        let baseline = point + normal * (glyph.origin.y - Double(bounds.maxY) + state.offset.y)
+        let baseline = point + Vec2(-sin(tangent), cos(tangent)) * lift + normal * (glyph.origin.y - Double(bounds.maxY) + state.offset.y)
         let center = baseline + Vec2(0, glyph.center.y - glyph.origin.y)
         return (center, baseline + state.anchor, angle)
     }
@@ -1169,10 +1172,16 @@ struct PathTrack {
         guard let mask = layer.textGuideMask else { return nil }
         return PathTrack(mask.path.value(at: time), offsetPercent: text.pathOffset?.value(at: time) ?? 0,
                          reversed: text.pathReversed == true, alignment: text.pathAlignment ?? .left,
-                         upright: text.pathUpright == true)
+                         upright: text.pathUpright == true, loop: text.pathLoop == true,
+                         lift: text.pathLift?.value(at: time) ?? 0,
+                         turn: text.pathTurn?.value(at: time) ?? 0)
     }
 
-    init(_ path: BezierPath, offsetPercent: Double, reversed: Bool = false, alignment: TextAlignment = .left, upright: Bool = false) {
+    init(_ path: BezierPath, offsetPercent: Double, reversed: Bool = false, alignment: TextAlignment = .left,
+         upright: Bool = false, loop: Bool = false, lift: Double = 0, turn: Double = 0) {
+        self.loop = loop && path.closed
+        self.lift = lift.isFinite ? lift : 0
+        self.turn = turn.isFinite ? max(0, turn) : 0
         self.alignment = alignment
         self.upright = upright
         let forward = path.segments(stepsPerCurve: 24)
@@ -1180,7 +1189,9 @@ struct PathTrack {
         if let f = segs.first { pts.append(Vec2(Double(f.x), Double(f.y))) }
         for s in segs {
             let p = Vec2(Double(s.z), Double(s.w))
-            cum.append(cum.last! + hypot(p.x - pts.last!.x, p.y - pts.last!.y))
+            let step = hypot(p.x - pts.last!.x, p.y - pts.last!.y)
+            guard step.isFinite, step > 1e-9 else { continue }
+            cum.append(cum.last! + step)
             pts.append(p)
         }
         let total = cum.last ?? 0
@@ -1198,11 +1209,28 @@ struct PathTrack {
         return start + offset + glyph
     }
 
-    /// Point and angle (radians) at `d` px along the path (clamped to the ends, extended along the end tangents).
+    /// Smooth orientation without rounding the original guide or changing arc length.
     func point(at d: Double) -> (Vec2, Double) {
-        guard pts.count >= 2 else { return (pts.first ?? .zero, 0) }
-        var i = 1
-        while i < cum.count - 1 && cum[i] < d { i += 1 }
+        let pose = sample(d)
+        let radius = min(turn, length * 0.24)
+        guard radius > 0 else { return pose }
+        let delta = sample(d + radius).0 - sample(d - radius).0
+        guard hypot(delta.x, delta.y) > 1e-8 else { return pose }
+        return (pose.0, atan2(delta.y, delta.x))
+    }
+
+    private func sample(_ distance: Double) -> (Vec2, Double) {
+        guard pts.count >= 2, distance.isFinite else { return (pts.first ?? .zero, 0) }
+        var d = distance
+        if loop {
+            d = d.truncatingRemainder(dividingBy: length)
+            if d < 0 { d += length }
+        }
+        var i = 1, end = cum.count - 1
+        while i < end {
+            let mid = (i + end) / 2
+            if cum[mid] < d { i = mid + 1 } else { end = mid }
+        }
         let a = pts[i - 1], b = pts[i]
         let segLen = max(1e-9, cum[i] - cum[i - 1])
         let f = (d - cum[i - 1]) / segLen

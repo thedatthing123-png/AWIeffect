@@ -203,7 +203,7 @@ extension Layer {
             add("text.base", "Text", "Text") { l, v in
                 guard l.text != nil else { return }
                 v.apply(&l.text!.fill); v.apply(&l.text!.tracking); v.apply(&l.text!.lineSpacing)
-                v.apply(&l.text!.pathOffset)
+                v.apply(&l.text!.pathOffset); v.apply(&l.text!.pathLift); v.apply(&l.text!.pathTurn)
                 if l.text!.counter != nil { v.apply(&l.text!.counter!.value) }
                 v.apply(&l.text!.baselineShift)
             }

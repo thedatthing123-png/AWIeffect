@@ -138,6 +138,26 @@ final class TextStudioEngineTests: XCTestCase {
         XCTAssertNotEqual(settings.ranks(for: units), ranks)
     }
 
+    func testLoopingPathTravelsBothWaysAndSmoothsWithoutMovingGuide() throws {
+        var path = BezierPath(vertices: [Vec2(0,0), Vec2(100,0), Vec2(100,0), Vec2(100,100), Vec2(0,100)].map { PathVertex(point: $0) })
+        let loop = PathTrack(path, offsetPercent: 0, loop: true, turn: 12)
+        XCTAssertEqual(loop.point(at: -20).0, Vec2(0,20))
+        XCTAssertEqual(loop.point(at: 900).0, Vec2(100,0))
+        XCTAssertEqual(loop.point(at: 100).1, .pi / 4, accuracy: 0.00001)
+        XCTAssertEqual(loop.point(at: 400).1, -.pi / 4, accuracy: 0.00001)
+        XCTAssertEqual(PathTrack(path, offsetPercent: 0).point(at: 420).0, Vec2(0,-20))
+        path.closed = false
+        XCTAssertFalse(PathTrack(path, offsetPercent: 0, loop: true).loop)
+        var t = TextData(string: "Loop", fontSize: 40)
+        t.pathLoop = true
+        t.pathLift = Animated(12)
+        t.pathTurn = Animated(8)
+        let decoded = try JSONDecoder().decode(TextData.self, from: JSONEncoder().encode(t))
+        XCTAssertEqual(decoded.pathLift?.value(at: 0), 12)
+        XCTAssertEqual(decoded.pathTurn?.value(at: 0), 8)
+        XCTAssertEqual(decoded.pathLoop, true)
+    }
+
     func testReversePathMirrorsDistanceAndFlipsTangent() {
         let path = BezierPath(vertices: [PathVertex(point: Vec2(0, 0)), PathVertex(point: Vec2(100, 0))], closed: false)
         let forward = PathTrack(path, offsetPercent: 25)

@@ -540,6 +540,19 @@ struct TextLayoutTab: View {
             TSToggleRow(title: "Reverse Path", isOn: text.pathReversed == true) { reversed in
                 state.editText("Reverse Text Path") { $0.pathReversed = reversed ? true : nil }
             }
+            if layer?.textGuideMask?.path.value(at: state.currentTime).closed == true {
+                TSToggleRow(title: "Loop Around Guide", detail: "Offset past either end to keep traveling around the outline.", isOn: text.pathLoop == true) { enabled in
+                    state.editText("Loop Around Guide") { $0.pathLoop = enabled ? true : nil }
+                }
+            }
+            rows.number("Guide Distance", text.pathLift ?? Animated(0), -240...240, unit: "px", beyond: true) { td, w in
+                var a = td.pathLift ?? Animated(0); w(&a); td.pathLift = a
+            }
+            if text.pathUpright != true || text.pathLift != nil {
+                rows.number("Turn Smoothing", text.pathTurn ?? Animated(0), 0...160, unit: "px") { td, w in
+                    var a = td.pathTurn ?? Animated(0); w(&a); td.pathTurn = a
+                }
+            }
             rows.number("Path Offset", text.pathOffset ?? Animated(0), -100...100, unit: "%", beyond: true) { td, w in
                 var a = td.pathOffset ?? Animated(0); w(&a); td.pathOffset = a
             }
