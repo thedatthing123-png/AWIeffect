@@ -2,6 +2,31 @@ import XCTest
 @testable import AWIeffect
 
 final class SourceProjectImportTests: XCTestCase {
+    func testXMLTextShadowUsesSourceOffsetAndNeverInventsDefaultBlur() throws {
+        let xml = """
+        <scene width="320" height="240" fps="30" totalTime="2000">
+          <text startTime="0" endTime="2000">
+            <shadow direction="outside"><hardness value="1"/><offset value="0,0"/></shadow>
+            <shadow direction="outside"><offset><kf t="0" v="-8,0"/><kf t="1" v="8,0"/></offset>
+              <color value="#FF00FF00"/><alpha value="0.5"/></shadow>
+            <content>Studio</content>
+          </text>
+        </scene>
+        """
+        let project = try AMImporter.load(data: Data(xml.utf8), fallbackName: "Shadow").project
+        let layer = try XCTUnwrap(project.layers.first)
+        XCTAssertTrue(layer.effects.isEmpty)
+        let shadows = try XCTUnwrap(layer.text?.style?.shadows)
+        XCTAssertEqual(shadows.count, 1)
+        let shadow = try XCTUnwrap(shadows.first)
+        XCTAssertEqual(shadow.offset(at: 0).x, -8, accuracy: 0.001)
+        XCTAssertEqual(shadow.offset(at: 1).x, 0, accuracy: 0.001)
+        XCTAssertEqual(shadow.offset(at: 2).x, 8, accuracy: 0.001)
+        XCTAssertEqual(shadow.blur.staticValue, 0)
+        XCTAssertEqual(shadow.color.staticValue, RGBA(0, 1, 0, 1))
+        XCTAssertEqual(shadow.opacity.staticValue, 50)
+    }
+
     func testNestedXMLKeepsOneLibraryAndAnimatedMediaGain() throws {
         let xml = """
         <scene width="320" height="240" fps="30" totalTime="4000">

@@ -114,6 +114,48 @@ enum AMImporter {
         }
     }
 
+    // A hard, zero-offset shadow is common in XML. Adding a default blurred
+    // drop-shadow effect here changes every glyph, even on unstyled titles.
+    private static func textShadow(_ node: Node, _ start: Double, _ length: Double) -> TextShadowLayer? {
+        let offset: Animated<Vec2> = animated(node.child("offset"), inPoint: start, length: length) {
+            guard $0.count >= 2 else { return nil }
+            return Vec2(min(8192, max(-8192, $0[0])), min(8192, max(-8192, $0[1])))
+        } ?? Animated(Vec2(0, 0))
+        let blur: Animated<Double> = animated(node.child("blur") ?? node.child("size"), inPoint: start, length: length) {
+            $0.first.map { min(512, max(0, $0)) }
+        } ?? Animated(0.0)
+        let base = offset.staticValue
+        guard offset.isAnimated || blur.isAnimated || blur.staticValue > 0 || base.x != 0 || base.y != 0 else { return nil }
+        var result = TextShadowLayer(kind: node["direction"] == "inside" ? .inner : .drop,
+                                     distance: hypot(base.x, base.y), blur: 0)
+        result.blur = blur
+        result.color = animatedProperty(node.child("color"), inPoint: start, length: length, color)
+            ?? Animated(color(node["color"]) ?? .black)
+        result.opacity = double(node.child("alpha") ?? node.child("opacity"), start, length, scale: 100) ?? Animated(100.0)
+        // XML animates Cartesian offsets. Interpolating just the two polar
+        // endpoints turns a straight translation through the origin into an arc.
+        var previous = atan2(base.x, -base.y) * 180 / Double.pi
+        result.angle = Animated(previous)
+        let keys = offset.keyframes
+        for i in keys.indices {
+            let key = keys[i]
+            let hold = key.interpolation == .hold
+            let steps = hold || i + 1 == keys.count ? 1 : 8
+            for j in 0..<steps {
+                let time = j == 0 ? key.time : key.time + (keys[i + 1].time - key.time) * Double(j) / Double(steps)
+                let point = offset.value(at: time)
+                let distance = hypot(point.x, point.y)
+                if distance > 0.0001 {
+                    let degrees = atan2(point.x, -point.y) * 180 / Double.pi
+                    previous += (degrees - previous).remainder(dividingBy: 360)
+                }
+                result.angle.keyframes.append(Keyframe(time: time, value: previous, interpolation: hold ? .hold : .linear))
+                result.distance.keyframes.append(Keyframe(time: time, value: distance, interpolation: hold ? .hold : .linear))
+            }
+        }
+        return result
+    }
+
     // MARK: Effects
 
     private static let hostEffectIDs: [String: String] = [
@@ -426,10 +468,12 @@ enum AMImporter {
                 } else {
                     report.add(label, "Text", .native)
                 }
-                l.text = t
-                if let shadow = node.child("shadow"), shadow["enabled"] != "false" {
-                    l.effects.append(EffectRegistry.dropShadow.makeInstance())
+                for shadow in node.all("shadow") where shadow["enabled"] != "false" {
+                    guard let value = textShadow(shadow, start, length) else { continue }
+                    if t.style == nil { t.style = TextStyleStack() }
+                    t.style?.shadows.append(value)
                 }
+                l.text = t
             case "drawing":
                 // Each pen stroke becomes an open path with a stroke.
                 var strokes: [Layer] = []
