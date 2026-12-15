@@ -13,6 +13,7 @@ struct VideoEnhanceStudio: View {
     @State private var pair: UIImage?
     @State private var result: URL?
     @State private var player: AVPlayer?
+    @State private var motionSample: URL?
     @State private var share: SharedFile?
     @State private var job: Task<Void, Never>?
     @State private var stage = ""
@@ -26,6 +27,10 @@ struct VideoEnhanceStudio: View {
                 VStack(spacing: 16) {
                     if let clip {
                         if let player {
+                            if motionSample != nil {
+                                Text("Original     |     Enhanced     ·     Silent motion preview")
+                                    .font(.caption).foregroundStyle(Theme.textDim)
+                            }
                             VideoPlayer(player: player).frame(height: 290).clipShape(RoundedRectangle(cornerRadius: 16))
                         } else if let pair {
                             EnhanceComparison(pair: pair, split: $split)
@@ -148,7 +153,10 @@ struct VideoEnhanceStudio: View {
             }.padding().background(Theme.surface)
         } else if let clip {
             HStack {
-                Button("Preview") { process(clip, preview: true) }.buttonStyle(.bordered)
+                Menu {
+                    Button("Compare frame") { process(clip, preview: true) }
+                    Button("Compare 2 seconds") { process(clip, preview: false, motion: true) }
+                } label: { Label("Preview", systemImage: "rectangle.split.2x1") }.buttonStyle(.bordered)
                 Spacer()
                 if let result {
                     Button("Save or Share") { share = SharedFile(url: result) }.buttonStyle(.borderedProminent)
@@ -162,6 +170,8 @@ struct VideoEnhanceStudio: View {
     private func invalidate() {
         player?.pause()
         player = nil
+        if let motionSample { try? FileManager.default.removeItem(at: motionSample) }
+        motionSample = nil
         pair = nil
         if let result { try? FileManager.default.removeItem(at: result) }
         result = nil
@@ -193,12 +203,12 @@ struct VideoEnhanceStudio: View {
         }
     }
 
-    private func process(_ clip: VideoEnhancer.Clip, preview: Bool) {
+    private func process(_ clip: VideoEnhancer.Clip, preview: Bool, motion: Bool = false) {
         guard job == nil else { return }
-        job = Task { await render(clip, preview: preview); job = nil }
+        job = Task { await render(clip, preview: preview, motion: motion); job = nil }
     }
 
-    private func render(_ clip: VideoEnhancer.Clip, preview: Bool) async {
+    private func render(_ clip: VideoEnhancer.Clip, preview: Bool, motion: Bool = false) async {
         let id = UUID()
         token = id
         player?.pause()
@@ -207,7 +217,7 @@ struct VideoEnhanceStudio: View {
         stage = preview ? "Preparing comparison" : "Rendering"
         defer { token = UUID() }
         do {
-            let url = try await VideoEnhancer.run(clip, settings: settings, previewAt: preview ? seconds : nil) { fraction in
+            let url = try await VideoEnhancer.run(clip, settings: settings, previewAt: preview ? seconds : nil, motionAt: motion ? seconds : nil) { fraction in
                 Task { @MainActor in
                     guard token == id else { return }
                     progress = fraction
@@ -215,7 +225,14 @@ struct VideoEnhanceStudio: View {
                 }
             }
             if Task.isCancelled { try? FileManager.default.removeItem(at: url); return }
-            if preview {
+            player = nil
+            if let motionSample { try? FileManager.default.removeItem(at: motionSample) }
+            motionSample = nil
+            if motion {
+                motionSample = url
+                player = AVPlayer(url: url)
+                player?.play()
+            } else if preview {
                 defer { try? FileManager.default.removeItem(at: url) }
                 guard let image = UIImage(contentsOfFile: url.path) else { throw VideoEnhancer.Failure.buffer }
                 pair = image

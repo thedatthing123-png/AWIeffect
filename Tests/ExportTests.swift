@@ -99,6 +99,11 @@ final class ExportTests: XCTestCase {
             let pair = try XCTUnwrap(UIImage(contentsOfFile: preview.path)?.cgImage)
             XCTAssertEqual(pair.width, clip.width * factor * 2)
             XCTAssertEqual(pair.height, clip.height * factor)
+            let motion = try await VideoEnhancer.run(clip, settings: settings, motionAt: clip.duration) { _ in }
+            defer { try? FileManager.default.removeItem(at: motion) }
+            let comparison = try await VideoEnhancer.Clip.read(motion)
+            XCTAssertEqual(comparison.duration, min(2, clip.duration), accuracy: 1.0 / 30)
+            XCTAssertEqual(comparison.width, clip.width * factor)
             let movie = try await VideoEnhancer.run(clip, settings: settings) { _ in }
             defer { try? FileManager.default.removeItem(at: movie) }
             let output = try await VideoEnhancer.Clip.read(movie)

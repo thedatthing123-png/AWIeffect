@@ -121,7 +121,7 @@ enum VideoEnhancer {
     }
 
     // One decoder and one frame processor per job. A preview uses the identical pipeline.
-    static func run(_ clip: Clip, settings: EnhanceSettings, previewAt: Double? = nil,
+    static func run(_ clip: Clip, settings: EnhanceSettings, previewAt: Double? = nil, motionAt: Double? = nil,
                     progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         try Task.checkCancellation()
         guard !settings.doubleSize || clip.canDouble else { throw Failure.size }
@@ -146,7 +146,12 @@ enum VideoEnhancer {
         guard reader.canAdd(output) else { throw Failure.source }
         reader.add(output)
         let total = try await asset.load(.duration)
-        if let previewAt {
+        let motionStart = min(max(0, motionAt ?? 0), max(0, clip.duration - 2))
+        let motionRange = CMTimeRange(start: CMTime(seconds: motionStart, preferredTimescale: 60000),
+                                      end: CMTimeMinimum(total, CMTime(seconds: motionStart + 2, preferredTimescale: 60000)))
+        if motionAt != nil {
+            reader.timeRange = motionRange
+        } else if let previewAt {
             let start = CMTime(seconds: min(max(0, previewAt), max(0, clip.duration - 0.1)), preferredTimescale: 60000)
             reader.timeRange = CMTimeRange(start: start, end: total)
         }
@@ -215,7 +220,7 @@ enum VideoEnhancer {
         writer.add(input)
         guard writer.startWriting() else { throw writer.error ?? Failure.encode }
         defer { if writer.status == .writing { writer.cancelWriting() } }
-        writer.startSession(atSourceTime: .zero)
+        writer.startSession(atSourceTime: motionAt == nil ? .zero : motionRange.start)
         guard let pool = adapter.pixelBufferPool else { throw Failure.buffer }
         var last: CMTime?
         var lastProgress = -1.0
@@ -230,27 +235,42 @@ enum VideoEnhancer {
                 guard ProcessInfo.processInfo.systemUptime < deadline else { throw Failure.stalled }
                 try await Task.sleep(nanoseconds: 3_000_000)
             }
-            let (_, enhanced) = try await images(buffer, pts)
+            let (original, enhanced) = try await images(buffer, pts)
+            let image: CIImage
+            if motionAt != nil {
+                // Wipe in display coordinates so the original stays on the left in portrait too.
+                let t = clip.transform
+                let portrait = abs(t.b) > 0.5
+                let leading: CGRect
+                if portrait {
+                    leading = CGRect(x: 0, y: t.c > 0 ? rect.midY : 0, width: rect.width, height: rect.midY)
+                } else {
+                    leading = CGRect(x: t.a > 0 ? 0 : rect.midX, y: 0, width: rect.midX, height: rect.height)
+                }
+                let base = original.transformed(by: CGAffineTransform(scaleX: CGFloat(factor), y: CGFloat(factor)))
+                image = base.cropped(to: leading).composited(over: enhanced)
+            } else { image = enhanced }
             try autoreleasepool {
                 var pixel: CVPixelBuffer?
                 CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pixel)
                 guard let pixel else { throw Failure.buffer }
-                context.render(enhanced, to: pixel, bounds: rect, colorSpace: space)
+                context.render(image, to: pixel, bounds: rect, colorSpace: space)
                 guard adapter.append(pixel, withPresentationTime: pts) else { throw writer.error ?? Failure.encode }
             }
             last = pts
-            let fraction = min(0.96, pts.seconds / clip.duration * 0.96)
+            let elapsed = motionAt == nil ? pts.seconds / clip.duration : (pts.seconds - motionStart) / motionRange.duration.seconds
+            let fraction = min(0.96, max(0, elapsed * 0.96))
             if fraction - lastProgress > 0.005 { progress(fraction); lastProgress = fraction }
         }
         guard reader.status == .completed, last != nil else { throw reader.error ?? Failure.source }
         input.markAsFinished()
-        writer.endSession(atSourceTime: total)
+        writer.endSession(atSourceTime: motionAt == nil ? total : motionRange.end)
         await writer.finishWriting()
         try Task.checkCancellation()
         guard writer.status == .completed else { throw writer.error ?? Failure.encode }
         progress(0.97)
         let tracks = try await asset.loadTracks(withMediaType: .audio)
-        if tracks.isEmpty {
+        if tracks.isEmpty || motionAt != nil {
             try FileManager.default.moveItem(at: silent, to: result)
         } else {
             let composition = AVMutableComposition()
