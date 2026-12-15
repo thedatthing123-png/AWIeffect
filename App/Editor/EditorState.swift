@@ -725,9 +725,14 @@ final class EditorState: ObservableObject {
     // MARK: Effects
 
     func addEffect(_ def: EffectDefinition) {
+        addAuditionedEffect(def, instance: def.makeInstance())
+    }
+
+    func addAuditionedEffect(_ def: EffectDefinition, instance: EffectInstance) {
+        guard def.id == instance.typeID else { return }
         endScrub()
         guard let i = selectedIndex else { return }
-        mutate("Add \(def.name)") { $0.layers[i].effects.append(def.makeInstance()) }
+        mutate("Add \(def.name)") { $0.layers[i].effects.append(instance) }
         panel = .effects
     }
 

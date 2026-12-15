@@ -365,7 +365,11 @@ struct EffectsPanel: View {
             EffectBrowser(vectorPaths: state.selectedLayer.map { if case .shape = $0.content { return true }; return false } ?? false,
                           previewContext: state.selectedLayer.map { layer in
                 EffectAuditionContext(project: state.project, layerID: layer.id, time: state.currentTime,
-                                      store: state.store, root: state.rootProject.id)
+                                      store: state.store, root: state.rootProject.id) { def, instance in
+                    guard state.selectedLayerID == layer.id else { return }
+                    state.addAuditionedEffect(def, instance: instance)
+                    showBrowser = false
+                }
             }) { def in
                 state.addEffect(def)
                 showBrowser = false
@@ -857,7 +861,7 @@ struct EffectBrowser: View {
                             }
                         }
                     }
-                    Text("\(filtered.count) effects · hold one to favorite it").font(.caption).foregroundStyle(Theme.textDim)
+                    Text("\(filtered.count) effects · hold to preview or favorite").font(.caption).foregroundStyle(Theme.textDim)
                     if filtered.isEmpty {
                         Text(tab == .favorites ? "No favorites yet — hold any effect and tap Favorite." : "Nothing here yet.")
                             .font(.footnote).foregroundStyle(Theme.textDim).padding(.top, 20)
@@ -898,9 +902,9 @@ struct EffectBrowser: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
             .navigationDestination(isPresented: Binding(get: { audition != nil }, set: { if !$0 { audition = nil } })) {
                 if let audition, let previewContext {
-                    EffectAuditionPanel(context: previewContext, definition: audition) {
+                    EffectAuditionPanel(context: previewContext, definition: audition) { instance in
                         remember(audition.id)
-                        pick(audition)
+                        previewContext.applyPreview(audition, instance)
                     }
                 }
             }
@@ -950,56 +954,174 @@ struct EffectAuditionContext {
     let time: Double
     let store: ProjectStore
     let root: UUID
+    let applyPreview: (EffectDefinition, EffectInstance) -> Void
 }
 
 private struct EffectAuditionPanel: View {
     let context: EffectAuditionContext
     let definition: EffectDefinition
-    let apply: () -> Void
-    @State private var showingBefore = false
+    let apply: (EffectInstance) -> Void
+    @State private var mode = 2
+    @State private var divider: CGFloat = 0.5
+    @State private var draft: EffectInstance
+    @State private var picked = ""
+    @State private var rendered: EffectInstance?
     @State private var frames: (before: CGImage, after: CGImage)?
     @State private var queue = ScopeRenderQueueOf<(CGImage?, CGImage?)>()
     @State private var unavailable = false
 
+    init(context: EffectAuditionContext, definition: EffectDefinition, apply: @escaping (EffectInstance) -> Void) {
+        self.context = context
+        self.definition = definition
+        self.apply = apply
+        _draft = State(initialValue: definition.makeInstance())
+    }
+
+    private var controls: [ParamDef] {
+        definition.params.filter { param in
+            switch param.kind {
+            case .number(let min, let max, _, _): return min < max
+            case .angle, .toggle: return true
+            case .point: return definition.id == "awi.impactGlass" && param.id == "origin"
+            default: return false
+            }
+        }
+    }
+
+    private func compare(_ before: CGImage, _ after: CGImage) -> some View {
+        Image(decorative: mode == 0 ? before : after, scale: 1)
+            .resizable().scaledToFit()
+            .overlay {
+                if mode == 1 {
+                    GeometryReader { geo in
+                        let width = geo.size.width
+                        let x = width * divider
+                        ZStack(alignment: .leading) {
+                            Image(decorative: before, scale: 1)
+                                .resizable()
+                                .frame(width: width, height: geo.size.height)
+                                .mask(alignment: .leading) { Rectangle().frame(width: x) }
+                            Rectangle().fill(.white).frame(width: 1).offset(x: x)
+                            Image(systemName: "arrow.left.and.right")
+                                .font(.caption.bold()).foregroundStyle(.white)
+                                .frame(width: 28,height: 28).background(.black.opacity(0.72),in: Circle())
+                                .offset(x: x-14)
+                        }
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                            divider = max(0,min(1,value.location.x/max(1,width)))
+                        })
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Comparison divider")
+                        .accessibilityValue("\(Int(divider*100)) percent original")
+                        .accessibilityAdjustableAction { direction in
+                            divider = max(0,min(1,divider + (direction == .increment ? 0.05 : -0.05)))
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: 360)
+            .background(Theme.stage, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func edit(_ param: ParamDef, _ value: ParamValue) {
+        draft.params[param.id] = value
+        if mode == 0 { mode = 2 }
+    }
+
+    @ViewBuilder private func control(_ param: ParamDef) -> some View {
+        switch param.kind {
+        case .number(let low, let high, let step, let unit):
+            ValueScrubber(value: draft.number(param.id,0), range: low...high, step: step, unit: unit,
+                          onChange: { edit(param,.number(Animated($0))) }, precisionTravel: param.scrubTravel, controlHeight: 42)
+        case .angle:
+            ValueScrubber(value: draft.number(param.id,0), range: -360...360, step: 0.1, unit: "°",
+                          onChange: { edit(param,.number(Animated($0))) }, allowBeyond: true, controlHeight: 42)
+        case .toggle:
+            Toggle(param.name,isOn: Binding(get: { draft.bool(param.id) }, set: { edit(param,.toggle($0)) }))
+        case .point:
+            let point = draft.point(param.id,0)
+            HStack {
+                Text("X")
+                ValueScrubber(value: point.x*100,range: 0...100,step: 0.1,unit:"%",
+                              onChange: { edit(param,.point(Animated(Vec2($0/100,point.y)))) },controlHeight:42)
+                Text("Y")
+                ValueScrubber(value: point.y*100,range: 0...100,step: 0.1,unit:"%",
+                              onChange: { edit(param,.point(Animated(Vec2(point.x,$0/100)))) },controlHeight:42)
+            }
+        default: EmptyView()
+        }
+    }
+
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             if let frames {
-                Image(decorative: showingBefore ? frames.before : frames.after, scale: 1)
-                    .resizable().scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: 330)
-                    .background(Theme.stage, in: RoundedRectangle(cornerRadius: 10))
-                TSSegmented(options: [(true, "Before"), (false, "After")], selection: showingBefore) { showingBefore = $0 }
-            } else if unavailable {
-                ContentUnavailableView("Preview unavailable", systemImage: "eye.slash")
-            } else {
+                compare(frames.before,frames.after)
+                TSSegmented(options: [(0,"Before"),(1,"Split"),(2,"After")], selection: mode) { mode = $0 }
+            } else if !unavailable {
                 ProgressView("Rendering preview").frame(maxHeight: .infinity)
             }
-            Text(definition.summary).font(.subheadline).foregroundStyle(Theme.textDim)
-            Spacer(minLength: 4)
-            Button("Apply Effect", action: apply).buttonStyle(PrimaryButtonStyle())
+            if unavailable {
+                Button("Retry Preview") { render() }
+                    .frame(minHeight: 44)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let selected = controls.first(where: { $0.id == picked }) ?? controls.first {
+                        HStack {
+                            Menu {
+                                ForEach(controls) { c in
+                                    Button { picked = c.id } label: {
+                                        if c.id == selected.id { Label(c.name,systemImage:"checkmark") }
+                                        else { Text(c.name) }
+                                    }
+                                }
+                            } label: {
+                                HStack { Text(selected.name); Image(systemName:"chevron.down") }
+                                    .font(.subheadline.weight(.semibold)).frame(minHeight:44)
+                            }
+                            Spacer()
+                            if rendered != draft && !unavailable { ProgressView().controlSize(.small) }
+                            Button("Reset") { edit(selected,selected.defaultValue) }.frame(minHeight:44)
+                        }
+                        control(selected).id(selected.id)
+                    }
+                    Text(definition.summary).font(.footnote).foregroundStyle(Theme.textDim)
+                }
+            }
+            .frame(maxHeight: 164)
+            Button("Apply Effect") { apply(draft) }.buttonStyle(PrimaryButtonStyle())
+                .disabled(rendered != draft || unavailable)
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.shell)
         .navigationTitle(definition.name)
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: definition.id) {
-            let source = context
-            let effect = definition.makeInstance()
-            queue.submit(token: definition.id) {
-                guard let renderer = Renderer.shared,
-                      let index = source.project.layers.firstIndex(where: { $0.id == source.layerID }) else { return (nil, nil) }
-                var after = source.project
-                after.layers[index].effects.append(effect)
-                let media: (String) -> URL = { source.store.mediaURL($0, projectID: source.root) }
-                return (renderer.renderInspectorImage(project: source.project, time: source.time, maxDimension: 360, mediaURL: media)?.cgImage,
-                        renderer.renderInspectorImage(project: after, time: source.time, maxDimension: 360, mediaURL: media)?.cgImage)
-            } apply: { result in
-                if let before = result.0, let after = result.1 { frames = (before, after) }
-                else { unavailable = true }
-            }
-        }
+        .onAppear { render() }
+        .onChange(of: draft) { _, _ in render() }
         .onDisappear { queue.invalidate() }
+    }
+
+    private func render() {
+        let source = context, effect = draft
+        let baseline = frames?.before
+        unavailable = false
+        queue.submit(token: UUID().uuidString) {
+            guard let renderer = Renderer.shared,
+                  let index = source.project.layers.firstIndex(where: { $0.id == source.layerID }) else { return (nil,nil) }
+            var after = source.project
+            after.layers[index].effects.append(effect)
+            let media: (String) -> URL = { source.store.mediaURL($0, projectID: source.root) }
+            let before = baseline ?? renderer.renderInspectorImage(project: source.project, time: source.time,
+                                                                  maxDimension: 540, mediaURL: media)?.cgImage
+            return (before,renderer.renderInspectorImage(project: after,time: source.time,maxDimension: 540,mediaURL: media)?.cgImage)
+        } apply: { result in
+            if let before = result.0, let after = result.1 {
+                frames = (before,after)
+                rendered = effect
+            } else { unavailable = true }
+        }
     }
 }
 

@@ -4,6 +4,24 @@ import UIKit
 
 /// Anti-stub tests: every registered effect must visibly change the image, and every control must do something.
 final class EffectTests: XCTestCase {
+    @MainActor func testApplyReviewedGlassAsOneUndoableChange() throws {
+        let project = scene(effect:nil)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let state = EditorState(project: project, store: ProjectStore(root: folder))
+        state.select(project.layers[1].id)
+        var draft = EffectRegistry.impactGlass.makeInstance()
+        draft.params["origin"] = .point(Animated(Vec2(0.18,0.74)))
+        draft.params["progress"] = .number(Animated(37.0))
+        draft.params["holdGlass"] = .toggle(true)
+        XCTAssertTrue(state.project.layers[1].effects.isEmpty)
+        state.addAuditionedEffect(EffectRegistry.impactGlass, instance: draft)
+        XCTAssertEqual(state.project.layers[1].effects,[draft])
+        state.undo()
+        XCTAssertTrue(state.project.layers[1].effects.isEmpty)
+        state.redo()
+        XCTAssertEqual(state.project.layers[1].effects,[draft])
+    }
+
     func testImpactGlassCoverageAndFractureHold() throws {
         let r = try renderer()
         var e = EffectRegistry.impactGlass.makeInstance()
