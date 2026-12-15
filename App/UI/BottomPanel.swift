@@ -266,6 +266,7 @@ struct NumberField: View {
     var followsExternalEdits = false
     let onCommit: (Double) -> Void
     @State private var editing = false
+    @FocusState private var numberFocused: Bool
     @State private var text = ""
     @State private var dragBase: Double?
     /// The dragged value, shown right away so the number always follows the finger.
@@ -281,6 +282,13 @@ struct NumberField: View {
                     editing = false
                 })
                 .keyboardType(.numbersAndPunctuation)
+                .submitLabel(.done)
+                .focused($numberFocused)
+                .accessibilityIdentifier("number-input-\(label)")
+                .task {
+                    await Task.yield()
+                    if !Task.isCancelled { numberFocused = true }
+                }
                 .font(.system(size: 13, weight: .semibold, design: .monospaced))
                 .foregroundStyle(Theme.accentGlow)
             } else {

@@ -50,11 +50,18 @@ final class AnimationTimingUITests: XCTestCase {
         XCTAssertTrue(app.buttons["1.000s → 1.000s"].waitForExistence(timeout: 3))
         let source = app.descendants(matching: .any)["number-Source seconds"].firstMatch
         XCTAssertTrue(source.waitForExistence(timeout: 3))
-        for _ in 0..<8 { if source.isHittable { break }; scrollPanel(scroll, up: true) }
+        for _ in 0..<8 {
+            let viewport = scroll.frame.insetBy(dx: 0, dy: 12)
+            let position = CGPoint(x: source.frame.midX, y: source.frame.midY)
+            if source.isHittable, viewport.contains(position) { break }
+            scrollPanel(scroll, up: true)
+        }
+        XCTAssertTrue(scroll.frame.contains(CGPoint(x: source.frame.midX, y: source.frame.midY)))
         source.tap()
-        let field = app.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 3))
-        field.tap(); field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "2\n")
+        let field = app.textFields["number-input-Source seconds"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8), "Tapping the number should focus its input.")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "2\n")
         XCTAssertTrue(app.buttons["1.000s → 2.000s"].waitForExistence(timeout: 5))
         let point = app.descendants(matching: .any)["Source key at 1.000 seconds"].firstMatch
         XCTAssertTrue(point.exists)
