@@ -16,7 +16,7 @@ final class AMImportTests: XCTestCase {
         XCTAssertEqual(r.project.duration, 2.283, accuracy: 0.01)
         XCTAssertEqual(r.project.layers.count, 4)
         let ids = Set(r.project.layers.flatMap { $0.effects.map(\.typeID) })
-        XCTAssertTrue(ids.contains("source.unavailable.am.com.alightcreative.effects.shake2"), "source shake missing: \(ids)")
+        XCTAssertTrue(ids.contains("source.am.v1.com.alightcreative.effects.shake2"), "source shake missing: \(ids)")
         XCTAssertTrue(ids.contains("source.am.v1.com.alightcreative.effects.oscillate3"))
         XCTAssertTrue(r.project.layers.contains { $0.motionBlur })
         let first = try XCTUnwrap(r.project.layers.min(by: { $0.inPoint < $1.inPoint }))
@@ -25,16 +25,50 @@ final class AMImportTests: XCTestCase {
         XCTAssertTrue(tile.bool("mirror"))
         XCTAssertEqual(tile.keyframeTimes.last ?? -1, 0.582 * 1.003239, accuracy: 1e-8)
         let shake = try XCTUnwrap(r.project.layers.flatMap(\.effects).first {
-            $0.typeID == "source.unavailable.am.com.alightcreative.effects.shake2"
+            $0.typeID == "source.am.v1.com.alightcreative.effects.shake2"
         })
         let magnitudes = r.project.layers.flatMap(\.effects).filter { $0.typeID == shake.typeID }
             .flatMap { $0.imported?.properties.flatMap(\.children) ?? [] }.filter { $0.attributes?["name"] == "mag" }
         XCTAssertTrue(magnitudes.contains { $0.children.count >= 2 && $0.children.contains { $0.attributes?["e"]?.hasPrefix("cubicBezier") == true } })
-        XCTAssertNil(EffectRegistry.definition(shake.typeID))
+        XCTAssertNotNil(EffectRegistry.definition(shake.typeID))
+        let all = r.project.layers.flatMap(\.effects)
+        XCTAssertEqual(all.filter { $0.typeID == shake.typeID && $0.imported?.support == .approximation }.count, 12)
+        XCTAssertEqual(all.filter { $0.typeID == "source.am.v1.com.alightcreative.effects.scaleassist" }.count, 2)
+        XCTAssertTrue(all.contains { $0.typeID == shake.typeID && !$0.keyframeTimes.isEmpty })
         // Layers are back-to-back in time (AM startTime/endTime in ms).
         let sorted = r.project.layers.sorted { $0.inPoint < $1.inPoint }
         XCTAssertEqual(sorted.first?.inPoint ?? -1, 0, accuracy: 0.001)
         XCTAssertEqual(sorted.last?.outPoint ?? 0, 2.283, accuracy: 0.01)
+    }
+
+    func testSourceAxisAndDirectionalShake() throws {
+        let xml = """
+        <scene width="1080" height="1080" fps="60" totalTime="2000">
+          <text id="1" startTime="0" endTime="2000"><content>Test</content>
+            <effect id="com.alightcreative.effects.scaleassist">
+              <property name="axis" value="3"/><property name="scale" value="1.4"/><property name="damp" value="0.5"/>
+            </effect>
+            <effect id="com.alightcreative.effects.shake2">
+              <property name="angle" value="90"/><property name="slack" value="0"/>
+              <property name="zshake" value="20"/><property name="seed" value="0.37"/>
+            </effect>
+          </text>
+        </scene>
+        """
+        let project = try AMImporter.load(data: Data(xml.utf8), fallbackName: "Motion").project
+        var layer = try XCTUnwrap(project.layers.first)
+        let a = Renderer.transformOffsets(layer, time: 0.3)
+        XCTAssertEqual(a.ds, 1.4, accuracy: 1e-7)
+        XCTAssertEqual(a.sy, 0.8, accuracy: 1e-7)
+        XCTAssertEqual(a.dx, 0, accuracy: 1e-7)
+        XCTAssertNotEqual(a.dy, Renderer.transformOffsets(layer, time: 0.6).dy)
+        XCTAssertNotEqual(a.dz, 0)
+        XCTAssertEqual(a.dy, Renderer.transformOffsets(layer, time: 0.3).dy)
+        for i in layer.effects.indices { layer.effects[i].isEnabled = false }
+        let off = Renderer.transformOffsets(layer, time: 0.3)
+        XCTAssertEqual(off.sy, 1)
+        XCTAssertEqual(off.dy, 0)
+        XCTAssertEqual(off.dz, 0)
     }
 
     func testBigEffectsEditImportsMostEffects() throws {

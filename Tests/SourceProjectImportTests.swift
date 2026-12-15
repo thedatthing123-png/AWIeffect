@@ -166,8 +166,9 @@ final class SourceProjectImportTests: XCTestCase {
         XCTAssertEqual(title.effects.first?.isEnabled, false)
         let displacement = try XCTUnwrap(title.effects.last)
         XCTAssertEqual(displacement.imported?.sourceID, "alightMotion:com.alightcreative.effects.randomdisplace")
-        XCTAssertEqual(displacement.imported?.support, .unavailable)
-        XCTAssertNil(EffectRegistry.definition(displacement.typeID))
+        XCTAssertEqual(displacement.imported?.support, .approximation)
+        XCTAssertEqual(displacement.typeID, "source.am.v2.com.alightcreative.effects.randomdisplace")
+        XCTAssertNotNil(EffectRegistry.definition(displacement.typeID))
         let evolution = displacement.imported?.properties.flatMap(\.children).first { $0.attributes?["name"] == "evolution" }
         XCTAssertEqual(evolution?.children.last?.attributes?["v"], "3.5")
         XCTAssertNotNil(EffectRegistry.definition("source.am.v1.com.alightcreative.effects.randomdisplace"))

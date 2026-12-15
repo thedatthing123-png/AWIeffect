@@ -28,7 +28,8 @@ extension Renderer {
             // Walk child -> parent, multiplying each parent on the left.
             matrix = own * toAnchor * matrix
             rotation += layer.transform.rotation.value(at: time) + offsets.dr
-            let localScale = layer.transform.scale.value(at: time) * (offsets.ds * 0.01)
+            let raw = layer.transform.scale.value(at: time)
+            let localScale = Vec2(raw.x * offsets.ds,raw.y * offsets.sy) * 0.01
             scale = Vec2(scale.x * localScale.x, scale.y * localScale.y)
             chain = layer.parentID
         }
@@ -52,11 +53,12 @@ extension Renderer {
                 let anchor = layer.transform.anchor.value(at: time)
                 let toAnchor = simd_double3x3(columns: (SIMD3(1,0,0),SIMD3(0,1,0),SIMD3(anchor.x,anchor.y,1)))
                 let effects = transformOffsets(layer,time: time)
-                let scale = layer.transform.scale.value(at: time)*(effects.ds*0.01)
+                let raw = layer.transform.scale.value(at: time)
+                let scale = Vec2(raw.x * effects.ds,raw.y * effects.sy) * 0.01
                 let result = (m: parent.m*layerMatrix(layer,time: time,renderScale: 1)*toAnchor,
                               rot: parent.rot+layer.transform.rotation.value(at: time)+effects.dr,
                               scale: Vec2(parent.scale.x*scale.x,parent.scale.y*scale.y),
-                              z: parent.z+layer.transform.positionZ.value(at: time))
+                              z: parent.z+layer.transform.positionZ.value(at: time)+effects.dz)
                 frames[layer.id] = result; parent = result
             }
         }
@@ -143,7 +145,7 @@ extension Renderer {
         var z = 0.0, walk = id, visited = Set<UUID>()
         let nodes = Dictionary((p.layers+(p.parentContext ?? [])).map { ($0.id,$0) },uniquingKeysWith: { a,_ in a })
         while let current = walk,visited.insert(current).inserted,let parent = nodes[current] {
-            z += parent.transform.positionZ.value(at: time)
+            z += parent.transform.positionZ.value(at: time) + transformOffsets(parent,time:time).dz
             walk = parent.parentID
         }
         return z

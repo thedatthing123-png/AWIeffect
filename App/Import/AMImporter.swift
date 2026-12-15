@@ -159,6 +159,9 @@ enum AMImporter {
     // MARK: Effects
 
     private static let hostEffectIDs: [String: String] = [
+        "com.alightcreative.effects.shake2": "shake2",
+        "com.alightcreative.effects.scaleassist": "scaleassist",
+        "com.alightcreative.effects.randomdisplace": "randomdisplace",
         "com.alightcreative.effects.oscillate3": "oscillate",
         "com.alightcreative.effects.motionblur": "motionblur",
         "com.alightcreative.effects.motionblur4": "motionblur",
@@ -191,10 +194,10 @@ enum AMImporter {
                 layer.effects.append(saved)
             } else {
                 for i in stackStart..<layer.effects.count {
-                    layer.effects[i].typeID = ImportedEffectRenderers.alightMotionTypeID(full)
+                    layer.effects[i].typeID = base == "randomdisplace" ? "source.am.v2." + full : ImportedEffectRenderers.alightMotionTypeID(full)
                     layer.effects[i].isEnabled = enabled
                     layer.effects[i].imported = ImportedEffect(format: .alightMotion, matchName: full,
-                        displayName: entry?.item ?? full, support: .nativeAdapter,
+                        displayName: entry?.item ?? full, support: entry?.status == .approximate ? .approximation : .nativeAdapter,
                         properties: [original], phaseOrigin: inPoint)
                 }
             }
@@ -214,7 +217,8 @@ enum AMImporter {
             layer.effects.append(e)
         }
         let name = layer.name
-        if let reference, let definition = EffectRegistry.definition(reference.id) {
+        if let reference {
+            let definition = reference.definition
             var instance = definition.makeInstance()
             for parameter in reference.parameters {
                 let control = parameter.definition
@@ -256,6 +260,24 @@ enum AMImporter {
             return
         }
         switch base {
+        case "shake2":
+            make(EffectRegistry.xmlShake, ["freq":num("freq"),"mag":num("mag"),"seed":num("seed"),
+                 "evolution":num("evolution"),"angle":num("angle"),"slack":num("slack"),"zshake":num("zshake")])
+            report.add(name,"Auto-Shake",.approximate,"Source controls and clock retained. Random path may differ.")
+        case "randomdisplace":
+            make(EffectRegistry.xmlDisplace, ["mag":num("mag"),"evolution":num("evolution"),
+                 "seed":num("seed"),"scatter":num("scatter")])
+            report.add(name,"Random Displacement",.approximate,"Position-dependent source controls. Noise may differ.")
+        case "scaleassist":
+            make(EffectRegistry.xmlScale, ["scale":num("scale"),"damp":num("damp")])
+            if let axis = props["axis"], var effect = layer.effects.last {
+                importDiscrete(axis,key:"axis",inPoint:inPoint,length:length,into:&effect,value:ParamValue.choice) {
+                    guard let n = Int($0), (0...3).contains(n) else { return nil }
+                    return n
+                }
+                layer.effects[layer.effects.count-1] = effect
+            }
+            report.add(name,"Scale Assist",.native,"Source axis and damping applied separately.")
         case "oscillate":
             let direction = props["direction"]
             let hasDepthMode = ((direction?["value"]).flatMap(Int.init) ?? 0) != 0

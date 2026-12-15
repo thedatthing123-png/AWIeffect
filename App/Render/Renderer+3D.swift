@@ -47,7 +47,8 @@ extension Renderer {
         let t = cam.transform
         let pos = t.position.value(at: time)
         let opts = cam.camera ?? CameraOptions()
-        let origin = SIMD3(pos.x, pos.y, t.positionZ.value(at: time))
+        let fx = transformOffsets(cam, time: time)
+        let origin = SIMD3(pos.x + fx.dx, pos.y + fx.dy, t.positionZ.value(at: time) + fx.dz)
         var aim = matrix_identity_double4x4
         if let target = opts.pointOfInterest?.value(at: time) {
             let vector = SIMD3(target.x, target.y, opts.pointOfInterestZ?.value(at: time) ?? 0) - origin
@@ -66,7 +67,7 @@ extension Renderer {
         // Older 2D cameras were created at Z=0, before camera depth was used.
         // Preserve their neutral view while explicit depth keys retain dolly behavior.
         if opts.affects2D && !t.positionZ.isAnimated && t.positionZ.staticValue == 0 {
-            state.world.columns.3.z = -state.zoom
+            state.world.columns.3.z = -state.zoom + fx.dz
         }
         if opts.affects2D { state.view2D = view2D(cam, project: p, time: time); state.projects2DDepth = true }
         return state
@@ -78,7 +79,7 @@ extension Renderer {
         let fx = transformOffsets(cam, time: time)
         let pos = cam.transform.position.value(at: time) + Vec2(fx.dx, fx.dy)
         let raw = cam.transform.scale.value(at: time)
-        let sc = Vec2(raw.x * fx.ds / 100, raw.y * fx.ds / 100)
+        let sc = Vec2(raw.x * fx.ds / 100, raw.y * fx.sy / 100)
         let r = -(cam.transform.rotation.value(at: time) + fx.dr) * .pi / 180
         let cx = Double(p.width) / 2, cy = Double(p.height) / 2
         guard pos.x.isFinite, pos.y.isFinite, sc.x.isFinite, sc.y.isFinite, r.isFinite, abs(sc.x) > 1e-4, abs(sc.y) > 1e-4 else { return matrix_identity_double3x3 }
@@ -95,8 +96,9 @@ extension Renderer {
         let fx = transformOffsets(layer, time: time)
         let pos = t.position.value(at: time) + Vec2(fx.dx, fx.dy)
         let anc = t.anchor.value(at: time)
-        let sc = t.scale.value(at: time) * fx.ds
-        let T = CameraState.translation(SIMD3(pos.x, pos.y, t.positionZ.value(at: time)))
+        let raw = t.scale.value(at: time)
+        let sc = Vec2(raw.x * fx.ds, raw.y * fx.sy)
+        let T = CameraState.translation(SIMD3(pos.x, pos.y, t.positionZ.value(at: time) + fx.dz))
         let R = CameraState.rotation(x: t.rotationX.value(at: time), y: t.rotationY.value(at: time), z: t.rotation.value(at: time) + fx.dr)
         let S = simd_double4x4(diagonal: SIMD4(sc.x / 100, sc.y / 100, 1, 1))
         let A = CameraState.translation(SIMD3(-anc.x, -anc.y, 0))

@@ -38,8 +38,11 @@ enum ImportedEffectRenderers {
     }
 
     static func alightMotionRendererID(forTypeID id: String) -> String? {
+        if id == "source.am.v2.com.alightcreative.effects.randomdisplace" { return EffectRegistry.xmlDisplace.id }
         if id.hasPrefix(alightMotionPrefix) {
             let sourceID = String(id.dropFirst(alightMotionPrefix.count))
+            if sourceID == "com.alightcreative.effects.shake2" { return EffectRegistry.xmlShake.id }
+            if sourceID == "com.alightcreative.effects.scaleassist" { return EffectRegistry.xmlScale.id }
             if sourceID == "com.alightcreative.effects.oscillate3" { return EffectRegistry.importedOscillate.id }
             if sourceID == "com.alightcreative.effects.randomdisplace" { return EffectRegistry.importedRandomDisplacement.id }
             return xmlFragments[sourceID]?.id

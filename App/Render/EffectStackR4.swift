@@ -144,6 +144,9 @@ extension EffectRegistry {
     /// The definition without the R4 wrapping (for its parameter list).
     static func rawDefinition(_ id: String) -> EffectDefinition? {
         let rendererID = ImportedEffectRenderers.alightMotionRendererID(forTypeID: id) ?? id
+        if rendererID == xmlDisplace.id { return xmlDisplace }
+        if rendererID == xmlShake.id { return xmlShake }
+        if rendererID == xmlScale.id { return xmlScale }
         if rendererID == importedOscillate.id { return importedOscillate }
         if rendererID == importedRandomDisplacement.id { return importedRandomDisplacement }
         if let adapter = ImportedEffectRenderers.adapter(forTypeID: id) { return adapter }

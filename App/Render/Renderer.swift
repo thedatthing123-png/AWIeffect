@@ -561,12 +561,33 @@ final class Renderer {
     // MARK: Transforms
 
     /// Sum of transform-stage effects (shake) at `time`.
-    static func transformOffsets(_ layer: Layer, time: Double) -> (dx: Double, dy: Double, dr: Double, ds: Double) {
-        var o = (dx: 0.0, dy: 0.0, dr: 0.0, ds: 1.0)
+    static func transformOffsets(_ layer: Layer, time: Double) -> (dx: Double, dy: Double, dr: Double, ds: Double, sy: Double, dz: Double) {
+        var o = (dx: 0.0, dy: 0.0, dr: 0.0, ds: 1.0, sy: 1.0, dz: 0.0)
         for e in layer.effects where e.isEnabled {
             guard let def = EffectRegistry.definition(e.typeID), case .transform(let f) = def.stage else { continue }
+            if def.id == EffectRegistry.xmlScale.id || def.id == EffectRegistry.xmlShake.id || def.id == EffectRegistry.xmlDisplace.id {
+                guard !EffectStackR4.isMuted(e) else { continue }
+                let mix = EffectStackR4.mix(e,time) / 100
+                let resolved = EffectStackR4.resolved(e,at:time) ?? e
+                if def.id == EffectRegistry.xmlScale.id {
+                    let scale = AMSourceMotion.factors(resolved,time)
+                    o.ds *= 1 + (scale.x-1)*mix
+                    o.sy *= 1 + (scale.y-1)*mix
+                } else if def.id == EffectRegistry.xmlDisplace.id {
+                    let pos = layer.transform.position.value(at: time) + Vec2(o.dx,o.dy)
+                    let offset = AMSourceMotion.displacement(resolved,time,pos)
+                    o.dx += offset.x*mix
+                    o.dy += offset.y*mix
+                } else {
+                    let shake = AMSourceMotion.shake(resolved,time)
+                    o.dx += shake.0*mix
+                    o.dy += shake.1*mix
+                    o.dz += shake.2*mix
+                }
+                continue
+            }
             let r = f(e, time)
-            o.dx += r.0; o.dy += r.1; o.dr += r.2; o.ds *= r.3
+            o.dx += r.0; o.dy += r.1; o.dr += r.2; o.ds *= r.3; o.sy *= r.3
         }
         return o
     }
@@ -574,10 +595,11 @@ final class Renderer {
     /// Forward affine (layer local px, centered) -> comp px at render scale.
     static func layerMatrix(_ layer: Layer, time: Double, renderScale: Double, includeEffects: Bool = true) -> simd_double3x3 {
         let t = layer.transform
-        let fx = includeEffects ? transformOffsets(layer, time: time) : (0, 0, 0, 1)
+        let fx = includeEffects ? transformOffsets(layer, time: time) : (0, 0, 0, 1, 1, 0)
         let pos = t.position.value(at: time) + Vec2(fx.0, fx.1)
         let anc = t.anchor.value(at: time)
-        let sc = t.scale.value(at: time) * fx.3
+        let raw = t.scale.value(at: time)
+        let sc = Vec2(raw.x * fx.3, raw.y * fx.4)
         let rot = (t.rotation.value(at: time) + fx.2) * .pi / 180
         let T = simd_double3x3(columns: (SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(pos.x, pos.y, 1)))
         let R = simd_double3x3(columns: (SIMD3(cos(rot), sin(rot), 0), SIMD3(-sin(rot), cos(rot), 0), SIMD3(0, 0, 1)))
@@ -1497,8 +1519,12 @@ final class Renderer {
                 var carrier = layer; carrier.fill = Animated(.white)
                 let angle = offset.dr * .pi / 180
                 let matrix = simd_double3x3(columns: (SIMD3(cos(angle) * offset.ds, sin(angle) * offset.ds, 0),
-                    SIMD3(-sin(angle) * offset.ds, cos(angle) * offset.ds, 0),
+                    SIMD3(-sin(angle) * offset.sy, cos(angle) * offset.sy, 0),
                     SIMD3(Double(current.width) / 2 + offset.dx * renderScale, Double(current.height) / 2 + offset.dy * renderScale, 1)))
+                if abs(offset.ds) < 1e-8 || abs(offset.sy) < 1e-8 {
+                    current = transformed
+                    continue
+                }
                 if tiledEdges != 0 {
                     let inv = matrix.inverse
                     var params = EffectParams()
