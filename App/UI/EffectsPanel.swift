@@ -564,6 +564,7 @@ struct EffectsPanel: View {
                 let shown = EffectStackR4.resolved(e, at: state.currentTime) ?? e
                 ForEach(def.params.filter { pd in
                     guard def.id != EffectRegistry.grade.id else { return false }
+                    if def.id == "awi.ignition", pd.id == "protectSource" { return shown.choice("fuel") == 0 }
                     if def.id == "awi.edgeCurrent", (pd.id == "spill" || pd.id == "halo") { return shown.bool("filament") }
                     if def.id == "awi.impactGlass" { return EffectRegistry.glassControlVisible(pd.id, in: shown) }
                     guard ReferenceFragmentControls.isVisible(pd.id, effect: shown, time: state.currentTime) else { return false }
@@ -983,6 +984,7 @@ private struct EffectAuditionPanel: View {
 
     private var controls: [ParamDef] {
         definition.params.filter { param in
+            if definition.id == "awi.ignition", param.id == "protectSource" { return draft.choice("fuel") == 0 }
             if definition.id == "awi.edgeCurrent", (param.id == "spill" || param.id == "halo") { return draft.bool("filament") }
             if definition.id == "awi.impactGlass", !EffectRegistry.glassControlVisible(param.id, in: draft) { return false }
             switch param.kind {

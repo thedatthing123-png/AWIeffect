@@ -14,8 +14,29 @@ static float elementalHash(float2 cell) {
     return fract((p.x + p.y) * p.z);
 }
 
+// Integrate optical depth before the exponential. Fixed ray steps produce
+// concentric copies of the same obstruction. Stratify the taps and reconstruct
+// only visibility at reduced resolution; the actual contour stays full size.
+kernel void fxBacklightDensity(texture2d<half, access::sample> src [[texture(0)]],
+                               texture2d<half, access::write> dst [[texture(1)]],
+                               constant ElementalParams& p [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    float2 pixel = (float2(gid)+.5f)*float2(src.get_width(),src.get_height())/float2(dst.get_width(),dst.get_height());
+    float2 ray = p.a.xy+p.b.xy*p.a.zw-pixel;
+    float density = 0.f;
+    // Stable offsets on the pixel grid avoid temporal fizz when the light moves.
+    float phase = fract(52.982f*fract(dot(float2(gid),float2(.06711056f,.00583715f))));
+    for (uint i=0;i<40;i++) {
+        float u = (float(i)+fract(phase+float(i)*.618034f))/40.f;
+        float coverage = float(src.sample(elementalSampler,pixel+ray*u).a);
+        density += coverage*(.65f+.70f*u);
+    }
+    dst.write(half4(half(density/40.f),0,0,0),gid);
+}
+
 kernel void fxBacklightScatter(texture2d<half, access::sample> src [[texture(0)]],
                                texture2d<half, access::write> dst [[texture(1)]],
+                               texture2d<half, access::sample> density [[texture(2)]],
                                constant ElementalParams& p [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
     const float2 pixel = float2(gid) + 0.5;
@@ -28,13 +49,15 @@ kernel void fxBacklightScatter(texture2d<half, access::sample> src [[texture(0)]
     const float cloud = exp(-pow(distance / max(p.b.z, 0.01), 1.65) * p.b.w);
     if (cloud < 0.003 || (source.a == 0.0 && p.d.w == 0.0)) { dst.write(half4(source), gid); return; }
     float transmission = 1.0;
-    if (p.d.z > 0) {
-        float blocked = 0.0;
-        for (uint i = 1; i <= 12; ++i) {
-            const float u = float(i) / 13.0;
-            blocked += float(src.sample(elementalSampler, pixel + ray * u).a) * (0.65 + u * 0.7);
-        }
-        transmission = exp(-blocked * p.d.z * 0.48);
+    if (p.d.z > 0 && p.d.x > 0) {
+        constexpr sampler smp(coord::normalized,address::clamp_to_edge,filter::linear);
+        float2 at = pixel/float2(src.get_width(),src.get_height());
+        float2 stepUV = .64f/float2(density.get_width(),density.get_height());
+        float2 crossStep = stepUV*float2(1.f,-1.f);
+        float sum = float(density.sample(smp,at).r)*.36f;
+        sum += .16f*(float(density.sample(smp,at+stepUV).r)+float(density.sample(smp,at-stepUV).r));
+        sum += .16f*(float(density.sample(smp,at+crossStep).r)+float(density.sample(smp,at-crossStep).r));
+        transmission = exp(-sum*p.d.z*5.76f);
     }
     const float edgeStep = max(1.0, min(size.x, size.y) * 0.014);
     const float2 direction = ray / max(1.0, length(ray));
@@ -345,7 +368,16 @@ kernel void fxIgnitionPrint(texture2d<half,access::read> src [[texture(0)]],
     float4 base = float4(src.read(gid));
     float4 flame = float4(fire.sample(smp,uv));
     float4 mist = float4(glow.sample(smp,uv));
-    float4 c = p.i.y ? elementalOver(base,flame) : elementalOver(flame,base);
+    // Preserve internal texture in the fuel. Bright paper, sky and hair
+    // should feed the plume without turning into one opaque white paint fill.
+    if (p.i.x == 0u) {
+        float luminance = dot(base.rgb,float3(.2126f,.7152f,.0722f));
+        float holdout = smoothstep(max(0.f,p.b.x-.22f),p.b.x+.07f,luminance);
+        float protection = float(p.i.y >> 1u)/1000.f;
+        flame *= 1.f-protection*holdout;
+        mist *= 1.f-protection*holdout*.85f;
+    }
+    float4 c = (p.i.y & 1u) ? elementalOver(base,flame) : elementalOver(flame,base);
     float spill = as_type<float>(p.i.z);
     float4 bloom = 1.f-exp(-mist*spill);
     c += (1.f-saturate(c))*bloom;

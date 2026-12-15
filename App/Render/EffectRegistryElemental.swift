@@ -10,6 +10,7 @@ extension EffectRegistry {
         params: [
             .choice("fuel", "Ignite", ["Highlights", "Edge", "Alpha"], 0),
             .number("threshold", "Ignition Point", 55, 0, 100, unit: "%"),
+            .number("protectSource", "Preserve Highlights", 82, 0, 100, unit: "%"),
             .angle("direction", "Rise", -90),
             .number("height", "Flame Height", 95, 1, 480, unit: "px"),
             .number("wind", "Crosswind", 12, -100, 100, unit: "%"),
@@ -37,7 +38,8 @@ extension EffectRegistry {
             p.c = ctx.effect.color("tip",ctx.time).simd
             p.d = ctx.effect.color("core",ctx.time).simd
             p.i.x = UInt32(clamping:ctx.effect.choice("fuel"))
-            p.i.y = ctx.effect.bool("behind") ? 1 : 0
+            let preserve = ctx.effect.value("protectSource") == nil ? 0 : ctx.num("protectSource")
+            p.i.y = (UInt32(clamping:Int((preserve*10).rounded())) << 1) | (ctx.effect.bool("behind") ? 1 : 0)
             p.i.z = Float(ctx.num("glow")/100).bitPattern
             p.i.w = Float(ctx.num("mix")/100).bitPattern
             let factor = max(1, (max(ctx.width,ctx.height)+959)/960)
@@ -113,7 +115,20 @@ extension EffectRegistry {
             params.c = SIMD4(Float(tint.r), Float(tint.g), Float(tint.b), Float(tint.a * ctx.num("intensity") / 100))
             params.d = SIMD4(Float(ctx.num("haze") / 100), Float(ctx.num("rim") / 100), Float(ctx.num("occlusion") / 100),
                              ctx.effect.bool("extend") ? 1 : 0)
-            return elementalPass("fxBacklightScatter", ctx, params)
+            var visibility = ctx.input
+            if params.d.z > 0, params.d.x > 0 {
+                let scale = min(0.5,960.0/Double(max(1,max(ctx.width,ctx.height))))
+                let w = max(1,Int(ceil(Double(ctx.width)*scale)))
+                let h = max(1,Int(ceil(Double(ctx.height)*scale)))
+                let field = ctx.pool.acquire(width:w,height:h,format:.r16Float)
+                if field.width == w, field.height == h {
+                    ctx.gpu.run("fxBacklightDensity",ctx.cb,textures:[ctx.input,field],params:params,grid:field)
+                    visibility = field
+                } else { params.d.z = 0 }
+            }
+            let out = ctx.temp()
+            ctx.gpu.run("fxBacklightScatter",ctx.cb,textures:[ctx.input,out,visibility],params:params,grid:out)
+            return out
         })
 
     private static let waterlineReveal = EffectDefinition(
