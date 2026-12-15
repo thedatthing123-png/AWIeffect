@@ -122,33 +122,53 @@ final class ExportTests: XCTestCase {
     }
 
     func testEnhancePreviewAndDeliveryPreserveAudioDurationAndDimensions() async throws {
+        try await checkEnhancement(factor: 1, comparison: false)
+    }
+
+    func testEnhanceOriginalMotionComparison() async throws {
+        try await checkEnhancement(factor: 1, comparison: true)
+    }
+
+    func testEnhanceDoubleTemporalPreviewAndDelivery() async throws {
+        try await checkEnhancement(factor: 2, comparison: false)
+    }
+
+    func testEnhanceDoubleTemporalMotionComparison() async throws {
+        try await checkEnhancement(factor: 2, comparison: true)
+    }
+
+    // Run each encoder path independently so a slow comparison can be diagnosed
+    // separately from an audio mux timeout. Each still processes the entire clip.
+    private func checkEnhancement(factor: Int, comparison: Bool) async throws {
         let (p, media) = try project(withAudio: true)
         let source = try await export(p, media, ExportSettings())
         defer { try? FileManager.default.removeItem(at: source) }
         let clip = try await VideoEnhancer.Clip.read(source)
-        for factor in [1, 2] {
-            var settings = EnhanceSettings()
-            settings.doubleSize = factor == 2
-            settings.temporal = factor == 2 ? 0.75 : 0
-            let preview = try await VideoEnhancer.run(clip, settings: settings, previewAt: 0.5) { _ in }
-            defer { try? FileManager.default.removeItem(at: preview) }
-            let pair = try XCTUnwrap(UIImage(contentsOfFile: preview.path)?.cgImage)
-            XCTAssertEqual(pair.width, clip.width * factor * 2)
-            XCTAssertEqual(pair.height, clip.height * factor)
+        var settings = EnhanceSettings()
+        settings.doubleSize = factor == 2
+        settings.temporal = factor == 2 ? 0.75 : 0
+        if comparison {
             let motion = try await VideoEnhancer.run(clip, settings: settings, motionAt: clip.duration) { _ in }
             defer { try? FileManager.default.removeItem(at: motion) }
-            let comparison = try await VideoEnhancer.Clip.read(motion)
-            XCTAssertEqual(comparison.duration, min(2, clip.duration), accuracy: 1.0 / 30)
-            XCTAssertEqual(comparison.width, clip.width * factor)
-            let movie = try await VideoEnhancer.run(clip, settings: settings) { _ in }
-            defer { try? FileManager.default.removeItem(at: movie) }
-            let output = try await VideoEnhancer.Clip.read(movie)
-            XCTAssertEqual(output.width, clip.width * factor)
-            XCTAssertEqual(output.height, clip.height * factor)
-            XCTAssertEqual(output.duration, clip.duration, accuracy: 1.0 / 30)
-            let audio = try await AVURLAsset(url: movie).loadTracks(withMediaType: .audio)
-            XCTAssertEqual(audio.count, 1)
+            let comparisonClip = try await VideoEnhancer.Clip.read(motion)
+            XCTAssertEqual(comparisonClip.duration, min(2, clip.duration), accuracy: 1.0 / 30)
+            XCTAssertEqual(comparisonClip.width, clip.width * factor)
+            XCTAssertEqual(comparisonClip.height, clip.height * factor)
+            return
         }
+        let preview = try await VideoEnhancer.run(clip, settings: settings, previewAt: 0.5) { _ in }
+        defer { try? FileManager.default.removeItem(at: preview) }
+        let pair = try XCTUnwrap(UIImage(contentsOfFile: preview.path)?.cgImage)
+        XCTAssertEqual(pair.width, clip.width * factor * 2)
+        XCTAssertEqual(pair.height, clip.height * factor)
+        let movie = try await VideoEnhancer.run(clip, settings: settings) { _ in }
+        defer { try? FileManager.default.removeItem(at: movie) }
+        let output = try await VideoEnhancer.Clip.read(movie)
+        XCTAssertEqual(output.width, clip.width * factor)
+        XCTAssertEqual(output.height, clip.height * factor)
+        XCTAssertEqual(output.duration, clip.duration, accuracy: 1.0 / 30)
+        let audio = try await AVURLAsset(url: movie).loadTracks(withMediaType: .audio)
+        XCTAssertEqual(audio.count, 1)
     }
 
     func testClippedExportRangesAndResultIsolation() {

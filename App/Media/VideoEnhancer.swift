@@ -124,6 +124,9 @@ enum VideoEnhancer {
         let duration: Double
         let transform: CGAffineTransform
         let hardware: Bool
+        // Reuse the compiled filters between scrubs, comparisons and delivery.
+        // The context lives only as long as this clip. Each job owns its history.
+        fileprivate let renderContext = CIContext(options: [.cacheIntermediates: false])
 
         static func read(_ url: URL) async throws -> Clip {
             let asset = AVURLAsset(url: url)
@@ -184,7 +187,7 @@ enum VideoEnhancer {
         }
         guard reader.startReading() else { throw reader.error ?? Failure.source }
         defer { reader.cancelReading() }
-        let context = CIContext(options: [.cacheIntermediates: false])
+        let context = clip.renderContext
         let rect = CGRect(x: 0, y: 0, width: w, height: h)
         let folder = FileManager.default.temporaryDirectory
         let result = folder.appendingPathComponent(UUID().uuidString + (previewAt == nil ? ".mov" : ".png"))
