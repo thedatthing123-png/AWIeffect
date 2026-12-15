@@ -122,6 +122,19 @@ struct ExportSettings: Equatable {
     var bitrateMbps: Double = 40
     var start: Double = 0
     var end: Double? = nil
+
+    /// Selected layers can be time-reversed or entirely outside a trimmed parent.
+    static func clippedRange(_ a: Double, _ b: Double, duration: Double) -> Range<Double>? {
+        guard a.isFinite, b.isFinite, duration.isFinite else { return nil }
+        let lower = max(0, min(a, b)), upper = min(duration, max(a, b))
+        guard upper > lower else { return nil }
+        return lower..<upper
+    }
+
+    func hasOutput(in duration: Double) -> Bool {
+        let stop = end ?? duration
+        return stop > start && Self.clippedRange(start, stop, duration: duration) != nil
+    }
 }
 
 enum ExportError: LocalizedError {
@@ -158,6 +171,23 @@ final class Exporter {
         let requested = cancellationRequested
         cancellationLock.unlock()
         if requested { session?.cancelExport() }
+    }
+
+    // Share sheets can read a previous result long after a second render starts.
+    // Never reuse a sibling file or let a multibyte project name exhaust NAME_MAX.
+    static func fileStem(_ name: String) -> String {
+        var stem = ""
+        for character in name {
+            let part = character == "/" || character == ":" || character == "\0" ? "-" : String(character)
+            if stem.utf8.count + part.utf8.count > 144 { break }
+            stem += part
+        }
+        let clean = stem.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+        return clean.isEmpty ? "AWIeffect" : clean
+    }
+
+    static func resultURL(_ name: String, extension ext: String) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("\(fileStem(name))-\(UUID().uuidString).\(ext)")
     }
 
     static func outputSize(_ project: Project, scale: Double) -> (Int, Int) {
@@ -221,6 +251,9 @@ final class Exporter {
 
     func export(project: Project, settings: ExportSettings, mediaURL: @escaping (String) -> URL,
                 progress: @escaping (Double) -> Void) async throws -> URL {
+        guard settings.hasOutput(in: project.duration) else {
+            throw ExportError.writer("Choose a range inside the project with the out point after the in point.")
+        }
         // A single frame can synchronously recurse through groups, precomps and mattes.
         // Keep that call stack on a dedicated worker, even after the encoder suspends.
         let executor = RenderStackExecutor(name: "AWIeffect Export Renderer")
@@ -256,9 +289,7 @@ final class Exporter {
         let (w, h) = Self.outputSize(project, scale: settings.scale)
         let renderScale = Double(w) / Double(project.width)
 
-        let safeName = project.name.replacingOccurrences(of: "/", with: "-")
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(safeName)-\(UUID().uuidString).\(settings.format.fileExtension)")
-        try? FileManager.default.removeItem(at: url)
+        let url = Self.resultURL(project.name, extension: settings.format.fileExtension)
 
         // Video is written on its own first; audio is mixed separately and attached at the end, so the two
         // can never stall each other (the old "export stuck at 11-14%" bug).
@@ -301,6 +332,10 @@ final class Exporter {
         if !settings.format.isProRes { outputSettings[AVVideoCompressionPropertiesKey] = compression }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: outputSettings)
         input.expectsMediaDataInRealTime = false
+        // 120000 is divisible by the usual integer and NTSC time bases.
+        let timescale: CMTimeScale = 120_000
+        writer.movieTimeScale = timescale
+        input.mediaTimeScale = timescale
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey as String: w,
@@ -320,7 +355,6 @@ final class Exporter {
         let start = max(0, settings.start)
         let end = min(project.duration, settings.end ?? project.duration)
         let frames = max(1, Int(((end - start) * fps).rounded()))
-        let timescale = CMTimeScale(max(600, Int32(fps.rounded()) * 100))
 
         for i in 0..<frames {
             if cancelled { writer.cancelWriting(); throw ExportError.cancelled }
@@ -369,6 +403,11 @@ final class Exporter {
             }
             progress(0.9 * Double(i + 1) / Double(frames))
         }
+        if cancelled { throw ExportError.cancelled }
+        guard writer.status == .writing else { throw ExportError.writer(writer.error?.localizedDescription ?? "Video encoding stopped.") }
+        // The last submitted timestamp is the start of the last frame. A one-frame
+        // cut needs a nonzero session duration even when its sole timestamp is zero.
+        writer.endSession(atSourceTime: CMTime(seconds: Double(frames) / fps, preferredTimescale: timescale))
         input.markAsFinished()
         await writer.finishWriting()
         if cancelled { throw ExportError.cancelled }
@@ -485,6 +524,7 @@ final class Exporter {
         ain.markAsFinished()
         await writer.finishWriting()
         guard writer.status == .completed else { throw ExportError.writer(writer.error?.localizedDescription ?? "Audio encoding did not finish.") }
+        if isCancelled() || Task.isCancelled { throw ExportError.cancelled }
         completed = true
         return url
     }
@@ -498,9 +538,9 @@ final class Exporter {
                                                      isCancelled: { self.cancelled }, wav: settings.format == .audioWAV) else {
             throw ExportError.writer("There is no sound in the chosen range.")
         }
-        let safeName = project.name.replacingOccurrences(of: "/", with: "-")
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(safeName.isEmpty ? "Audio" : safeName).\(settings.format.fileExtension)")
-        try? FileManager.default.removeItem(at: url)
+        defer { if FileManager.default.fileExists(atPath: mixed.path) { try? FileManager.default.removeItem(at: mixed) } }
+        if cancelled { throw ExportError.cancelled }
+        let url = Self.resultURL(project.name, extension: settings.format.fileExtension)
         try FileManager.default.moveItem(at: mixed, to: url)
         progress(1)
         return url
@@ -515,9 +555,8 @@ final class Exporter {
         let fps = settings.fps ?? project.fps
         let start = max(0, settings.start), end = min(project.duration, settings.end ?? project.duration)
         let frames = max(1, Int(((end - start) * fps).rounded()))
-        let safeName = project.name.replacingOccurrences(of: "/", with: "-")
-        let base = safeName.isEmpty ? "frame" : safeName
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(base)-PNG.zip")
+        let base = Self.fileStem(project.name)
+        let url = Self.resultURL(base + "-PNG", extension: "zip")
         let zip = try ZipArchive.Writer(url: url)
         var finished = false
         defer { if !finished { try? FileManager.default.removeItem(at: url) } }
@@ -534,7 +573,9 @@ final class Exporter {
             progress(0.98 * Double(i + 1) / Double(frames))
             await Task.yield()
         }
+        if cancelled { throw ExportError.cancelled }
         try zip.finish()
+        if cancelled { throw ExportError.cancelled }
         finished = true
         progress(1)
         return url
@@ -564,8 +605,7 @@ final class Exporter {
         case .jpg: data = img.jpegData(compressionQuality: 0.95)
         }
         guard let data else { throw ExportError.writer("Couldn't encode the frame.") }
-        let safeName = p.name.replacingOccurrences(of: "/", with: "-")
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(safeName)-\(UUID().uuidString.prefix(6)).\(format == .jpg ? "jpg" : "png")")
+        let url = Self.resultURL(p.name, extension: format == .jpg ? "jpg" : "png")
         try data.write(to: url, options: .atomic)
         return url
     }
@@ -577,9 +617,9 @@ final class Exporter {
         let fps = min(Self.gifMaxFPS, settings.fps ?? project.fps)
         let start = max(0, settings.start), end = min(project.duration, settings.end ?? project.duration)
         let frames = max(1, Int(((end - start) * fps).rounded()))
-        let safeName = project.name.replacingOccurrences(of: "/", with: "-")
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(safeName).gif")
-        try? FileManager.default.removeItem(at: url)
+        let url = Self.resultURL(project.name, extension: "gif")
+        var finished = false
+        defer { if !finished { try? FileManager.default.removeItem(at: url) } }
         guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, frames, nil) else {
             throw ExportError.writer("gif")
         }
@@ -595,7 +635,10 @@ final class Exporter {
             progress(0.9 * Double(i + 1) / Double(frames))
             await Task.yield()
         }
+        if cancelled { throw ExportError.cancelled }
         guard CGImageDestinationFinalize(dest) else { throw ExportError.writer("gif finalize") }
+        if cancelled { throw ExportError.cancelled }
+        finished = true
         progress(1)
         return url
     }

@@ -151,6 +151,83 @@ final class ExportTests: XCTestCase {
         }
     }
 
+    func testClippedExportRangesAndResultIsolation() {
+        XCTAssertEqual(ExportSettings.clippedRange(1.5, -1, duration: 2), 0.0..<1.5)
+        XCTAssertEqual(ExportSettings.clippedRange(1, 3, duration: 2), 1.0..<2.0)
+        XCTAssertNil(ExportSettings.clippedRange(2, 3, duration: 2))
+        XCTAssertNil(ExportSettings.clippedRange(0.5, 0.5, duration: 2))
+        XCTAssertNil(ExportSettings.clippedRange(.nan, 1, duration: 2))
+        var settings = ExportSettings()
+        settings.start = 1
+        settings.end = 0.5
+        XCTAssertFalse(settings.hasOutput(in: 2))
+        let name = "../Demo:" + String(repeating: "\u{1F3B5}", count: 100)
+        for ext in ["gif", "zip", "m4a", "wav", "mp4", "png"] {
+            let result = Exporter.resultURL(name, extension: ext)
+            XCTAssertNotEqual(result, Exporter.resultURL(name, extension: ext))
+            XCTAssertEqual(result.pathExtension, ext)
+            XCTAssertLessThan(result.lastPathComponent.utf8.count, 256)
+            XCTAssertFalse(result.lastPathComponent.contains(":"))
+            XCTAssertEqual(result.deletingLastPathComponent().standardizedFileURL.path, FileManager.default.temporaryDirectory.standardizedFileURL.path)
+        }
+    }
+
+    func testSingleFrameAndTrimmedMusicUseTheRequestedFrameBoundary() async throws {
+        for length in [1, 17] {
+            let (p, media) = try project(withAudio: length > 1)
+            var settings = ExportSettings()
+            settings.format = .mp4
+            settings.fps = 60
+            settings.start = 0.75
+            settings.end = settings.start + Double(length) / 60
+            let url = try await export(p, media, settings)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let asset = AVURLAsset(url: url)
+            let duration = try await asset.load(.duration)
+            XCTAssertEqual(duration.seconds, Double(length) / 60, accuracy: 0.002)
+            let video = try await asset.loadTracks(withMediaType: .video)
+            let reader = try AVAssetReader(asset: asset)
+            let output = AVAssetReaderTrackOutput(track: try XCTUnwrap(video.first), outputSettings: nil)
+            reader.add(output)
+            XCTAssertTrue(reader.startReading())
+            var timestamps: [Double] = []
+            while let sample = output.copyNextSampleBuffer() {
+                timestamps.append(CMSampleBufferGetPresentationTimeStamp(sample).seconds)
+            }
+            XCTAssertEqual(reader.status, .completed)
+            XCTAssertEqual(timestamps.count, length)
+            for (index, time) in timestamps.sorted().enumerated() {
+                XCTAssertEqual(time, Double(index) / 60, accuracy: 0.002)
+            }
+            if length > 1 {
+                let audio = try await asset.loadTracks(withMediaType: .audio)
+                let track = try XCTUnwrap(audio.first)
+                let range = try await track.load(.timeRange)
+                XCTAssertEqual(range.start.seconds, 0, accuracy: 0.002)
+                XCTAssertEqual(range.duration.seconds, duration.seconds, accuracy: 0.023)
+            }
+        }
+    }
+
+    func testCancellingFinalGIFFrameLeavesPreviousExportIntact() async throws {
+        let (p, media) = try project(withAudio: false)
+        var settings = ExportSettings()
+        settings.format = .gif
+        settings.end = 0.2
+        let saved = try await export(p, media, settings)
+        defer { try? FileManager.default.removeItem(at: saved) }
+        let original = try Data(contentsOf: saved)
+        let retry = Exporter()
+        do {
+            let unexpected = try await retry.export(project: p, settings: settings, mediaURL: media) {
+                if $0 >= 0.89 { retry.cancel() }
+            }
+            try? FileManager.default.removeItem(at: unexpected)
+            XCTFail("Cancelled retry finished")
+        } catch ExportError.cancelled {}
+        XCTAssertEqual(try Data(contentsOf: saved), original)
+    }
+
     func testExportWithMusicFinishesWithBothTracks() async throws {
         let (p, media) = try project(withAudio: true)
         let url = try await export(p, media, ExportSettings())

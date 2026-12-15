@@ -129,13 +129,13 @@ struct ExportSheet: View {
                         }
                     }
                     section("Range") {
-                        chips(["All", "From Playhead", "Selected Layer", "Custom"], selected: rangeMode, title: { $0 }) { pickRange($0) }
+                        chips(rangeChoices, selected: rangeMode, title: { $0 }) { pickRange($0) }
                         if rangeMode == "Custom" {
                             let dur = root.duration
                             HStack {
                                 Text("In").font(.system(size: 13)).foregroundStyle(Theme.text).frame(width: 64, alignment: .leading)
                                 ValueScrubber(value: settings.start, range: 0...max(0.01, dur), step: root.frameDuration, unit: "s", onChange: { v in
-                                    settings.start = min(max(0, v), (settings.end ?? dur) - root.frameDuration)
+                                    settings.start = max(0, min(v, (settings.end ?? dur) - root.frameDuration))
                                 })
                             }.frame(minHeight: 44)
                             HStack {
@@ -145,9 +145,9 @@ struct ExportSheet: View {
                                 })
                             }.frame(minHeight: 44)
                             HStack(spacing: 8) {
-                                Button("In at Playhead") { settings.start = min(state.rootTime(state.currentTime), (settings.end ?? dur) - root.frameDuration) }
+                                Button("In at Playhead") { settings.start = max(0, min(state.rootTime(state.currentTime), (settings.end ?? dur) - root.frameDuration)) }
                                     .frame(maxWidth: .infinity, minHeight: 44).glass(radius: 12)
-                                Button("Out at Playhead") { settings.end = max(settings.start + root.frameDuration, state.rootTime(state.currentTime)) }
+                                Button("Out at Playhead") { settings.end = min(dur, max(settings.start + root.frameDuration, state.rootTime(state.currentTime))) }
                                     .frame(maxWidth: .infinity, minHeight: 44).glass(radius: 12)
                             }
                             .foregroundStyle(Theme.text)
@@ -216,6 +216,7 @@ struct ExportSheet: View {
             .toolbarBackground(.visible, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
         }
+        .interactiveDismissDisabled(exporting || stillBusy)
     }
 
     private var outputSummary: some View {
@@ -279,19 +280,33 @@ struct ExportSheet: View {
         }
     }
 
+    private var selectionRange: Range<Double>? {
+        guard let layer = state.selectedLayer else { return nil }
+        return ExportSettings.clippedRange(state.rootTime(layer.inPoint), state.rootTime(layer.outPoint),
+                                           duration: state.rootProject.duration)
+    }
+
+    private var rangeChoices: [String] {
+        var modes = ["All", "From Playhead"]
+        if selectionRange != nil { modes.append("Selected Layer") }
+        modes.append("Custom")
+        return modes
+    }
+
     private func pickRange(_ m: String) {
-        rangeMode = m
+        let root = state.rootProject
         switch m {
-        // Export always renders the root comp, so times inside an open group / pre-comp are mapped out.
-        case "From Playhead": settings.start = state.rootTime(state.currentTime); settings.end = nil
+        case "From Playhead":
+            settings.start = max(0, min(state.rootTime(state.currentTime), root.duration - root.frameDuration))
+            settings.end = nil
         case "Selected Layer":
-            if let l = state.selectedLayer {
-                let a = state.rootTime(l.inPoint), b = state.rootTime(l.outPoint)
-                settings.start = max(0, min(a, b)); settings.end = min(state.rootProject.duration, max(a, b))
-            }
-        case "Custom": settings.end = settings.end ?? state.rootProject.duration
+            guard let range = selectionRange else { return }
+            settings.start = range.lowerBound
+            settings.end = range.upperBound
+        case "Custom": settings.end = settings.end ?? root.duration
         default: settings.start = 0; settings.end = nil
         }
+        rangeMode = m
     }
 
     private func outputDims(_ root: Project) -> (Int, Int) {
@@ -348,25 +363,37 @@ struct ExportSheet: View {
         let pid = project.id
         let store = state.store
         let s = settings
+        let wasIdleDisabled = UIApplication.shared.isIdleTimerDisabled
         UIApplication.shared.isIdleTimerDisabled = true
         Task.detached {
             do {
+                var lastUpdate = -Double.infinity
                 let url = try await ex.export(project: project, settings: s, mediaURL: { store.mediaURL($0, projectID: pid) }) { p in
-                    Task { @MainActor in progress = p }
+                    // The renderer delivers progress serially. Avoid flooding SwiftUI
+                    // with updates during fast renders and ignore late tasks after a retry.
+                    let now = ProcessInfo.processInfo.systemUptime
+                    guard p >= 1 || now - lastUpdate >= 0.1 else { return }
+                    lastUpdate = now
+                    Task { @MainActor in
+                        guard exporter === ex, p > progress else { return }
+                        progress = p
+                    }
                 }
                 await MainActor.run {
                     resultURL = url
                     message = "Export finished."
                     showPreview = PhotoLibrarySaver.resourceType(for: url) != nil || s.format.isAudioOnly
                     exporting = false
-                    UIApplication.shared.isIdleTimerDisabled = false
+                    exporter = nil
+                    UIApplication.shared.isIdleTimerDisabled = wasIdleDisabled
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                 }
             } catch {
                 await MainActor.run {
                     message = error.localizedDescription
                     exporting = false
-                    UIApplication.shared.isIdleTimerDisabled = false
+                    exporter = nil
+                    UIApplication.shared.isIdleTimerDisabled = wasIdleDisabled
                 }
             }
         }
