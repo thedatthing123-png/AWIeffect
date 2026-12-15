@@ -186,10 +186,40 @@ struct AudioTimeline {
     let sources: [RetimedAudio.Source]
 }
 
+/// Compare only inputs consumed by buildComposition. Arrays share their
+/// storage until edited, including remap curves with thousands of keys.
+struct AudioPreviewKey: Equatable {
+    private struct Track: Equatable {
+        let id: UUID
+        let url: URL
+        let content: LayerContent
+        let start, end, speed, sourceStart: Double
+        let volume: Animated<Double>
+        let remap: Animated<Double>?
+        let timeFX: LayerTimeFX?
+        let fx: LayerAudioFX?
+    }
+    private let id: UUID
+    private let duration: Double
+    private let tracks: [Track]
+
+    init(_ project: Project, mediaURL: (String) -> URL) {
+        id = project.id
+        duration = project.duration
+        tracks = project.layers.compactMap { layer in
+            guard layer.isVisible, layer.hasAudio, let file = layer.mediaFile else { return nil }
+            return Track(id: layer.id, url: mediaURL(file), content: layer.content,
+                         start: layer.inPoint, end: layer.outPoint, speed: layer.speed,
+                         sourceStart: layer.sourceStart, volume: layer.volume,
+                         remap: layer.timeRemap, timeFX: layer.timeFX, fx: layer.audioFX)
+        }
+    }
+}
+
 final class AudioPreview {
     static let shared = AudioPreview()
     private var player: AVPlayer?
-    private var builtFor: String?
+    private var builtFor: AudioPreviewKey?
     private var buildTask: Task<Void, Never>?
     private var preparedAudio: AudioTimeline?
 
@@ -239,19 +269,8 @@ final class AudioPreview {
                 dst.scaleTimeRange(CMTimeRange(start: at, duration: srcDur), toDuration: CMTime(seconds: seconds / speed, preferredTimescale: 48000))
             }
             let p = AVMutableAudioMixInputParameters(track: dst)
-            let ks = l.volume.keyframes.sorted { $0.time < $1.time }
-            if ks.isEmpty {
+            if !l.volume.isAnimated && l.audioFX?.needsEnvelope != true {
                 p.setVolume(Float(l.volume.staticValue / 100), at: .zero)
-            } else {
-                p.setVolume(Float(ks[0].value / 100), at: .zero)
-                // Smooth fades: ramp between consecutive volume keyframes instead of stepping.
-                for (a, b) in zip(ks, ks.dropFirst()) where b.time > a.time {
-                    let range = CMTimeRange(start: CMTime(seconds: a.time, preferredTimescale: 600),
-                                            end: CMTime(seconds: b.time, preferredTimescale: 600))
-                    if a.interpolation == .hold { p.setVolume(Float(a.value / 100), at: range.start) }
-                    else { p.setVolumeRamp(fromStartVolume: Float(a.value / 100), toEndVolume: Float(b.value / 100), timeRange: range) }
-                }
-                if let last = ks.last { p.setVolume(Float(last.value / 100), at: CMTime(seconds: last.time, preferredTimescale: 600)) }
             }
             tracks[l.id] = (dst, params.count, l)
             params.append(p)
@@ -259,7 +278,8 @@ final class AudioPreview {
         guard !params.isEmpty else { return nil }
         // Fades and ducking: the volume becomes a sampled envelope (keys × fade curve × duck gain).
         for (_, entry) in tracks {
-            guard let fx = entry.layer.audioFX, fx.needsEnvelope else { continue }
+            let fx = entry.layer.audioFX ?? LayerAudioFX()
+            guard fx.needsEnvelope || entry.layer.volume.isAnimated else { continue }
             let end = min(project.duration, comp.duration.seconds)
             guard end > 0 else { continue }
             var gains: [Float] = []
@@ -278,10 +298,7 @@ final class AudioPreview {
 
     func play(_ project: Project, from time: Double, mediaURL: @escaping (String) -> URL) {
         buildTask?.cancel()
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let media = project.layers.compactMap(\.mediaFile).map { mediaURL($0).path }.joined(separator: "|")
-        let key = "\(project.id)|\(project.duration)|\(media)|" + ((try? encoder.encode(project.layers)).map { $0.base64EncodedString() } ?? UUID().uuidString)
+        let key = AudioPreviewKey(project, mediaURL: mediaURL)
         if builtFor == key {
             startPlayer(at: time)
             return
@@ -312,9 +329,10 @@ final class AudioPreview {
     }
 
     private func startPlayer(at time: Double) {
+        guard let player else { return }
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-        player?.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-        player?.play()
+        player.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        player.play()
     }
 
     func pause() { buildTask?.cancel(); player?.pause() }

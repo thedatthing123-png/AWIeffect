@@ -275,6 +275,29 @@ struct ClipPanel: View {
             .font(.caption).foregroundStyle(Theme.textDim)
     }
 
+    @ViewBuilder private func crossfadeMenu(_ layer: Layer) -> some View {
+        let peers = state.project.layers.filter { AudioCrossfade(layer, $0) != nil }
+        if !peers.isEmpty {
+            Menu {
+                ForEach(peers, id: \.id) { peer in
+                    if let join = AudioCrossfade(layer, peer) {
+                        Button("\(peer.name)  \(String(format: "%.3f", join.duration)) s") {
+                            state.mutate("Crossfade Audio") { project in join.apply(to: &project) }
+                            AudioPreview.shared.invalidate()
+                        }
+                    }
+                }
+            } label: {
+                Label("Crossfade Overlap", systemImage: "waveform")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.bordered)
+            .foregroundStyle(Theme.text)
+            Text("Sets both clips to Equal Power. Keeps your volume keys and clip lengths.")
+                .font(.caption).foregroundStyle(Theme.textDim)
+        }
+    }
+
     @ViewBuilder private func sound(_ l: Layer) -> some View {
         sectionTitle("SOUND")
         if let file = l.mediaFile {
@@ -282,8 +305,8 @@ struct ClipPanel: View {
         }
         let fx = l.audioFX ?? LayerAudioFX()
         let length = max(0.05, l.outPoint - l.inPoint)
-        row("Fade In", value: fx.fadeIn, range: 0...length, unit: "s") { v in state.editAudioFX { $0.fadeIn = min(v, length - $0.fadeOut) } }
-        row("Fade Out", value: fx.fadeOut, range: 0...length, unit: "s") { v in state.editAudioFX { $0.fadeOut = min(v, length - $0.fadeIn) } }
+        row("Fade In", value: fx.fadeIn, range: 0...length, unit: "s") { v in state.editAudioFX { $0.fadeIn = max(0, min(v, length - $0.fadeOut)) } }
+        row("Fade Out", value: fx.fadeOut, range: 0...length, unit: "s") { v in state.editAudioFX { $0.fadeOut = max(0, min(v, length - $0.fadeIn)) } }
         HStack(spacing: 6) {
             ForEach(LayerAudioFX.FadeShape.allCases) { s in
                 Button { state.setAudioFX("Fade Shape") { $0.fadeShape = s } } label: {
@@ -293,6 +316,7 @@ struct ClipPanel: View {
                 }.buttonStyle(.plain)
             }
         }
+        crossfadeMenu(l)
         HStack(spacing: 4) {
             Text("Volume").font(.system(size: 13)).foregroundStyle(Theme.text).frame(width: 84, alignment: .leading)
             ValueScrubber(value: l.volume.value(at: state.currentTime), range: 0...200, unit: "%",

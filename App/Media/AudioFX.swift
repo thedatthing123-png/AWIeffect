@@ -98,6 +98,42 @@ struct LayerAudioFX: Codable, Equatable {
     var isNeutral: Bool { !needsProcessing && keepPitch && !needsEnvelope }
 }
 
+/// Join two overlapping clips without trimming either source or modifying
+/// volume keyframes. A contained clip is a mix/ducking case, not a splice.
+struct AudioCrossfade {
+    let outgoing, incoming: UUID
+    let duration: Double
+
+    init?(_ a: Layer, _ b: Layer) {
+        guard a.id != b.id, a.hasAudio, b.hasAudio, a.isVisible, b.isVisible,
+              !a.isLocked, !b.isLocked else { return nil }
+        let (lead, tail) = a.inPoint < b.inPoint ? (a, b) : (b, a)
+        let overlap = lead.outPoint - tail.inPoint
+        guard lead.inPoint < tail.inPoint, lead.outPoint < tail.outPoint,
+              overlap.isFinite, overlap >= 1.0 / 48000,
+              (lead.audioFX?.fadeIn ?? 0) <= tail.inPoint - lead.inPoint,
+              (tail.audioFX?.fadeOut ?? 0) <= tail.outPoint - lead.outPoint else { return nil }
+        outgoing = lead.id
+        incoming = tail.id
+        duration = overlap
+    }
+
+    func apply(to p: inout Project) {
+        guard let a = p.layers.firstIndex(where: { $0.id == outgoing }),
+              let b = p.layers.firstIndex(where: { $0.id == incoming }),
+              let current = AudioCrossfade(p.layers[a], p.layers[b]),
+              current.outgoing == outgoing else { return }
+        var first = p.layers[a].audioFX ?? LayerAudioFX()
+        var last = p.layers[b].audioFX ?? LayerAudioFX()
+        first.fadeOut = current.duration
+        last.fadeIn = current.duration
+        first.fadeShape = .equalPower
+        last.fadeShape = .equalPower
+        p.layers[a].audioFX = first
+        p.layers[b].audioFX = last
+    }
+}
+
 /// Offline rendering of the EQ → pitch → compressor chain into a scratch file (cached, never on the main thread).
 enum AudioFXRender {
     private static let lock = NSLock()
@@ -291,23 +327,59 @@ enum AudioDucking {
         }
     }
 
-    /// Writes the layer's volume (its own keys × fades × duck gain) as short ramps.
-    static func apply(gains: [Float], layer: Layer, to params: AVMutableAudioMixInputParameters, end: Double) {
+    /// Split at exact key and fade boundaries. Only moving spans need
+    /// subdivision, so a short fade on a long clip costs no more than on a hit.
+    static func envelopeSegments(layer: Layer, end: Double, ducking: Bool,
+                                 emit: (Double, Double, Bool) -> Void) {
         let a = max(0, layer.inPoint), b = min(end, layer.outPoint)
-        guard b > a else { return }
+        guard b > a, a.isFinite, b.isFinite else { return }
+        let fadeIn = layer.audioFX?.fadeIn ?? 0
+        let fadeOut = layer.audioFX?.fadeOut ?? 0
+        let open = layer.inPoint + fadeIn, close = layer.outPoint - fadeOut
+        let keys = layer.volume.keyframes
+        var times = [a, b]
+        for t in [open, close] where t > a && t < b { times.append(t) }
+        for k in keys where k.time > a && k.time < b { times.append(k.time) }
+        times.sort()
+        var index = -1
+        for (start, stop) in zip(times, times.dropFirst()) where stop > start {
+            while index + 1 < keys.count && keys[index + 1].time <= start { index += 1 }
+            let keyed = index >= 0 && index + 1 < keys.count
+            let hold = keyed && keys[index].interpolation == .hold && keys[index + 1].time == stop
+            var step = ducking ? window : stop - start
+            if start < open { step = min(step, fadeIn / 24) }
+            if stop > close { step = min(step, fadeOut / 24) }
+            if keyed && keys[index].interpolation == .bezier {
+                step = min(step, (keys[index + 1].time - keys[index].time) / 48)
+            }
+            let n = Int(min(1_000_000, max(1, ceil((stop - start) / max(step, 1.0 / 48000)))))
+            var t = start
+            for j in 1...n {
+                let next = j == n ? stop : start + (stop - start) * Double(j) / Double(n)
+                emit(t, next, hold && j == n)
+                t = next
+            }
+        }
+    }
+
+    static func apply(gains: [Float], layer: Layer, to params: AVMutableAudioMixInputParameters, end: Double) {
         func volume(_ t: Double) -> Float {
-            let w = min(max(0, Int(t / window)), max(0, gains.count - 1))
-            let g = gains.isEmpty ? 1 : gains[w]
+            var g: Float = 1
+            if !gains.isEmpty {
+                let pos = min(Double(gains.count - 1), max(0, t / window))
+                let i = Int(pos)
+                g = gains[i] + (gains[min(i + 1, gains.count - 1)] - gains[i]) * Float(pos - Double(i))
+            }
             let fade = layer.audioFX?.fadeGain(at: t, inPoint: layer.inPoint, outPoint: layer.outPoint) ?? 1
             return Float(max(0, layer.volume.value(at: t)) / 100 * fade) * g
         }
-        params.setVolume(volume(a), at: .zero)
-        var t = a
-        while t < b {
-            let next = min(b, t + window)
-            let range = CMTimeRange(start: CMTime(seconds: t, preferredTimescale: 48000), end: CMTime(seconds: next, preferredTimescale: 48000))
-            params.setVolumeRamp(fromStartVolume: volume(t), toEndVolume: volume(next), timeRange: range)
-            t = next
+        params.setVolume(volume(max(0, layer.inPoint)), at: .zero)
+        envelopeSegments(layer: layer, end: end, ducking: !gains.isEmpty) { t, next, hold in
+            let start = CMTime(seconds: t, preferredTimescale: 48000)
+            let stop = CMTime(seconds: next, preferredTimescale: 48000)
+            guard stop > start else { return }
+            params.setVolumeRamp(fromStartVolume: volume(t), toEndVolume: volume(hold ? next.nextDown : next),
+                                 timeRange: CMTimeRange(start: start, end: stop))
         }
     }
 }

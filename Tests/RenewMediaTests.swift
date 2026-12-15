@@ -33,6 +33,81 @@ final class RenewMediaTests: XCTestCase {
         XCTAssertTrue(fx.isNeutral)
     }
 
+    func testAudioPreviewIdentityIgnoresArtworkButTracksSoundEdits() {
+        var p = Project.new(name: "Audio", width: 320, height: 240, fps: 60, duration: 5, background: .black)
+        let song = p.makeLayer(name: "Song", content: .audio(fileName: "song.m4a", duration: 5), size: Vec2(1, 1))
+        p.layers = [song]
+        func key(_ project: Project) -> AudioPreviewKey {
+            AudioPreviewKey(project) { URL(fileURLWithPath: "/fixtures/" + $0) }
+        }
+        let original = key(p)
+        let art = p.makeLayer(name: "Art", content: .solid, size: Vec2(200, 100))
+        p.layers.append(art)
+        p.layers[0].name = "Renamed"
+        p.layers[0].effects = [EffectRegistry.inkPull.makeInstance()]
+        XCTAssertEqual(key(p), original)
+        var changed = p
+        changed.layers[0].volume = Animated(20.0)
+        XCTAssertNotEqual(key(changed), original)
+        changed = p
+        changed.layers[0].timeRemap = Animated(0.1)
+        XCTAssertNotEqual(key(changed), original)
+        changed = p
+        changed.layers[0].isVisible = false
+        XCTAssertNotEqual(key(changed), original)
+        XCTAssertNotEqual(AudioPreviewKey(p) { URL(fileURLWithPath: "/relinked/" + $0) }, original)
+    }
+
+    func testAudioCrossfadePreservesTimingAndPowerAcrossOverlap() throws {
+        var p = Project.new(name: "Mix", width: 320, height: 240, fps: 60, duration: 5, background: .black)
+        var a = p.makeLayer(name: "A", content: .audio(fileName: "a.wav", duration: 3), size: Vec2(1, 1))
+        var b = p.makeLayer(name: "B", content: .audio(fileName: "b.wav", duration: 3), size: Vec2(1, 1))
+        a.inPoint = 0
+        a.outPoint = 3
+        b.inPoint = 2
+        b.outPoint = 5
+        a.volume = Animated(64.0)
+        p.layers = [b, a]
+        let join = try XCTUnwrap(AudioCrossfade(b, a))
+        join.apply(to: &p)
+        let lead = try XCTUnwrap(p.layers[1].audioFX)
+        let tail = try XCTUnwrap(p.layers[0].audioFX)
+        XCTAssertEqual(p.layers[1].volume, a.volume)
+        XCTAssertEqual(p.layers[0].inPoint, 2)
+        for frame in 0...60 {
+            let t = 2 + Double(frame) / 60
+            let x = lead.fadeGain(at: t, inPoint: 0, outPoint: 3)
+            let y = tail.fadeGain(at: t, inPoint: 2, outPoint: 5)
+            XCTAssertEqual(x * x + y * y, 1, accuracy: 1e-8)
+        }
+        b.isLocked = true
+        XCTAssertNil(AudioCrossfade(a, b))
+        b.isLocked = false
+        b.inPoint = 3
+        XCTAssertNil(AudioCrossfade(a, b))
+        b.inPoint = 1
+        b.outPoint = 2
+        XCTAssertNil(AudioCrossfade(a, b))
+    }
+
+    func testShortFadeAndHoldLandExactlyWithoutSamplingSilentMinutes() {
+        var p = Project.new(name: "Hit", width: 320, height: 240, fps: 60, duration: 300, background: .black)
+        var clip = p.makeLayer(name: "Hit", content: .audio(fileName: "hit.wav", duration: 300), size: Vec2(1, 1))
+        clip.inPoint = 0
+        clip.outPoint = 300
+        var fx = LayerAudioFX()
+        fx.fadeIn = 0.01
+        clip.audioFX = fx
+        clip.volume.keyframes = [Keyframe(time: 0, value: 100, interpolation: .hold),
+                                 Keyframe(time: 0.037, value: 0, interpolation: .linear)]
+        var spans = [(Double, Double, Bool)]()
+        AudioDucking.envelopeSegments(layer: clip, end: 300, ducking: false) { spans.append(($0, $1, $2)) }
+        XCTAssertTrue(spans.contains { $0.1 == 0.01 })
+        XCTAssertTrue(spans.contains { $0.1 == 0.037 && $0.2 })
+        XCTAssertLessThan(spans.count, 30)
+        XCTAssertEqual(spans.last?.1, 300)
+    }
+
     func testFadeShapesReachEdgesAndMultiply() {
         for shape in LayerAudioFX.FadeShape.allCases {
             XCTAssertEqual(shape.gain(0), 0, accuracy: 1e-9)
