@@ -775,6 +775,10 @@ enum AEPImporter {
                     if e.matchName == "ADBE 4ColorGradient", idx == 14 {
                         return ImportedEffectRenderers.gradientMenu.firstIndex { Double($0) == value.rounded() } ?? 0
                     }
+                    if e.matchName == "ADBE Turbulent Displace", idx == 1 || idx == 12 {
+                        let menu = idx == 1 ? ImportedEffectRenderers.turbulenceModes : ImportedEffectRenderers.pinModes
+                        return menu.firstIndex { Double($0) == value.rounded() } ?? (idx == 1 ? 0 : 1)
+                    }
                     if e.matchName == "ADBE Invert", idx == 1 {
                         return ImportedEffectRenderers.invertChannels.firstIndex { Double($0) == value.rounded() } ?? 0
                     }

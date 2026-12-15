@@ -98,6 +98,7 @@ enum ImportedEffectRenderers {
         "ADBE Linear Color Key2": aeLinearKey,
         "ADBE Tile": aeTile,
         "ADBE Geometry2": aeGeometry,
+        "ADBE Turbulent Displace": aeTurbulence,
         "ADBE CM WigglePosition": aePositionControl,
         "ADBE Tint": aeTint,
         "ADBE Fill": aeFill,

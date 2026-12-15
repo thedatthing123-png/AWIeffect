@@ -82,6 +82,58 @@ extension ImportedEffectRenderers {
             return output
         })
 
+    // Popup separators occupy source IDs 4 and 8 for displacement, 2 and 10
+    // for pinning. Never turn a stored menu position into a browser index.
+    static let turbulenceModes = [1, 2, 3, 5, 6, 7, 9, 10, 11]
+    static let pinModes = [1, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17]
+    static let aeTurbulence = EffectDefinition(
+        id: afterEffectsTypeID("ADBE Turbulent Displace"), name: "Turbulent Displace",
+        category: .distort, aeMatchNames: [],
+        summary: "Animate Evolution for rolling distortion. Turn on Cycle Evolution to repeat an exact number of turns.",
+        params: [
+            .choice("mode", "Displacement", ["Turbulent", "Bulge", "Twist", "Turbulent Smoother",
+                    "Bulge Smoother", "Twist Smoother", "Vertical Displacement", "Horizontal Displacement",
+                    "Cross Displacement"], 0, ae: 1),
+            .number("amount", "Amount", 50, -10000, 10000, ae: 2, scrubTravel: 250),
+            .number("size", "Size", 100, 2, 1000, unit: "px", ae: 3, scrubTravel: 400),
+            .point("offset", "Offset (Turbulence)", Vec2(0.5, 0.5), ae: 4),
+            .number("complexity", "Complexity", 1, 1, 10, step: 0.1, ae: 5),
+            .angle("evolution", "Evolution", 0, ae: 6),
+            .toggle("cycle", "Cycle Evolution", false, ae: 8),
+            .number("turns", "Cycle (in Revolutions)", 1, 1, 88, step: 1, ae: 9),
+            .number("seed", "Random Seed", 0, 0, 100000, step: 1, ae: 10, scrubTravel: 100),
+            .choice("pin", "Pinning", ["None", "Pin All", "Pin Horizontal", "Pin Vertical",
+                    "Pin Left", "Pin Right", "Pin Top", "Pin Bottom", "Pin All Locked",
+                    "Pin Horizontal Locked", "Pin Vertical Locked", "Pin Left Locked", "Pin Right Locked",
+                    "Pin Top Locked", "Pin Bottom Locked"], 1, ae: 12),
+            .toggle("resize", "Resize Layer", false, ae: 13),
+            .choice("quality", "Antialiasing for Best Quality", ["Low", "High"], 0, ae: 14)
+        ], margin: { e, time in
+            guard e.imported?.support != .unavailable, e.bool("resize") else { return 0 }
+            return min(10000, abs(e.number("amount", time)))
+        }, stage: .pixels { ctx in
+            let e = ctx.effect
+            let amount = max(-10000, min(10000, ctx.num("amount"))) * ctx.unit
+            guard e.imported?.support != .unavailable, abs(amount) > 1e-6 else { return ctx.input }
+            var p = EffectParams()
+            let offset = e.point("offset", ctx.time)
+            let size = max(2, min(1000, ctx.num("size"))) * ctx.unit
+            let turns = e.bool("cycle") ? max(1, min(88, ctx.num("turns").rounded())) : 0
+            let phase = ctx.num("evolution") / 360
+            guard phase.isFinite, abs(phase) < 1e12, offset.x.isFinite, offset.y.isFinite else { return ctx.input }
+            // Reduce before converting to Float so a closed loop has identical endpoints.
+            let progress = turns > 0 ? phase - floor(phase / turns) * turns : phase
+            p.a = SIMD4(Float(amount), Float(max(0.01, size)), Float(ctx.num("complexity")), Float(progress))
+            p.b = SIMD4(Float(offset.x), Float(offset.y), Float(turns), Float(ctx.num("seed").rounded()))
+            p.c = EffectRegistry.layerRect(ctx)
+            if let origin = ctx.layerPixelOrigin { p.c.x = Float(origin.x); p.c.y = Float(origin.y) }
+            p.i = SIMD4(UInt32(clamping: e.choice("mode")), UInt32(clamping: e.choice("pin")),
+                        e.bool("resize") ? 1 : 0, e.choice("quality") == 1 ? 1 : 0)
+            let output = ctx.temp()
+            ctx.gpu.run("fxSourceTurbulence", ctx.cb, textures: [ctx.input, output], params: p, grid: output)
+            return output
+        })
+
     static let aeTile = EffectDefinition(
         id: afterEffectsTypeID("ADBE Tile"), name: "Motion Tile", category: .distort, aeMatchNames: [],
         summary: "Repeat a layer around Tile Center. Output size sets the bounds, even during a shake.",

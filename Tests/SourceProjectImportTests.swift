@@ -59,6 +59,9 @@ final class SourceProjectImportTests: XCTestCase {
         XCTAssertEqual(try read("ADBE Minimax", 2, 31).number("radius", 0), 31)
         XCTAssertEqual(try read("ADBE Fill", 5, 0.61).number("opacity", 0), 61, accuracy: 0.001)
         XCTAssertFalse(try read("ADBE Geometry2", 11, 0).bool("uniform"))
+        XCTAssertEqual(try read("ADBE Turbulent Displace", 1, 9).choice("mode"), 6)
+        XCTAssertEqual(try read("ADBE Turbulent Displace", 12, 11).choice("pin"), 8)
+        XCTAssertEqual(try read("ADBE Turbulent Displace", 2, -54).number("amount", 0), -54)
         XCTAssertEqual(try read("ADBE Geometry2", 3, 80).number("height", 0), 80)
         XCTAssertEqual(try read("ADBE Geometry2", 4, -72).number("width", 0), -72)
         XCTAssertEqual(try read("ADBE Geometry2", 8, 62).number("opacity", 0), 62)
@@ -111,6 +114,37 @@ final class SourceProjectImportTests: XCTestCase {
         XCTAssertEqual(position(0.18), point.staticValue)
         p.layers[0].effects = [transform, control]
         XCTAssertEqual(ExpressionResolver.resolve(p, time: 0.18).layers[0].effects[0].point("position", 0.18), first)
+    }
+
+    func testAETurbulenceIsStaticUntilDrivenAndRespectsCycle() throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
+        var project = Project.new(name: "Evolution", width: 96, height: 96, fps: 30, duration: 2, background: RGBA(0,0,0,0))
+        var card = project.makeLayer(name: "Card", content: .solid, size: Vec2(64, 64))
+        card.fill = Animated(.white)
+        var effect = try XCTUnwrap(ImportedEffectRenderers.afterEffects("ADBE Turbulent Displace")).makeInstance()
+        effect.params["pin"] = .choice(0)
+        effect.params["amount"] = .number(Animated(18))
+        effect.params["size"] = .number(Animated(22))
+        func frame(_ t: Double) throws -> [UInt8] {
+            card.effects = [effect]
+            project.layers = [card]
+            return try XCTUnwrap(renderer.renderPixels(project: project, time: t, preserveAlpha: true,
+                                                       mediaURL: { URL(fileURLWithPath: $0) })).rgba
+        }
+        let initial = try frame(0)
+        XCTAssertTrue(try frame(1) == initial)
+        effect.params["evolution"] = .number(Animated(360))
+        XCTAssertTrue(try frame(0) != initial)
+        effect.params["cycle"] = .toggle(true)
+        XCTAssertTrue(try frame(1) == initial)
+        effect.params["turns"] = .number(Animated(2))
+        XCTAssertTrue(try frame(0) != initial)
+        effect.params["evolution"] = .number(Animated(-720))
+        XCTAssertTrue(try frame(0) == initial)
+        effect.params["amount"] = .number(Animated(0))
+        let neutral = try frame(0)
+        XCTAssertTrue(neutral != initial)
+        XCTAssertGreaterThan(neutral[(48 * 96 + 20) * 4 + 3], 245)
     }
 
     func testAETileAndFillUseSourceBoundsAndAlpha() throws {

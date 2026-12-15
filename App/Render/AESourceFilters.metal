@@ -78,6 +78,121 @@ kernel void fxSourceExtrema(texture2d<half, access::read> img [[texture(0)]],
     dst.write(half4(float4(rgb * c.a, c.a)), gid);
 }
 
+// Compute the field in unpadded layer space so it follows editorial scale,
+// changes of preview density and tile margins without a jump in its phase.
+static float4 awiTurbCell(int2 cell, uint seed) {
+    uint2 bits = as_type<uint2>(cell);
+    uint h = bits.x * 0x9e3779b9u + bits.y * 0x85ebca6bu + seed * 0xc2b2ae35u;
+    uint4 v = h + uint4(0xa511e9b3u, 0x63d83595u, 0x873e2fabu, 0x2c1b3c6du);
+    v = (v ^ (v >> 16u)) * 0x7feb352du;
+    v = (v ^ (v >> 15u)) * 0x846ca68bu;
+    return float4(v >> 8u) * (2.0f / 16777216.0f) - 1.0f;
+}
+
+static float2 awiTurbField(float2 point, constant EffectParams& p) {
+    uint mode = min(p.i.x, 8u);
+    bool smoother = mode >= 3u && mode <= 5u;
+    float phase = p.a.w;
+    float angle = phase * (2.0f * M_PI_F);
+    float2 evolution = float2(cos(angle), sin(angle));
+    // A second, slower orbit distinguishes successive turns. In loop mode
+    // both orbits meet with the same derivative at the chosen cycle boundary.
+    float orbit = angle / (p.b.z > 0.0f ? p.b.z : 6.472136f);
+    float2 drift = float2(cos(orbit) - 1.0f, sin(orbit)) * (p.b.z > 0.0f ? p.b.z : 6.472136f) * .18f;
+    float2 pos = (point - p.c.xy - p.c.zw * p.b.xy) / p.a.y + drift + float2(.37f,.65f);
+    float2 field = 0.0f;
+    float weight = 1.f, total = 0.f, scale = p.a.y;
+    for (uint octave=0; octave<10u; ++octave) {
+        float coverage = saturate(p.a.z - float(octave));
+        if (coverage <= 0.0f || (scale <= .75f && octave > 0u)) break;
+        float w = weight * coverage * (octave == 0u ? 1.0f : smoothstep(.75f, 2.5f, scale));
+        float2 q = clamp(pos, float2(-1e8f), float2(1e8f));
+        int2 cell = int2(floor(q));
+        float2 f = fract(q);
+        float2 blend = f*f*f*(f*(f*6.0f - 15.0f) + 10.0f);
+        float2 slope = 30.0f*f*f*(1.0f-f)*(1.0f-f);
+        if (smoother) {
+            slope = 140.0f * f*f*f*(1.0f-f)*(1.0f-f)*(1.0f-f);
+            blend = f*f*f*f*(35.0f + f*(-84.0f + f*(70.0f-20.0f*f)));
+        }
+        uint seed = uint(clamp(p.b.w, 0.f, 100000.f)) + octave * 37u;
+        // Cross mode uses two independent 1D fields. Taking values from
+        // the shared 2D cell would create seams across every row and column.
+        int2 origin = mode == 8u ? int2(0,cell.y) : cell;
+        int2 row = mode == 8u ? int2(cell.x,0) : cell;
+        float4 a = awiTurbCell(origin, seed), c = awiTurbCell(origin + int2(0,1), seed);
+        float4 b = awiTurbCell(row + int2(1,0), seed);
+        float4 d = awiTurbCell(mode == 8u ? row : cell + 1, seed);
+        float2 v;
+        if (mode == 8u) {
+            v = float2(dot(mix(a.xy,c.xy,blend.y),evolution), dot(mix(d.zw,b.zw,blend.x),evolution));
+        } else if (mode < 6u && (mode % 3u) != 0u) {
+            // Derivatives of one potential give a radial field. Turning that
+            // gradient by 90 degrees produces a divergence-free swirl.
+            float2 gx = mix(b.xy-a.xy, d.xy-c.xy, blend.y);
+            float2 gy = mix(c.xy-a.xy, d.xy-b.xy, blend.x);
+            v = float2(dot(gx,evolution), dot(gy,evolution)) * slope * .45f;
+            if (mode % 3u == 2u) v = float2(-v.y, v.x);
+        } else {
+            float4 sample4 = mix(mix(a,b,blend.x), mix(c,d,blend.x), blend.y);
+            v = float2(dot(sample4.xy,evolution), dot(sample4.zw,evolution));
+            if (mode == 6u) v.x = 0;
+            if (mode == 7u) v.y = 0;
+        }
+        field += w * v;
+        total += w;
+        weight *= smoother ? .36f : .5f;
+        scale *= .5f;
+        pos = pos * 2.f + float2(13.71f, 7.83f);
+    }
+    field /= max(1e-5f, total);
+    if (mode == 8u) {
+        field.x *= rsqrt(1.f + 2.f * field.x * field.x);
+        field.y *= rsqrt(1.f + 2.f * field.y * field.y);
+    } else {
+        field *= rsqrt(1.f + dot(field,field));
+    }
+    uint pin = min(14u,p.i.y);
+    if (pin != 0u) {
+        bool locked = pin > 7u;
+        uint edge = locked ? pin - 7u : pin;
+        float2 dist = point - p.c.xy - .5f;
+        float2 remaining = p.c.zw - 1.0f - dist;
+        float2 nearest = min(dist, remaining);
+        if (edge == 4u) nearest.x = dist.x;
+        if (edge == 5u) nearest.x = remaining.x;
+        if (edge == 6u) nearest.y = dist.y;
+        if (edge == 7u) nearest.y = remaining.y;
+        float2 reach = max(float2(1.f), min(p.c.zw * .45f, float2(max(p.a.y*.5f, abs(p.a.x)))));
+        float2 fade = smoothstep(float2(0.f), reach, nearest);
+        if (edge == 2u || edge == 6u || edge == 7u) fade.x = 1.f;
+        if (edge == 3u || edge == 4u || edge == 5u) fade.y = 1.f;
+        field *= locked ? float2(min(fade.x, fade.y)) : fade;
+    }
+    return field * p.a.x;
+}
+
+kernel void fxSourceTurbulence(texture2d<half, access::sample> src [[texture(0)]],
+                               texture2d<half, access::write> dst [[texture(1)]],
+                               constant EffectParams& p [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    float2 center = float2(gid) + .5f;
+    constexpr sampler s(coord::pixel, address::clamp_to_zero, filter::linear);
+    if (p.i.z == 0u && (any(center < p.c.xy) || any(center >= p.c.xy + p.c.zw))) {
+        dst.write(half4(0), gid); return;
+    }
+    if (p.i.w == 0u) {
+        dst.write(src.sample(s, center + awiTurbField(center,p)), gid);
+    } else {
+        float4 result = 0.f;
+        for (int i=0; i<4; ++i) {
+            float2 sub = center + float2((i&1) ? .25f : -.25f, (i&2) ? .25f : -.25f);
+            result += float4(src.sample(s, sub + awiTurbField(sub,p)));
+        }
+        dst.write(half4(result*.25f),gid);
+    }
+}
+
 static float4 sourceCubicWeights(float t) {
     float t2 = t*t, t3 = t2*t;
     return float4(-.5f*t + t2 - .5f*t3, 1.f - 2.5f*t2 + 1.5f*t3,
