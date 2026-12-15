@@ -158,9 +158,11 @@ final class DrawEngine: ObservableObject {
     var strokeMode: StrokeMode = .paint
     private let stampPSO, compositePSO, fillPSO: MTLComputePipelineState
     private let thumbnailPSO: MTLComputePipelineState?
-    private let mergePSO, clearWetPSO, smudgePSO, carryPSO: MTLComputePipelineState
+    private let mergePSO, clearWetPSO, smudgePSO, carryPSO, pickupPSO: MTLComputePipelineState
     private lazy var smudgeTip: MTLTexture? = Self.makeTexture(device, 256, 256, .rgba8Unorm)
+    private lazy var spareTip: MTLTexture? = Self.makeTexture(device, 256, 256, .rgba8Unorm)
     private var tipFresh = true
+    private var tipRadius = 1
     let floatPSO: MTLComputePipelineState
     private let wet: MTLTexture
     private let strokeBase: MTLTexture
@@ -202,10 +204,10 @@ final class DrawEngine: ObservableObject {
         queue = r.queue
         self.width = width; self.height = height
         func pso(_ n: String) -> MTLComputePipelineState? { lib.makeFunction(name: n).flatMap { try? r.device.makeComputePipelineState(function: $0) } }
-        guard let s = pso("stampWet"), let mg = pso("mergeStroke"), let cw = pso("clearWet"), let sm = pso("smudgeDab"), let fl = pso("composeFloating"), let ca = pso("smudgeCarry"),
+        guard let s = pso("stampWet"), let mg = pso("mergeStroke"), let cw = pso("clearWet"), let sm = pso("smudgeDab"), let fl = pso("composeFloating"), let ca = pso("smudgeCarry"), let pick = pso("smudgePickup"),
               let c = pso("compositeDrawLayer"), let f = pso("fillCanvas") else { return nil }
         thumbnailPSO = pso("drawLayerThumbnail")
-        stampPSO = s; compositePSO = c; fillPSO = f; mergePSO = mg; clearWetPSO = cw; smudgePSO = sm; floatPSO = fl; carryPSO = ca
+        stampPSO = s; compositePSO = c; fillPSO = f; mergePSO = mg; clearWetPSO = cw; smudgePSO = sm; floatPSO = fl; carryPSO = ca; pickupPSO = pick
         let rp = MTLRenderPipelineDescriptor()
         rp.vertexFunction = lib.makeFunction(name: "drawDisplayVertex")
         rp.fragmentFunction = lib.makeFunction(name: "drawDisplayFragment")
@@ -646,25 +648,42 @@ final class DrawEngine: ObservableObject {
 
     /// Smudge: the tip picks up paint and carries it along the stroke, like a finger through wet paint.
     private func carryBatch(_ dabs: [(SIMD2<Double>, Double)], layer l: DrawLayer) {
-        guard let tip = smudgeTip, let cb = queue.makeCommandBuffer(), let enc = cb.makeComputeCommandEncoder() else { return }
-        enc.setComputePipelineState(carryPSO)
-        enc.setTexture(l.texture, index: 0); enc.setTexture(tip, index: 1); enc.setTexture(selection, index: 2)
-        let tw = carryPSO.threadExecutionWidth, th = max(1, carryPSO.maxTotalThreadsPerThreadgroup / tw)
+        guard !dabs.isEmpty, brush.opacity > 0, var current = smudgeTip, var spare = spareTip,
+              let cb = queue.makeCommandBuffer(), let enc = cb.makeComputeCommandEncoder() else { return }
+        enc.setTexture(l.texture, index: 0)
+        enc.setTexture(selection, index: 2)
+        func run(_ pipeline: MTLComputePipelineState, _ w: Int, _ h: Int) {
+            let tw = pipeline.threadExecutionWidth, th = min(8, max(1, pipeline.maxTotalThreadsPerThreadgroup / tw))
+            enc.setComputePipelineState(pipeline)
+            enc.dispatchThreadgroups(MTLSize(width: (w + tw - 1) / tw, height: (h + th - 1) / th, depth: 1),
+                                     threadsPerThreadgroup: MTLSize(width: tw, height: th, depth: 1))
+            enc.memoryBarrier(scope: .textures)
+        }
         for (p, r) in dabs {
             let x0 = max(0, Int(p.x - r - 1)), y0 = max(0, Int(p.y - r - 1))
             let x1 = min(width, Int(p.x + r + 2)), y1 = min(height, Int(p.y + r + 2))
             guard x1 > x0, y1 > y0 else { continue }
-            var params = DabParams(color: SIMD4(0, 0, 0, Float(brush.opacity)), dab: SIMD4(Float(p.x), Float(p.y), Float(r), Float(brush.hardness)),
-                                   extra: SIMD4(tipFresh ? 1 : 0, 0, 0, 0),
+            if tipFresh { tipRadius = min(127, max(1, Int(ceil(r)))) }
+            let side = 2 * (tipRadius + 1)
+            var params = DabParams(color: SIMD4(0, 0, 0, Float(min(1, brush.opacity))),
+                                   dab: SIMD4(Float(p.x), Float(p.y), Float(r), Float(brush.hardness)),
+                                   extra: SIMD4(tipFresh ? 1 : 0, Float(side), Float(tipRadius), 0),
                                    region: SIMD4(UInt32(x0), UInt32(y0), UInt32(x1 - x0), UInt32(y1 - y0)))
-            tipFresh = false
             enc.setBytes(&params, length: MemoryLayout<DabParams>.stride, index: 0)
-            enc.dispatchThreadgroups(MTLSize(width: (x1 - x0 + tw - 1) / tw, height: (y1 - y0 + th - 1) / th, depth: 1),
-                                     threadsPerThreadgroup: MTLSize(width: tw, height: th, depth: 1))
-            enc.memoryBarrier(scope: .textures)
+            enc.setTexture(current, index: 1)
+            let pickup = tipFresh || brush.opacity < 1
+            if pickup {
+                enc.setTexture(spare, index: 3)
+                run(pickupPSO, side, side)
+            }
+            if !tipFresh { run(carryPSO, x1 - x0, y1 - y0) }
+            if pickup { swap(&current, &spare) }
+            tipFresh = false
         }
         enc.endEncoding()
         cb.commit()
+        smudgeTip = current
+        spareTip = spare
     }
 
     // MARK: Composite

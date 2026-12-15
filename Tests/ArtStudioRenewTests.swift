@@ -79,6 +79,36 @@ final class ArtStudioRenewTests: XCTestCase {
         XCTAssertGreaterThan(px(e, 70, 70)[3], 200)
     }
 
+    func testSmudgeClearsClippedPickupAndCarriesLargePressureTips() throws {
+        let e = try engine()
+        let layer = try XCTUnwrap(e.activeLayer)
+        let blank = [UInt8](repeating: 0, count: 96 * 96 * 4)
+        e.strokeMode = .smudge
+        e.brush.size = 32; e.brush.opacity = 1; e.brush.hardness = 0.99
+        e.brush.pressureSize = false; e.brush.stabilizer = 0
+        // Prime the tip, then start at the left edge on a completely empty canvas.
+        e.setBytes([UInt8](repeating: 255, count: blank.count), of: layer)
+        e.beginStroke(at: SIMD2(40, 48), pressure: 1); e.endStroke()
+        e.setBytes(blank, of: layer)
+        e.beginStroke(at: SIMD2(1, 48), pressure: 1)
+        e.endStroke(at: SIMD2(70, 48), pressure: 1)
+        XCTAssertEqual(e.bytes(of: layer), blank, "a clipped tip must not resurrect an earlier stroke")
+
+        var paint = blank
+        for y in 39...56 {
+            for x in 10...27 {
+                let i = 4 * (96 * y + x)
+                paint[i] = 255; paint[i+3] = 255
+            }
+        }
+        e.setBytes(paint, of: layer)
+        e.brush.size = 360; e.brush.spacing = 0.025; e.brush.pressureSize = true
+        e.beginStroke(at: SIMD2(19, 48), pressure: 1)
+        e.endStroke(at: SIMD2(77, 48), pressure: 0.75)
+        XCTAssertGreaterThan(px(e, 75, 48)[0], 200)
+        XCTAssertEqual(px(e, 75, 48)[1], 0)
+    }
+
     func testSmudgePullsColorAndBlurSoftens() throws {
         let e = try engine()
         e.brush.size = 20; e.brush.hardness = 0.95; e.brush.pressureSize = false; e.brush.stabilizer = 0

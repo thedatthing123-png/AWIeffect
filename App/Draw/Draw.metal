@@ -258,27 +258,42 @@ kernel void composeFloating(texture2d<float, access::write> layer [[texture(0)]]
     layer.write(f + base.read(gid) * (1.0 - f.a), gid);
 }
 
-// Smudge with a carried tip. color.a = strength, extra.x = 1 on the stroke's first dab (the tip just picks up).
+// Each tip texel has a single writer, including when the brush spans more than
+// 256 canvas pixels. Refill the entire active square, including off-canvas pixels,
+// so a new stroke can never inherit the last stroke's colour along a boundary.
+kernel void smudgePickup(texture2d<float, access::sample> layer [[texture(0)]],
+                         texture2d<float, access::read> previous [[texture(1)]],
+                         texture2d<float, access::sample> selection [[texture(2)]],
+                         texture2d<float, access::write> nextTip [[texture(3)]],
+                         constant DabParams& p [[buffer(0)]],
+                         uint2 tid [[thread_position_in_grid]]) {
+    if (any(tid >= uint2(uint(p.extra.y)))) return;
+    constexpr sampler s(coord::pixel, address::clamp_to_zero, filter::linear);
+    float2 offset = (float2(tid) + 0.5 - p.extra.y * 0.5) * (p.dab.z / p.extra.z);
+    float2 point = p.dab.xy + offset;
+    float4 paint = layer.sample(s, point);
+    float mask = selection.sample(s, point).r;
+    if (p.extra.x > 0.5) {
+        nextTip.write(paint * mask, tid);
+    } else {
+        nextTip.write(mix(previous.read(tid), paint, (1.0 - p.color.a) * 0.5 * mask), tid);
+    }
+}
+
+// Paint with an immutable tip. Pressure changes the footprint without moving
+// the paint within it. At full strength no further pickup pass is needed.
 kernel void smudgeCarry(texture2d<float, access::read_write> layer [[texture(0)]],
-                        texture2d<float, access::read_write> tip [[texture(1)]],
+                        texture2d<float, access::sample> tip [[texture(1)]],
                         texture2d<float, access::read> selection [[texture(2)]],
                         constant DabParams& p [[buffer(0)]],
                         uint2 tid [[thread_position_in_grid]]) {
     if (tid.x >= p.region.z || tid.y >= p.region.w) return;
     uint2 gid = tid + p.region.xy;
-    if (gid.x >= layer.get_width() || gid.y >= layer.get_height()) return;
-    float2 off = float2(gid) + 0.5 - p.dab.xy;
-    float r = max(p.dab.z, 0.5);
-    float d = length(off) / r;
+    float2 offset = (float2(gid) + 0.5 - p.dab.xy) / p.dab.z;
+    float d = length(offset);
     if (d >= 1.0) return;
-    // 1:1 for tips that fit, scaled down for bigger ones.
-    uint2 t = uint2(clamp(off * min(1.0, 127.0 / r) + 128.0, 0.0, 255.0));
-    float4 under = layer.read(gid);
-    if (p.extra.x > 0.5) { tip.write(under, t); return; }
-    float4 carried = tip.read(t);
+    constexpr sampler s(coord::pixel, address::clamp_to_edge, filter::linear);
+    float4 carried = tip.sample(s, offset * p.extra.z + p.extra.y * 0.5);
     float a = (1.0 - smoothstep(clamp(p.dab.w, 0.0, 0.99), 1.0, d)) * p.color.a * selection.read(gid).r;
-    layer.write(mix(under, carried, a), gid);
-    // Low strength picks up more of what is underneath, so the paint runs out sooner.
-    // Full-strength smudge keeps the paint it picked up.
-    tip.write(mix(carried, under, (1.0 - p.color.a) * 0.5), t);
+    layer.write(mix(layer.read(gid), carried, a), gid);
 }
