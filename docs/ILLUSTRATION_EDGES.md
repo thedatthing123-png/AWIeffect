@@ -28,3 +28,26 @@ to 0.14349, a 36.8% reduction. All ten sequences improved. No pixel crossed the 
 classification threshold. These are estimates from the CPU replica of the correction applied
 to simulated alpha errors. They measure neither Vision subject detection nor temporal consistency.
 The evaluation read ZIP ranges in memory. No DAVIS frames were saved in the repository.
+
+## Moving objects with nearby distractors
+
+Run `python scripts/evaluate_davis_edges.py DAVIS-2017-trainval-480p.zip --instances`
+using the [DAVIS 2017 train and validation archive](https://davischallenge.org/davis2017/code.html).
+Hold the first frame's largest foreground ID for six consecutive frames on each of
+12 sequences. Exclude void labels. Seed GrabCut separately on each frame with a
+nine-pixel band around the annotated contour, then soften the result before applying
+the unchanged edge weights. This isolates correction of an existing mask.
+
+| Lower is better | Input | Corrected |
+| --- | ---: | ---: |
+| Mean absolute alpha error on 501,147 uncertain pixels | 0.30125 | 0.23932 |
+| Mean absolute change in signed error on 599,593 paired samples | 0.28924 | 0.24513 |
+| Wrong binary labels on all valid pixels | 244,316 | 244,316 |
+
+All 12 sequences improved on both continuous measures. Car-shadow showed the
+smallest improvement in alpha error. The second measure uses screen coordinates
+and the union of adjacent edge bands across 60 pairs. It includes subject motion.
+It cannot certify tracking or flicker suppression. No pixel crossed 50% coverage,
+so the model cannot recover a missed region or undo selection of a wrong subject.
+Measure those failures separately with actual iPhone predictions and corrections.
+The evaluation streamed archive ranges into memory and kept no media files.
