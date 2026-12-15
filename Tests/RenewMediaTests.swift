@@ -200,6 +200,25 @@ final class RenewMediaTests: XCTestCase {
         XCTAssertEqual(ProjectSort.apply(.duration, to: list, search: "edit").map(\.name), ["naruto edit", "Édit Luffy"])
     }
 
+    func testLibraryCanIndexUnknownLayerPayloadWithoutOpeningIt() throws {
+        let root = tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProjectStore(root: root)
+        let p = project()
+        try store.save(p)
+        let folder = store.folder(for: p.id)
+        let file = folder.appendingPathComponent("project.json")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        json["layers"] = "unsupported layer schema"
+        let original = try JSONSerialization.data(withJSONObject: json)
+        try original.write(to: file)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("meta.json"))
+        XCTAssertEqual(store.list().first?.id, p.id)
+        XCTAssertEqual(try Data(contentsOf: file), original)
+        store.delete(p.id)
+        XCTAssertEqual(store.deletedProjects().first?.id, p.id)
+    }
+
     func testHomeSourceFilterComposesAndSurvivesRenameDuplicateReopen() throws {
         let store = ProjectStore(root: tempRoot())
         var ae = project(); ae.name = "AE edit"; ae.importedFormat = .afterEffects

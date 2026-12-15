@@ -91,7 +91,7 @@ final class ProjectStore {
         if let d = try? encoder.encode(meta) { try? d.write(to: metaURL(for: meta.id), options: .atomic) }
     }
 
-    /// Card data: meta.json when it's current, else the full project once (older projects), which then writes it.
+    /// Card data: meta.json when it's current, else decode only the card fields from the original file.
     private func meta(for id: UUID, in dir: URL) -> ProjectMeta? {
         let fm = FileManager.default
         let metaFile = dir.appendingPathComponent("meta.json"), json = dir.appendingPathComponent("project.json")
@@ -100,11 +100,11 @@ final class ProjectStore {
            let mt = modified(metaFile), let jt = modified(json), mt >= jt.addingTimeInterval(-1) {
             return m
         }
-        guard let data = try? Data(contentsOf: json), let p = try? decoder.decode(Project.self, from: data) else {
+        guard let data = try? Data(contentsOf: json, options: .mappedIfSafe), var m = try? decoder.decode(ProjectMeta.self, from: data) else {
             // Damaged project.json: fall back to the normal recovery path.
             return (try? load(id)).map { ProjectMeta($0) }
         }
-        var m = ProjectMeta(p); m.id = id
+        m.id = id
         if let d = try? encoder.encode(m) { try? d.write(to: metaFile, options: .atomic) }
         return m
     }
@@ -248,7 +248,7 @@ final class ProjectStore {
         return dirs.compactMap { dir -> DeletedProject? in
             guard let id = UUID(uuidString: dir.lastPathComponent) else { return nil }
             let m = (try? decoder.decode(ProjectMeta.self, from: Data(contentsOf: dir.appendingPathComponent("meta.json"))))
-                ?? (try? decoder.decode(Project.self, from: Data(contentsOf: dir.appendingPathComponent("project.json")))).map { ProjectMeta($0) }
+                ?? (try? decoder.decode(ProjectMeta.self, from: Data(contentsOf: dir.appendingPathComponent("project.json"), options: .mappedIfSafe)))
             guard var meta = m else { return nil }
             meta.id = id
             return DeletedProject(summary: summary(meta, thumb: dir.appendingPathComponent("thumb.jpg")), deletedAt: deletedDate(dir))

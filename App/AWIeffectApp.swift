@@ -8,17 +8,6 @@ struct AWIeffectApp: App {
     init() {
         CrashReporter.install()
         FontLibrary.shared.registerAll()
-        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
-            EffectThumbnails.shared.clear()
-            DispatchQueue.global(qos: .utility).async {
-                Renderer.shared?.clearImageCache()
-                BoneMeshGPU.clearCache()
-                VideoSources.shared.purgeCache()
-                ModelRenderer.shared?.clear()
-                Text3DRenderer.shared?.clear()
-                CutoutEngine.shared.clear()
-            }
-        }
         // Built-in LUT looks for CC Studio (written once, in the background).
         DispatchQueue.global(qos: .utility).async { LUTLibrary.shared.installBuiltIns() }
         // Number fields select their whole value when you start typing, so a new number replaces the old one
@@ -54,6 +43,9 @@ private let homeTestWidth: CGFloat? = nil
 enum AutoSelectField { static let tag = 7_331 }
 
 struct RootView: View {
+    @State private var rendererReady = false
+    @State private var rendererFailed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var openProject: Project?
     @Environment(\.scenePhase) private var scenePhase
     @State private var crashReport = CrashReporter.previousReport
@@ -252,22 +244,46 @@ struct RootView: View {
     var body: some View {
         ZStack {
             Theme.background.ignoresSafeArea()
-            if Renderer.shared == nil {
+            if rendererFailed {
                 VStack(spacing: 12) {
                     Image(systemName: "exclamationmark.triangle.fill").font(.largeTitle).foregroundStyle(Theme.warning)
                     Text("Metal is unavailable on this device.").foregroundStyle(Theme.text)
                 }
             } else if let p = openProject {
-                projectEditor(p)
-                    .id(p.id)
-                    .transition(.move(edge: .trailing))
+                if rendererReady {
+                    projectEditor(p).id(p.id)
+                } else {
+                    ProjectOpeningView(stage: "Preparing canvas")
+                        .task {
+                            let worker = RenderStackExecutor(name: "AWIeffect Canvas Setup")
+                            let ready = await Task.detached(executorPreference: worker) {
+                                Renderer.shared != nil
+                            }.value
+                            guard !Task.isCancelled, openProject?.id == p.id else { return }
+                            rendererFailed = !ready
+                            rendererReady = ready
+                        }
+                }
             } else {
                 HomeView(open: openEditor)
                     .frame(maxWidth: homeTestWidth)
                     .transition(.move(edge: .leading))
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: openProject?.id)
+        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: openProject?.id)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            // Never compile the renderer in response to a cold-library memory warning.
+            guard rendererReady else { return }
+            EffectThumbnails.shared.clear()
+            DispatchQueue.global(qos: .utility).async {
+                Renderer.shared?.clearImageCache()
+                BoneMeshGPU.clearCache()
+                VideoSources.shared.purgeCache()
+                ModelRenderer.shared?.clear()
+                Text3DRenderer.shared?.clear()
+                CutoutEngine.shared.clear()
+            }
+        }
         // AI Link can create / open projects.
         .onAppear { AILink.openProject = openEditor }
         .onChange(of: scenePhase) { _, phase in

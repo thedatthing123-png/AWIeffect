@@ -3,6 +3,9 @@ import UniformTypeIdentifiers
 
 struct HomeView: View {
     let open: (Project) -> Void
+    @State private var refreshID = UUID()
+    @State private var loadedLibrary = false
+    @State private var openingID: UUID?
     @State private var projects: [ProjectSummary] = []
     @State private var showCreate = false
     @State private var pendingDelete: ProjectSummary?
@@ -82,8 +85,15 @@ struct HomeView: View {
           }
         }
         .background(Theme.shell.ignoresSafeArea())
-        .disabled(importing)
-        .onAppear(perform: reload)
+        .disabled(importing || openingID != nil || !loadedLibrary)
+        .task(id: refreshID) { await readLibrary() }
+        .task(id: openingID) {
+            if let id = openingID { await readProject(id) }
+        }
+        .overlay {
+            if !loadedLibrary { ProjectOpeningView(stage: "Reading library") }
+            else if openingID != nil { ProjectOpeningView(stage: "Reading project") }
+        }
         .overlay(alignment: .bottom) {
             if importing {
                 ProgressView("Reading project…")
@@ -182,7 +192,7 @@ struct HomeView: View {
             }
             .presentationDetents([.medium])
         }
-        .alert("Import failed", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
+        .alert("Project error", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(importError ?? "") }
         .awiSheet(isPresented: $showCreate) {
@@ -283,7 +293,7 @@ struct HomeView: View {
 
     private func resumeCard(_ project: ProjectSummary) -> some View {
         Button {
-            if let existing = try? ProjectStore.shared.load(project.id) { open(existing) }
+            openingID = project.id
         } label: {
             ProjectThumbnail(image: project.thumbnail)
                 .frame(maxWidth: .infinity)
@@ -336,7 +346,7 @@ struct HomeView: View {
         Button {
             if selecting {
                 if selection.contains(p.id) { selection.remove(p.id) } else { selection.insert(p.id) }
-            } else if let proj = try? ProjectStore.shared.load(p.id) { open(proj) }
+            } else { openingID = p.id }
         } label: {
             HStack(spacing: 12) {
                 if selecting {
@@ -476,9 +486,30 @@ struct HomeView: View {
         .background(Theme.surface.ignoresSafeArea())
     }
 
-    private func reload() {
-        projects = ProjectStore.shared.list()
-        deleted = ProjectStore.shared.deletedProjects()
+    private func reload() { refreshID = UUID() }
+
+    @MainActor private func readLibrary() async {
+        let request = refreshID
+        let result = await Task.detached(priority: .userInitiated) {
+            (ProjectStore.shared.list(), ProjectStore.shared.deletedProjects())
+        }.value
+        guard !Task.isCancelled, request == refreshID else { return }
+        projects = result.0
+        deleted = result.1
+        loadedLibrary = true
+    }
+
+    @MainActor private func readProject(_ id: UUID) async {
+        let worker = RenderStackExecutor(name: "AWIeffect Project Decode")
+        let result = await Task.detached(executorPreference: worker) {
+            Result { try ProjectStore.shared.load(id) }
+        }.value
+        guard !Task.isCancelled, openingID == id else { return }
+        openingID = nil
+        switch result {
+        case .success(let project): open(project)
+        case .failure(let error): importError = "Could not open this project. " + error.localizedDescription
+        }
     }
 
     private func runImport(compositionID: UInt32? = nil) {
@@ -780,5 +811,33 @@ struct ProjectThumbnail: View {
             }
         }
         .clipped()
+    }
+}
+
+/// Labels follow actual work, with no minimum delay for short loads.
+struct ProjectOpeningView: View {
+    let stage: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var revealed = false
+
+    var body: some View {
+        ZStack {
+            Theme.background.ignoresSafeArea()
+            VStack(spacing: 18) {
+                HStack(spacing: 5) {
+                    ForEach(0..<3, id: \.self) { i in
+                        Capsule().fill(LinearGradient(colors: [Theme.accentGlow, Theme.accent],
+                                                      startPoint: .top, endPoint: .bottom))
+                            .frame(width: 9, height: 36)
+                            .offset(y: revealed || reduceMotion ? 0 : CGFloat(i - 1) * 14)
+                    }
+                }
+                .rotationEffect(.degrees(24))
+                .accessibilityHidden(true)
+                Text(stage).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
+                ProgressView().tint(Theme.accent).accessibilityHidden(true)
+            }
+        }
+        .onAppear { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) { revealed = true } }
     }
 }
