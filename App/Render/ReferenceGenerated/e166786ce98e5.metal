@@ -80,7 +80,7 @@ void referenceMain(texture2d<float> refInput, sampler refInputSmplr, thread floa
     blendColor.y = _155.y;
     blendColor.z = _155.z;
     float4 blendInside = blendColor * _64.alpha;
-    float4 param_2 = float4(float3(1.0) - ((float3(1.0) - (texColor.xyz / float3(texColor.w))) * (float3(1.0) - blendInside.xyz)), 1.0) * texColor.w;
+    float4 param_2 = float4(float3(1.0) - ((float3(1.0) - (texColor.xyz / float3(max(texColor.w, 1e-6f)))) * (float3(1.0) - blendInside.xyz)), 1.0) * texColor.w;
     float4 result = saturate0(param_2);
     if (_64.outsideAlpha > 0.0)
     {

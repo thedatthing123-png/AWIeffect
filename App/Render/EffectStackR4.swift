@@ -143,6 +143,9 @@ enum EffectStackR4 {
 extension EffectRegistry {
     /// The definition without the R4 wrapping (for its parameter list).
     static func rawDefinition(_ id: String) -> EffectDefinition? {
+        if id.hasPrefix("source.am.v1."), let original = ImportedEffectRenderers.xmlPrograms.values.first(where: { $0.id == id }) {
+            return original
+        }
         let rendererID = ImportedEffectRenderers.alightMotionRendererID(forTypeID: id) ?? id
         if rendererID == xmlDisplace.id { return xmlDisplace }
         if rendererID == xmlShake.id { return xmlShake }

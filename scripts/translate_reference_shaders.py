@@ -193,6 +193,9 @@ def translate(root, slug, images=None, filename='', external_ids=None):
             code = code.replace(name + '.texture', name).replace(name + '.size', f'vec2(textureSize({name},0))')
     # Native-format corrections found during render review. The original IPA is
     # retained; geometry/noise math is unchanged by these alpha adaptations.
+    if basename == 'softglow.xml':
+        # Uncovered pixels still receive the outer glow. Avoid 0/0 in the inner pass.
+        code = code.replace('texColor.rgb/texColor.a', 'texColor.rgb/max(texColor.a, 0.000001)')
     if basename == 'pixeledge.xml':
         code = code.replace('float gradBias = gradientBias;', 'float gradBias = clamp(gradientBias, 0.0001, 0.9999);')
     if basename == 'square_break_3d.xml':

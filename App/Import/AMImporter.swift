@@ -198,7 +198,7 @@ enum AMImporter {
                     layer.effects[i].isEnabled = enabled
                     layer.effects[i].imported = ImportedEffect(format: .alightMotion, matchName: full,
                         displayName: entry?.item ?? full, support: entry?.status == .approximate ? .approximation : .nativeAdapter,
-                        properties: [original], phaseOrigin: inPoint)
+                        properties: [original], phaseOrigin: inPoint, sourceDuration: length)
                 }
             }
         }
@@ -217,11 +217,26 @@ enum AMImporter {
             layer.effects.append(e)
         }
         let name = layer.name
-        if let reference {
-            let definition = reference.definition
+        if let definition = reference?.definition ?? ImportedEffectRenderers.xmlPrograms[full] {
             var instance = definition.makeInstance()
-            for parameter in reference.parameters {
+            let parameters = reference?.parameters ?? definition.params.map { control in
+                ReferenceFragmentParameter(definition: control, slot: 0,
+                    scalarScale: full == "com.alightcreative.replacecolor" ? 0.01 : 1)
+            }
+            for parameter in parameters {
                 let control = parameter.definition
+                // A single XML vec3 may feed three inspector tracks. Preserve
+                // the individual curves even when hue crosses 360 degrees.
+                if props[control.id] == nil,
+                   let suffix = ["_hue", "_saturation", "_bias"].first(where: { control.id.hasSuffix($0) }),
+                   let vector = props[String(control.id.dropLast(suffix.count))], vector["type"] == "vec3" {
+                    let component = parameter.component
+                    if let track: Animated<Double> = animated(vector, inPoint: inPoint, length: length, { values in
+                        guard values.indices.contains(component), values[component].isFinite else { return nil }
+                        return values[component]
+                    }) { instance.params[control.id] = .number(track) }
+                    continue
+                }
                 guard let property = props[control.id] else { continue }
                 switch control.kind {
                 case .number:
@@ -256,7 +271,11 @@ enum AMImporter {
                 }
             }
             layer.effects.append(instance)
-            report.add(name, definition.name, .native, "Loaded the bundled shader for this source ID.")
+            if reference != nil {
+                report.add(name, definition.name, .native, "Loaded the bundled shader for this source ID.")
+            } else {
+                report.add(name, definition.name, .approximate, "Using the XML controls and source timing. Pixel parity is unverified.")
+            }
             return
         }
         switch base {
@@ -517,13 +536,31 @@ enum AMImporter {
                     strokes.append(sl)
                 }
                 for fx in node.all("effect") {
-                    if fx["id"]?.hasSuffix("drawing.progress") == true {
+                    if fx["id"] == "com.alightcreative.effects.drawing.progress" {
+                        let id = "com.alightcreative.effects.drawing.progress"
+                        report.effectUsage[id, default: 0] += 1
+                        let enabled = fx["hidden"] != "true" && fx["enabled"] != "false"
+                        let original = capture(fx)
+                        var pr: [String: Node] = [:]
+                        for p in fx.all("property") { if let k = p["name"] { pr[k] = p } }
+                        let endTrack = double(pr["end"], start, length)
+                        let startTrack = double(pr["start"], start, length)
                         for i in strokes.indices {
-                            var pr: [String: Node] = [:]; for p in fx.all("property") { if let k = p["name"] { pr[k] = p } }
-                            if let e = double(pr["end"], start, length) { strokes[i].stroke.trimEnd = e }
-                            if let b = double(pr["start"], start, length) { strokes[i].stroke.trimStart = b }
+                            if enabled {
+                                if let endTrack { strokes[i].stroke.trimEnd = endTrack }
+                                if let startTrack { strokes[i].stroke.trimStart = startTrack }
+                            }
+                            var slot = EffectInstance(typeID: "source.unavailable.am." + id, params: [:])
+                            slot.isEnabled = enabled
+                            slot.imported = ImportedEffect(format: .alightMotion, matchName: id, displayName: "Drawing Progress",
+                                support: .layerSettings, properties: [original], phaseOrigin: start, sourceDuration: length)
+                            strokes[i].effects.append(slot)
                         }
-                        report.add(label, "Drawing Progress", .native, "Became Trim Paths.")
+                        report.add(label, "Drawing Progress", .native, enabled ? "Became Trim Paths." : "Disabled in the source.")
+                    } else {
+                        for i in strokes.indices {
+                            applyEffect(fx, to: &strokes[i], project: &project, inPoint: start, length: length, report: &report)
+                        }
                     }
                 }
                 report.add(label, "Drawing (\(strokes.count) strokes)", .native)

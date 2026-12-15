@@ -31,6 +31,8 @@ struct ImportedEffect: Codable, Equatable {
     var properties: [ImportedProperty] = []
     var phaseOrigin: Double? = nil
     var rateScale: Double? = nil
+    /// Authored length before a paste, trim, reverse or speed change.
+    var sourceDuration: Double? = nil
 
     var sourceID: String { "\(format.rawValue):\(matchName)" }
 

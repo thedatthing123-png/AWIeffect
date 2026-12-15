@@ -105,6 +105,13 @@ final class Renderer {
         guard currentDepth < 8 else { return nil }
         let full = fullLayer(ref, project: project, time: time, renderScale: renderScale,
                              comp: comp, cb: cb, pool: pool, mediaURL: mediaURL)
+        return mappedComposition(full, placement: M, toLocal: toLocal, size: size, cb: cb, pool: pool, time: time)
+    }
+
+    /// Sample the already composited lower layers in the exact coordinate
+    /// system of the current effect. Never recurse through the active layer.
+    private func mappedComposition(_ comp: MTLTexture, placement M: simd_double3x3, toLocal: simd_double3x3,
+                                   size: (Int,Int), cb: MTLCommandBuffer, pool: TexturePool, time: Double) -> MTLTexture {
         let out = pool.acquire(width: size.0, height: size.1)
         fx.run("fxClear", cb, textures: [out], grid: out)
         // comp-image local (centered) -> comp px -> layer local -> buffer px.
@@ -112,7 +119,7 @@ final class Renderer {
         let place = toLocal.inverse * M.inverse * center
         let carrier = Layer(name: "ref", content: .solid, outPoint: 1, transform: LayerTransform(position: Animated(.zero)), size: Animated(Vec2(1, 1)))
         drawQuad(cb: cb, target: out, matrix: place, halfSize: Vec2(Double(comp.width) / 2, Double(comp.height) / 2), aa: 0.5,
-                 opacity: 1, layer: carrier, time: time, source: .image(full), premultipliedImage: true, blendOverride: .normal)
+                 opacity: 1, layer: carrier, time: time, source: .image(comp), premultipliedImage: true, blendOverride: .normal)
         return out
     }
 
@@ -164,6 +171,7 @@ final class Renderer {
             guard let definition = EffectRegistry.definition(effect.typeID), case .pixels(let run) = definition.stage else { continue }
             var context = EffectContext(gpu: fx, cb: cb, input: current, effect: effect, time: time, unit: renderScale, pool: pool)
             context.trackKeySource(&keySource)
+            if ImportedEffectRenderers.backdropTypes.contains(effect.typeID) { context.reference = copy }
             context.layerPixels = SIMD2(Double(comp.width), Double(comp.height))
             if let id = effect.text?["layer"].flatMap(UUID.init(uuidString:)), id != layer.id,
                let reference = project.layers.first(where: { $0.id == id }) {
@@ -1129,6 +1137,7 @@ final class Renderer {
             default:
                 backgroundFollowsArtwork = layer.isGroup || !masks.isEmpty || layer.cutout != nil
             }
+            var backdrop: MTLTexture?
             var keySource: MTLTexture?
             for e in pixelFX {
                 if let pass = layer.activeRelight?.preview, pass != .split { break }
@@ -1139,6 +1148,19 @@ final class Renderer {
                 ctx.layerPixelOrigin = SIMD2((ext.x - hs.x) * density, (ext.y - hs.y) * density)
                 ctx.compositionPixels = SIMD2(Double(project.width) * density, Double(project.height) * density)
                 ctx.backgroundFollowsArtwork = backgroundFollowsArtwork
+                if ImportedEffectRenderers.backdropTypes.contains(e.typeID) {
+                    if e.typeID.hasSuffix(".softglow") && ctx.num("outsideAlpha") <= 0 {
+                        // The inner pass never reads a backdrop. Supply a valid
+                        // binding without allocating a composition-sized copy.
+                        ctx.reference = current
+                    } else {
+                        if backdrop == nil {
+                            backdrop = mappedComposition(comp, placement: M, toLocal: toLocal,
+                                size: (current.width, current.height), cb: cb, pool: pool, time: time)
+                        }
+                        ctx.reference = backdrop
+                    }
+                }
                 if EffectRegistry.layerRefIDs.contains(e.typeID), let rid = e.text?["layer"].flatMap(UUID.init(uuidString:)),
                    let refLayer = project.layers.first(where: { $0.id == rid }), rid != layer.id {
                     ctx.reference = layerInBuffer(refLayer, project: project, time: time, renderScale: renderScale, comp: comp,
@@ -1246,6 +1268,7 @@ final class Renderer {
                     guard let def = EffectRegistry.definition(e.typeID), case .pixels(let run) = def.stage else { continue }
                     var context = EffectContext(gpu: fx, cb: cb, input: current, effect: e, time: globalTime, unit: renderScale, pool: pool)
                     context.trackKeySource(&keySource)
+                    if ImportedEffectRenderers.backdropTypes.contains(e.typeID) { context.reference = copy }
                     current = run(context)
                 }
                 fx.run("fxCopy", cb, textures: [current, comp], grid: comp)
@@ -1529,6 +1552,18 @@ final class Renderer {
                 var context = EffectContext(gpu: fx, cb: cb, input: current, effect: e, time: evaluationTime, unit: renderScale, pool: pool)
                 context.layerPixels = SIMD2(Double(comp.width), Double(comp.height))
                 context.trackKeySource(&keySource)
+                if ImportedEffectRenderers.backdropTypes.contains(e.typeID) {
+                    if current.width == comp.width && current.height == comp.height {
+                        context.reference = copy
+                    } else {
+                        var local = matrix_identity_double3x3
+                        local.columns.2 = SIMD3(-Double(current.width)/2, -Double(current.height)/2, 1)
+                        var placement = matrix_identity_double3x3
+                        placement.columns.2 = SIMD3(Double(comp.width)/2, Double(comp.height)/2, 1)
+                        context.reference = mappedComposition(copy, placement: placement, toLocal: local,
+                            size: (current.width, current.height), cb: cb, pool: pool, time: evaluationTime)
+                    }
+                }
                 context.compositionPixels = context.layerPixels
                 if (e.typeID == "awi.projectedLight" || e.typeID == "awi.fogBank"),
                    let id = e.text?["layer"].flatMap(UUID.init(uuidString:)), id != layer.id,

@@ -3,13 +3,22 @@ import Foundation
 /// Project files carry effect IDs and settings. Look up their installed
 /// implementations within the source format, independently of browser names.
 enum ImportedEffectRenderers {
+    // Only these slots consume the composited pixels below the layer.
+    // A displacement source, matte or LUT needs a different reference.
+    static let backdropSources: Set<String> = [
+        "com.alightcreative.effects.lift",
+        "com.alightcreative.effects.softglow"
+    ]
+    static let backdropTypes = Set(backdropSources.map { alightMotionTypeID($0) })
+
     static let xmlFragments: [String: ReferenceFragmentDefinition] = Dictionary(
         uniqueKeysWithValues: ReferenceFragmentCatalog.all
             .filter { reference in
                 !reference.sourceID.isEmpty &&
-                !reference.sourceID.hasPrefix("com.alightcreative.internal.") &&
+                (!reference.sourceID.hasPrefix("com.alightcreative.internal.") ||
+                    reference.sourceID == "com.alightcreative.internal.smoothbevel") &&
                 !reference.sourceID.hasPrefix("com.alightcreative.blend.") &&
-                reference.referenceBinding == nil
+                (reference.referenceBinding == nil || backdropSources.contains(reference.sourceID))
             }
             .map { ($0.sourceID, $0) }
     )

@@ -148,6 +148,101 @@ final class SourceProjectImportTests: XCTestCase {
         XCTAssertGreaterThan(thick[(48 * 96 + 30) * 4], 245)
     }
 
+    func testXMLBackdropAndHostEffectsUseTheOriginalStack() throws {
+        let xml = """
+        <scene width="96" height="96" fps="30" totalTime="3000">
+          <shape s="rect" startTime="500" endTime="2500">
+            <property name="size" type="vec2" value="32,32"/>
+            <effect id="com.alightcreative.effects.lift"/>
+            <effect id="com.alightcreative.effects.softglow">
+              <property name="brightness" type="float" value="0.67"/>
+              <property name="outsideAlpha" type="float" value="0.5"/>
+            </effect>
+            <effect id="com.alightcreative.effects.blink2"/>
+            <effect id="com.alightcreative.effects.fade"/>
+            <effect id="com.alightcreative.effects.chromakey"/>
+            <effect id="com.alightcreative.replacecolor">
+              <property name="alpha" type="float" value="1.0"/>
+            </effect>
+            <effect id="com.alightcreative.effects.colorhot">
+              <property name="tint" type="vec3"><kf t="0" v="40,0.75,-0.1"/><kf t="1" v="400,1,0.4"/></property>
+            </effect>
+            <effect id="com.alightcreative.internal.smoothbevel"><property name="radius" type="float" value="12"/></effect>
+          </shape>
+        </scene>
+        """
+        let loaded = try AMImporter.load(data: Data(xml.utf8), fallbackName: "Backdrop").project
+        let restored = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(loaded))
+        let stack = try XCTUnwrap(restored.layers.first?.effects)
+        XCTAssertEqual(stack.count, 8)
+        guard stack.count == 8 else { return }
+        for effect in stack {
+            XCTAssertNotNil(EffectRegistry.definition(effect.typeID), effect.typeID)
+            XCTAssertNotEqual(effect.imported?.support, .unavailable)
+        }
+        XCTAssertEqual(stack[1].number("brightness", 1), 67, accuracy: 0.001)
+        XCTAssertEqual(stack[1].number("outsideAlpha", 1), 50, accuracy: 0.001)
+        XCTAssertEqual(stack[5].number("alpha", 1), 100, accuracy: 0.001)
+        XCTAssertEqual(stack[6].number("tint_hue", 2.5), 400, accuracy: 0.001)
+        XCTAssertEqual(stack[6].number("tint_saturation", 0.5), 0.75, accuracy: 0.001)
+        XCTAssertEqual(stack[6].number("tint_bias", 0.5), -0.1, accuracy: 0.001)
+        XCTAssertEqual(stack[7].number("radius", 1), 12)
+        let renderer = try XCTUnwrap(Renderer.shared)
+        var project = Project.new(name: "Paste", width: 96, height: 96, fps: 30, duration: 3, background: RGBA(0,0,0,0))
+        var swatch = project.makeLayer(name: "Moving", content: .solid, size: Vec2(32,32))
+        swatch.transform.position = Animated(Vec2(72,48))
+        var below = project.makeLayer(name: "Underlying", content: .solid, size: Vec2(16,32))
+        below.transform.position = Animated(Vec2(64,48))
+        below.fill = Animated(RGBA(0,1,0))
+        func pixels(_ effects: [EffectInstance], _ time: Double = 1, background: Bool = false) throws -> [UInt8] {
+            swatch.effects = effects
+            project.layers = background ? [swatch, below] : [swatch]
+            return try XCTUnwrap(renderer.renderPixels(project: project, time: time, preserveAlpha: true,
+                                                       mediaURL: { URL(fileURLWithPath: $0) })).rgba
+        }
+        let left = (48 * 96 + 64) * 4
+        let right = (48 * 96 + 80) * 4
+        swatch.fill = Animated(RGBA(1,0,0))
+        let copied = try pixels([stack[0]], background: true)
+        XCTAssertGreaterThan(copied[left+1], 245)
+        XCTAssertLessThan(copied[right+3], 5)
+        let shifted = try pixels([stack[5]])
+        XCTAssertGreaterThan(shifted[right+2], 245)
+        XCTAssertLessThan(shifted[right], 5)
+        XCTAssertLessThan(try pixels([stack[2]], 0.875)[right+3], 5)
+        XCTAssertGreaterThan(try pixels([stack[2]], 0.625)[right+3], 245)
+        for t in [0.75,2.25] {
+            XCTAssertEqual(Int(try pixels([stack[3]], t)[right+3]), 128, accuracy: 2)
+        }
+        swatch.fill = Animated(RGBA(0,1,0))
+        XCTAssertLessThan(try pixels([stack[4]])[right+3], 5)
+        swatch.fill = Animated(RGBA(0.3,0.3,0.3))
+        let plain = try pixels([])
+        let lit = try pixels([stack[1]], background: true)
+        XCTAssertGreaterThan(lit[right], plain[right])
+    }
+
+    func testXMLDrawingProgressKeepsSourceAndHonorsDisabledFlag() throws {
+        let xml = """
+        <scene width="96" height="96" fps="30" totalTime="3000">
+          <drawing startTime="0" endTime="2000">
+            <stroke points="0,0;16,16;36,16"/>
+            <effect id="com.alightcreative.effects.drawing.progress">
+              <property name="end" type="float"><kf t="0" v="0"/><kf t="1" v="80"/></property>
+            </effect>
+            <effect id="com.alightcreative.effects.drawing.progress" enabled="false">
+              <property name="end" type="float" value="33"/>
+            </effect>
+          </drawing>
+        </scene>
+        """
+        let p = try AMImporter.load(data: Data(xml.utf8), fallbackName: "Ink").project
+        let line = try XCTUnwrap(p.layers.first)
+        XCTAssertEqual(line.stroke.trimEnd.keyframes.last?.value, 80)
+        XCTAssertEqual(line.effects.first?.imported?.support, .layerSettings)
+        XCTAssertEqual(line.effects.last?.isEnabled, false)
+    }
+
     func testXMLFlameResolvesExactIDAndRestoresItsOwnUnits() throws {
         let xml = """
         <scene width="64" height="64" fps="30" totalTime="2000">
