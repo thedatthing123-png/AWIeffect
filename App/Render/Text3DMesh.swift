@@ -9,6 +9,7 @@ struct Text3DMeshKey: Hashable {
     var fontName: String
     var fontSize: Int      // 1/100 pt
     var glyph: CGGlyph
+    var planar = false
     var extrusion: Int     // 1/4 px
     var bevelSize: Int     // 1/20 px
     var bevelSegments: Int
@@ -285,12 +286,12 @@ final class Text3DMesh {
         guard let path = CTFontCreatePathForGlyph(font, key.glyph, nil) else { return nil }
         return build(contours: contours(of: path, fontSize: fontSize), fontSize: fontSize,
                      extrusion: Double(key.extrusion) / 4, bevelSize: Double(key.bevelSize) / 20,
-                     segments: key.bevelSegments, profile: key.profile)
+                     segments: key.bevelSegments, profile: key.profile, planar: key.planar)
     }
 
     /// Builds the extruded mesh from closed outlines (any orientation; holes by even-odd nesting).
     static func build(contours raw: [[P2]], fontSize: Double, extrusion: Double, bevelSize: Double,
-                      segments: Int, profile: Text3DBevelProfile) -> Text3DMesh? {
+                      segments: Int, profile: Text3DBevelProfile, planar: Bool = false) -> Text3DMesh? {
         guard !raw.isEmpty else { return nil }
         // Orient: filled region always on the left (outers counter-clockwise, holes clockwise).
         let depth = raw.indices.map { i in raw.indices.filter { $0 != i && contains(raw[$0], raw[i][0]) }.count }
@@ -301,6 +302,24 @@ final class Text3DMesh {
         }
         let (flat, tris) = triangulate(contours)
         guard !tris.isEmpty else { return nil }
+
+        if planar {
+            // Two opposite windings keep the reverse face lit when a letter
+            // turns past 90 degrees. No side walls, bevels or artificial depth.
+            let face = flat.map { SIMD3<Float>(Float($0.x), Float($0.y), 0) }
+            let n = UInt32(face.count)
+            let front = tris.map { UInt32($0) }
+            var back = [UInt32]()
+            back.reserveCapacity(front.count)
+            for t in stride(from: 0, to: front.count, by: 3) {
+                back.append(n + front[t])
+                back.append(n + front[t + 2])
+                back.append(n + front[t + 1])
+            }
+            let normals = Array(repeating: SIMD3<Float>(0, 0, 1), count: face.count)
+            return Text3DMesh(positions: face + face, normals: normals + normals.map { -$0 },
+                              front: front, back: back, bevel: [], side: [])
+        }
 
         let halfD = max(0.01, extrusion) / 2
         var b = profile == .flat ? 0 : max(0, bevelSize)

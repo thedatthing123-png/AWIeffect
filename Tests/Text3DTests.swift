@@ -20,6 +20,31 @@ final class Text3DTests: XCTestCase {
         }
     }
 
+    func testFlatLettersRetainHolesAndExtrusionSettings() throws {
+        let old = try JSONDecoder().decode(Text3DOptions.self, from: Data("{}".utf8))
+        XCTAssertFalse(old.planar)
+        var options = old
+        options.extrusion = Animated(72.0)
+        options.planar = true
+        let saved = try JSONDecoder().decode(Text3DOptions.self, from: JSONEncoder().encode(options))
+        XCTAssertTrue(saved.planar)
+        XCTAssertEqual(saved.extrusion.staticValue, 72)
+        var key = Text3DMeshKey(fontName: "Helvetica-Bold", fontSize: 100, glyph: try glyph("O"),
+                                extrusion: 0, bevelSize: 0, bevelSegments: 1, profile: .flat)
+        let solid = try XCTUnwrap(Text3DMesh.mesh(for: key))
+        XCTAssertFalse(solid.side.isEmpty)
+        key.planar = true
+        let sheet = try XCTUnwrap(Text3DMesh.mesh(for: key))
+        XCTAssertFalse(sheet.front.isEmpty)
+        XCTAssertEqual(sheet.front.count, sheet.back.count)
+        XCTAssertTrue(sheet.side.isEmpty && sheet.bevel.isEmpty)
+        XCTAssertTrue(sheet.positions.allSatisfy { $0.z == 0 })
+        XCTAssertEqual(sheet.front, solid.front)
+        for (a, b, c, n) in triangles(sheet, sheet.front + sheet.back) {
+            XCTAssertGreaterThanOrEqual(simd_dot(simd_cross(b - a, c - a), n), -0.0001)
+        }
+    }
+
     func testMeshHasAllPartsWithOutwardNormals() throws {
         let mesh = try XCTUnwrap(Text3DMesh.mesh(glyph: try glyph("I"), fontName: "Helvetica-Bold", fontSize: 100,
                                                  extrusion: 30, bevelSize: 4, bevelSegments: 4, profile: .round))

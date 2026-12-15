@@ -264,10 +264,10 @@ final class Text3DRenderer {
         guard width > 0, height > 0, width <= TexturePool.maxSide, height <= TexturePool.maxSide,
               let queue = queue, let rt = target(width: width, height: height) else { return nil }
 
-        let extrusion = max(0.01, options.extrusion.value(at: time))
-        let bevelSize = max(0, options.bevelSize.value(at: time))
+        let extrusion = options.planar ? 0 : max(0.01, options.extrusion.value(at: time))
+        let bevelSize = options.planar ? 0 : max(0, options.bevelSize.value(at: time))
         apply(options, time: time)
-        let toon = options.front.toon || options.bevel.toon || options.side.toon
+        let toon = options.front.toon || (!options.planar && (options.bevel.toon || options.side.toon))
 
         let scene = SCNScene()
         let holder = SCNNode()
@@ -277,7 +277,8 @@ final class Text3DRenderer {
         var tintedMaterials: [RGBA: SCNMaterial] = [:]
         for g in glyphs where g.opacity > 0.001 {
             var key = Text3DMeshKey(fontName: g.fontName, fontSize: g.fontSize, glyph: g.glyph, extrusion: extrusion,
-                                    bevelSize: bevelSize, bevelSegments: options.bevelSegments, profile: options.bevelProfile)
+                                    bevelSize: bevelSize, bevelSegments: options.bevelSegments, profile: options.planar ? .flat : options.bevelProfile)
+            key.planar = options.planar
             key.coordinates = g.coordinates
             guard let pair = cachedGeometry(key) else { continue }
             var geometry = pair.0

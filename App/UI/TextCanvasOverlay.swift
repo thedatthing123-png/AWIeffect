@@ -48,7 +48,7 @@ import simd
         let track = PathTrack.forText(text, layer: layer, time: time)
         let cameraMatrix = text.text3D.map { _ in camera.view * Renderer.layerWorld(layer, time: time) }
         let extrusion = text.text3D?.extrusion.value(at: time) ?? 0
-        let frontDepth = extrusion.isFinite ? min(200_000, max(0.01, extrusion)) / 2 : 0
+        let frontDepth = text.text3D?.planar != true && extrusion.isFinite ? min(200_000, max(0.01, extrusion)) / 2 : 0
         for (gi, g) in lay.glyphs.enumerated() {
             let st = gi < states.count ? states[gi] : Renderer.GlyphState()
             let off = st.offset.x.isFinite && st.offset.y.isFinite ? st.offset : .zero

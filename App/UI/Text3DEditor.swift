@@ -20,7 +20,7 @@ struct Text3DTab: View {
                 if let text = l.text, TextStudioLogic.range(text, ids: ids) != nil {
                     selectionPose(text, ids: ids)
                 }
-                TSToggleRow(title: "Real 3D text", detail: "Each letter is a solid with depth, bevel and materials. Letter animators turn and push them in real 3D.",
+                TSToggleRow(title: "Real 3D text", detail: "Turn flat letters or extruded type in space. Animate depth and rotation per letter.",
                             isOn: l.text?.text3D != nil) { on in
                     state.beginEdit(on ? "Real 3D Text On" : "Real 3D Text Off")
                     state.mutateLayer { layer in
@@ -139,28 +139,42 @@ struct Text3DTab: View {
     }
 
     @ViewBuilder private func shapeControls(_ o: Text3DOptions) -> some View {
-        number("Extrusion", o.extrusion, 0...400, unit: "px", beyond: true) { o, w in w(&o.extrusion) }
-        number("Bevel Size", o.bevelSize, 0...40, unit: "px", beyond: true) { o, w in w(&o.bevelSize) }
-        TSNumberRow(title: "Bevel Segments", value: Double(o.bevelSegments), range: 1...12, step: 1, key: nil,
-                    onBegin: { state.beginEdit("Bevel Segments") },
-                    onChange: { v in live { $0.bevelSegments = max(1, min(12, Int(v.rounded()))) } },
-                    onEnd: { state.endEdit() })
-        TSSegmented(options: [(Text3DBevelProfile.flat, "Flat"), (.round, "Round"), (.angle, "Angle")], selection: o.bevelProfile, label: "Bevel Profile") { p in
-            edit("Bevel Profile") { $0.bevelProfile = p }
+        TSSegmented(options: [(true, "Flat letters"), (false, "Extruded")], selection: o.planar, label: "Geometry") { flat in
+            edit("Letter Geometry") { $0.planar = flat }
+            if flat { part = .front }
+        }
+        if o.planar {
+            Text("Two-sided letters with no thickness. Use Pose to turn them or move them in depth. Extrusion keys stay saved.")
+                .font(.caption).foregroundStyle(Theme.textDim)
+        } else {
+            number("Extrusion", o.extrusion, 0...400, unit: "px", beyond: true) { o, w in w(&o.extrusion) }
+            number("Bevel Size", o.bevelSize, 0...40, unit: "px", beyond: true) { o, w in w(&o.bevelSize) }
+            TSNumberRow(title: "Bevel Segments", value: Double(o.bevelSegments), range: 1...12, step: 1, key: nil,
+                        onBegin: { state.beginEdit("Bevel Segments") },
+                        onChange: { v in live { $0.bevelSegments = max(1, min(12, Int(v.rounded()))) } },
+                        onEnd: { state.endEdit() })
+            TSSegmented(options: [(Text3DBevelProfile.flat, "Flat"), (.round, "Round"), (.angle, "Angle")], selection: o.bevelProfile, label: "Bevel Profile") { p in
+                edit("Bevel Profile") { $0.bevelProfile = p }
+            }
         }
     }
 
     @ViewBuilder private func materialControls(_ o: Text3DOptions) -> some View {
-        TSSegmented(options: [(Part.front, "Front"), (.bevel, "Bevel"), (.side, "Sides")], selection: part, label: "Material Part") { part = $0 }
-        materialEditor(material(o, part))
-        TSButton(title: "Use this material on all parts", icon: "square.stack.3d.up") {
-            let m = material(o, part)
-            edit("Same Material") { $0.front = m; $0.bevel = m; $0.side = m }
-        }
-        TSSection(title: "Full Text Looks")
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
-            ForEach(Array(Text3DMaterial.presets.enumerated()), id: \.offset) { _, p in
-                TSButton(title: p.name) { edit("3D Look \(p.name)") { $0.front = p.material; $0.bevel = p.material; $0.side = p.material } }
+        if o.planar {
+            materialEditor(o.front)
+                .onAppear { part = .front }
+        } else {
+            TSSegmented(options: [(Part.front, "Front"), (.bevel, "Bevel"), (.side, "Sides")], selection: part, label: "Material Part") { part = $0 }
+            materialEditor(material(o, part))
+            TSButton(title: "Use this material on all parts", icon: "square.stack.3d.up") {
+                let m = material(o, part)
+                edit("Same Material") { $0.front = m; $0.bevel = m; $0.side = m }
+            }
+            TSSection(title: "Full Text Looks")
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+                ForEach(Array(Text3DMaterial.presets.enumerated()), id: \.offset) { _, p in
+                    TSButton(title: p.name) { edit("3D Look \(p.name)") { $0.front = p.material; $0.bevel = p.material; $0.side = p.material } }
+                }
             }
         }
     }

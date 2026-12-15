@@ -79,6 +79,7 @@ struct Text3DPremadeBackup: Codable, Equatable {
 
 /// Real extruded 3D text settings for a text layer (`text3D`). Distances are in layer pixels at 100% scale.
 struct Text3DOptions: Codable, Equatable {
+    var planar = false
     var extrusion = Animated(40.0)
     var bevelSize = Animated(4.0)
     var bevelSegments = 4
@@ -112,12 +113,13 @@ struct Text3DOptions: Codable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case extrusion, bevelSize, bevelSegments, bevelProfile, front, bevel, side, environmentIntensity, environmentRotation
+        case planar, extrusion, bevelSize, bevelSegments, bevelProfile, front, bevel, side, environmentIntensity, environmentRotation
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = Text3DOptions()
+        planar = try c.decodeIfPresent(Bool.self, forKey: .planar) ?? false
         extrusion = try c.decodeIfPresent(Animated<Double>.self, forKey: .extrusion) ?? d.extrusion
         bevelSize = try c.decodeIfPresent(Animated<Double>.self, forKey: .bevelSize) ?? d.bevelSize
         bevelSegments = try c.decodeIfPresent(Int.self, forKey: .bevelSegments) ?? d.bevelSegments
