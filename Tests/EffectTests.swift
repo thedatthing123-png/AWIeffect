@@ -4,6 +4,17 @@ import UIKit
 
 /// Anti-stub tests: every registered effect must visibly change the image, and every control must do something.
 final class EffectTests: XCTestCase {
+    func testAuditionLoopRespectsLayerTrimAndExclusiveEnd() throws {
+        let short = try XCTUnwrap(EffectAuditionRange(startTime:0.101,endTime:0.2,playhead:0.18,fps:60))
+        XCTAssertEqual(short.start,7)
+        XCTAssertEqual(short.count,5)
+        XCTAssertEqual(short.time(4.0/60),11.0/60,accuracy:0.000001)
+        XCTAssertEqual(short.time(5.0/60),7.0/60,accuracy:0.000001)
+        let tail = try XCTUnwrap(EffectAuditionRange(startTime:1,endTime:6,playhead:5.9,fps:30))
+        XCTAssertEqual(tail.time(0),4)
+        XCTAssertNil(EffectAuditionRange(startTime:1,endTime:1,playhead:1,fps:60))
+    }
+
     @MainActor func testApplyReviewedGlassAsOneUndoableChange() throws {
         let project = scene(effect:nil)
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -133,6 +144,35 @@ final class EffectTests: XCTestCase {
 
     /// Save real GPU frames at identical times for comparison. No overlaid
     /// artwork, simulated particles, or extra effects in the review pass.
+    func testLightDetailAtDeliveryResolution() throws {
+        let r = try renderer()
+        let url = PreviewImage.url()
+        let output = URL(fileURLWithPath:"/tmp/awi-authoring/light-detail",isDirectory:true)
+        try FileManager.default.createDirectory(at:output,withIntermediateDirectories:true)
+        for id in ["awi.volumetricBacklight","awi.ignition","awi.edgeCurrent","awi.impactGlass"] {
+            let def = try XCTUnwrap(EffectRegistry.definition(id))
+            var p = EffectThumbnails.previewProject(effect:def.makeInstance())
+            p.width = 1080
+            p.height = 1080
+            p.layers[0].transform.position = Animated(Vec2(540,540))
+            if var type = p.layers[0].text {
+                type.fontSize *= 3
+                p.layers[0].text = type
+                p.layers[0].size = Animated(Vec2(1020,720))
+            } else { p.layers[0].transform.scale = Animated(Vec2(150,150)) }
+            EffectThumbnails.animateReveal(&p,definition:def)
+            for i in [5,10,16] {
+                try autoreleasepool {
+                    let img = try XCTUnwrap(r.renderImage(project:p,time:0.1+Double(i)/24,
+                                                         maxDimension:1080,mediaURL:{ _ in url }))
+                    XCTAssertEqual(img.cgImage?.width,1080)
+                    let png = try XCTUnwrap(img.pngData())
+                    try png.write(to:output.appendingPathComponent("\(id)-\(i).png"))
+                }
+            }
+        }
+    }
+
     func testMotionReviewFrames() throws {
         let renderer = try renderer()
         let url = PreviewImage.url()

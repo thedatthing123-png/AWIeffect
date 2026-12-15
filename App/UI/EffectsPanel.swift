@@ -962,6 +962,27 @@ struct EffectAuditionContext {
     let applyPreview: (EffectDefinition, EffectInstance) -> Void
 }
 
+/// A short, frame-aligned window within the selected layer. At the tail of a
+/// shot the window backs up, keeping the exclusive out point out of the loop.
+struct EffectAuditionRange {
+    let fps: Double
+    let start: Int
+    let count: Int
+    init?(startTime:Double, endTime:Double, playhead:Double, fps:Double) {
+        guard fps.isFinite, fps >= 1, fps <= 1000, startTime.isFinite, endTime.isFinite, playhead.isFinite,
+              let first = Int(exactly:(max(0,startTime)*fps-1e-7).rounded(.up)),
+              let end = Int(exactly:(endTime*fps-1e-7).rounded(.up)), end > first,
+              let requested = Int(exactly:(playhead*fps).rounded()) else { return nil }
+        self.fps = fps
+        count = min(end-first,Int((fps*2).rounded()))
+        start = max(first,min(end-count,requested))
+    }
+    func time(_ offset:Double) -> Double {
+        let local = max(0,offset).truncatingRemainder(dividingBy:Double(count)/fps)
+        return Double(start+min(count-1,Int((local*fps+1e-7).rounded(.down))))/fps
+    }
+}
+
 private struct EffectAuditionPanel: View {
     let context: EffectAuditionContext
     let definition: EffectDefinition
@@ -973,6 +994,15 @@ private struct EffectAuditionPanel: View {
     @State private var rendered: EffectInstance?
     @State private var frames: (before: CGImage, after: CGImage)?
     @State private var queue = ScopeRenderQueueOf<(CGImage?, CGImage?)>()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var loopStart: Double?
+    @State private var shownTime: Double?
+    @State private var baselineTime: Double?
+    private var window: EffectAuditionRange? {
+        guard let l = context.project.layers.first(where: { $0.id == context.layerID }) else { return nil }
+        return EffectAuditionRange(startTime:l.inPoint,endTime:min(context.project.duration,l.outPoint),
+                                   playhead:context.time,fps:context.project.fps)
+    }
     @State private var unavailable = false
 
     init(context: EffectAuditionContext, definition: EffectDefinition, apply: @escaping (EffectInstance) -> Void) {
@@ -987,11 +1017,14 @@ private struct EffectAuditionPanel: View {
             if definition.id == "awi.ignition", param.id == "protectSource" { return draft.choice("fuel") == 0 }
             if definition.id == "awi.edgeCurrent", (param.id == "spill" || param.id == "halo") { return draft.bool("filament") }
             if definition.id == "awi.impactGlass", !EffectRegistry.glassControlVisible(param.id, in: draft) { return false }
+            guard ReferenceFragmentControls.isVisible(param.id,effect:draft,time:context.time) else { return false }
             switch param.kind {
             case .number(let min, let max, _, _): return min < max
-            case .angle, .toggle: return true
-            case .point: return definition.id == "awi.impactGlass" && param.id == "origin"
-            default: return false
+            case .angle, .toggle, .color: return true
+            case .choice(let names): return !names.isEmpty
+            case .point:
+                return (definition.id == "awi.impactGlass" && param.id == "origin") ||
+                    (param.id == "center" && ["awi.volumetricBacklight","awi.edgeCurrent","awi.projectedLight"].contains(definition.id))
             }
         }
     }
@@ -1057,7 +1090,38 @@ private struct EffectAuditionPanel: View {
                 ValueScrubber(value: point.y*100,range: 0...100,step: 0.1,unit:"%",
                               onChange: { edit(param,.point(Animated(Vec2(point.x,$0/100)))) },controlHeight:42)
             }
-        default: EmptyView()
+        case .color:
+            AWIColorWell(param.name, selection: Binding(get: { Color(draft.color(param.id,0)) },
+                set: { edit(param,.color(Animated($0.rgba))) }),supportsOpacity:false)
+        case .choice(let names):
+            Picker(param.name,selection:Binding(get:{ draft.choice(param.id) },set:{ edit(param,.choice($0)) })) {
+                ForEach(names.indices,id: \.self) { i in Text(names[i]).tag(i) }
+            }.pickerStyle(.menu).frame(minHeight:44)
+        }
+    }
+
+    private var transport: some View {
+        HStack(spacing:6) {
+            Button {
+                if loopStart == nil {
+                    loopStart = ProcessInfo.processInfo.systemUptime
+                } else { loopStart = nil }
+                render()
+            } label: {
+                Image(systemName:loopStart == nil ? "play.fill" : "pause.fill")
+                    .frame(width:44,height:44).contentShape(Rectangle())
+            }
+            .disabled((window?.count ?? 0)<2)
+            .accessibilityLabel(loopStart == nil ? "Loop preview" : "Pause preview")
+            TSSegmented(options: [(0,"Before"),(1,"Split"),(2,"After")], selection: mode) { mode = $0 }
+            Button {
+                loopStart = nil
+                shownTime = nil
+                render()
+            } label: {
+                Image(systemName:"scope").frame(width:44,height:44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Return to editor playhead")
         }
     }
 
@@ -1065,7 +1129,7 @@ private struct EffectAuditionPanel: View {
         VStack(spacing: 10) {
             if let frames {
                 compare(frames.before,frames.after)
-                TSSegmented(options: [(0,"Before"),(1,"Split"),(2,"After")], selection: mode) { mode = $0 }
+                transport
             } else if !unavailable {
                 ProgressView("Rendering preview").frame(maxHeight: .infinity)
             }
@@ -1108,27 +1172,55 @@ private struct EffectAuditionPanel: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { render() }
         .onChange(of: draft) { _, _ in render() }
-        .onDisappear { queue.invalidate() }
+        .onChange(of:mode) { _,_ in render() }
+        .onChange(of:scenePhase) { _, phase in
+            if phase != .active { loopStart = nil; queue.invalidate() }
+            else { render() }
+        }
+        .onDisappear { loopStart = nil; queue.invalidate() }
     }
 
     private func render() {
         let source = context, effect = draft
-        let baseline = frames?.before
+        let stamp = ProcessInfo.processInfo.systemUptime
+        let playback = loopStart
+        let sample = playback.flatMap { origin in window?.time(stamp-origin) } ?? shownTime ?? source.time
+        let running = playback != nil
+        let needsOriginal = !running || mode != 2
+        let baseline = (!running && baselineTime == sample) ? frames?.before : nil
+        let resolution:Double = running ? 360 : 540
+        let token = UUID().uuidString
         unavailable = false
-        queue.submit(token: UUID().uuidString) {
+        queue.submit(token:token) {
             guard let renderer = Renderer.shared,
                   let index = source.project.layers.firstIndex(where: { $0.id == source.layerID }) else { return (nil,nil) }
             var after = source.project
             after.layers[index].effects.append(effect)
             let media: (String) -> URL = { source.store.mediaURL($0, projectID: source.root) }
-            let before = baseline ?? renderer.renderInspectorImage(project: source.project, time: source.time,
-                                                                  maxDimension: 540, mediaURL: media)?.cgImage
-            return (before,renderer.renderInspectorImage(project: after,time: source.time,maxDimension: 540,mediaURL: media)?.cgImage)
+            let modified = renderer.renderInspectorImage(project:after,time:sample,maxDimension:resolution,mediaURL:media)?.cgImage
+            if !needsOriginal { return (modified,modified) }
+            let original = baseline ?? renderer.renderInspectorImage(project:source.project,time:sample,
+                                                                    maxDimension:resolution,mediaURL:media)?.cgImage
+            return (original,modified)
         } apply: { result in
-            if let before = result.0, let after = result.1 {
-                frames = (before,after)
-                rendered = effect
-            } else { unavailable = true }
+            guard let before = result.0, let after = result.1 else {
+                loopStart = nil
+                unavailable = true
+                return
+            }
+            frames = (before,after)
+            baselineTime = running ? nil : sample
+            rendered = effect
+            shownTime = sample
+            guard running else { return }
+            // Schedule only once the previous render has returned. A slow comp
+            // samples the clock at the next frame instead of queuing old work.
+            let interval = 1.0/min(60,max(1,source.project.fps))
+            let wait = max(0,interval-(ProcessInfo.processInfo.systemUptime-stamp))
+            DispatchQueue.main.asyncAfter(deadline:.now()+wait) {
+                guard queue.latestToken == token, loopStart == playback, scenePhase == .active else { return }
+                render()
+            }
         }
     }
 }

@@ -14,7 +14,7 @@ on:
       validation:
         description: Test scope (audit runs do not publish an IPA)
         type: choice
-        options: [all, repairs, final-repairs, audit, timing, stability, authoring, segmentation, motion-blur, reference-repairs, reference-controls, source-import, text-studio, text-premades, home, ui-remaster, motion-rig, spatial-light, core-polish, cinematic-rig, quick]
+        options: [all, repairs, final-repairs, audit, timing, stability, authoring, segmentation, motion-blur, reference-repairs, reference-controls, source-import, text-studio, text-premades, home, ui-remaster, motion-rig, spatial-light, core-polish, cinematic-rig, effect-polish, quick]
         default: all
       package_ipa:
         description: Package an IPA after validation (disable for expansion checkpoints)
@@ -226,7 +226,7 @@ jobs:
       ${{ always() && needs.compile.result == 'success' &&
           (needs.tests.result == 'success' || inputs.validation == 'quick') &&
           (github.event_name != 'workflow_dispatch' || inputs.package_ipa) &&
-          (inputs.validation == 'all' || inputs.validation == 'repairs' || inputs.validation == 'final-repairs' || inputs.validation == 'source-import' || inputs.validation == 'timing' || inputs.validation == 'text-studio' || inputs.validation == 'text-premades' || inputs.validation == 'home' || inputs.validation == 'ui-remaster' || inputs.validation == 'motion-rig' || inputs.validation == 'spatial-light' || inputs.validation == 'core-polish' || inputs.validation == 'cinematic-rig' || inputs.validation == 'quick' || github.event_name != 'workflow_dispatch') }}
+          (inputs.validation == 'all' || inputs.validation == 'repairs' || inputs.validation == 'final-repairs' || inputs.validation == 'source-import' || inputs.validation == 'timing' || inputs.validation == 'text-studio' || inputs.validation == 'text-premades' || inputs.validation == 'home' || inputs.validation == 'ui-remaster' || inputs.validation == 'motion-rig' || inputs.validation == 'spatial-light' || inputs.validation == 'core-polish' || inputs.validation == 'effect-polish' || inputs.validation == 'cinematic-rig' || inputs.validation == 'quick' || github.event_name != 'workflow_dispatch') }}
     runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 35
     steps:

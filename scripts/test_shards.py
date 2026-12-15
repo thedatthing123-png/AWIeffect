@@ -20,6 +20,8 @@ RENDERS = {'ReferenceFragmentAuditTests', 'ReferenceTransitionTests', 'Expansion
 TEXT = {'TextPremadeTests', 'CraftPresets33Tests', 'TextPresetLibraryTests', 'TextStudioTests',
         'TextStudioEngineTests', 'Text3DTests', 'TextTests'}
 SCOPES = {
+    'effect-polish': ['EffectTests','ResponsivePreviewTests','GlowLightRemakeTests',
+                      'DistortTransitionRemakeTests','RenewColorEffectsTests','ExportTests'],
     'text-premades': ['TextPremadeTests', 'TextPresetLibraryTests', 'Text3DTests', 'TextWorkspaceUITests', 'AnimationTimingTests'],
     'text-studio': ['TextStudioTests', 'TextStudioEngineTests', 'TextGraphEditorTests', 'TextTests',
                     'Text3DTests', 'TextPresetLibraryTests', 'TextWorkspaceUITests', 'RenewCanvasTests'],
