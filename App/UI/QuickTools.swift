@@ -49,6 +49,9 @@ enum EffectSection: String, CaseIterable, Identifiable {
     private static let primary: [String: EffectSection] = {
         var result: [String: EffectSection] = [:]
         let families: [(EffectSection, [String])] = [
+            (.glitch, ["awi.compositeCrosstalk"]),
+            (.stylize, ["awi.lenticularPrint"]),
+            (.blur, ["awi.splitDiopter"]),
             (.threeD, EffectRegistry.batch17.map(\.id) + [
                 "awi20.flip", "awi10.cardTilt", "awi.deskCRT", "awi.amref.e3dc893f46bd6", "awi.amref.e52053df16be1",
                 "awi.amref.ef1f2a785b8af", "awi.amref.efc60eccebd05", "awi.amref.e77bf324369ab",

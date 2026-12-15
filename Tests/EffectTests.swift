@@ -4,6 +4,28 @@ import UIKit
 
 /// Anti-stub tests: every registered effect must visibly change the image, and every control must do something.
 final class EffectTests: XCTestCase {
+    func testOpticalProcessesMixFreezeMotionAndRoundTrip() throws {
+        let r = try renderer()
+        let original = try render(r, scene(effect: nil))
+        for def in EffectRegistry.opticalProcesses {
+            var fx = def.makeInstance()
+            let data = try JSONEncoder().encode(fx)
+            XCTAssertEqual(try JSONDecoder().decode(EffectInstance.self, from: data), fx)
+            let active = scene(effect: fx, onAdjustment: true)
+            let a = try render(r, active, t: 0.11)
+            XCTAssertGreaterThan(diff(original, a), 0.5, def.name)
+            if fx.params["speed"] != nil {
+                let b = try render(r, active, t: 0.11 + 1.0 / 60)
+                XCTAssertNotEqual(a, b, def.name)
+                fx.params["speed"] = .number(Animated(0))
+                let still = scene(effect: fx, onAdjustment: true)
+                XCTAssertEqual(try render(r, still, t: 0.11), try render(r, still, t: 0.8), def.name)
+            }
+            fx.params["mix"] = .number(Animated(0))
+            XCTAssertEqual(try render(r, scene(effect: fx, onAdjustment: true)), original, def.name)
+        }
+    }
+
     func testSmoothGlitchesMoveBetweenHeldPatternFrames() throws {
         guard let r = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
         for def in [EffectRegistry.waveGlitch18, EffectRegistry.earthquake14,
