@@ -4,6 +4,37 @@ import UIKit
 
 /// Anti-stub tests: every registered effect must visibly change the image, and every control must do something.
 final class EffectTests: XCTestCase {
+    /// Save real GPU frames at identical times for comparison. No overlaid
+    /// artwork, simulated particles, or extra effects in the review pass.
+    func testMotionReviewFrames() throws {
+        let renderer = try renderer()
+        let url = PreviewImage.url()
+        let output = URL(fileURLWithPath: "/tmp/awi-authoring/motion-review", isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let ids = ["awi.edgeCurrent", "awi.leafGustReveal", "awi.waterlineReveal",
+                   "awi.amref.ec69cd2450d1e", "awi.projectedLight"]
+        for id in ids {
+            let definition = try XCTUnwrap(EffectRegistry.definition(id))
+            var project = EffectThumbnails.previewProject(effect: EffectThumbnails.showcase(definition))
+            EffectThumbnails.animateReveal(&project, definition: definition)
+            project.fps = 60
+            var first: Data?
+            var changed = false
+            for index in 0...24 {
+                try autoreleasepool {
+                    let time = 0.1 + Double(index) / 24
+                    let frame = try XCTUnwrap(renderer.renderImage(project: project, time: time,
+                        maxDimension: 320, mediaURL: { _ in url }), id)
+                    let png = try XCTUnwrap(frame.pngData())
+                    if let first { changed = changed || first != png } else { first = png }
+                    let file = id + String(format: "-%02d.png", index)
+                    try png.write(to: output.appendingPathComponent(file))
+                }
+            }
+            XCTAssertTrue(changed, "Frozen preview for " + id)
+        }
+    }
+
     func testBrowserRevealUsesLocalClockAndPreservesAppliedSetting() throws {
         let definition = EffectRegistry.impactGlass
         let original = definition.makeInstance()
