@@ -71,8 +71,29 @@ enum CutoutBake {
     static func isHeldFrame(_ a: [UInt8], _ b: [UInt8]) -> Bool {
         guard a.count == b.count, !a.isEmpty else { return false }
         var sum = 0
-        for i in a.indices { sum += abs(Int(a[i]) - Int(b[i])) }
-        return Double(sum) / Double(a.count) < 1.2
+        for i in a.indices {
+            let delta = abs(Int(a[i]) - Int(b[i]))
+            if delta >= 48 { return false }
+            sum += delta
+        }
+        guard Double(sum) / Double(a.count) < 1.2 else { return false }
+        // A small movement on a large static background can disappear in
+        // the global average. Look for a local change on the 64x64 proxy.
+        if a.count == 64 * 64 {
+            for row in stride(from: 0, to: 64, by: 4) {
+                for col in stride(from: 0, to: 64, by: 4) {
+                    var local = 0
+                    for y in row..<(row+4) {
+                        for x in col..<(col+4) {
+                            let i = y*64+x
+                            local += abs(Int(a[i])-Int(b[i]))
+                        }
+                    }
+                    if local > 128 { return false }
+                }
+            }
+        }
+        return true
     }
 
     /// A tiny grayscale copy of a frame, for comparing frames.
@@ -115,14 +136,41 @@ enum CutoutBake {
         for i in m.bytes.indices where label[i] != best { m.bytes[i] = 0 }
     }
 
-    /// Per-pixel median of three frames: a pixel that flickers for one frame goes away, real motion stays.
+    /// Static errors get a temporal median. A moving hair, finger or narrow
+    /// gap may occupy a pixel for just one frame. Keep coherent changes on
+    /// the current frame instead of voting them out with two stale samples.
     static func median(_ a: MatteFrame, _ b: MatteFrame, _ c: MatteFrame) -> MatteFrame {
         guard a.width == b.width, b.width == c.width, a.height == b.height, b.height == c.height,
               a.bytes.count == b.bytes.count, b.bytes.count == c.bytes.count else { return b }
+        let width = b.width, height = b.height
+        guard width > 0, height > 0, b.bytes.count / width == height,
+              b.bytes.count % width == 0 else { return b }
         var out = b
         for i in out.bytes.indices {
             let x = a.bytes[i], y = b.bytes[i], z = c.bytes[i]
-            out.bytes[i] = max(min(x, y), min(max(x, y), z))
+            let value = max(min(x, y), min(max(x, y), z))
+            if value == y { continue }
+            let difference = Int(y) - Int(value)
+            if abs(difference) >= 32 {
+                let column = i % width, row = i / width
+                let sign = difference > 0 ? 1 : -1
+                let threshold = max(16, abs(difference) / 4)
+                var support = 0
+                neighbors: for v in max(0, row-1)...min(height-1, row+1) {
+                    for u in max(0, column-1)...min(width-1, column+1) {
+                        let j = v*width+u
+                        if j == i { continue }
+                        let current = Int(b.bytes[j])
+                        if sign*(current-Int(a.bytes[j])) >= threshold &&
+                           sign*(current-Int(c.bytes[j])) >= threshold {
+                            support += 1
+                            if support == 2 { break neighbors }
+                        }
+                    }
+                }
+                if support >= 2 { continue }
+            }
+            out.bytes[i] = value
         }
         return out
     }
@@ -217,11 +265,14 @@ enum CutoutBake {
                     if job.refineIllustrationEdges { bytes = IllustrationEdgeModel.refine(bytes, image: cg, width: w, height: h) }
                     var m = MatteFrame(width: w, height: h, bytes: bytes)
                     isolate(&m, box: box.insetBy(dx: -box.width * 0.2, dy: -box.height * 0.2))
+                    lastThumb = thumb
                     matte = m
                 }
             }
             guard let matte else { lastThumb = []; lastMatte = nil; continue }
-            lastThumb = thumb
+            // Compare future frames to the image that produced this matte.
+            // Comparing each held frame to its immediate neighbour can freeze
+            // a slow pan indefinitely when every small step passes the test.
             lastMatte = matte
             window.push(f, matte, emit: emit)
         }

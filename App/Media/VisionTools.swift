@@ -30,6 +30,9 @@ struct CutoutStroke: Codable, Equatable, Hashable {
     var span: Double = 0.5
     /// Smart: the stroke grows to the edges of what it was painted on (eye, arm, sword) instead of a plain brush.
     var smart: Bool? = nil
+    /// Existing saved strokes retain their historical flood extent. New strokes
+    /// grow only in a band that follows the brush, even on large flat regions.
+    var localReach: Bool? = nil
 }
 
 struct CutoutSettings: Codable, Equatable {
@@ -156,11 +159,9 @@ final class CutoutEngine {
             cur.bytes = acc.map { UInt8(min(255, max(0, $0 / wsum))) }
         }
         if !active.isEmpty {
-            let smartOnes = active.filter { $0.smart == true }
-            if !smartOnes.isEmpty, let src = sourcePixels(layer, file: file, frame: frameKey, w: cur.w, h: cur.h, mediaURL: mediaURL) {
-                Self.smartPaint(smartOnes, source: src, into: &cur.bytes, w: cur.w, h: cur.h)
-            }
-            Self.paint(active.filter { $0.smart != true }, into: &cur.bytes, w: cur.w, h: cur.h)
+            let src = active.contains(where: { $0.smart == true })
+                ? sourcePixels(layer, file: file, frame: frameKey, w: cur.w, h: cur.h, mediaURL: mediaURL) : nil
+            Self.applyCorrections(active, source: src, into: &cur.bytes, w: cur.w, h: cur.h)
         }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: cur.w, height: cur.h, mipmapped: false)
         d.usage = [.shaderRead]
@@ -251,15 +252,38 @@ final class CutoutEngine {
 
     /// Smart refine (Photoshop Quick Select style): from every point of the stroke the selection floods outward
     /// through similar colors and stops at lines / color edges, within reach of the stroke. Remove strokes cut it.
+    static func applyCorrections(_ strokes: [CutoutStroke], source: [UInt8]?, into bytes: inout [UInt8], w: Int, h: Int) {
+        guard w > 0, h > 0, w <= 16384, h <= 16384, bytes.count == w*h else { return }
+        // A late Smart Remove must win over an earlier manual Keep, and vice versa.
+        for st in strokes {
+            if st.smart == true, let source, source.count == w*h*4 {
+                smartPaint([st], source: source, into: &bytes, w: w, h: h)
+            } else {
+                paint([st], into: &bytes, w: w, h: h)
+            }
+        }
+    }
+
     static func smartPaint(_ strokes: [CutoutStroke], source px: [UInt8], into bytes: inout [UInt8], w: Int, h: Int) {
+        guard w > 0, h > 0, w <= 16384, h <= 16384, bytes.count == w*h, px.count == w*h*4 else { return }
         let side = Double(max(w, h))
         for st in strokes {
+            guard st.radius.isFinite, st.radius > 0, st.radius <= 4,
+                  st.points.allSatisfy({ abs($0.x) <= 8 && abs($0.y) <= 8 }) else { continue }
             let r = max(1.5, st.radius * side)
-            let samples = st.points.map { (Int($0.x * Double(w)), Int($0.y * Double(h))) }
+            let samples = st.points.map { p in
+                (p.x == 1 ? w-1 : Int((p.x * Double(w)).rounded(.down)),
+                 p.y == 1 ? h-1 : Int((p.y * Double(h)).rounded(.down)))
+            }
             let pts = samples.filter { $0.0 >= 0 && $0.1 >= 0 && $0.0 < w && $0.1 < h }
-            guard !pts.isEmpty else { continue }
+            guard !pts.isEmpty else {
+                paint([st], into: &bytes, w: w, h: h)
+                continue
+            }
             // Reach: the stroke's box grown by a few brush sizes (so one stroke on an eye fills the eye, not the face).
-            let reach = Int(r * 4)
+            let local = st.localReach == true
+            let extent = local ? (st.subtract ? 1.35 : 2.5) : 4.0
+            let reach = Int((r * extent).rounded(local ? .up : .down))
             let x0 = max(0, (pts.map(\.0).min() ?? 0) - reach), x1 = min(w - 1, (pts.map(\.0).max() ?? 0) + reach)
             let y0 = max(0, (pts.map(\.1).min() ?? 0) - reach), y1 = min(h - 1, (pts.map(\.1).max() ?? 0) + reach)
             // Average color under the stroke = what we're selecting; tolerance relative to it.
@@ -280,11 +304,17 @@ final class CutoutEngine {
             let bottom = min(h - 1, max(y1, (samples.map(\.1).max() ?? 0) + reach))
             let stride = right - left + 3
             var mask = [UInt8](repeating: 0, count: stride * (bottom - top + 3))
+            var envelope = [UInt8]()
+            if local {
+                envelope = [UInt8](repeating: 0, count: mask.count)
+                let band = CutoutStroke(points: st.points, radius: r * extent / side, subtract: false)
+                paintWindow([band], into: &envelope, w: w, h: h, left: left - 1, top: top - 1, stride: stride)
+            }
             var stack = [Int]()
             func enqueue(_ x: Int, _ y: Int) {
                 guard x >= x0, x <= x1, y >= y0, y <= y1 else { return }
                 let local = (y - top + 1) * stride + x - left + 1
-                guard mask[local] == 0 else { return }
+                guard mask[local] == 0, envelope.isEmpty || envelope[local] > 0 else { return }
                 mask[local] = 1
                 let i = y * w + x, o = i * 4
                 let d = abs(Int(px[o]) - tr) + abs(Int(px[o + 1]) - tg) + abs(Int(px[o + 2]) - tb)
@@ -309,6 +339,7 @@ final class CutoutEngine {
                     let sides = Int(mask[j - 1]) + Int(mask[j + 1]) + Int(mask[j - stride]) + Int(mask[j + stride])
                     alpha = UInt8((Int(alpha) * 4 + sides) / 8)
                 }
+                if !envelope.isEmpty { alpha = min(alpha, envelope[j]) }
                 if alpha == 0 { continue }
                 let i = y * w + x
                 bytes[i] = st.subtract ? min(bytes[i], 255 - alpha) : max(bytes[i], alpha)
@@ -327,6 +358,8 @@ final class CutoutEngine {
         let right = min(w - 1, left + stride - 1), bottom = min(h - 1, top + bytes.count / stride - 1)
         let side = Double(max(w, h))
         for st in strokes {
+            guard st.radius.isFinite, st.radius > 0, st.radius <= 16,
+                  st.points.allSatisfy({ abs($0.x) <= 8 && abs($0.y) <= 8 }) else { continue }
             let r = max(1.5, st.radius * side), r2 = r * r
             var pts: [Vec2] = []
             // Fill in between samples so fast strokes stay continuous.

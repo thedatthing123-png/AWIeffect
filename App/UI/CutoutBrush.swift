@@ -25,7 +25,7 @@ extension EditorState {
         if case .video = l.content { isVideo = true }
         let stroke = CutoutStroke(points: uv, radius: max(0.002, du), subtract: cutoutBrushSubtract,
                                   time: isVideo && !cutoutWholeClip ? l.sourceTime(at: currentTime) : nil,
-                                  span: cutoutFixSpan, smart: cutoutSmart ? true : nil)
+                                  span: cutoutFixSpan, smart: cutoutSmart ? true : nil, localReach: cutoutSmart ? true : nil)
         c.strokes.append(stroke)
         setCutout(c)
     }
@@ -120,7 +120,7 @@ struct CutoutRefineControls: View {
             if state.cutoutTool == .brush {
                 TSSegmented(options: [(false, "Keep (+)"), (true, "Remove (−)")],
                             selection: state.cutoutBrushSubtract) { state.cutoutBrushSubtract = $0 }
-                Toggle("Smart edges (snaps to the part you paint: eye, arm…)", isOn: $state.cutoutSmart)
+                Toggle(state.cutoutBrushSubtract ? "Smart edges · trim near the brush" : "Smart edges · grow to nearby outlines", isOn: $state.cutoutSmart)
                     .tint(Theme.accent).foregroundStyle(Theme.text).font(.system(size: 12))
                 HStack {
                     Text("Brush Size").font(.system(size: 12)).foregroundStyle(Theme.text).frame(width: 96, alignment: .leading)

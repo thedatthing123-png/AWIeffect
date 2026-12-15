@@ -5,6 +5,44 @@ import Metal
 final class CutoutStudioTests: XCTestCase {
     private func tempFile() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) }
 
+    func testSmartRemoveFollowsCurvedStrokeAndRespectsEditOrder() {
+        let w = 100, h = 80
+        let paper = [UInt8](repeating: 255, count: w*h*4)
+        let keep = CutoutStroke(points: [Vec2(0.2,0.2)], radius: 0.05, subtract: false)
+        let cut = CutoutStroke(points: [Vec2(0.2,0.2),Vec2(0.8,0.2),Vec2(0.8,0.8)],
+                               radius: 0.04, subtract: true, smart: true, localReach: true)
+        var alpha = [UInt8](repeating: 255, count: w*h)
+        CutoutEngine.applyCorrections([keep,cut], source: paper, into: &alpha, w: w, h: h)
+        XCTAssertEqual(alpha[16*w+20], 0)
+        XCTAssertEqual(alpha[16*w+44], 0)
+        XCTAssertEqual(alpha[40*w+80], 0)
+        XCTAssertEqual(alpha[40*w+50], 255, "the unpainted middle of the L stays intact")
+        XCTAssertEqual(alpha[22*w+50], 255, "uniform colors cannot pull a small removal across a face")
+        CutoutEngine.applyCorrections([cut,keep], source: paper, into: &alpha, w: w, h: h)
+        XCTAssertEqual(alpha[16*w+20], 255)
+        CutoutEngine.applyCorrections([cut], source: nil, into: &alpha, w: w, h: h)
+        XCTAssertEqual(alpha[16*w+20], 0, "keep the manual correction if source decoding fails")
+    }
+
+    func testTemporalCleanupProtectsMovingThinStrokesAndLocalChanges() {
+        func line(_ column: Int) -> MatteFrame {
+            var result = MatteFrame.filled(24, 12, 0)
+            for y in 1...10 { result.bytes[y*24+column] = 255 }
+            return result
+        }
+        var moving = line(10)
+        moving.bytes[7*24+19] = 255
+        let result = CutoutBake.median(line(7), moving, line(13))
+        XCTAssertEqual(result.bytes[5*24+10], 255)
+        XCTAssertEqual(result.bytes[7*24+19], 0)
+        XCTAssertEqual(result.bytes[5*24+7], 0)
+        XCTAssertEqual(result.bytes[5*24+13], 0)
+        let before = [UInt8](repeating: 80, count: 4096)
+        var after = before
+        for y in 8...11 { for x in 20...23 { after[64*y+x] = 100 } }
+        XCTAssertFalse(CutoutBake.isHeldFrame(before, after))
+    }
+
     func testSmartBrushKeepsTerminalDabOnRightBoundary() {
         let w = 80, h = 48
         let stroke = CutoutStroke(points: [Vec2(0.1, 0.5), Vec2(1, 0.5)], radius: 0.04, subtract: false)
