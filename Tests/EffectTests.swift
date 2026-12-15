@@ -4,6 +4,28 @@ import UIKit
 
 /// Anti-stub tests: every registered effect must visibly change the image, and every control must do something.
 final class EffectTests: XCTestCase {
+    func testHandDrawnCadenceFreezeAndIndependentFields() throws {
+        let r = try renderer()
+        var fx = EffectRegistry.contourRedraw.makeInstance()
+        func frame(_ time: Double) throws -> [UInt8] {
+            try render(r, scene(effect: fx), t: time)
+        }
+        let first = try frame(0)
+        XCTAssertEqual(try frame(1.0 / 60), first)
+        XCTAssertNotEqual(try frame(0.1), first)
+        XCTAssertEqual(try frame(0), first)
+        fx.params["cadence"] = .choice(0)
+        XCTAssertNotEqual(try frame(1.0 / 60), first)
+        fx.params["speed"] = .number(Animated(0))
+        XCTAssertEqual(try frame(0.73), first)
+        fx.params["amount"] = .number(Animated(0))
+        let fine = try frame(0)
+        XCTAssertNotEqual(fine, first)
+        fx.params["rough"] = .number(Animated(0))
+        XCTAssertNotEqual(try frame(0), fine)
+        XCTAssertEqual(try frame(0), try render(r, scene(effect: nil)))
+    }
+
     func testRevealsKeepCleanEndpointsAndRepeatWhenScrubbed() throws {
         let r = try renderer()
         let clean = try render(r, scene(effect: nil))
