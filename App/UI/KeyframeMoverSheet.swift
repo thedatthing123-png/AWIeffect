@@ -1,61 +1,106 @@
 import SwiftUI
 
-struct KeyframeMoverSheet: View {
+struct KeyframeMoverPanel: View {
     @ObservedObject var state: EditorState
-    @Environment(\.dismiss) private var dismiss
-    @State private var selection = Set<UUID>()
+    @State private var selection: Set<UUID> = []
     @State private var message: String?
 
     var body: some View {
+        let markers = state.selectedLayer?.keyframeMarkers ?? []
         VStack(spacing: 0) {
-            HStack {
-                Button(selection.isEmpty ? "Select All" : "Clear") {
-                    selection = selection.isEmpty ? Set(state.selectedLayer?.keyframeMarkers.map(\.id) ?? []) : []
-                    message = nil
-                }.frame(minWidth: 76, minHeight: 44)
-                Spacer()
-                Text("Move Keyframes").font(.headline)
-                Spacer()
-                Button("Done") { dismiss() }.frame(minWidth: 60, minHeight: 44)
-            }.padding(.horizontal, 12)
-            List {
-                if let layer = state.selectedLayer {
-                    if layer.keyframeTimes.isEmpty { Text("This layer has no keyframes yet.") }
-                    ForEach(layer.keyframeMarkers, id: \.id) { marker in
-                        HStack {
-                            Button {
-                                if selection.contains(marker.id) { selection.remove(marker.id) } else { selection.insert(marker.id) }
-                                message = nil
-                            } label: {
-                                Image(systemName: selection.contains(marker.id) ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(selection.contains(marker.id) ? Theme.playhead : Theme.textDim)
-                                    .frame(width: 44, height: 44)
-                            }.accessibilityLabel("Select keyframe at \(marker.time)")
-                            Button { state.seek(marker.time) } label: {
-                                Text(String(format: "%.3f s", marker.time)).monospacedDigit()
-                            }
-                            Spacer()
-                        }.buttonStyle(.borderless).listRowBackground(Theme.surface)
+            header(markers.map(\.id))
+            if let layer = state.selectedLayer, !markers.isEmpty {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(markers, id: \.id) { marker in
+                            markerRow(id: marker.id, time: marker.time)
+                        }
                     }
-                    Section {
-                        let times = layer.keyframeMarkers.filter { selection.contains($0.id) }.map(\.time)
-                        Text("\(times.count) selected · moves every property keyed at those times together")
-                            .font(.caption).foregroundStyle(Theme.textDim)
-                        HStack {
-                            Button("−1 frame") { move(layer, times: times, delta: -state.project.frameDuration) }
-                            Spacer()
-                            Button("To Playhead") { move(layer, times: times, delta: state.currentTime - (times.min() ?? state.currentTime)) }
-                            Spacer()
-                            Button("+1 frame") { move(layer, times: times, delta: state.project.frameDuration) }
-                        }.buttonStyle(.borderless).disabled(times.isEmpty)
-                        if let message { Text(message).font(.caption).foregroundStyle(Theme.textDim) }
-                    }
+                    .padding(.horizontal, 12)
                 }
+                .accessibilityIdentifier("keyframe-mover-scroll")
+                let times = markers.filter { selection.contains($0.id) }.map(\.time)
+                actions(for: layer, times: times)
+            } else {
+                Text("This layer has no keyframes yet.")
+                    .font(.subheadline).foregroundStyle(Theme.textDim)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .scrollContentBackground(.hidden)
         }
         .foregroundStyle(Theme.text)
-        .background(Theme.shell)
+        .onChange(of: state.selectedLayerID) { _, _ in
+            selection = []
+            message = nil
+        }
+    }
+
+    private func header(_ ids: [UUID]) -> some View {
+        HStack(spacing: 4) {
+            Button { state.closeKeyframeMover() } label: {
+                Image(systemName: "chevron.down").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Panel Back")
+            Text("Move Keyframes").font(.system(size: 14, weight: .semibold)).lineLimit(1)
+            Spacer(minLength: 4)
+            Button(selection.isEmpty ? "Select All" : "Clear") {
+                selection = selection.isEmpty ? Set(ids) : []
+                message = nil
+            }
+            .font(.subheadline.weight(.medium))
+            .frame(minWidth: 76, minHeight: 44)
+            .disabled(ids.isEmpty)
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 8)
+        .background(Theme.surface)
+    }
+
+    private func markerRow(id: UUID, time: Double) -> some View {
+        let selected = selection.contains(id)
+        let title = String(format: "%.3f s", time)
+        return HStack(spacing: 4) {
+            Button {
+                if selected { selection.remove(id) } else { selection.insert(id) }
+                message = nil
+            } label: {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(selected ? Theme.playhead : Theme.textDim)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Select keyframe at \(title)")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            Button {
+                state.pause()
+                state.seek(time)
+            } label: {
+                Text(title).monospacedDigit()
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .bottom) { Divider().overlay(Theme.stroke).allowsHitTesting(false) }
+    }
+
+    private func actions(for layer: Layer, times: [Double]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(message ?? "\(times.count) selected")
+                .font(.caption).foregroundStyle(Theme.textDim)
+                .accessibilityIdentifier("keyframe-mover-selection")
+                .padding(.top, 6)
+            HStack(spacing: 8) {
+                Button("−1 frame") { move(layer, times: times, delta: -state.project.frameDuration) }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                Button("To Playhead") { move(layer, times: times, delta: state.currentTime - (times.min() ?? state.currentTime)) }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                Button("+1 frame") { move(layer, times: times, delta: state.project.frameDuration) }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.borderless)
+            .disabled(times.isEmpty)
+        }
+        .padding(.horizontal, 12)
+        .background(Theme.surface)
     }
 
     private func move(_ layer: Layer, times: [Double], delta: Double) {
@@ -63,6 +108,6 @@ struct KeyframeMoverSheet: View {
         state.beginEdit("Move Keyframes")
         let result = state.moveKeyframeSelection(of: layer, times: times, by: delta)
         state.endEdit()
-        message = result == nil ? "That destination is occupied. No keyframes were replaced." : nil
+        message = result == nil ? "That destination is occupied." : nil
     }
 }

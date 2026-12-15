@@ -88,6 +88,7 @@ struct BottomPanel: View {
                     case nil:
                         FlowGraphPanel(state: state)
                     }
+                case .keyframeMover: KeyframeMoverPanel(state: state)
                 case .none: EmptyView()
                 }
             }

@@ -9,7 +9,6 @@ struct EditorView: View {
     @ObservedObject private var canvasPicker = CanvasColorPicker.shared
     @State private var showExport = false
     @State private var showPasteStyle = false
-    @State private var showKeyframeMover = false
     @ObservedObject private var layerClipboard = LayerClipboard.shared
     @ObservedObject private var textStudio = TextStudioSession.shared
     @State private var layerOptionsOpen = false
@@ -265,7 +264,6 @@ struct EditorView: View {
 
     private func projectPresentations(_ content: AnyView) -> AnyView {
         AnyView(content
-        .awiSheet(isPresented: $showKeyframeMover) { KeyframeMoverSheet(state: state).presentationDetents([.medium, .large]) }
         .awiSheet(isPresented: $showPasteStyle) { PasteLayerStyleSheet(state: state).presentationDetents([.medium, .large]) }
         .awiSheet(isPresented: $state.showLightBrowser) { LightBrowser(state: state).presentationDetents([.large]) }
         .environmentObject(mediaLauncher)
@@ -521,7 +519,7 @@ struct EditorView: View {
                 Button(role: .destructive) { state.rippleDeleteSelected() } label: { Label("Ripple Delete", systemImage: "delete.backward") }
                 Button { state.closeGapAtPlayhead() } label: { Label("Close Gap at Playhead", systemImage: "arrow.right.and.line.vertical.and.arrow.left") }.disabled(state.gapAtPlayhead() == nil)
                 Button { state.splitSelected() } label: { Label("Split at Playhead", systemImage: "scissors") }
-                Button { showKeyframeMover = true } label: { Label("Move Keyframes…", systemImage: "diamond") }
+                Button { state.openKeyframeMover() } label: { Label("Move Keyframes…", systemImage: "diamond") }
                 Button { state.copyKeyframes() } label: { Label("Copy Keyframes", systemImage: "doc.on.doc") }
                 Button { state.pasteKeyframes() } label: { Label("Paste Keyframes", systemImage: "doc.on.clipboard") }
                 Button { state.copyLayer() } label: { Label(layerClipboard.busy ? "Copying…" : "Copy Layer", systemImage: "doc.on.doc") }.disabled(layerClipboard.busy)

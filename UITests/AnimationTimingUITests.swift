@@ -111,8 +111,13 @@ final class AnimationTimingUITests: XCTestCase {
         XCTAssertTrue(mover.waitForExistence(timeout: 5)); mover.tap()
         let all = app.buttons["Select All"].firstMatch
         XCTAssertTrue(all.waitForExistence(timeout: 5)); all.tap()
-        app.buttons["To Playhead"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["1.000 s"].waitForExistence(timeout: 5))
+        let selection = app.staticTexts["keyframe-mover-selection"].firstMatch
+        XCTAssertTrue(selection.waitForExistence(timeout: 10))
+        XCTAssertEqual(selection.label, "2 selected")
+        let move = app.buttons["To Playhead"].firstMatch
+        XCTAssertTrue(move.isHittable)
+        move.tap()
+        XCTAssertTrue(app.buttons["1.000 s"].waitForExistence(timeout: 10), "Visible times: \(app.scrollViews["keyframe-mover-scroll"].buttons.allElementsBoundByIndex.map(\.label))")
         XCTAssertTrue(app.buttons["3.000 s"].exists)
         save("keyframe-selection")
     }

@@ -58,6 +58,7 @@ enum ToolPanel: Equatable {
     case layerHome
     /// Flow-style easing / graph editor for the selected layer's keyframes.
     case graph
+    case keyframeMover
 }
 
 /// The project as it looks mid-gesture. While a finger drags a layer on the canvas only the preview and the
@@ -186,6 +187,18 @@ final class EditorState: ObservableObject {
     /// Effect setting the Graph is showing (nil = transform properties).
     @Published var inspectorGraph: InspectorGraph?
     var graphReturnPanel: ToolPanel = .none
+    private var keyframeMoverReturnPanel: ToolPanel = .none
+
+    func openKeyframeMover() {
+        guard panel != .keyframeMover else { return }
+        pause()
+        keyframeMoverReturnPanel = panel
+        panel = .keyframeMover
+    }
+
+    func closeKeyframeMover() {
+        panel = keyframeMoverReturnPanel
+    }
 
     func openInspectorGraph(_ target: InspectorGraph? = nil) {
         if panel != .graph { graphReturnPanel = panel }
@@ -278,6 +291,7 @@ final class EditorState: ObservableObject {
     @Published var maskSelection: MaskSelection?
     @Published var panel: ToolPanel = .none {
         didSet {
+            if oldValue == .keyframeMover, panel != .keyframeMover { keyframeMoverReturnPanel = .none }
             if oldValue == .graph, panel != .graph {
                 inspectorGraph = nil
                 graphReturnPanel = .none
