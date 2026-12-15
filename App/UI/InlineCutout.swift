@@ -30,6 +30,10 @@ struct InlineCutoutControls: View {
                 model.edge("Cutout Subject") { $0.mode = mode }
             }
             .disabled(model.autoProgress != nil)
+            TSToggleRow(title: "Illustration Edges", detail: "Tighten soft outlines on live masks and new Auto Box passes. Saved frames stay intact.",
+                        isOn: model.settings.refineIllustrationEdges == true) { value in
+                model.edge("Illustration Edges") { $0.refineIllustrationEdges = value ? true : nil }
+            }.disabled(model.autoProgress != nil)
             if model.state.selectedLayer?.cutout != nil {
                 Button("Restore Original") { model.restoreOriginal() }.frame(maxWidth: .infinity, minHeight: 44).buttonStyle(.bordered)
             }

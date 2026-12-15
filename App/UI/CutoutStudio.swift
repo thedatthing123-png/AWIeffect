@@ -299,6 +299,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         guard active, autoTask == nil else { return }
         autoGeneration += 1
         let generation = autoGeneration, namespace = UUID().uuidString
+        let refine = settings.refineIllustrationEdges == true
         autoProgress = 0; tool = .brush
         if !isVideo {
             guard let cg = pictureCG else { autoProgress = nil; return }
@@ -313,6 +314,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
                 let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
                 var bytes = [UInt8](repeating: 0, count: w * h)
                 CIContext().render(CIImage(cvPixelBuffer: pb), toBitmap: &bytes, rowBytes: w, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .L8, colorSpace: CGColorSpaceCreateDeviceGray())
+                if refine { bytes = IllustrationEdgeModel.refine(bytes, image: cg, width: w, height: h) }
                 var matte = MatteFrame(width: w, height: h, bytes: bytes)
                 CutoutBake.isolate(&matte, box: box.insetBy(dx: -box.width * 0.2, dy: -box.height * 0.2))
                 guard !Task.isCancelled else { return }
@@ -326,6 +328,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         let mode: CutoutMode = settings.mode
         var job = CutoutBake.AutoJob(url: url, bakeID: namespace, folder: { [state] in state.mediaURL($0) }, box: box,
                                     startFrame: frame, lastFrame: lastFrame, rate: rate, mode: mode, locked: manualFrames)
+        job.refineIllustrationEdges = refine
         job.didWrite = { [weak self] f in
             Task { @MainActor in
                 guard let self, self.active, self.autoGeneration == generation, self.autoProgress != nil else { return }

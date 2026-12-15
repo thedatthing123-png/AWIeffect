@@ -34,6 +34,7 @@ struct CutoutStroke: Codable, Equatable, Hashable {
 
 struct CutoutSettings: Codable, Equatable {
     var mode: CutoutMode = .realistic
+    var refineIllustrationEdges: Bool? = nil
     /// Grows (+) or shrinks (−) the matte edge, px.
     var choke = 0.0
     /// Softens the matte edge, px.
@@ -136,7 +137,8 @@ final class CutoutEngine {
 
     /// One frame's matte as bytes (computed once, cached).
     private func rawMatte(_ layer: Layer, file: String, frame: Int, mode: CutoutMode, pick: Vec2? = nil, mediaURL: (String) -> URL) -> (w: Int, h: Int, bytes: [UInt8])? {
-        let key = "\(sourceKey(file, mediaURL: mediaURL))|\(frame)|\(mode.rawValue)|\(pick.map { "\(Int($0.x * 1000)),\(Int($0.y * 1000))" } ?? "-")"
+        let refine = layer.cutout?.refineIllustrationEdges == true
+        let key = "\(refine)|\(sourceKey(file, mediaURL: mediaURL))|\(frame)|\(mode.rawValue)|\(pick.map { "\(Int($0.x * 1000)),\(Int($0.y * 1000))" } ?? "-")"
         lock.lock()
         if let r = raw.lookup(key) { lock.unlock(); return r }
         lock.unlock()
@@ -156,6 +158,7 @@ final class CutoutEngine {
         var bytes = [UInt8](repeating: 0, count: w * h)
         context.render(CIImage(cvPixelBuffer: pb), toBitmap: &bytes, rowBytes: w, bounds: CGRect(x: 0, y: 0, width: w, height: h),
                            format: .L8, colorSpace: CGColorSpaceCreateDeviceGray())
+        if refine { bytes = IllustrationEdgeModel.refine(bytes, image: cg, width: w, height: h) }
         let r = (w: w, h: h, bytes: bytes)
         lock.lock()
         raw.store(r, key: key, cost: bytes.count)
@@ -173,7 +176,7 @@ final class CutoutEngine {
         let stab = isVideo ? min(100, max(0, s.stability)) / 100 : 0
         let frameTime = Double(frameKey) / 30
         let active = s.strokes.filter { st in st.time.map { abs($0 - frameTime) <= st.span } ?? true }
-        let key = "\(sourceKey(file, mediaURL: mediaURL))|\(frameKey)|\(s.mode.rawValue)|\(Int(stab * 100))|\(s.pick.map { "\($0.x),\($0.y)" } ?? "-")|\(active.hashValue)"
+        let key = "\(s.refineIllustrationEdges == true)|\(sourceKey(file, mediaURL: mediaURL))|\(frameKey)|\(s.mode.rawValue)|\(Int(stab * 100))|\(s.pick.map { "\($0.x),\($0.y)" } ?? "-")|\(active.hashValue)"
         lock.lock()
         if let t = cache.lookup(key) { lock.unlock(); return t }
         lock.unlock()

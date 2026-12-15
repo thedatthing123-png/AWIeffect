@@ -1504,14 +1504,14 @@ final class DrawEngine: ObservableObject {
     }
 
     /// Vision runs off the drawing/UI thread. Results are applied only to the unchanged selection/layer.
-    func selectSubjectAsync() { beginSubjectSelection(brush: false) }
+    func selectSubjectAsync(refineEdges: Bool = false) { beginSubjectSelection(brush: false, refineEdges: refineEdges) }
 
     func cancelSubjectSelection() {
         selectionTask?.cancel(); selectionTask = nil
         selectionGeneration = UUID(); isSelectingSubject = false
     }
 
-    private func beginSubjectSelection(brush: Bool) {
+    private func beginSubjectSelection(brush: Bool, refineEdges: Bool = false) {
         // Reads the picture you see (or just this layer, with This Layer on).
         guard let layer = activeLayer, let image = cgImage(samplePixels()) else { return }
         cancelSubjectSelection()
@@ -1521,7 +1521,8 @@ final class DrawEngine: ObservableObject {
         let before = selBefore, painted = brush ? selBuf : nil
         isSelectingSubject = true
         selectionTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let result = Self.subjectMask(image, width: width, height: height, touched: painted, previous: before)
+            let inferred = Self.subjectMask(image, width: width, height: height, touched: painted, previous: before)
+            let result = inferred.map { refineEdges ? IllustrationEdgeModel.refine($0, image: image, width: width, height: height) : $0 }
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self, self.selectionGeneration == generation else { return }

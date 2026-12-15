@@ -117,13 +117,36 @@ enum CutoutBake {
 
     /// Per-pixel median of three frames: a pixel that flickers for one frame goes away, real motion stays.
     static func median(_ a: MatteFrame, _ b: MatteFrame, _ c: MatteFrame) -> MatteFrame {
-        guard a.bytes.count == b.bytes.count, b.bytes.count == c.bytes.count else { return b }
+        guard a.width == b.width, b.width == c.width, a.height == b.height, b.height == c.height,
+              a.bytes.count == b.bytes.count, b.bytes.count == c.bytes.count else { return b }
         var out = b
         for i in out.bytes.indices {
             let x = a.bytes[i], y = b.bytes[i], z = c.bytes[i]
             out.bytes[i] = max(min(x, y), min(max(x, y), z))
         }
         return out
+    }
+
+    /// Emit both endpoints once. Never blend across a missing sample or a new pass.
+    struct MatteWindow {
+        private var previous: (Int, MatteFrame)?
+        private var middle: (Int, MatteFrame)?
+
+        mutating func push(_ frame: Int, _ matte: MatteFrame, emit: (Int, MatteFrame) -> Void) {
+            if let middle {
+                if let previous, abs(middle.0 - previous.0) == 1, middle.0 - previous.0 == frame - middle.0 {
+                    emit(middle.0, CutoutBake.median(previous.1, middle.1, matte))
+                } else { emit(middle.0, middle.1) }
+            }
+            previous = middle
+            middle = (frame, matte)
+        }
+
+        mutating func finish(emit: (Int, MatteFrame) -> Void) {
+            if let middle { emit(middle.0, middle.1) }
+            middle = nil
+            previous = nil
+        }
     }
 
     struct AutoJob {
@@ -137,6 +160,7 @@ enum CutoutBake {
         var mode: CutoutMode
         /// Frames edited by hand are never overwritten.
         var locked: Set<Int>
+        var refineIllustrationEdges = false
         var didWrite: ((Int) -> Void)? = nil
     }
 
@@ -159,7 +183,8 @@ enum CutoutBake {
         var box = job.box
         var observation = VNDetectedObjectObservation(boundingBox: CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height))
         var lastThumb: [UInt8] = [], lastMatte: MatteFrame?
-        var window: [(Int, MatteFrame)] = []
+        var window = MatteWindow()
+        let context = CIContext(options: [.cacheIntermediates: false])
         var written = Set<Int>()
 
         func emit(_ index: Int, _ m: MatteFrame) {
@@ -187,24 +212,20 @@ enum CutoutBake {
                 if let pb = CutoutEngine.mask(cg, mode: job.mode, pick: center) ?? CutoutEngine.mask(cg, mode: job.mode) {
                     let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
                     var bytes = [UInt8](repeating: 0, count: w * h)
-                    CIContext().render(CIImage(cvPixelBuffer: pb), toBitmap: &bytes, rowBytes: w, bounds: CGRect(x: 0, y: 0, width: w, height: h),
+                    context.render(CIImage(cvPixelBuffer: pb), toBitmap: &bytes, rowBytes: w, bounds: CGRect(x: 0, y: 0, width: w, height: h),
                                        format: .L8, colorSpace: CGColorSpaceCreateDeviceGray())
+                    if job.refineIllustrationEdges { bytes = IllustrationEdgeModel.refine(bytes, image: cg, width: w, height: h) }
                     var m = MatteFrame(width: w, height: h, bytes: bytes)
                     isolate(&m, box: box.insetBy(dx: -box.width * 0.2, dy: -box.height * 0.2))
                     matte = m
                 }
             }
+            guard let matte else { lastThumb = []; lastMatte = nil; continue }
             lastThumb = thumb
-            guard let matte else { continue }
             lastMatte = matte
-            window.append((f, matte))
-            if window.count == 3 {
-                emit(window[1].0, median(window[0].1, window[1].1, window[2].1))
-                if written.isEmpty { emit(window[0].0, window[0].1) }
-                window.removeFirst()
-            }
+            window.push(f, matte, emit: emit)
         }
-        for (f, m) in window where !written.contains(f) { emit(f, m) }
+        if !Task.isCancelled { window.finish(emit: emit) }
         return written
     }
 }

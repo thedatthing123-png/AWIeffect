@@ -15,6 +15,38 @@ final class CutoutStudioTests: XCTestCase {
         XCTAssertEqual(alpha[w - 1], 0)
     }
 
+    func testIllustrationEdgesRespectClassificationAndSharpMasks() {
+        let w = 256, h = 5
+        let rgba = [UInt8](repeating: 170, count: w*h*4)
+        let ramp = (0..<(w*h)).map { UInt8($0 % w) }
+        let result = IllustrationEdgeModel.predict(ramp, rgba: rgba, width: w, height: h)
+        XCTAssertNotEqual(result, ramp)
+        for i in ramp.indices {
+            XCTAssertEqual(result[i] >= 128, ramp[i] >= 128)
+            XCTAssertLessThanOrEqual(abs(Int(result[i]) - Int(ramp[i])), 59)
+        }
+        let sharp = ramp.map { $0 < 128 ? UInt8(0) : UInt8(255) }
+        XCTAssertEqual(IllustrationEdgeModel.predict(sharp, rgba: rgba, width: w, height: h), sharp)
+    }
+
+    func testTrackingIncludesEndpointsAndDoesNotSmoothAcrossHoles() {
+        for frames in [[0], [0, 1], [0, 1, 2], [6, 5, 4, 3], [0, 1, 7, 8]] {
+            var window = CutoutBake.MatteWindow()
+            var indices = [Int]()
+            var values = [UInt8]()
+            func emit(_ index: Int, _ matte: MatteFrame) {
+                indices.append(index)
+                values.append(matte.bytes[0])
+            }
+            for (i, frame) in frames.enumerated() {
+                window.push(frame, .filled(1, 1, i == 1 ? 255 : 0), emit: emit)
+            }
+            window.finish(emit: emit)
+            XCTAssertEqual(indices, frames)
+            if frames.count >= 3 { XCTAssertEqual(values[1], frames[2] == 7 ? 255 : 0) }
+        }
+    }
+
     func testMixedResolutionCacheProtectsHotFramesAndBoundsBytes() {
         var cache = MatteCache<Int>(bytes: 10, entries: 3)
         cache.store(1, key: "a", cost: 4)

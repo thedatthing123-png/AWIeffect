@@ -1128,6 +1128,9 @@ struct DrawStudioView: View {
             chip("AI Subject", "person.crop.rectangle") {
                 engine.selectSubjectAsync()
             }
+            chip("AI Ink Edges", "scribble.variable") {
+                engine.selectSubjectAsync(refineEdges: true)
+            }
             chip("Select Layer", "square.dashed") { engine.selectOpaque() }
             chip("To New Layer", "square.on.square") { engine.liftSelectionToLayer() }
             chip("Cut", "scissors") { engine.cutSelection() }
