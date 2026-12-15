@@ -1049,3 +1049,113 @@ final class EffectTests: XCTestCase {
         XCTAssertGreaterThan(diff(base, try render(r, matted)), 0.3, "inverted set matte from a full white layer hides the star")
     }
 }
+
+
+extension EffectTests {
+    // An original, media-free two-shot edit. Both print plates stay editable
+    // after importing the package. No test artwork is baked into the app.
+    private func eclipsePrint(night: Bool) -> Project {
+        let paper = RGBA(hex: night ? 0x111727 : 0xFFEACE)
+        let ink = RGBA(hex: night ? 0xFFF2D7 : 0x201625)
+        let accent = RGBA(hex: night ? 0x7788E9 : 0xEB3C21)
+        let headline = night ? "LUNAR" : "SOLAR"
+        var p = Project.new(name:headline,width:1080,height:1350,fps:60,duration:2,background:paper)
+        func title(_ words:String, y:Double, size:Double, face:String, spacing:Double) -> Layer {
+            var l = p.makeLayer(name:words,content:.text,size:Vec2(1060,size*1.55))
+            var t = TextData(string:words,fontSize:size)
+            t.fontName = face
+            t.fill = Animated(ink)
+            t.tracking = Animated(spacing)
+            l.text = t
+            l.transform.position = Animated(Vec2(540,y))
+            return l
+        }
+        func disc(_ name:String, _ diameter:Double, _ color:RGBA) -> Layer {
+            var l = p.makeLayer(name:name,content:.shape(.ellipse),size:Vec2(diameter,diameter))
+            l.transform.position = Animated(Vec2(540,716))
+            l.fill = Animated(color)
+            return l
+        }
+        var type = title(headline,y:238,size:287,face:"HelveticaNeue-CondensedBlack",spacing:-4)
+        if !night {
+            type.transform.position.keyframes = [
+                Keyframe(time:0.52,value:Vec2(540,332),interpolation:.bezier,easeOut:EaseHandle(x:0.16,y:0.88)),
+                Keyframe(time:1.29,value:Vec2(540,238))]
+        }
+        let folio = title(night ? "01     /     OCCULTATION" : "02     /     FIRST LIGHT",y:75,size:28,face:"Menlo-Bold",spacing:5)
+        let footer = title("E C L I P S E",y:1244,size:42,face:"HelveticaNeue-Medium",spacing:12)
+        var orbit = disc("Inclination",980,RGBA(0,0,0,0))
+        orbit.transform.scale = Animated(Vec2(100,22))
+        orbit.transform.rotation = Animated(night ? -22 : 22)
+        orbit.stroke.enabled = true
+        orbit.stroke.width = Animated(5)
+        orbit.stroke.color = Animated(ink)
+        var contact = disc("Contact",26,ink)
+        contact.transform.position = Animated(Vec2(994,night ? 532 : 900))
+        var eclipse = disc("Occluder",668,paper)
+        eclipse.transform.position.keyframes = night ? [
+            Keyframe(time:0,value:Vec2(325,653),interpolation:.bezier),
+            Keyframe(time:1.1,value:Vec2(552,719))] : [
+            Keyframe(time:0.48,value:Vec2(577,716),interpolation:.bezier,easeOut:EaseHandle(x:0.23,y:0.62)),
+            Keyframe(time:1.76,value:Vec2(1430,402))]
+        let sun = disc("Limb",686,accent)
+        var stock = p.makeLayer(name:"Paper",content:.solid,size:Vec2(1080,1350))
+        stock.fill = Animated(paper)
+        p.layers = [folio,type,footer,contact,orbit,eclipse,sun,stock]
+        return p
+    }
+
+    func testEclipseCutRoundTripAcrossTwoEditablePlates() throws {
+        let r = try renderer()
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at:folder) }
+        let store = ProjectStore(root:folder)
+        let out = URL(fileURLWithPath:"/tmp/awi-authoring/eclipse",isDirectory:true)
+        try fm.createDirectory(at:out,withIntermediateDirectories:true)
+        var p = Project.new(name:"Eclipse",width:1080,height:1350,fps:60,duration:2)
+        let a = eclipsePrint(night:true), b = eclipsePrint(night:false)
+        p.precomps = [a,b]
+        var glass = EffectRegistry.impactGlass.makeInstance()
+        var progress = Animated(0.0)
+        progress.keyframes = [
+            Keyframe(time:0.30,value:0,interpolation:.bezier,easeOut:EaseHandle(x:0.16,y:0.48)),
+            Keyframe(time:0.47,value:22,interpolation:.bezier,easeOut:EaseHandle(x:0.28,y:0.05)),
+            Keyframe(time:1.37,value:100,easeIn:EaseHandle(x:0.57,y:1))]
+        glass.params["progress"] = .number(progress)
+        glass.params["slip"] = .number(Animated(126.0))
+        glass.params["gravity"] = .number(Animated(476.0))
+        glass.params["tumble"] = .number(Animated(202.0))
+        glass.params["edge"] = .number(Animated(92.0))
+        var top = p.makeLayer(name:"Lunar print",content:.precomp(id:a.id),size:Vec2(1080,1350))
+        top.effects = [glass]
+        let lower = p.makeLayer(name:"Solar print",content:.precomp(id:b.id),size:Vec2(1080,1350))
+        p.layers = [top,lower]
+        let source = try ProjectPackage.export(p,store:store)
+        defer { try? fm.removeItem(at:source) }
+        let data = try Data(contentsOf:source)
+        try data.write(to:out.appendingPathComponent("Eclipse.awi"),options:.atomic)
+        let saved = try ProjectPackage.importPackage(data,store:store)
+        let reopened = try store.load(saved.id)
+        XCTAssertEqual(reopened.precomps.count,2)
+        XCTAssertEqual(reopened.layers.first?.effects.first?.params["progress"],glass.params["progress"])
+        func image(_ project: Project, at t:Double) throws -> Data {
+            let rendered = try XCTUnwrap(r.renderImage(project:project,time:t,maxDimension:540,mediaURL:{ URL(fileURLWithPath:$0) }))
+            return try XCTUnwrap(rendered.pngData())
+        }
+        let before = try image(p,at:0.81)
+        XCTAssertTrue(try image(reopened,at:0.81) == before, "Reopening moved the impact")
+        var isolated = reopened
+        isolated.layers.removeFirst()
+        XCTAssertTrue(try image(reopened,at:1.75) == image(isolated,at:1.75),"Residual pane after the transition")
+        var revised = reopened
+        revised.precomps[1].layers[1].text?.string = "DAWN"
+        XCTAssertTrue(try image(revised,at:1.75) != image(reopened,at:1.75), "Nested type didn't update")
+        for index in 0..<48 {
+            try autoreleasepool {
+                let png = try image(reopened,at:Double(index)/24)
+                try png.write(to:out.appendingPathComponent(String(format:"plate-%02d.png",index)))
+            }
+        }
+    }
+}
