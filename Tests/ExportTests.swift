@@ -7,6 +7,19 @@ import Metal
 
 /// Full export pipeline (render → H.264 → audio mix → mux) must finish, with both tracks present.
 final class ExportTests: XCTestCase {
+    func testCutGuardAndVariableRateSlowMotion() {
+        XCTAssertTrue(SlowMotion.isCut([0, 10, 20], [255, 245, 235], threshold: 0.25))
+        XCTAssertFalse(SlowMotion.isCut([0, 10, 20], [3, 13, 22], threshold: 0.25))
+        XCTAssertFalse(SlowMotion.isCut([], [], threshold: 0.25))
+        XCTAssertFalse(SlowMotion.isCut([0], [100], threshold: 0.5))
+        let ticks: [Int64] = [0, 1001, 2002, 4004, 5005]
+        for factor in 2...8 {
+            let times = ticks.map { SlowMotion.retimed(CMTime(value: $0, timescale: 30000), factor: factor) }
+            XCTAssertEqual(times.map(\.value), ticks.map { $0 * Int64(factor) })
+            XCTAssertEqual(times.last?.timescale, 30000)
+        }
+    }
+
     private func sineWav(seconds: Double) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).wav")
         let fmt = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!

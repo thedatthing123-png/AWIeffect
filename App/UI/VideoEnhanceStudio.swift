@@ -257,4 +257,3 @@ private struct EnhanceComparison: View {
         }
     }
 }
-

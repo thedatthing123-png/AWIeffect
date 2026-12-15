@@ -172,6 +172,10 @@ struct ClipPanel: View {
     @EnvironmentObject private var trackLauncher: TrackLauncher
     @State private var slowMoProgress: Double?
     @State private var slowMoMessage: String?
+    @State private var guardCuts = true
+    @State private var cutPercent = 25.0
+    @State private var renderTask: Task<Void, Never>?
+    @State private var renderID: UUID?
     @State private var twixtorFactor = 4.0
     @AppStorage("awi.freezeHold") private var freezeHold = 1.0
 
@@ -244,10 +248,19 @@ struct ClipPanel: View {
     @ViewBuilder private func twixtor(_ l: Layer) -> some View {
         sectionTitle("TWIXTOR · SMOOTH SLOW-MO")
         if let pr = slowMoProgress {
-            ProgressView(value: pr).tint(Theme.accent)
+            HStack {
+                ProgressView(value: pr).tint(Theme.accent)
+                Button("Cancel") { renderTask?.cancel() }.buttonStyle(.bordered)
+            }
             Text("Rendering smooth frames… \(Int(pr * 100))%").font(.caption).foregroundStyle(Theme.textDim)
         } else {
             row("Slower by", value: twixtorFactor, range: 2...8, step: 1, unit: "×", undo: false) { twixtorFactor = $0.rounded() }
+            Toggle("Protect scene cuts", isOn: $guardCuts).tint(Theme.accent)
+            if guardCuts {
+                row("Cut threshold", value: cutPercent, range: 5...80, step: 1, unit: "%", undo: false) { cutPercent = $0.rounded() }
+                Text("Lower values hold more abrupt changes. Raise it if fast pans freeze.")
+                    .font(.caption).foregroundStyle(Theme.textDim)
+            }
             Button { smoothSlowMo(Int(twixtorFactor.rounded())) } label: {
                 Label("Render \(Int(twixtorFactor.rounded()))× In-Between Frames", systemImage: "wand.and.stars").frame(maxWidth: .infinity, minHeight: 44)
             }
@@ -327,11 +340,22 @@ struct ClipPanel: View {
         let rootID = state.rootProject.id, scopeID = state.project.id
         state.pause()
         slowMoProgress = 0; slowMoMessage = nil
-        Task {
+        let threshold = guardCuts ? cutPercent / 100 : nil
+        let job = UUID()
+        renderID = job
+        renderTask = Task {
+            defer { renderID = nil; slowMoProgress = nil; renderTask = nil }
             do {
-                try await state.applySmoothSlowMo(factor: factor) { p in Task { @MainActor in slowMoProgress = p } }
+                guard !Task.isCancelled, original == state.selectedLayer else { throw CancellationError() }
+                try await state.applySmoothSlowMo(factor: factor, cutThreshold: threshold) { p in
+                    Task { @MainActor in if renderID == job { slowMoProgress = p } }
+                }
+                AudioPreview.shared.invalidate()
                 slowMoMessage = "Done: the clip is now \(factor)x slower with smooth in-between frames."
+            } catch is CancellationError {
+                slowMoMessage = "Render cancelled."
             } catch SlowMotion.Failure.unsupported {
+                guard !Task.isCancelled else { slowMoMessage = "Render cancelled."; return }
                 guard state.rootProject.id == rootID, state.project.id == scopeID, state.selectedLayer == original else {
                     slowMoMessage = "Cancelled: the editing context changed."; slowMoProgress = nil; return
                 }

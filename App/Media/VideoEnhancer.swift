@@ -274,4 +274,3 @@ enum VideoEnhancer {
         return result
     }
 }
-
