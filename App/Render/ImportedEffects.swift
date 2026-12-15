@@ -103,6 +103,7 @@ enum ImportedEffectRenderers {
         "ADBE Linear Color Key2": aeLinearKey,
         "ADBE Color Balance (HLS)": aeBalanceHLS,
         "ADBE Bevel Alpha": aeBevelAlpha,
+        "ADBE HUE SATURATION": SourceHueRanges.definition,
         "ADBE Tile": aeTile,
         "ADBE Geometry2": aeGeometry,
         "ADBE Turbulent Displace": aeTurbulence,

@@ -386,3 +386,41 @@ kernel void fxSourceAE(texture2d<half,access::sample> src [[texture(0)]],
     }
     dst.write(half4(c),gid);
 }
+
+// Evaluate all active color ranges against the original hue. Four ordered
+// handles bound a flat central interval and independently feathered sides.
+kernel void fxSourceHueRanges(texture2d<half,access::read> src [[texture(0)]],
+                              texture2d<half,access::write> dst [[texture(1)]],
+                              constant EffectParams& p [[buffer(0)]],
+                              constant float4* ranges [[buffer(1)]],
+                              uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    float4 c = float4(src.read(gid));
+    if (c.a <= 0.0f) { dst.write(half4(0), gid); return; }
+    float3 rgb = saturate(c.rgb / c.a);
+    float hi = max(rgb.r, max(rgb.g, rgb.b)), lo = min(rgb.r, min(rgb.g, rgb.b));
+    float chroma = hi - lo, l = (hi + lo) * .5f;
+    float3 adjust = p.a.xyz;
+    if (chroma > 1e-6f) {
+        float hue;
+        if (hi == rgb.r) hue = (rgb.g - rgb.b) / chroma;
+        else if (hi == rgb.g) hue = (rgb.b - rgb.r) / chroma + 2;
+        else hue = (rgb.r - rgb.g) / chroma + 4;
+        float degrees = fract(hue / 6.0f) * 360.0f;
+        for (uint n = 0; n < p.i.x; ++n) {
+            float4 range = ranges[2*n];
+            float h = degrees < range.x ? degrees + 360.0f : degrees;
+            if (h > range.w) continue;
+            float amount = h < range.y ? (h-range.x)/max(.0001f,range.y-range.x) :
+                           h > range.z ? (range.w-h)/max(.0001f,range.w-range.z) : 1.0f;
+            adjust += saturate(amount) * ranges[2*n+1].xyz;
+        }
+        float3 wheel = abs(fract((float3(0,4,2) + hue) / 6.0f + adjust.x) * 6.0f - 3.0f);
+        float maxChroma = 1.0f - abs(2.0f*l-1.0f);
+        float span = adjust.y > 0 ? min(maxChroma, chroma/max(.0001f,1-adjust.y)) :
+                                     chroma * max(0.0f,1.0f+adjust.y);
+        rgb = l + (saturate(wheel-1.0f) - .5f) * span;
+    }
+    rgb = mix(rgb, float3(adjust.z > 0 ? 1.0f : 0.0f), saturate(abs(adjust.z)));
+    dst.write(half4(float4(saturate(rgb) * c.a, c.a)),gid);
+}

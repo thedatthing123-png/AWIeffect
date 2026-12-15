@@ -151,6 +151,35 @@ final class AEPImportTests: XCTestCase {
         XCTAssertNil(AETextDocument.read([40,254,255,92]))
     }
 
+    func testPackedHueRangesUseTheSixActualSourceInstances() throws {
+        let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
+        var effects: [EffectInstance] = []
+        var report = ImportReport()
+        func visit(_ chunk: RIFXChunk) {
+            if chunk.key == "tdgp", chunk.children("tdmn").contains(where: { $0.string == SourceHueRanges.match }) {
+                for prop in AEPImporter.walkGroup(chunk) where prop.matchName == SourceHueRanges.match {
+                    effects.append(AEPImporter.importEffect(prop, timebase: 24576, layerStart: 0, layer: "Grade", report: &report))
+                }
+            }
+            for child in chunk.children { visit(child) }
+        }
+        visit(root)
+        XCTAssertEqual(effects.count, 6)
+        XCTAssertEqual(effects.map { $0.number("band0.hue", 0) }.sorted(), [-65,0,0,0,0,378])
+        XCTAssertEqual(effects.map { $0.number("band0.sat", 0) }.sorted(), [-100,-100,-30,-12,0,0])
+        XCTAssertEqual(effects.map { $0.number("band0.light", 0) }.min(), -5)
+        var first = try XCTUnwrap(effects.first)
+        XCTAssertEqual(first.number("band1.start", 0), 315)
+        XCTAssertEqual(first.number("band1.high", 0), 15)
+        XCTAssertEqual(first.number("band6.end", 0), 345)
+        first.params["channel"] = .choice(2)
+        XCTAssertTrue(ReferenceFragmentControls.isVisible("band2.light", effect: first))
+        XCTAssertFalse(ReferenceFragmentControls.isVisible("band1.light", effect: first))
+        let missing = AEPImporter.importEffect(AEProp(matchName: SourceHueRanges.match, kind: .group([])),
+                                              timebase: 24576, layerStart: 0, layer: "Grade", report: &report)
+        XCTAssertEqual(missing.imported?.support, .unavailable)
+    }
+
     func testTextImportsStringNotFontName() throws {
         let layers = try load("text_ink").project.layers
         let hello = try XCTUnwrap(layers.first { $0.name == "ArialMT_Hello" })

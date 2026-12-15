@@ -713,7 +713,9 @@ enum AEPImporter {
 
     static func importEffect(_ effect: AEProp, timebase: Double, layerStart: Double, layer: String, report: inout ImportReport) -> EffectInstance {
         let match = effect.matchName
-        let adapter = ImportedEffectRenderers.afterEffects(match)
+        var adapter = ImportedEffectRenderers.afterEffects(match)
+        let ranges = match == SourceHueRanges.match ? SourceHueRanges.unpack(effect) : nil
+        if match == SourceHueRanges.match && ranges == nil { adapter = nil }
         // An effect instance may be renamed ("Beat" instead of "Slider Control").
         // Keep the authored title for pick-whip references without changing its ID.
         func title(_ chunk: RIFXChunk?) -> String? {
@@ -728,6 +730,7 @@ enum AEPImporter {
         let displayName = custom ?? source ?? adapter?.name ?? PluginSwap.lookup(match)?.plugin ?? match
         var instance = adapter.map { effectInstance($0, from: effect, timebase: timebase, layerStart: layerStart) }
             ?? EffectInstance(typeID: ImportedEffectRenderers.afterEffectsTypeID(match), params: [:])
+        if let ranges { instance.params.merge(ranges) { _, source in source } }
         instance.typeID = ImportedEffectRenderers.afterEffectsTypeID(match)
         let support: ImportedEffect.Support = adapter == nil ? .unavailable : .approximation
         instance.imported = ImportedEffect(format: .afterEffects, matchName: match, displayName: displayName,

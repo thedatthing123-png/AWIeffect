@@ -326,6 +326,9 @@ enum ReferenceFragmentControls {
     }
 
     static func isVisible(_ parameterID: String, effect: EffectInstance, time: Double = 0) -> Bool {
+        if effect.typeID == "source.ae.v2.ADBE HUE SATURATION", parameterID.hasPrefix("band") {
+            return parameterID.hasPrefix("band\(effect.choice("channel")).")
+        }
         let rendererID = ImportedEffectRenderers.alightMotionRendererID(forTypeID: effect.typeID) ?? effect.typeID
         guard let definition = reviewed[rendererID] else { return true }
         if rendererID == "awi.amref.ec88108d754e8" {
