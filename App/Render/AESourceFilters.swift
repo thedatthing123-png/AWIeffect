@@ -36,6 +36,37 @@ extension ImportedEffectRenderers {
                  .number("amount", "Wiggle Amount", 0, 0, 100000, unit: "px", ae: 2)],
         stage: .pixels { $0.input })
 
+    static let aeBalanceHLS = EffectDefinition(
+        id: afterEffectsTypeID("ADBE Color Balance (HLS)"), name: "Color Balance (HLS)", category: .color, aeMatchNames: [],
+        summary: "Rotate hue and adjust HLS lightness and saturation.",
+        params: [.angle("hue", "Hue", 0, ae: 1),
+                 .number("lightness", "Lightness", 0, -100, 100, ae: 2),
+                 .number("saturation", "Saturation", 0, -100, 100, ae: 3)],
+        stage: .pixels { ctx in
+            let h = ctx.num("hue").truncatingRemainder(dividingBy: 360) / 360
+            let l = max(-100, min(100, ctx.num("lightness"))) / 100
+            let s = max(-100, min(100, ctx.num("saturation"))) / 100
+            guard h != 0 || l != 0 || s != 0 else { return ctx.input }
+            return sourcePass(ctx, 13, SIMD4(Float(h), Float(l), Float(s), 0))
+        })
+
+    static let aeBevelAlpha = EffectDefinition(
+        id: afterEffectsTypeID("ADBE Bevel Alpha"), name: "Bevel Alpha", category: .stylize, aeMatchNames: [],
+        summary: "Light the inside contour of the source alpha, including holes and soft edges.",
+        params: [.number("thickness", "Edge Thickness", 2, 0, 100, unit: " px", ae: 1),
+                 .angle("angle", "Light Angle", -60, ae: 2),
+                 .color("color", "Light Color", .white, ae: 3),
+                 .number("intensity", "Light Intensity", 0.4, 0, 1, step: 0.01, ae: 4)],
+        stage: .pixels { ctx in
+            let radius = min(100, max(0, ctx.num("thickness"))) * ctx.unit
+            let power = min(1, max(0, ctx.num("intensity")))
+            guard radius > 0, power > 0, ctx.effect.imported?.support != .unavailable else { return ctx.input }
+            let angle = ctx.num("angle").truncatingRemainder(dividingBy: 360) * .pi / 180
+            let height = ctx.gpu.gaussian(ctx, input: ctx.input, sigma: radius * 0.45)
+            let light = SIMD4(Float(cos(angle)), Float(sin(angle)), Float(power), Float(radius))
+            return sourcePass(ctx, 14, light, ctx.effect.color("color", ctx.time).simd, auxiliary: height)
+        })
+
     static let aeGeometry = EffectDefinition(
         id: afterEffectsTypeID("ADBE Geometry2"), name: "Transform", category: .distort, aeMatchNames: [],
         summary: "Apply a layer-space transform at this point in the stack. The project controls motion blur.",

@@ -151,6 +151,10 @@ final class SourceProjectImportTests: XCTestCase {
             XCTAssertEqual(EffectRegistry.definition(instance.typeID)?.id, instance.typeID)
             return try JSONDecoder().decode(EffectInstance.self, from: JSONEncoder().encode(instance))
         }
+        XCTAssertEqual(try read("ADBE Bevel Alpha", 2, -60).number("angle", 0), -60)
+        XCTAssertEqual(try read("ADBE Bevel Alpha", 4, 0.4).number("intensity", 0), 0.4, accuracy: 0.001)
+        XCTAssertEqual(try read("ADBE Color Balance (HLS)", 2, -3).number("lightness", 0), -3)
+        XCTAssertEqual(try read("ADBE Color Balance (HLS)", 3, 12).number("saturation", 0), 12)
         XCTAssertEqual(try read("ADBE 4ColorGradient", 14, 5).choice("mode"), 3)
         XCTAssertEqual(try read("ADBE 4ColorGradient", 14, 22).choice("mode"), 17)
         XCTAssertEqual(try read("ADBE Linear Color Key2", 5, 4).number("tolerance", 0), 4)
@@ -264,6 +268,32 @@ final class SourceProjectImportTests: XCTestCase {
                                                        mediaURL: { URL(fileURLWithPath: $0) })).rgba
         }
         let center = (48 * 96 + 48) * 4
+        var balance = source("ADBE Color Balance (HLS)")
+        balance.params["hue"] = .number(Animated(120))
+        art.fill = Animated(RGBA(1,0,0,1))
+        let rotated = try pixels([balance])
+        XCTAssertLessThan(rotated[center], 5)
+        XCTAssertGreaterThan(rotated[center+1], 245)
+        balance.params["saturation"] = .number(Animated(-100))
+        let gray = try pixels([balance])
+        XCTAssertEqual(gray[center], gray[center+1])
+        XCTAssertEqual(gray[center], gray[center+2])
+        XCTAssertEqual(gray[3], 0)
+        art.fill = Animated(.white)
+        var bevel = source("ADBE Bevel Alpha")
+        bevel.params["angle"] = .number(Animated(0))
+        bevel.params["thickness"] = .number(Animated(3))
+        bevel.params["intensity"] = .number(Animated(1))
+        let right = try pixels([bevel])
+        bevel.params["angle"] = .number(Animated(180))
+        let left = try pixels([bevel])
+        let edge = (48 * 96 + 32) * 4
+        XCTAssertLessThan(right[edge], left[edge])
+        XCTAssertGreaterThan(right[center], 250)
+        XCTAssertEqual(left[edge+3], right[edge+3])
+        XCTAssertEqual(left[edge-1], 0)
+        XCTAssertEqual(right[edge-1], 0)
+
         var move = source("ADBE Geometry2")
         move.params["position"] = .point(Animated(Vec2(0.75, 0.5)))
         move.params["opacity"] = .number(Animated(50))

@@ -101,6 +101,8 @@ enum ImportedEffectRenderers {
         "ADBE 4ColorGradient": aeFourColor,
         "ADBE Minimax": aeMinimax,
         "ADBE Linear Color Key2": aeLinearKey,
+        "ADBE Color Balance (HLS)": aeBalanceHLS,
+        "ADBE Bevel Alpha": aeBevelAlpha,
         "ADBE Tile": aeTile,
         "ADBE Geometry2": aeGeometry,
         "ADBE Turbulent Displace": aeTurbulence,

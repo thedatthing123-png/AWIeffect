@@ -237,6 +237,35 @@ kernel void fxSourceAE(texture2d<half,access::sample> src [[texture(0)]],
         } else {
             c.rgb = mix(sourceAEInvert(rgb, channel), rgb, p.a.y) * c.a;
         }
+    } else if (p.i.x == 13u) {
+        float3 v = saturate(rgb);
+        float hi = max(v.r, max(v.g, v.b)), lo = min(v.r, min(v.g, v.b));
+        float chroma = hi - lo, l = (hi + lo) * .5f;
+        float sat = chroma / max(1e-6f, 1.0f - abs(2*l - 1));
+        float h = 0;
+        if (chroma > 1e-6f) {
+            if (hi == v.r) h = (v.g - v.b) / chroma;
+            else if (hi == v.g) h = (v.b - v.r) / chroma + 2;
+            else h = (v.r - v.g) / chroma + 4;
+            sat += p.a.z * (p.a.z > 0 ? 1 - sat : sat);
+        }
+        l += p.a.y * (p.a.y > 0 ? 1 - l : l);
+        float3 wheel = abs(fract((float3(0,4,2) + h) / 6.0f + p.a.x) * 6.0f - 3.0f);
+        c.rgb = saturate(l + (saturate(wheel - 1.0f) - 0.5f) * sat * (1.0f - abs(2*l-1))) * c.a;
+    } else if (p.i.x == 14u) {
+        // Central differences on a softened coverage field. Sampling either
+        // side of the light axis keeps diagonal text and curved holes smooth.
+        float2 axis = p.a.xy * max(.5f, p.a.w * .6f);
+        float2 crossAxis = float2(-axis.y, axis.x) * .45f;
+        float slope = 0;
+        for (int tap = -1; tap <= 1; ++tap) {
+            float2 center = xy + crossAxis * float(tap);
+            float back = float(aux.sample(s, center - axis).a);
+            float front = float(aux.sample(s, center + axis).a);
+            slope += (back - front) * (tap == 0 ? .5f : .25f);
+        }
+        float gain = clamp(slope * p.a.z * min(1.0f, p.a.w) * 1.3f, -1.0f, 1.0f);
+        c.rgb = mix(c.rgb, gain > 0 ? p.b.rgb * c.a : float3(0), abs(gain));
     } else if (p.i.x == 1u) {
         float amount = p.a.x / 150.0f, contrast = p.a.y / 100.0f;
         if (p.a.z > 0) {
