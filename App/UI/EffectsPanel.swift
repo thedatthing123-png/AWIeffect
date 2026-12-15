@@ -174,13 +174,14 @@ final class EffectThumbnails {
     /// Preview a complete crossing on the thumbnail's own clock. Never
     /// insert these example keys into the effect applied by the editor.
     static func animateReveal(_ p: inout Project, definition: EffectDefinition) {
-        if definition.id == "awi.projectedLight",
+        if ["awi.projectedLight","awi.volumetricBacklight"].contains(definition.id),
            let i = p.layers.firstIndex(where: { $0.effects.first?.typeID == definition.id }) {
+            let backlight = definition.id == "awi.volumetricBacklight"
             var center = Animated(Vec2(0.42, 0.37))
             for k in 0...14 {
                 let phase = Double(k) * 2 * .pi / 14
                 center.insertKeyframe(Keyframe(time: 0.1 + Double(k)/12,
-                    value: Vec2(0.45 + 0.18*cos(phase), 0.42 + 0.085*sin(phase)), interpolation: .linear))
+                    value: backlight ? Vec2(0.5 + 0.28*cos(phase), 0.29 + 0.04*sin(phase)) : Vec2(0.45 + 0.18*cos(phase), 0.42 + 0.085*sin(phase)), interpolation: .linear))
             }
             p.layers[i].effects[0].params["center"] = .point(center)
             return
@@ -206,7 +207,7 @@ final class EffectThumbnails {
             l.transform.scale = Animated(Vec2(100, 100))
             var type = TextData(string: current ? "EDGE" : "LIGHT", fontSize: current ? 108 : 94)
             type.fontName = "HelveticaNeue-CondensedBlack"
-            type.fill = Animated(current ? RGBA(0.25, 0.28, 0.41) : RGBA(0.045, 0.034, 0.08))
+            type.fill = Animated(current ? RGBA(0.25, 0.28, 0.41) : RGBA(0.15, 0.125, 0.175))
             l.text = type
         }
         if effect?.typeID == MotionTrail.id {
@@ -245,6 +246,13 @@ final class EffectThumbnails {
         var inst = def.makeInstance()
         // Make subtle defaults visible in a thumbnail.
         switch def.id {
+        case "awi.volumetricBacklight":
+            inst.params["center"] = .point(Animated(Vec2(0.43,0.29)))
+            inst.params["spread"] = .number(Animated(84))
+            inst.params["intensity"] = .number(Animated(203))
+            inst.params["haze"] = .number(Animated(85))
+            inst.params["rim"] = .number(Animated(71))
+            inst.params["falloff"] = .number(Animated(1.35))
         case "awi.ref.liquidLensWipe", "awi.ref.voronoiPeel": inst.params["progress"] = .number(Animated(55))
         case "awi.amref.ec2cdadc6c8df": inst.params["hue"] = .choice(2); inst.params["sat"] = .choice(0)
         case "awi23.drawProgress":

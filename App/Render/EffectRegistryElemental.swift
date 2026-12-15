@@ -2,7 +2,52 @@ import Foundation
 import Metal
 
 extension EffectRegistry {
-    static let elementalEffects = [volumetricBacklight, waterlineReveal, leafGustReveal, projectedLight]
+    static let elementalEffects = [volumetricBacklight, waterlineReveal, leafGustReveal, projectedLight, ignition]
+
+    static let ignition = EffectDefinition(
+        id: "awi.ignition", name: "Ignition", category: .generate, aeMatchNames: [],
+        summary: "Feed moving flame from bright areas or cutout edges. Choose Edge for dark lettering, then lower the wind for a standing flame.",
+        params: [
+            .choice("fuel", "Ignite", ["Highlights", "Edge", "Alpha"], 0),
+            .number("threshold", "Ignition Point", 55, 0, 100, unit: "%"),
+            .angle("direction", "Rise", -90),
+            .number("height", "Flame Height", 95, 1, 480, unit: "px"),
+            .number("wind", "Crosswind", 12, -100, 100, unit: "%"),
+            .number("roll", "Turbulence", 62, 0, 150, unit: "%"),
+            .number("speed", "Flow Speed", 0.85, -3, 3, step: 0.01),
+            .number("heat", "Heat", 90, 0, 200, unit: "%"),
+            .color("tip", "Cooling Edge", RGBA(hex: 0xF42E08)),
+            .color("core", "Hot Core", RGBA(hex: 0xFFF3BD)),
+            .number("glow", "Light Spill", 65, 0, 200, unit: "%"),
+            .toggle("behind", "Behind Artwork", false),
+            .number("mix", "Mix", 100, 0, 100, unit: "%")
+        ],
+        margin: { e,t in
+            e.number("mix",t) > 0 && e.number("heat",t) > 0 ? min(700,1.4*e.number("height",t)+4) : 0
+        },
+        stage: .pixels { ctx in
+            guard ctx.num("mix") > 0, ctx.num("heat") > 0 else { return ctx.input }
+            let height = max(1, ctx.num("height")*ctx.unit)
+            let angle = ctx.num("direction") * .pi / 180
+            let time = EffectRate.phase(ctx.effect,key:"speed",time:ctx.time,range: -3...3,fallback:0.85)
+            var p = EffectParams()
+            p.a = SIMD4(Float(cos(angle)), Float(sin(angle)), Float(height), Float(time))
+            p.b = SIMD4(Float(ctx.num("threshold")/100),Float(ctx.num("wind")/100),
+                        Float(ctx.num("roll")/100),Float(ctx.num("heat")/100))
+            p.c = ctx.effect.color("tip",ctx.time).simd
+            p.d = ctx.effect.color("core",ctx.time).simd
+            p.i.x = UInt32(clamping:ctx.effect.choice("fuel"))
+            p.i.y = ctx.effect.bool("behind") ? 1 : 0
+            p.i.z = Float(ctx.num("glow")/100).bitPattern
+            p.i.w = Float(ctx.num("mix")/100).bitPattern
+            let factor = max(1, (max(ctx.width,ctx.height)+959)/960)
+            let heat = ctx.pool.acquire(width:max(1,ctx.width/factor),height:max(1,ctx.height/factor))
+            ctx.gpu.run("fxIgnitionHeat",ctx.cb,textures:[ctx.input,heat],params:p,grid:heat)
+            let light = ctx.num("glow") > 0 ? ctx.gpu.gaussian(ctx,input:heat,sigma:height*0.085/Double(factor)) : heat
+            let output = ctx.temp()
+            ctx.gpu.run("fxIgnitionPrint",ctx.cb,textures:[ctx.input,output,heat,light],params:p,grid:output)
+            return output
+        })
 
     static let projectedLight = EffectDefinition(
         id: "awi.projectedLight", name: "Projected Light", category: .stylize, aeMatchNames: [],

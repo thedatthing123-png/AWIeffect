@@ -4,6 +4,28 @@ import UIKit
 
 /// Anti-stub tests: every registered effect must visibly change the image, and every control must do something.
 final class EffectTests: XCTestCase {
+    func testIgnitionUsesSourceAndScrubsIndependently() throws {
+        let r = try renderer()
+        var e = EffectRegistry.ignition.makeInstance()
+        let p = scene(effect: e)
+        let a = try render(r,p,t:0.175)
+        let b = try render(r,p,t:0.575)
+        XCTAssertGreaterThan(diff(a,b),0.15)
+        XCTAssertEqual(a,try render(r,p,t:0.175))
+        e.params["speed"] = .number(Animated(0.0))
+        let held = scene(effect:e)
+        XCTAssertEqual(try render(r,held,t:0.175),try render(r,held,t:0.575))
+        e.params["heat"] = .number(Animated(0.0))
+        assertSamePlate(try render(r,scene(effect:e)),try render(r,scene(effect:nil)),"Cold fire")
+        e.params["heat"] = .number(Animated(100.0))
+        var dark = scene(effect:e)
+        dark.layers[1].fill = Animated(RGBA(0.04,0.04,0.04))
+        let noFuel = try render(r,dark)
+        e.params["fuel"] = .choice(1)
+        dark.layers[1].effects = [e]
+        XCTAssertGreaterThan(diff(noFuel,try render(r,dark)),0.5)
+    }
+
     /// Save real GPU frames at identical times for comparison. No overlaid
     /// artwork, simulated particles, or extra effects in the review pass.
     func testMotionReviewFrames() throws {
@@ -12,7 +34,7 @@ final class EffectTests: XCTestCase {
         let output = URL(fileURLWithPath: "/tmp/awi-authoring/motion-review", isDirectory: true)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let ids = ["awi.edgeCurrent", "awi.leafGustReveal", "awi.waterlineReveal",
-                   "awi.amref.ec69cd2450d1e", "awi.projectedLight"]
+                   "awi.amref.ec69cd2450d1e", "awi.projectedLight", "awi.ignition", "awi.volumetricBacklight"]
         for id in ids {
             let definition = try XCTUnwrap(EffectRegistry.definition(id))
             var project = EffectThumbnails.previewProject(effect: EffectThumbnails.showcase(definition))

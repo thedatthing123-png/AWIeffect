@@ -290,3 +290,64 @@ kernel void fxProjectedLight(texture2d<half,access::read> src [[texture(0)]],
     c.rgb += (lit-base)*c.a*p.d.w;
     dst.write(half4(c),gid);
 }
+
+// Backtrace a curved streamline through the source rather than overlaying
+// flame sprites. Absolute time makes every frame independently scrubbable.
+kernel void fxIgnitionHeat(texture2d<half,access::sample> src [[texture(0)]],
+                           texture2d<half,access::write> dst [[texture(1)]],
+                           constant ElementalParams& p [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    float2 size = float2(src.get_width(),src.get_height());
+    float2 pixel = (float2(gid)+.5f)*size/float2(dst.get_width(),dst.get_height());
+    float2 axis = p.a.xy, side = float2(-axis.y,axis.x);
+    float height = max(1.f,p.a.z), time = p.a.w;
+    float2 local = (pixel-size*.5f)/max(16.f,height);
+    float2 q = float2(dot(local,side),dot(local,axis));
+    float2 flow = float2(q.x-.35f*time*p.b.y,q.y-time);
+    float curl = fluidNoise(flow*float2(3.8f,2.2f)+.4f*time)-.5f;
+    float fold = fluidNoise(flow*float2(8.1f,4.1f)+curl*1.9f)-.5f;
+    float fine = fluidNoise(flow*float2(21.f,9.f)+fold*2.1f+time*.8f)-.5f;
+    float drift = p.b.z*(curl*.60f+fold*.22f+fine*.064f);
+    float lift = clamp(.68f+p.b.z*(fold*.81f+fine*.29f+curl*.23f),.24f,1.f);
+    float accumulated = 0.f, peak = 0.f;
+    float last = p.i.x == 1u ? float(src.sample(elementalSampler,pixel+axis*max(1.f,.025f*height)).a) : 0.f;
+    for (int k=0;k<18;k++) {
+        float u = float(k)/17.f;
+        float t = u*(.38f+.62f*u)*lift;
+        float bend = t*(p.b.y*.72f*t+drift*(1.55f-t)+fold*p.b.z*t*.35f);
+        float2 point = pixel-height*(axis*t+side*bend);
+        float4 tap = float4(src.sample(elementalSampler,point));
+        float fuel = dot(tap.rgb,float3(.2126f,.7152f,.0722f));
+        if (p.i.x == 1u) fuel = max(0.f,tap.a-last);
+        if (p.i.x == 2u) fuel = tap.a;
+        last = tap.a;
+        float gate = smoothstep(max(0.f,p.b.x-.16f),p.b.x+.12f,fuel);
+        float contribution = gate*(1.f-u)*(1.f-u);
+        peak = max(peak,contribution);
+        accumulated += contribution;
+    }
+    float temperature = (peak*.77f+min(.38f,accumulated*.087f))*p.b.w;
+    float energy = max(0.f,temperature*(1.f+p.b.z*(fold*.55f+fine*.34f)));
+    float opacity = smoothstep(.038f,.32f,energy);
+    float4 pigment = mix(p.c,p.d,smoothstep(.18f,1.04f,energy));
+    float a = opacity*pigment.a;
+    dst.write(half4(float4(pigment.rgb*a,a)),gid);
+}
+
+kernel void fxIgnitionPrint(texture2d<half,access::read> src [[texture(0)]],
+                            texture2d<half,access::write> dst [[texture(1)]],
+                            texture2d<half,access::sample> fire [[texture(2)]],
+                            texture2d<half,access::sample> glow [[texture(3)]],
+                            constant ElementalParams& p [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    constexpr sampler smp(coord::normalized,address::clamp_to_zero,filter::linear);
+    float2 uv = (float2(gid)+.5f)/float2(dst.get_width(),dst.get_height());
+    float4 base = float4(src.read(gid));
+    float4 flame = float4(fire.sample(smp,uv));
+    float4 mist = float4(glow.sample(smp,uv));
+    float4 c = p.i.y ? elementalOver(base,flame) : elementalOver(flame,base);
+    float spill = as_type<float>(p.i.z);
+    float4 bloom = 1.f-exp(-mist*spill);
+    c += (1.f-saturate(c))*bloom;
+    dst.write(half4(mix(base,c,as_type<float>(p.i.w))),gid);
+}
