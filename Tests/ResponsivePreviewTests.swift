@@ -80,3 +80,31 @@ final class ResponsivePreviewTests:XCTestCase {
         XCTAssertTrue(old.isCancelled);XCTAssertFalse(current.isCancelled)
     }
 }
+
+extension ResponsivePreviewTests {
+    func testPlaybackMeasuresDisplayedChangesAndRejectsLateSamples() throws {
+        let meter = PlaybackMeasurement()
+        let old = meter.start(fps:30)
+        let current = meter.start(fps:60)
+        meter.record(old,frame:99,time:35,fromCache:false)
+        meter.record(current,frame:0,time:0,fromCache:true)
+        for i in 0...60 {
+            let time = 1 + Double(i)/60
+            meter.record(current,frame:i,time:time,fromCache:i<10)
+            meter.record(current,frame:i,time:time+0.005,fromCache:false)
+        }
+        let summary = try XCTUnwrap(meter.snapshot())
+        XCTAssertEqual(try XCTUnwrap(summary.rate),60,accuracy:0.001)
+        XCTAssertEqual(summary.p95,17)
+        XCTAssertEqual(summary.cached,10)
+        meter.record(current,frame:61,time:2.25,fromCache:false)
+        meter.record(current,frame:62,time:1.99,fromCache:false)
+        let slow = try XCTUnwrap(meter.snapshot())
+        XCTAssertEqual(slow.count,62)
+        XCTAssertEqual(slow.worstGap,0.25,accuracy:0.001)
+        XCTAssertEqual(slow.p95,17)
+        meter.clear()
+        meter.record(current,frame:70,time:3,fromCache:false)
+        XCTAssertNil(meter.snapshot())
+    }
+}

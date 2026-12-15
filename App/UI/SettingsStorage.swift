@@ -17,6 +17,8 @@ struct ProjectSettingsSections: View {
     @AppStorage("awi.defaultFPS") private var fps = 60.0
     @AppStorage("awi.defaultAspect") private var aspect = "9:16"
     @AppStorage("awi.versionInterval") private var versionInterval = 120.0
+    @AppStorage(PlaybackMeasurement.key) private var measurePlayback = false
+    @State private var recentPlayback: PreviewPacing?
     @State private var usage: (projects: Int64, deleted: Int64)?
     @State private var cache: Int64?
     @State private var busy: String?
@@ -55,6 +57,31 @@ struct ProjectSettingsSections: View {
         } header: { Text("Storage") } footer: {
             Text("Caches hold rebuildable render and audio files and old exports. Your projects and media are never touched.")
         }
+
+        Section {
+            Toggle("Measure playback",isOn:$measurePlayback)
+                .onChange(of:measurePlayback) { _, enabled in
+                    if !enabled {
+                        PlaybackMeasurement.shared.clear()
+                        recentPlayback = nil
+                    }
+                }
+            if measurePlayback {
+                if let report = recentPlayback, let rate = report.rate, let p95 = report.p95 {
+                    LabeledContent("Displayed",value:String(format:"%.1f fps / %.1f fps comp",rate,report.target))
+                    LabeledContent("Time between frames (95%)",value:p95 > 500 ? ">500 ms" : "\(p95) ms")
+                    LabeledContent("Longest gap",value:String(format:"%.1f ms",report.worstGap*1000))
+                    LabeledContent("From preview cache",value:"\(report.cached) of \(report.count) frames")
+                } else {
+                    Text("Play a project, then return here to see the results.").foregroundStyle(Theme.textDim)
+                }
+            }
+        } header: { Text("Preview") } footer: {
+            if measurePlayback {
+                Text("Counts distinct frames shown in the last playback. At 60 fps, a frame lasts about 16.7 ms. Results stay in memory until you play again or turn this off.")
+            }
+        }
+        .onAppear { recentPlayback = PlaybackMeasurement.shared.snapshot() }
 
         Section {
             Button("Back Up All Projects") {

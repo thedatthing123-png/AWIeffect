@@ -132,6 +132,17 @@ struct MetalPreview: UIViewRepresentable {
             viewZoom = zoom
             viewPan = pan
             self.qualityCap = qualityCap
+            if playing && !suspended {
+                if measureID == nil && (!isPlaying || !measurementChecked) {
+                    measurementChecked = true
+                    if UserDefaults.standard.bool(forKey:PlaybackMeasurement.key) {
+                        measureID = PlaybackMeasurement.shared.start(fps:fps)
+                    }
+                }
+            } else {
+                measureID = nil
+                measurementChecked = false
+            }
             isPlaying = playing
             cacheEnabled = caching
             return !suspended
@@ -167,6 +178,8 @@ struct MetalPreview: UIViewRepresentable {
         /// Quality locked for the current playback (nil while paused).
         private var playQuality: Double?
         private var wasPlaying = false
+        private var measureID: UInt64?
+        private var measurementChecked = false
         private var lightRun = 0
 
         // RAM preview cache: full-quality frames keyed by frame index, dropped whenever the project changes.
@@ -200,7 +213,11 @@ struct MetalPreview: UIViewRepresentable {
             guard value != suspended else { return }
             suspended = value
             displayedRevision = nil
-            if value { releasePreviewResources() }
+            if value {
+                measureID = nil
+                measurementChecked = false
+                releasePreviewResources()
+            }
         }
 
         private func cancelDeferredRendering() {
@@ -443,6 +460,12 @@ struct MetalPreview: UIViewRepresentable {
             if full && !playing && cacheEnabled { schedulePrerender(from: frameIdx, size: (fw, fh), scale: fullScale) }
             if playing { prerenderWork?.cancel() }
             guard let texture = shown else { sem.signal(); return }
+            if playing, let token = measureID {
+                let fromCache = !rendered
+                drawable.addPresentedHandler { shown in
+                    PlaybackMeasurement.shared.record(token,frame:frameIdx,time:shown.presentedTime,fromCache:fromCache)
+                }
+            }
             if let openingID { CrashReporter.editorStage("Queued first preview presentation", projectID: openingID) }
             // The worker owns encoding and submission order. The UI only hands it a bounded snapshot.
             Renderer.submitPreview { [weak self, weak view, compositePass, rendered, cacheCandidate] in
