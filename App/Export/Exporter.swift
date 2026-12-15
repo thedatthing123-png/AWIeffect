@@ -263,7 +263,8 @@ final class Exporter {
         // Video is written on its own first; audio is mixed separately and attached at the end, so the two
         // can never stall each other (the old "export stuck at 11-14%" bug).
         let videoURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)-video.\(mov ? "mov" : "mp4")")
-        defer { try? FileManager.default.removeItem(at: videoURL) }
+        var movedVideo = false
+        defer { if !movedVideo { try? FileManager.default.removeItem(at: videoURL) } }
         let writer = try AVAssetWriter(outputURL: videoURL, fileType: mov ? .mov : .mp4)
         defer { if writer.status == .writing { writer.cancelWriting() } }
         var compression: [String: Any] = [
@@ -387,10 +388,13 @@ final class Exporter {
             if !result {
                 throw ExportError.writer("Could not finalize the video file.")
             }
+            movedVideo = true
             progress(1)
             return url
         }
-        defer { try? FileManager.default.removeItem(at: audioURL); try? FileManager.default.removeItem(at: videoURL) }
+        // Video cleanup belongs to the writer scope above. Do not remove it
+        // again when finalizing an audio-backed movie.
+        defer { try? FileManager.default.removeItem(at: audioURL) }
         let mux = AVMutableComposition()
         let vAsset = AVURLAsset(url: videoURL), aAsset = AVURLAsset(url: audioURL)
         let vDur = try await vAsset.load(.duration)

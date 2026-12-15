@@ -127,11 +127,39 @@ final class AEPImportTests: XCTestCase {
         XCTAssertEqual(try load("expression").project.layers[0].transform.opacity.expression, "50")
     }
 
+    func testAuthoredFontIndexFillAndOutlineInRealDocuments() throws {
+        func documents(_ name: String) throws -> [AETextDocument] {
+            let root = try RIFXParser.parse(Data(contentsOf: fixture(name), options: .mappedIfSafe))
+            var result: [AETextDocument] = []
+            func walk(_ chunk: RIFXChunk) {
+                if chunk.key == "btdk", let doc = AETextDocument.read(Array(chunk.data)) { result.append(doc) }
+                chunk.children.forEach(walk)
+            }
+            walk(root)
+            return result
+        }
+        let ink = try documents("text_ink")
+        let first = try XCTUnwrap(ink.first { $0.text == "First value" })
+        XCTAssertEqual(first.font, "MyriadPro-Regular")
+        XCTAssertEqual(first.size, 36)
+        let edit = try documents("yuta_edit")
+        let search = try XCTUnwrap(edit.first { $0.text == "Search" })
+        XCTAssertEqual(search.size, 39)
+        XCTAssertEqual(search.fill, RGBA(0.8, 0.03765, 0.03765))
+        XCTAssertTrue(edit.contains { $0.fill == nil && $0.stroke == .white && $0.strokeWidth == 5 })
+        XCTAssertTrue(edit.contains { $0.fill == nil && $0.strokeWidth == 7 })
+        XCTAssertNil(AETextDocument.read([40,254,255,92]))
+    }
+
     func testTextImportsStringNotFontName() throws {
         let layers = try load("text_ink").project.layers
         let hello = try XCTUnwrap(layers.first { $0.name == "ArialMT_Hello" })
         let s = try XCTUnwrap(hello.text?.string)
         XCTAssertTrue(s.hasPrefix("Hello"), "got \(s)")
+        let style = try XCTUnwrap(hello.text)
+        XCTAssertEqual(style.importedFontReference, "ArialMT")
+        XCTAssertEqual(style.fontSize, 100)
+        XCTAssertEqual(style.fill.staticValue.r, 0.92157, accuracy: 0.0001)
         XCTAssertNotEqual(s, "ArialMT", "imported the font name instead of the text")
     }
 

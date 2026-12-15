@@ -465,6 +465,7 @@ enum AEPImporter {
         var fill = RGBA(0.5, 0.5, 0.5)
         var textString: String?
         var textFont: String?
+        var textDocument: AETextDocument?
         var importedPath: BezierPath?
         var importedStroke: (RGBA, Double)?
         var precompStart: Double?
@@ -476,6 +477,7 @@ enum AEPImporter {
             let extracted = extractText(tree)
             textString = extracted.text ?? name
             textFont = extracted.font
+            textDocument = extracted.document
             report.add(name, "Text layer", .approximate, "Text, font reference and supported animator tracks retained. Source document styling is partial.")
         case 4:
             if let shape = importShape(tree) {
@@ -591,13 +593,27 @@ enum AEPImporter {
         layer.blendMode = bm.0
         if !bm.1 { report.add(name, "Blend mode", .approximate, "Blend mode #\(ldta.u8(99)) mapped to Normal.") }
         if content == .text {
-            var t = TextData(string: textString ?? name, fontSize: 100)
+            var t = TextData(string: textString ?? name, fontSize: textDocument?.size ?? 100)
             // Use the project's font when iOS has it (Arial, Helvetica, Futura...), else keep the default.
             if let f = textFont {
                 t.importedFontReference = f
                 t.fontName = UIFont(name: f, size: 12)?.fontName ?? "Helvetica"
             }
-            t.fill = Animated(.white)
+            t.fill = Animated(textDocument?.fill ?? .white)
+            if let document = textDocument, let width = document.strokeWidth, let paint = document.stroke {
+                if document.fill == nil {
+                    t.fill = Animated(paint)
+                    t.outline = width
+                } else {
+                    var stroke = TextStrokeLayer()
+                    stroke.color = Animated(paint)
+                    stroke.width = Animated(width)
+                    stroke.position = .center
+                    var stack = TextStyleStack()
+                    stack.strokes = [stroke]
+                    t.style = stack
+                }
+            }
             t.animators = TextAnimatorImport.animators(in: tree, timebase: comp.timebase, layerStart: start).map {
                 var animator = $0
                 animator.importedStart = layer.inPoint
@@ -773,8 +789,8 @@ enum AEPImporter {
 
     /// Text + font from the text document (`btdk`, COS data). AE terminates the text itself with a CR,
     /// which tells it apart from font names stored in the same blob.
-    private static func extractText(_ tree: [AEProp]) -> (text: String?, font: String?) {
-        guard let textProps = tree.first(where: { $0.matchName == "ADBE Text Properties" }) else { return (nil, nil) }
+    private static func extractText(_ tree: [AEProp]) -> (text: String?, font: String?, document: AETextDocument?) {
+        guard let textProps = tree.first(where: { $0.matchName == "ADBE Text Properties" }) else { return (nil, nil, nil) }
         var blobs: [Data] = []
         func collect(_ props: [AEProp]) {
             for p in props {
@@ -790,6 +806,9 @@ enum AEPImporter {
         collect(textProps.children)
         var text: String?, font: String?
         for b in blobs {
+            if b.count <= 4_194_304, let doc = AETextDocument.read(Array(b)) {
+                return (doc.text, doc.font, doc)
+            }
             for raw in utf16Strings(b) {
                 let cleaned = raw.replacingOccurrences(of: "\r", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
                 if text == nil, raw.hasSuffix("\r") {
@@ -800,7 +819,7 @@ enum AEPImporter {
                 }
             }
         }
-        return (text, font)
+        return (text, font, nil)
     }
 
     /// Every COS UTF-16BE string `(<FE FF> ...)` in a blob; a ')' that starts a UTF-16 unit closes it.
