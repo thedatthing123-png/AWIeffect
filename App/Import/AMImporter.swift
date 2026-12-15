@@ -85,7 +85,8 @@ enum AMImporter {
         // AM puts the easing of a segment on the key it arrives at: "cubicBezier x1 y1 x2 y2".
         for i in parsed.indices where i > 0 {
             guard let e = parsed[i].e else { continue }
-            let parts = e.split(separator: " ").map(String.init)
+            let parts = e.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            guard parts.dropFirst(parts.first == "local" ? 2 : 1).allSatisfy({ Double($0)?.isFinite != false }) else { continue }
             if parts.first == "cubicBezier", parts.count >= 5, let x1 = Double(parts[1]), let y1 = Double(parts[2]),
                let x2 = Double(parts[3]), let y2 = Double(parts[4]) {
                 keys[i - 1].interpolation = .bezier
@@ -399,7 +400,8 @@ enum AMImporter {
                 if node.child("fillColor") == nil { l.fill = Animated(.white) }
                 var t = TextData(string: node.child("content")?.text ?? label)
                 // AM text "size" is in points before the layer's scale; ×10 matches its on-screen size.
-                t.fontSize = (Double(node["size"] ?? "") ?? 12) * 10
+                let points = Double(node["size"] ?? "") ?? 12
+                t.fontSize = points.isFinite && points > 0 ? min(4000, points * 10) : 120
                 if let width = Double(node["wrapWidth"] ?? ""), width.isFinite, width > 0 { t.boxWidth = width }
                 t.fill = l.fill
                 t.alignment = node["align"] == "left" ? .left : (node["align"] == "right" ? .right : .center)
@@ -480,8 +482,15 @@ enum AMImporter {
                     comp.autoLength = false
                     comp.smoothMotion = false
                     comp.layers = layers(of: inner, project: &comp, media: media, report: &report, depth: depth + 1)
-                    var all = project.precomps; all.append(comp); all += comp.precomps; project.precomps = all
+                    comp.markers = bookmarks(inner)
+                    // Project is a value type. Detach descendants BEFORE appending the child
+                    // or each ancestor serializes another copy of every nested composition.
+                    let descendants = comp.precomps
                     comp.precompList = nil
+                    var all = project.precomps
+                    all.append(comp)
+                    all.append(contentsOf: descendants)
+                    project.precomps = all
                     l.content = .precomp(id: comp.id)
                     l.size = Animated(Vec2(Double(iw), Double(ih)))
                     report.add(label, "Group", .native, "Became a pre-comp.")
@@ -496,11 +505,12 @@ enum AMImporter {
                 let sk = node["s"] ?? ""
                 if node["fillType"] == "media", let uri = node["fillVideo"] ?? node["fillImage"] {
                     let m = media[uri]
-                    let mw = Double(m?["width"] ?? "") ?? w, mh = Double(m?["height"] ?? "") ?? h
+                    let mw = Double(m?["width"] ?? "").flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? w
+                    let mh = Double(m?["height"] ?? "").flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? h
                     l.importedFootage = ImportedFootage(name: m?["name"] ?? label, sourceReference: uri)
                     l.fill = Animated(RGBA(0.25, 0.2, 0.35))
-                    l.sourceStart = (Double(node["inTime"] ?? "") ?? 0) / 1000
-                    if let sp = Double(node["speed"] ?? "") { l.speed = sp }
+                    if let offset = Double(node["inTime"] ?? ""), offset.isFinite { l.sourceStart = offset / 1000 }
+                    if let sp = Double(node["speed"] ?? ""), sp.isFinite { l.speed = sp }
                     if node.all("property").first(where: { $0["name"] == "size" }) == nil { l.size = Animated(Vec2(mw, mh)) }
                     report.add(label, "Media", .missing, "Media isn't inside AM exports — Replace Media on this layer relinks your clip (timing kept).")
                 } else if sk.contains("ellipse") || sk.contains("circle") { l.content = .shape(.ellipse); report.add(label, "Ellipse", .native) }
@@ -509,7 +519,7 @@ enum AMImporter {
                 else if sk.contains("rect") || sk.contains("square") { l.content = .shape(.rectangle); report.add(label, "Rectangle", .native) }
                 else { report.add(label, node.name, .approximate, "Imported as a solid.") }
             }
-            if let g = node.child("gain"), let v = Double(g["value"] ?? "") { l.volume = Animated(v * 100) }
+            if let gain = double(node.child("gain"), start, length, scale: 100) { l.volume = gain }
             for fx in node.all("effect") {
                 applyEffect(fx, to: &l, project: &project, inPoint: start, length: length, report: &report)
             }
@@ -544,10 +554,14 @@ enum AMImporter {
         project.autoLength = false
         project.smoothMotion = false
         project.layers = layers(of: scene, project: &project, media: media, report: &report)
-        project.markers = scene.all("bookmark").compactMap {
+        project.markers = bookmarks(scene)
+        return AEPImportResult(project: project, report: report)
+    }
+
+    private static func bookmarks(_ scene: Node) -> [Double] {
+        scene.all("bookmark").compactMap {
             guard let time = Double($0["t"] ?? ""), time.isFinite else { return nil }
             return time / 1000
         }
-        return AEPImportResult(project: project, report: report)
     }
 }

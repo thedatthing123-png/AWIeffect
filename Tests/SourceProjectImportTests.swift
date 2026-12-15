@@ -2,6 +2,34 @@ import XCTest
 @testable import AWIeffect
 
 final class SourceProjectImportTests: XCTestCase {
+    func testNestedXMLKeepsOneLibraryAndAnimatedMediaGain() throws {
+        let xml = """
+        <scene width="320" height="240" fps="30" totalTime="4000">
+          <embedScene label="Parent"><scene totalTime="4000">
+            <bookmark t="375"/>
+            <embedScene label="Inner"><scene totalTime="3000">
+              <bookmark t="850"/>
+              <shape startTime="500" endTime="2500" fillType="media" fillVideo="clip">
+                <gain><kf t="0" v="0"/><kf t="1" v="0.8"/></gain>
+              </shape>
+            </scene></embedScene>
+          </scene></embedScene>
+        </scene>
+        """
+        let project = try AMImporter.load(data: Data(xml.utf8), fallbackName: "Nested").project
+        let saved = try JSONEncoder().encode(project)
+        let decoded = try JSONDecoder().decode(Project.self, from: saved)
+        XCTAssertEqual(decoded.precomps.count, 2)
+        XCTAssertTrue(decoded.precomps.allSatisfy { $0.precomps.isEmpty })
+        let parent = decoded.precomps[0], child = decoded.precomps[1]
+        XCTAssertEqual(parent.markers, [0.375])
+        XCTAssertEqual(child.markers, [0.85])
+        XCTAssertEqual(parent.layers.first?.content, .precomp(id: child.id))
+        let clip = try XCTUnwrap(child.layers.first)
+        XCTAssertEqual(clip.volume.value(at: 1.5), 40, accuracy: 0.001)
+        XCTAssertEqual(clip.volume.value(at: 2.5), 80, accuracy: 0.001)
+    }
+
     func testAlightMotionOscillateUsesSourceWaveSelector() throws {
         let xml = """
         <scene width="640" height="480" fps="30" totalTime="2000">
