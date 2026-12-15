@@ -1506,6 +1506,43 @@ final class DrawEngine: ObservableObject {
     /// Vision runs off the drawing/UI thread. Results are applied only to the unchanged selection/layer.
     func selectSubjectAsync(refineEdges: Bool = false) { beginSubjectSelection(brush: false, refineEdges: refineEdges) }
 
+    func repairInkSelection() {
+        guard let layer = activeLayer, hasSelection, !isFloating else {
+            selectionMessage = "Select a small gap on the artwork first."
+            return
+        }
+        guard width * height <= 12_000_000, max(width, height) <= 8192 else {
+            selectionMessage = "Use a smaller canvas for ink repair (up to 12 MP)."
+            return
+        }
+        cancelSubjectSelection()
+        let source = bytes(of: layer), mask = selectionBytes()
+        let w = width, h = height, layerID = layer.id
+        let generation = selectionGeneration, expected = revision
+        selectionMessage = nil
+        isSelectingSubject = true
+        selectionTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let patch = InkRepair.patch(source, mask: mask, width: w, height: h)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self, self.selectionGeneration == generation else { return }
+                self.isSelectingSubject = false
+                guard self.revision == expected, self.activeLayer?.id == layerID,
+                      self.hasSelection, !self.isFloating, self.selectionBytes() == mask else { return }
+                guard let patch else {
+                    self.selectionMessage = "Choose a gap up to 128 px across with artwork on both sides."
+                    return
+                }
+                self.recordStructure()
+                guard self.addLayer(name: "Ink repair", bytes: patch) != nil else {
+                    self.selectionMessage = "Unable to create the repair layer."
+                    return
+                }
+                self.clearSelection()
+            }
+        }
+    }
+
     func cancelSubjectSelection() {
         selectionTask?.cancel(); selectionTask = nil
         selectionGeneration = UUID(); isSelectingSubject = false

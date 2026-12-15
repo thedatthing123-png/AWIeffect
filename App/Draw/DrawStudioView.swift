@@ -1132,6 +1132,9 @@ struct DrawStudioView: View {
                 engine.selectSubjectAsync(refineEdges: true)
             }
             chip("Select Layer", "square.dashed") { engine.selectOpaque() }
+            if engine.hasSelection && !engine.isSelectingSubject {
+                chip("Repair Ink", "bandage") { engine.repairInkSelection() }
+            }
             chip("To New Layer", "square.on.square") { engine.liftSelectionToLayer() }
             chip("Cut", "scissors") { engine.cutSelection() }
             chip("Copy", "doc.on.doc") { engine.copySelection() }
@@ -1140,7 +1143,7 @@ struct DrawStudioView: View {
             chip("Invert", "circle.lefthalf.filled") { engine.invertSelection() }
             if engine.isSelectingSubject {
                 ProgressView().tint(Theme.accentGlow)
-                chip("Cancel AI", "xmark") { engine.cancelSubjectSelection() }
+                chip("Cancel", "xmark") { engine.cancelSubjectSelection() }
             }
             chip("Clear", "xmark") { engine.clearSelection(recordUndo: true) }
         }

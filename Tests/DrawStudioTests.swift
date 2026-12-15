@@ -3,6 +3,22 @@ import simd
 @testable import AWIeffect
 
 final class DrawStudioTests: XCTestCase {
+    func testInkRepairOnlyBridgesSupportedSelectedPixels() throws {
+        let w = 17, h = 11
+        var image = [UInt8](repeating: 255, count: w * h * 4)
+        let mid = 5 * w + 8
+        for x in 0..<w where x != 8 {
+            for c in 0..<3 { image[4 * (5 * w + x) + c] = 0 }
+        }
+        var mask = [UInt8](repeating: 0, count: w * h)
+        mask[mid] = 200
+        let patch = try XCTUnwrap(InkRepair.patch(image, mask: mask, width: w, height: h))
+        XCTAssertEqual(patch.filter { $0 > 0 }, [200])
+        XCTAssertEqual(patch[mid * 4 + 3], 200)
+        XCTAssertNil(InkRepair.patch(image, mask: Array(repeating: 255, count: mask.count), width: w, height: h))
+        XCTAssertNil(InkRepair.patch([], mask: mask, width: w, height: h))
+    }
+
     private func engine(_ w: Int = 64, _ h: Int = 64) throws -> DrawEngine {
         guard let e = DrawEngine(width: w, height: h) else { throw XCTSkip("SKIP-GPU: no Metal device") }
         return e
