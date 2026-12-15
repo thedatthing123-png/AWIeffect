@@ -394,8 +394,9 @@ final class EditorState: ObservableObject {
         lastTimelineWindowTap = (point, timestamp, container)
         guard let previous, let id = previous.container,
               container == nil || container == id,
-              timestamp - previous.time >= 0.02, timestamp - previous.time <= 0.4,
-              hypot(point.x - previous.point.x, point.y - previous.point.y) <= 44 else { return }
+              timestamp - previous.time >= 0.02,
+              timestamp - previous.time <= (container == nil ? 0.60 : 0.40),
+              hypot(point.x - previous.point.x, point.y - previous.point.y) <= 22 else { return }
         guard !isMultiSelecting, !linkPicking, let layer = project.layers.first(where: { $0.id == id }) else { return }
         if !layer.isGroup { guard case .precomp = layer.content else { return } }
         lastTimelineWindowTap = nil; lastTimelineTap = nil

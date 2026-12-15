@@ -35,12 +35,24 @@ final class AWIeffectUITests: XCTestCase {
         if e.waitForExistence(timeout: timeout) {
             var tries = 0
             let strip = app.scrollViews["editor-tool-strip"].firstMatch
-            while strip.exists && (!onScreen(e) || !e.isHittable) && tries < 6 {
-                let goLeft = e.frame.midX > strip.frame.midX
-                let a = strip.coordinate(withNormalizedOffset: CGVector(dx: goLeft ? 0.85 : 0.15, dy: 0.5))
-                let b = strip.coordinate(withNormalizedOffset: CGVector(dx: goLeft ? 0.25 : 0.75, dy: 0.5))
-                a.press(forDuration: 0.05, thenDragTo: b)
-                tries += 1
+            if strip.exists, abs(strip.frame.midY - e.frame.midY) < 12 {
+                // Part of an off-screen label may be hittable even though its
+                // center lands on the fixed Browse button outside the strip.
+                while tries < 8 {
+                    let bounds = strip.frame.insetBy(dx: 4, dy: 0)
+                    let center = CGPoint(x: e.frame.midX, y: e.frame.midY)
+                    if bounds.contains(center), e.isHittable { break }
+                    let goLeft = center.x > bounds.midX
+                    let distance = min(bounds.width * 0.60, max(68, abs(center.x - bounds.midX) * 0.7))
+                    let a = strip.coordinate(withNormalizedOffset: CGVector(dx: goLeft ? 0.84 : 0.16, dy: 0.5))
+                    a.press(forDuration: 0.05, thenDragTo: a.withOffset(CGVector(dx: goLeft ? -distance : distance, dy: 0)),
+                            withVelocity: .slow, thenHoldForDuration: 0.15)
+                    tries += 1
+                }
+                guard strip.frame.contains(CGPoint(x: e.frame.midX, y: e.frame.midY)), e.isHittable else {
+                    snap("strip-unreachable-" + label)
+                    return XCTFail("Could not reach " + label + " in the scrolling strip")
+                }
             }
             e.tap()
         } else {

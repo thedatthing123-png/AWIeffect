@@ -4,7 +4,7 @@ import UIKit.UIGestureRecognizerSubclass
 
 /// SwiftUI's immediate single-tap and hold recognizers must not fail this
 /// observer when the first tap selects a clip. It also cannot prevent theirs.
-private final class ContainerDoubleTapRecognizer: UITapGestureRecognizer {
+private final class ContainerTapRecognizer: UITapGestureRecognizer {
     override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
     override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
 }
@@ -13,47 +13,61 @@ private final class ContainerDoubleTapRecognizer: UITapGestureRecognizer {
 /// clip. It observes simultaneous taps without delaying the row's first tap.
 final class TimelineContainerTapMonitor: NSObject, ObservableObject, UIGestureRecognizerDelegate {
     private var resolve: (CGPoint) -> UUID? = { _ in nil }
-    private var open: (UUID) -> Void = { _ in }
+    private var observe: (CGPoint, TimeInterval, UUID?) -> Void = { _, _, _ in }
     private weak var observedWindow: UIWindow?
     private var observer: UITapGestureRecognizer?
-    private var first: (id: UUID, time: TimeInterval)?
+    private var candidate: (point: CGPoint, time: TimeInterval, id: UUID?)?
+    private var lastContainerTap: (point: CGPoint, time: TimeInterval)?
 
-    func attach(resolve: @escaping (CGPoint) -> UUID?, open: @escaping (UUID) -> Void) {
-        self.resolve=resolve; self.open=open
+    func attach(resolve: @escaping (CGPoint) -> UUID?, observe: @escaping (CGPoint, TimeInterval, UUID?) -> Void) {
+        self.resolve=resolve; self.observe=observe
         guard let window=UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
             .flatMap({ $0.windows }).first(where: { $0.isKeyWindow }) else { return }
         guard observedWindow !== window || observer == nil else { return }
         removeRecognizer()
-        let tap=ContainerDoubleTapRecognizer(target:self,action:#selector(openContainer))
-        tap.numberOfTapsRequired=2
+        let tap=ContainerTapRecognizer(target:self,action:#selector(recordTap))
+        // Pair *completed* single taps by their original touch-down times.
+        // The row and even the touched view can change after the first tap.
+        tap.numberOfTapsRequired=1
         tap.cancelsTouchesInView=false; tap.delaysTouchesBegan=false; tap.delaysTouchesEnded=false
         tap.delegate=self
         observedWindow=window; observer=tap; window.addGestureRecognizer(tap)
         trace("attached window \(window.bounds)")
     }
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        trace("touch \(touch.location(in:observedWindow)) resolved=\(String(describing:resolve(touch.location(in:observedWindow)))) first=\(String(describing:first))")
-        if let first, touch.timestamp-first.time < 0.5 { return true }
-        guard let id=resolve(touch.location(in:observedWindow)) else { first=nil; return false }
-        first=(id,touch.timestamp)
+        let point = touch.location(in: observedWindow)
+        let id = resolve(point)
+        let previous = lastContainerTap
+        lastContainerTap = nil
+        let follows = previous.map {
+            touch.timestamp >= $0.time && touch.timestamp - $0.time <= 0.60 &&
+            hypot(point.x - $0.point.x, point.y - $0.point.y) <= 22
+        } ?? false
+        guard id != nil || follows else { candidate = nil; return false }
+        candidate = (point, touch.timestamp, id)
         return true
     }
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
-    @objc private func openContainer() {
-        trace("recognized \(String(describing:observer?.state.rawValue)) first=\(String(describing:first))")
-        guard observer?.state == .ended, let first else { return }
-        self.first=nil
-        open(first.id)
+    @objc private func recordTap() {
+        guard observer?.state == .ended, let hit = candidate else { return }
+        candidate = nil
+        if hit.id != nil { lastContainerTap = (hit.point, hit.time) }
+        trace("completed tap \(hit.point) at \(hit.time), container=\(String(describing:hit.id))")
+        // Finish after synchronous SwiftUI selection of the tapped row. A drag
+        // or long press never reaches this callback.
+        DispatchQueue.main.async { [weak self] in
+            self?.observe(hit.point, hit.time, hit.id)
+        }
     }
     private func removeRecognizer() {
         if let observer { observedWindow?.removeGestureRecognizer(observer) }
-        observer=nil; observedWindow=nil; first=nil
+        observer=nil; observedWindow=nil; candidate=nil; lastContainerTap=nil
     }
     func detach() {
         trace("detached")
         removeRecognizer()
-        resolve={ _ in nil }; open={ _ in }
+        resolve={ _ in nil }; observe={ _, _, _ in }
     }
     func recordFrames(_ frames: [UUID: CGRect]) { trace("row frames \(frames)") }
     private func trace(_ message: String) {

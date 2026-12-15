@@ -213,8 +213,11 @@ struct EditorView: View {
         AnyView(content
         .onAppear {
             containerTapMonitor.attach(resolve: { point in
-                state.timelineContainerFrames.first(where: { $0.value.contains(point) })?.key
-            }, open: { id in state.openTimelineContainer(id) })
+                guard !state.isMultiSelecting, !state.linkPicking else { return nil }
+                return state.timelineContainerFrames.first(where: { $0.value.contains(point) })?.key
+            }, observe: { point, time, id in
+                state.observeTimelineWindowTap(point: Vec2(Double(point.x), Double(point.y)), timestamp: time, container: id)
+            })
         }
         .onDisappear { containerTapMonitor.detach() }
         .onPreferenceChange(TimelineContainerFramesKey.self) {

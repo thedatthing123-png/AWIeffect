@@ -60,7 +60,7 @@ kernel void fxEdgeEmitter(texture2d<half, access::sample> image [[texture(0)]],
     // Approximate a one-sided erosion with a soft knee. Use both maximum
     // and mean exposure so diagonals, curves and thin stems stay connected.
     const float2 dirs[] = {float2(1,0),float2(.707107f,.707107f),float2(0,1),float2(-.707107f,.707107f)};
-    float radius = max(1.f,.205f*p.b.x);
+    float radius = max(1.f,.32f*p.b.x);
     float peak = 0.f, total = 0.f;
     for (uint i=0;i<4;i++) {
         float2 d = radius*dirs[i];
@@ -115,7 +115,12 @@ kernel void fxEdgeFinish(texture2d<half,access::read> image [[texture(0)]],
     float heat = float(emitter.read(gid).r);
     float spill = p.d.x>0.f ? p.d.x*edgeSpill(diffuse,float2(gid)+.5f,float2(0,1),p.d.y) : 0.f;
     float3 tint = mix(p.c.rgb,float3(1),.44f*smoothstep(.50f,1.f,heat));
-    float3 lit = base.rgb + max(float3(0),base.a-base.rgb)*tint*(heat/max(base.a,.00001f));
+    // Near-white artwork has little additive headroom. Retain a colored
+    // shoulder before the white core, without pushing coverage into a gap.
+    float gain = saturate(heat/max(base.a,.00001f));
+    float3 lit = base.rgb + max(float3(0),base.a-base.rgb)*tint*gain;
+    float high = smoothstep(.65f,.95f,min(base.r,min(base.g,base.b))/max(base.a,.00001f));
+    lit = mix(lit,tint*base.a,high*gain*.8f);
     lit += (1.f-lit)*p.c.rgb*spill;
     output.write(half4(float4(lit,base.a+(1.f-base.a)*spill)),gid);
 }

@@ -202,3 +202,8 @@ Use the [effect review checklist](EFFECT_REVIEW.md) on every revised and new eff
 
 - Implemented for review in this pass: Hand Drawn (awi.contourRedraw), Projected Light, Ignition, centered Impact Glass with editable shards, Edge Current coverage, and Volumetric Backlight reconstruction. Hand Drawn still needs the full comparison against the reference clip. The larger 100-500 effect expansion is still open.
 - Keep the Eclipse two-composition study separate from the seven release projects. A successfully reopened short study verifies a specific transition and title workflow.
+
+### Workflow follow-up after the editor repairs
+
+- [ ] In the regular studio review, check what opening **Physics** from a layer, Rig Studio and Puppet actually edits. If the standalone controls still use the older workflow, bring them up to date. Show the affected layer, pin or bone, its driver and which tracks playback and Bake will change. Keep local edits distinct from parent follow-through. Verify reopening, reverse scrubs and undo on a linked precomp. Preserve saved rigs and one-tap access.
+- [ ] Keep the sideways bottom tool strip primary. The searchable grid is an optional shortcut. Exercise tool changes with partial labels at both ends of the strip, a small inspector and no panel expansion. Verify groups still open at the original tap point through reflow, dragging past Hold Original scrolls, and export previews survive a cancelled retry.

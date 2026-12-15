@@ -91,6 +91,22 @@ import XCTest
         state.observeTimelineWindowTap(point: point, timestamp: 1.181)
         XCTAssertEqual(state.project.id, group.id, "Duplicate observations must not open another level")
     }
+    func testPanelReflowCanMoveAGroupBeforeTheSecondTap() throws {
+        for offset in [0.0, 30.0] {
+            let state = editor()
+            state.select(state.project.layers[0].id)
+            state.groupSelected()
+            let group = try XCTUnwrap(state.project.layers.first(where: { $0.isGroup }))
+            let root = state.project.id
+            state.select(nil)
+            state.observeTimelineWindowTap(point: Vec2(207, 653), timestamp: 1, container: group.id)
+            state.tapTimelineLayer(group.id, timestamp: 1.03)
+            state.panel = .graph
+            state.observeTimelineWindowTap(point: Vec2(207 + offset, 653), timestamp: 1.49)
+            XCTAssertEqual(state.project.id, offset == 0 ? group.id : root)
+        }
+    }
+
     func testUnrelatedAndExpiredWindowTapsCannotOpenAContainer() throws {
         for distant in [false, true] {
             let state = editor()

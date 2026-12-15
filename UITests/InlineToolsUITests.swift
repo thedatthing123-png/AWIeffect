@@ -20,13 +20,13 @@ final class InlineToolsUITests: XCTestCase {
         XCTAssertTrue(invert.waitForExistence(timeout: 5))
         let before = invert.frame.minY
         let needsScroll = !invert.isHittable
-        for page in 0..<4 {
-            // The middle contains Hold Original and scrubbers; use the panel gutter to scroll.
-            let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.78))
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -140)))
-            if needsScroll && page == 1 { XCTAssertLessThan(invert.frame.minY, before - 20) }
+        for page in 0..<4 where !invert.isHittable {
+            // Start on the label column, clear of iOS's left-edge back gesture.
+            let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.82))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -175)))
             save("inline-remove-bg-\(page)")
         }
+        if needsScroll { XCTAssertLessThan(invert.frame.minY, before - 20) }
         XCTAssertTrue(invert.isHittable, "Lower edge controls must be reachable without expanding the inspector")
     }
     private func save(_ name: String) {

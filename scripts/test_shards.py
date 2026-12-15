@@ -70,6 +70,8 @@ def needs_repair_check(target, cls, method):
     return False
 
 def needs_final_repair_check(target, cls, method):
+    if cls in {'ExportTests','EffectTests','ResponsivePreviewTests','InlineToolsUITests','GlowLightRemakeTests'}: return True
+    if cls == 'AWIeffectUITests': return method in {'testNewFeatureTour', 'testTourAndScreenshots'}
     if cls in {'LibraryTests','LayerSelectionResponseTests','ContainerInteractionTests','ContainerInteractionUITests'}: return True
     if cls == 'TextPresetSheetTests': return method == 'testGeneralGlow'
     if cls == 'EditorPolishUITests':

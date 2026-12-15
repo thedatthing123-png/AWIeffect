@@ -67,7 +67,9 @@ final class EffectTests: XCTestCase {
         var p = EffectThumbnails.previewProject(effect:e)
         p.background = RGBA(0,0,0,0)
         var raw = p
-        raw.layers[0].effects = []
+        // Keep the local raster pass (and its padding) identical. Direct text
+        // rendering skips the second sampling pass, changing edge quantization.
+        raw.layers[0].effects[0].params["intensity"] = .number(Animated(0.0))
         func bytes(_ shot:Project,_ t:Double) throws -> [UInt8] {
             try XCTUnwrap(r.renderPixels(project:shot,time:t,preserveAlpha:true,mediaURL:{ URL(fileURLWithPath:$0) })).rgba
         }
@@ -481,7 +483,7 @@ final class EffectTests: XCTestCase {
 
     private func scene(effect: EffectInstance?, onAdjustment: Bool = false) -> Project {
         if effect?.typeID == MotionTrail.id { return motionPlate(effect) }
-        if effect?.typeID == "awi.volumetricBacklight" { return silhouettePlate(effect) }
+        if effect?.typeID == "awi.volumetricBacklight" || effect?.typeID == "awi.edgeCurrent" { return silhouettePlate(effect) }
         if effect?.typeID == "awi23.drawProgress" { return drawingScene(effect: effect) }
         if effect?.typeID == "awi.sortBands" { return sortBandsScene(effect: effect) }
         if let effect, EffectRegistry.definition(effect.typeID)?.category == .text { return textScene(effect: effect) }
@@ -513,6 +515,9 @@ final class EffectTests: XCTestCase {
         var e = def.makeInstance()
         func n(_ k: String, _ v: Double) { e.params[k] = .number(Animated(v)) }
         switch def.id {
+        // Exercise most of the perimeter in the catalog-wide still. The motion
+        // test separately exercises the default quarter arc and speed zero.
+        case "awi.edgeCurrent": n("arc", 80)
         // A transition needs a progressed fixture to show its breakup clearly.
         case "awi.amref.eeab7e403ece5": n("progress", 65)
         // Custom palette mode activates Shades; fixed retro palettes do not use it.
@@ -836,7 +841,7 @@ final class EffectTests: XCTestCase {
             let expected: [UInt8]
             switch d.id {
             case MotionTrail.id: expected = try render(r, motionPlate(nil))
-            case "awi.volumetricBacklight": expected = try render(r, silhouettePlate(nil))
+            case "awi.volumetricBacklight", "awi.edgeCurrent": expected = try render(r, silhouettePlate(nil))
             case "awi.sortBands": expected = try render(r, sortBandsScene(effect: nil))
             default: expected = comparison
             }

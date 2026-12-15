@@ -101,7 +101,9 @@ struct InlineCutoutControls: View {
             .foregroundStyle(model.state.cutoutPeekOriginal == model.layer.id ? Theme.playhead : Theme.text)
             .glass(radius: 8)
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).updating($peeking) { _, active, _ in active = true })
+            .simultaneousGesture(DragGesture(minimumDistance: 0).updating($peeking) { drag, active, _ in
+                active = abs(drag.translation.height) < 8 && abs(drag.translation.width) < 12
+            })
             .accessibilityAddTraits(.isButton)
             .accessibilityValue(model.state.cutoutPeekOriginal == model.layer.id ? "Showing original" : "Showing cutout")
             .accessibilityAction {
