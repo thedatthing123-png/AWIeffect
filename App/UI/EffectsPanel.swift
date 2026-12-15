@@ -516,12 +516,12 @@ struct EffectsPanel: View {
         let current = e.text?["layer"]
         let others = state.project.layers.filter { $0.id != state.selectedLayerID && !$0.isAudioOnly && $0.content != .camera && $0.content != .light }
         return HStack {
-            Text("Layer").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text).frame(width: 96, alignment: .leading)
+            Text(e.typeID == "awi.fogBank" ? "Depth Map" : "Layer").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text).frame(width: 96, alignment: .leading)
             Menu {
-                Button("None") { setRef(e, nil) }
+                Button(e.typeID == "awi.fogBank" ? "Vertical Slope" : "None") { setRef(e, nil) }
                 ForEach(others) { l in Button(l.name) { setRef(e, l.id.uuidString) } }
             } label: {
-                Text(others.first { $0.id.uuidString == current }?.name ?? (e.typeID == "awi18.displacementMap" && e.choice("target") == 1 ? "This layer is the map" : "Choose a layer…"))
+                Text(others.first { $0.id.uuidString == current }?.name ?? (e.typeID == "awi18.displacementMap" && e.choice("target") == 1 ? "This layer is the map" : e.typeID == "awi.fogBank" ? "Vertical Slope" : "Choose a layer…"))
                     .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accentGlow)
                     .frame(maxWidth: .infinity, minHeight: 32).background(RoundedRectangle(cornerRadius: 9).fill(Theme.surface))
             }

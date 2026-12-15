@@ -74,3 +74,45 @@ kernel void fxInkPull(texture2d<half, access::sample> src [[texture(0)]],
     c.b = b.a > 0.0001f ? b.b * c.a / b.a : c.b;
     dst.write(half4(c * (1.0f - smoothstep(0.52f, 1.0f, t))), gid);
 }
+
+static inline float fogDepth(texture2d<half, access::sample> map, float2 xy, constant EffectParams& p) {
+    constexpr sampler s(coord::pixel, address::clamp_to_edge, filter::linear);
+    float slope = saturate((xy.y - p.d.y) / max(1.0f, p.d.w));
+    if (p.i.y != 0u) {
+        float4 m = float4(map.sample(s, xy));
+        // A partially covered guide falls back to the slope outside the matte.
+        slope = saturate(dot(m.rgb, float3(0.2126f, 0.7152f, 0.0722f)) + slope * (1.0f - m.a));
+    }
+    return p.i.x != 0u ? 1.0f - slope : slope;
+}
+
+kernel void fxFogBank(texture2d<half, access::read> src [[texture(0)]],
+                      texture2d<half, access::write> dst [[texture(1)]],
+                      texture2d<half, access::sample> map [[texture(2)]],
+                      constant EffectParams& p [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    if (p.a.x >= 1.0f) { dst.write(half4(0), gid); return; }
+    float4 color = float4(src.read(gid));
+    float2 xy = float2(gid) + 0.5f;
+    float z = fogDepth(map, xy, p);
+    float phase = (p.a.x * (1.0f + p.a.y) - z) / p.a.y;
+    if (phase <= 0 || color.a <= 0) { dst.write(half4(color), gid); return; }
+    if (phase >= 1) { dst.write(half4(0), gid); return; }
+    float2 axis = as_type<float2>(p.i.zw);
+    float2 uv = (xy - p.d.xy) / max(p.d.zw, float2(1)) - 0.5f;
+    float light = saturate(0.5f + dot(axis, uv));
+    // March toward the light. Nearer surfaces cut off the warm scattering lobe.
+    if (p.i.y != 0u && p.a.w > 0) {
+        float blocked = 0;
+        for (int i = 1; i <= 8; ++i) {
+            float t = float(i) * 0.125f;
+            float sampleZ = fogDepth(map, xy + axis * p.a.w * t * t, p);
+            blocked = max(blocked, smoothstep(0.015f, 0.18f, sampleZ - z) * (1.0f - t * 0.65f));
+        }
+        light *= 1.0f - blocked;
+    }
+    float4 air = mix(p.b, p.c, light);
+    float extinction = 1.0f - exp(-4.0f * phase * p.a.z);
+    color.rgb = mix(color.rgb, air.rgb * color.a, extinction * air.a);
+    dst.write(half4(color * (1.0f - smoothstep(0.38f, 1.0f, phase))), gid);
+}

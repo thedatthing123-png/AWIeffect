@@ -3,6 +3,7 @@ Requires Apple's Xcode Metal toolchain. Outputs diagnostics even when one file f
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -10,6 +11,20 @@ root = Path(__file__).resolve().parents[1]
 output = root / 'build_out' / 'metal-preflight'
 output.mkdir(parents=True, exist_ok=True)
 sources = sorted((root / 'App').rglob('*.metal'))
+# Metal will link a valid kernel even when EffectGPU never builds its pipeline.
+# Check the fx namespace before starting either compiler.
+registry = (root / 'App/Render/EffectRegistry.swift').read_text(encoding='utf-8')
+registration = registry.split('for name in ["fxCopy"', 1)[1].split('] {', 1)[0]
+registered = {'fxCopy', *re.findall(r'"(fx\w+)"', registration)}
+kernels = {name for path in sources for name in
+           re.findall(r'\bkernel\s+void\s+(fx\w+)\b', path.read_text(encoding='utf-8'))}
+if kernels != registered:
+    sys.exit(f'Unregistered Metal effects: {sorted(kernels - registered)}. '
+             f'Missing kernel definitions: {sorted(registered - kernels)}')
+print(f'Effect pipelines: {len(registered)} matched kernels', flush=True)
+if '--registry-only' in sys.argv:
+    sys.exit(0)
+
 failures = []
 for sdk, target in [('iphonesimulator', 'air64-apple-ios18.0-simulator'), ('iphoneos', 'air64-apple-ios18.0')]:
     sdkroot = subprocess.check_output(['xcrun', '--sdk', sdk, '--show-sdk-path'], text=True).strip()

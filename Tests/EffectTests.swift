@@ -25,6 +25,27 @@ final class EffectTests: XCTestCase {
         }
     }
 
+    func testFogBankUsesHiddenGuideAndInvertsNearAndFar() throws {
+        let r = try renderer()
+        var p = scene(effect: nil)
+        var guide = p.makeLayer(name: "Depth", content: .solid, size: Vec2(160, 160))
+        guide.fill = Animated(.white)
+        guide.isVisible = false
+        p.layers.append(guide)
+        let clean = try render(r, p)
+        var effect = EffectRegistry.fogBank.makeInstance()
+        effect.text = ["layer": guide.id.uuidString]
+        effect.params["progress"] = .number(Animated(50.0))
+        p.layers[1].effects = [effect]
+        XCTAssertEqual(try render(r, p), clean)
+        effect.params["invert"] = .toggle(true)
+        p.layers[1].effects = [effect]
+        let cleared = try render(r, p)
+        p.layers.remove(at: 1)
+        XCTAssertEqual(try render(r, p), cleared)
+        XCTAssertGreaterThan(diff(cleared, clean), 0.5)
+    }
+
     func testOpticalProcessesMixFreezeMotionAndRoundTrip() throws {
         let r = try renderer()
         let original = try render(r, scene(effect: nil))

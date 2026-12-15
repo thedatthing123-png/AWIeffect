@@ -2,7 +2,7 @@ import Foundation
 import Metal
 
 extension EffectRegistry {
-    static let revealProcesses = [impactGlass, inkPull]
+    static let revealProcesses = [impactGlass, inkPull, fogBank]
 
     private static func revealOutput(_ ctx: EffectContext, _ name: String, _ a: SIMD4<Float>, _ b: SIMD4<Float>) -> MTLTexture {
         if ctx.num("progress") <= 0 { return ctx.input }
@@ -48,5 +48,34 @@ extension EffectRegistry {
             return revealOutput(ctx, "fxInkPull",
                 SIMD4(Float(cos(angle)), Float(sin(angle)), Float(ctx.num("width") / 100), Float(ctx.num("drag") * ctx.unit)),
                 SIMD4(Float(ctx.num("hold") / 100), Float(ctx.num("split") * ctx.unit), Float(ctx.num("release")), 0))
+        })
+
+    static let fogBank = EffectDefinition(
+        id: "awi.fogBank", name: "Fog Bank", category: .transition, aeMatchNames: [],
+        summary: "Clear distant areas first through a bank of backlit mist. Choose a depth layer with white near the camera, or use the built-in vertical slope.",
+        params: [.number("progress", "Progress", 45, 0, 100, unit: "%"),
+                 .toggle("invert", "Reverse Depth", false),
+                 .number("bank", "Bank Thickness", 32, 3, 95, unit: "%"),
+                 .number("density", "Mist Density", 72, 0, 100, unit: "%"),
+                 .color("mist", "Mist", RGBA(hex: 0xAABAD6)),
+                 .color("sun", "Backlight", RGBA(hex: 0xFFDEB5)),
+                 .angle("angle", "Light Direction", -53),
+                 .number("length", "Shadow Reach", 64, 0, 350, unit: "px")],
+        stage: .pixels { ctx in
+            if ctx.num("progress") <= 0 { return ctx.input }
+            var p = EffectParams()
+            let angle = ctx.num("angle") * .pi / 180
+            p.a = SIMD4(Float(ctx.num("progress") / 100), Float(ctx.num("bank") / 100),
+                        Float(ctx.num("density") / 100), Float(ctx.num("length") * ctx.unit))
+            p.b = ctx.effect.color("mist", ctx.time).simd
+            p.c = ctx.effect.color("sun", ctx.time).simd
+            p.d = layerRect(ctx)
+            p.i.x = ctx.effect.bool("invert") ? 1 : 0
+            p.i.y = ctx.reference == nil ? 0 : 1
+            p.i.z = Float(cos(angle)).bitPattern
+            p.i.w = Float(sin(angle)).bitPattern
+            let out = ctx.temp()
+            ctx.gpu.run("fxFogBank", ctx.cb, textures: [ctx.input, out, ctx.reference ?? ctx.input], params: p, grid: out)
+            return out
         })
 }
