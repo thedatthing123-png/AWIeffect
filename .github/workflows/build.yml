@@ -49,7 +49,7 @@ jobs:
   compile:
     needs: plan
     runs-on: ${{ inputs.runner || 'macos-26' }}
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
 
@@ -106,7 +106,7 @@ jobs:
 
       - name: Build simulator tests once
         if: inputs.validation != 'quick'
-        timeout-minutes: 25
+        timeout-minutes: 38
         run: |
           set -o pipefail
           xcodebuild build-for-testing -jobs 2 \
@@ -168,6 +168,7 @@ jobs:
         with:
           name: test-log-${{ matrix.shard }}
           path: |
+            simulator-boot.log
             test.log
             test-inventory.json
           if-no-files-found: ignore

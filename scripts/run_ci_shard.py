@@ -21,7 +21,15 @@ udid=simulator['udid']
 subprocess.run(['xcrun','simctl','boot',udid],capture_output=True,text=True)
 # A reused runner may already have it booted. bootstatus waits for SpringBoard
 # before XCUITest asks Accessibility to initialize, instead of racing first boot.
-subprocess.run(['xcrun','simctl','bootstatus',udid,'-b'],check=True,timeout=240)
+# Cold Intel runners can still be migrating profiles after four minutes.
+# Keep boot output separate so a setup failure cannot masquerade as a test failure.
+with open('simulator-boot.log','w',buffering=1) as boot:
+    try:
+        subprocess.run(['xcrun','simctl','bootstatus',udid,'-b'],check=True,timeout=600,
+                       stdout=boot,stderr=subprocess.STDOUT)
+    except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
+        print(Path('simulator-boot.log').read_text(errors='replace')[-1800:],flush=True)
+        raise
 products=Path('build/TestBuild/Build/Products')
 runs=list(products.glob('*.xctestrun'))
 if len(runs)!=1: raise RuntimeError(f'Expected one relocatable xctestrun, got {runs}')
