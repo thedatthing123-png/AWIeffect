@@ -29,6 +29,8 @@ struct ImportedEffect: Codable, Equatable {
     var support: Support
     var version = 1
     var properties: [ImportedProperty] = []
+    var sourceCurves: [UInt8]? = nil
+    var editedCurves: [UInt8]? = nil
     var phaseOrigin: Double? = nil
     var rateScale: Double? = nil
     /// Authored length before a paste, trim, reverse or speed change.

@@ -28,7 +28,13 @@ final class SourceProjectImportTests: XCTestCase {
         color.params["value"] = .color(Animated(RGBA(0.1,0.5,0.2,1)))
         var angle = effect("Angle")
         angle.params["value"] = .number(Animated(37))
-        rig.effects = [slider, duplicate, point, check, color, angle]
+        var point3D = effect("Point3D")
+        point3D.params["value"] = .point(Animated(Vec2(0.25, 0.75)))
+        point3D.params["depth"] = .number(Animated(-50))
+        rig.effects = [slider, duplicate, point, check, color, angle, point3D]
+        let fields = try XCTUnwrap(ExpressionResolver.sourceProperties(rig, time: 0).last?["fields"] as? [String: Any])
+        XCTAssertEqual(fields["n:3D Point"] as? [Double], [80,135,-90])
+        XCTAssertEqual(fields["i:1"] as? [Double], [80,135,-90])
         rig.transform.rotation.expression = #"effect("Beat")("Slider").value + thisLayer.effect(2)(1)"#
         art.transform.position.expression = #"thisComp.layer("Timing").effect("Point Control")("Point")"#
         art.transform.opacity.expression = #"thisComp.layer(1).effect("Beat")(1)"#
@@ -268,6 +274,20 @@ final class SourceProjectImportTests: XCTestCase {
                                                        mediaURL: { URL(fileURLWithPath: $0) })).rgba
         }
         let center = (48 * 96 + 48) * 4
+        var curve = source(SourceCurves.match)
+        var table = (0..<1280).map { UInt8($0 % 256) }
+        table[511] = 0 // Red white point
+        table[1279] = 128 // Alpha white point
+        curve.imported?.sourceCurves = table
+        curve.imported?.support = .approximation
+        curve.params["amount"] = .number(Animated(100))
+        let mapped = try pixels([curve])
+        XCTAssertLessThan(mapped[center], 3)
+        XCTAssertGreaterThan(mapped[center+1], 120)
+        XCTAssertEqual(Int(mapped[center+3]), 128, accuracy: 2)
+        XCTAssertEqual(mapped[3], 0)
+        curve.params["amount"] = .number(Animated(0))
+        XCTAssertTrue(try pixels([curve]) == pixels([]))
         var balance = source("ADBE Color Balance (HLS)")
         balance.params["hue"] = .number(Animated(120))
         art.fill = Animated(RGBA(1,0,0,1))

@@ -1,6 +1,13 @@
 import Foundation
 
 extension ImportedEffectRenderers {
+    static let point3DControl = EffectDefinition(
+        id: afterEffectsTypeID("ADBE Point3D Control"), name: "3D Point Control", category: .distort, aeMatchNames: [],
+        summary: "Animate a 3D point for expressions. Z is measured relative to layer height.",
+        params: [.point("value", "3D Point", Vec2(0.5, 0.5), ae: 1),
+                 .number("depth", "Z", 0, -100000, 100000, unit: "%", scrubTravel: 200)],
+        stage: .pixels { $0.input })
+
     /// AE expression controls own values and occupy a stack position. Their
     /// pixels pass through unchanged even if the expression lives on a null.
     static func control(_ match: String, _ name: String, _ parameter: ParamDef) -> EffectDefinition {
@@ -30,7 +37,11 @@ extension ExpressionResolver {
                 switch value {
                 case .point:
                     let point = value.point(at: time), size = layer.size.value(at: time)
-                    result = [point.x * size.x, point.y * size.y]
+                    var coordinates = [point.x * size.x, point.y * size.y]
+                    if record.matchName == "ADBE Point3D Control" {
+                        coordinates.append(e.number("depth", time) * size.y / 100)
+                    }
+                    result = coordinates
                 case .color:
                     result = value.color(at: time).exprComponents
                 case .number, .toggle:

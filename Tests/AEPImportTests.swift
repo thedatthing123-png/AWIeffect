@@ -151,6 +151,40 @@ final class AEPImportTests: XCTestCase {
         XCTAssertNil(AETextDocument.read([40,254,255,92]))
     }
 
+    func testCurvesReadActualSamplesAndKeepEditsSeparate() throws {
+        let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
+        var curves: [EffectInstance] = []
+        var report = ImportReport()
+        func visit(_ chunk: RIFXChunk) {
+            if chunk.key == "tdgp", chunk.children("tdmn").contains(where: { $0.string == SourceCurves.match }) {
+                for prop in AEPImporter.walkGroup(chunk) where prop.matchName == SourceCurves.match {
+                    curves.append(AEPImporter.importEffect(prop, timebase: 24576, layerStart: 0, layer: "Grade", report: &report))
+                }
+            }
+            for child in chunk.children { visit(child) }
+        }
+        visit(root)
+        XCTAssertEqual(curves.count, 2)
+        for var effect in curves {
+            let original = try XCTUnwrap(effect.imported?.sourceCurves)
+            XCTAssertEqual(original.count, 1280)
+            XCTAssertEqual((0..<5).map { original[$0 * 256 + 128] }, [127,129,131,137,165])
+            var values = original
+            SourceCurves.draw(&values, channel: 2, from: (220,130), to: (16,232))
+            XCTAssertEqual(values[630], 181)
+            XCTAssertEqual(values[..<528], original[..<528])
+            XCTAssertEqual(values[733...], original[733...])
+            effect.imported?.editedCurves = values
+            let saved = try JSONEncoder().encode(effect)
+            let reopened = try JSONDecoder().decode(EffectInstance.self, from: saved)
+            XCTAssertEqual(reopened.imported?.editedCurves, values)
+            XCTAssertEqual(reopened.imported?.sourceCurves, original)
+        }
+        let empty = AEPImporter.importEffect(AEProp(matchName: SourceCurves.match, kind: .group([])),
+                                              timebase: 24576, layerStart: 0, layer: "Grade", report: &report)
+        XCTAssertEqual(empty.imported?.support, .unavailable)
+    }
+
     func testPackedHueRangesIncludeNestedSourceFolders() throws {
         let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
         var effects: [EffectInstance] = []

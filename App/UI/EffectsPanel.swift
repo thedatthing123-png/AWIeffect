@@ -520,6 +520,9 @@ struct EffectsPanel: View {
             }
             if isOpen, let def {
                 if EffectRegistry.layerRefIDs.contains(def.id) || (EffectRegistry.spriteRefIDs.contains(def.id) && e.choice("sprite") == 6) { layerPicker(e) }
+                if def.id == SourceCurves.definition.id {
+                    SourceCurveEditor(state: state, effect: e).id(e.id)
+                }
                 if def.id == "ae.motionTile" {
                     Text("Output Width and Height extend the repeated image beyond the layer edges.")
                         .font(.caption).foregroundStyle(Theme.textDim)

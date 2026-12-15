@@ -424,3 +424,27 @@ kernel void fxSourceHueRanges(texture2d<half,access::read> src [[texture(0)]],
     rgb = mix(rgb, float3(adjust.z > 0 ? 1.0f : 0.0f), saturate(abs(adjust.z)));
     dst.write(half4(float4(saturate(rgb) * c.a, c.a)),gid);
 }
+
+inline float sourceCurveSample(constant uchar *table, float value) {
+    float index = saturate(value) * 255.0f;
+    uint left = min(uint(index), 254u);
+    return mix(float(table[left]), float(table[left + 1u]), index - float(left)) / 255.0f;
+}
+
+kernel void fxSourceCurves(texture2d<half, access::read> src [[texture(0)]],
+                           texture2d<half, access::write> dst [[texture(1)]],
+                           constant EffectParams& p [[buffer(0)]],
+                           constant uchar *table [[buffer(1)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    float4 pixel = float4(src.read(gid));
+    if (pixel.a <= 0.0f) { dst.write(half4(0), gid); return; }
+    float3 straight = pixel.rgb / pixel.a;
+    float3 channels;
+    for (uint i = 0; i < 3; ++i) {
+        float component = sourceCurveSample(table + (i+1u)*256u, straight[i]);
+        channels[i] = sourceCurveSample(table, component);
+    }
+    float alpha = sourceCurveSample(table + 1024u, pixel.a);
+    dst.write(half4(mix(pixel, float4(channels * alpha, alpha), p.a.x)), gid);
+}

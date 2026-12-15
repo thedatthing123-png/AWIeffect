@@ -716,6 +716,8 @@ enum AEPImporter {
         var adapter = ImportedEffectRenderers.afterEffects(match)
         let ranges = match == SourceHueRanges.match ? SourceHueRanges.unpack(effect) : nil
         if match == SourceHueRanges.match && ranges == nil { adapter = nil }
+        let curves = match == SourceCurves.match ? SourceCurves.unpack(effect) : nil
+        if match == SourceCurves.match && curves == nil { adapter = nil }
         // An effect instance may be renamed ("Beat" instead of "Slider Control").
         // Keep the authored title for pick-whip references without changing its ID.
         func title(_ chunk: RIFXChunk?) -> String? {
@@ -734,7 +736,7 @@ enum AEPImporter {
         instance.typeID = ImportedEffectRenderers.afterEffectsTypeID(match)
         let support: ImportedEffect.Support = adapter == nil ? .unavailable : .approximation
         instance.imported = ImportedEffect(format: .afterEffects, matchName: match, displayName: displayName,
-                                           support: support, version: 2, properties: [capture(effect)])
+                                           support: support, version: 2, properties: [capture(effect)], sourceCurves: curves)
         report.add(layer, displayName, adapter == nil ? .missing : .approximate,
                    adapter == nil ? "Source parameters retained. A compatible renderer is unavailable." : "Source controls loaded. Pixel parity is unverified.")
         return instance
@@ -778,7 +780,12 @@ enum AEPImporter {
                 inst.params[pd.id] = .color(animated(v, fallback: .white))
             case .point:
                 // Effect points are stored as 0-1 fractions of the layer, same as AWIeffect.
-                inst.params[pd.id] = .point(animated(v, fallback: Vec2(0.5, 0.5)))
+                if e.matchName == "ADBE Point3D Control" {
+                    inst.params[pd.id] = .point(animated(v, fallback: Vec2(0.5, 0.5)) { Array($0.prefix(2)) })
+                    inst.params["depth"] = .number(animated(v, fallback: 0.0) { $0.count > 2 ? [$0[2] * 100] : [] })
+                } else {
+                    inst.params[pd.id] = .point(animated(v, fallback: Vec2(0.5, 0.5)))
+                }
             case .toggle:
                 if let value = v.staticValue.first { inst.params[pd.id] = .toggle(value != 0) }
                 applyDiscreteKeys(v, key: pd.id, to: &inst) { $0 == 0 ? 0 : 1 }
