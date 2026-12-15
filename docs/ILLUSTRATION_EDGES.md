@@ -51,3 +51,19 @@ It cannot certify tracking or flicker suppression. No pixel crossed 50% coverage
 so the model cannot recover a missed region or undo selection of a wrong subject.
 Measure those failures separately with actual iPhone predictions and corrections.
 The evaluation streamed archive ranges into memory and kept no media files.
+
+### Checking the benchmark against Swift
+
+Run `python scripts/check_edge_inference.py` with the optional DAVIS ZIP path.
+The driver compiles the app's Swift predict function without the Core Graphics
+wrapper. Windows omits the cancellation probe. Synthetic and video probes check
+both the classification boundary and preservation of confident pixels.
+
+| Probe | Pixels | Changed by Swift | Different from Python | Maximum byte difference |
+| --- | ---: | ---: | ---: | ---: |
+| 32 synthetic masks including divisors 1 through 4 | 1,528,224 | 102,895 | 288 | 1 |
+| 72 DAVIS frames | 29,675,520 | 494,815 | 437 | 1 |
+
+The synthetic cases include one-pixel dimensions, widths up to 8191, and both
+sides of the cutoffs. The two implementations agreed on the binary label of
+every sample. These checks omit image decoding, mask selection and tracking.

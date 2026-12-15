@@ -75,7 +75,7 @@ def evaluate(archive):
 
 
 
-def evaluate_instances(archive, count=6):
+def evaluate_instances(archive, count=6, probe=refine):
     """Probe a single selected instance through motion, with other subjects left out.
     Use a 9px uncertain band to seed GrabCut and soften the resulting segmentation.
     Ignore DAVIS void labels. Measure residual change in screen space, not flow.
@@ -107,7 +107,7 @@ def evaluate_instances(archive, count=6):
             seed = np.where(core, cv2.GC_FGD, np.where(outer, cv2.GC_PR_BGD, cv2.GC_BGD)).astype('uint8')
             cv2.grabCut(rgb, seed, None, None, None, 2, cv2.GC_INIT_WITH_MASK)
             coarse = cv2.GaussianBlur((seed & 1).astype(np.float32)*255, (9,9), 1.65).round()
-            y,x,_,refined = refine(rgb.astype(np.float32),coarse)
+            y,x,_,refined = probe(rgb.astype(np.float32),coarse)
             before = coarse.astype(np.float64)/255
             after = before.copy()
             after[y,x] = refined
