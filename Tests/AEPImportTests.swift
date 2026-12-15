@@ -151,7 +151,7 @@ final class AEPImportTests: XCTestCase {
         XCTAssertNil(AETextDocument.read([40,254,255,92]))
     }
 
-    func testPackedHueRangesUseTheSixActualSourceInstances() throws {
+    func testPackedHueRangesIncludeNestedSourceFolders() throws {
         let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
         var effects: [EffectInstance] = []
         var report = ImportReport()
@@ -164,10 +164,11 @@ final class AEPImportTests: XCTestCase {
             for child in chunk.children { visit(child) }
         }
         visit(root)
-        XCTAssertEqual(effects.count, 6)
-        XCTAssertEqual(effects.map { $0.number("band0.hue", 0) }.sorted(), [-65,0,0,0,0,378])
-        XCTAssertEqual(effects.map { $0.number("band0.sat", 0) }.sorted(), [-100,-100,-30,-12,0,0])
-        XCTAssertEqual(effects.map { $0.number("band0.light", 0) }.min(), -5)
+        // Six instances at the project root and five inside two Sfdr groups.
+        XCTAssertEqual(effects.count, 11)
+        XCTAssertEqual(effects.map { $0.number("band0.hue", 0) }.sorted(), [-65,-65,0,0,0,0,0,0,0,378,378])
+        XCTAssertEqual(effects.map { $0.number("band0.sat", 0) }.sorted(), [-100,-100,-100,-100,-30,-30,-12,0,0,0,0])
+        XCTAssertEqual(effects.map { $0.number("band0.light", 0) }.sorted(), [-5,-5,0,0,0,0,0,0,0,0,0])
         var first = try XCTUnwrap(effects.first)
         XCTAssertEqual(first.number("band1.start", 0), 315)
         XCTAssertEqual(first.number("band1.high", 0), 15)

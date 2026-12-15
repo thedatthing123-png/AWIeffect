@@ -44,7 +44,7 @@ def ae_effects(data):
             elif group:
                 if parade and kind == b'sspc' and match:
                     yield match
-                elif kind in (b'Fold', b'Item', b'Layr', b'tdgp'):
+                elif kind in (b'Fold', b'Sfdr', b'Item', b'Layr', b'tdgp'):
                     yield from walk(lo, hi, match == 'ADBE Effect Parade' and kind == b'tdgp', depth+1)
                 match = None
     yield from walk(12, min(len(data), 8+int.from_bytes(data[4:8], 'big')))
