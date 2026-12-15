@@ -1289,4 +1289,44 @@ extension EffectTests {
             }
         }
     }
+
+    func testNightRailInterfaceSurvivesReopenAndRetiming() throws {
+        let gpu = try renderer()
+        let out = URL(fileURLWithPath: "/tmp/awi-authoring/night-rail", isDirectory: true)
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let store = ProjectStore(root: temp)
+        let original = NightRailStudy.make()
+        let archive = try ProjectPackage.export(original, store: store)
+        defer { try? FileManager.default.removeItem(at: archive) }
+        let data = try Data(contentsOf: archive)
+        let saved = try ProjectPackage.importPackage(data, store: store)
+        let restored = try store.load(saved.id)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        try data.write(to: out.appendingPathComponent("Night Rail.awi"), options: .atomic)
+        func shot(_ p: Project, _ time: Double) throws -> Data {
+            let frame = try XCTUnwrap(gpu.renderImage(project: p, time: time, maxDimension: 540,
+                                                      mediaURL: { URL(fileURLWithPath: $0) }))
+            return try XCTUnwrap(frame.pngData())
+        }
+        let result = try shot(restored, 2.35)
+        XCTAssertTrue(try shot(original, 2.35) == result, "Result layout changed on reopen")
+        XCTAssertTrue(try shot(original, 0.8) == shot(restored, 0.8), "Input or cursor changed on reopen")
+        var modified = restored
+        let word = try XCTUnwrap(modified.layers.firstIndex { $0.name == "Destination" })
+        modified.layers[word].text?.string = "OSAKA"
+        XCTAssertTrue(try shot(modified, 2.35) != result, "Destination text stayed frozen")
+        let panel = try XCTUnwrap(modified.layers.firstIndex { $0.name == "Ticket" })
+        modified = restored
+        modified.layers[panel].size = Animated(Vec2(824, 716))
+        XCTAssertTrue(try shot(modified, 2.35) != shot(restored, 2.35), "Panel resize was lost")
+        let late = NightRailStudy.make(action: 1.65)
+        XCTAssertTrue(try shot(late, 1.5) != shot(restored, 1.5), "Result ignored the action time")
+        for frame in 0..<60 {
+            try autoreleasepool {
+                let png = try shot(restored, Double(frame) / 24)
+                try png.write(to: out.appendingPathComponent(String(format: "rail-%02d.png", frame)))
+            }
+        }
+    }
 }
