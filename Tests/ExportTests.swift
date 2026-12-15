@@ -187,16 +187,25 @@ final class ExportTests: XCTestCase {
             XCTAssertEqual(duration.seconds, Double(length) / 60, accuracy: 0.002)
             let video = try await asset.loadTracks(withMediaType: .video)
             let reader = try AVAssetReader(asset: asset)
-            let output = AVAssetReaderTrackOutput(track: try XCTUnwrap(video.first), outputSettings: nil)
+            // A pass-through reader exposes stored codec packets and edit-list
+            // markers. Count decoded pictures in playback order at the cut.
+            let output = AVAssetReaderTrackOutput(track: try XCTUnwrap(video.first), outputSettings: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+            ])
+            output.alwaysCopiesSampleData = false
+            XCTAssertTrue(reader.canAdd(output))
             reader.add(output)
             XCTAssertTrue(reader.startReading())
             var timestamps: [Double] = []
             while let sample = output.copyNextSampleBuffer() {
-                timestamps.append(CMSampleBufferGetPresentationTimeStamp(sample).seconds)
+                guard CMSampleBufferGetImageBuffer(sample) != nil else { continue }
+                let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+                XCTAssertTrue(time.isFinite)
+                timestamps.append(time)
             }
             XCTAssertEqual(reader.status, .completed)
             XCTAssertEqual(timestamps.count, length)
-            for (index, time) in timestamps.sorted().enumerated() {
+            for (index, time) in timestamps.enumerated() {
                 XCTAssertEqual(time, Double(index) / 60, accuracy: 0.002)
             }
             if length > 1 {
