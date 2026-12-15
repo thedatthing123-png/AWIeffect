@@ -35,6 +35,55 @@ static float3 sourceAEInvert(float3 v, int mode) {
     return saturate(y + i*float3(.956f,-.272f,-1.106f) + q*float3(.621f,-.647f,1.703f));
 }
 
+// Morphology operates on exact texels. Filtering repeated minima can erode
+// opaque pixels, especially when a sampler crosses a transparent boundary.
+static float4 sourceTap(texture2d<half, access::read> img, int2 pt) {
+    if (any(pt < 0) || any(pt >= int2(img.get_width(), img.get_height()))) return float4(0);
+    return float4(img.read(uint2(pt)));
+}
+
+kernel void fxSourceExtrema(texture2d<half, access::read> img [[texture(0)]],
+                            texture2d<half, access::write> dst [[texture(1)]],
+                            constant EffectParams& p [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    int2 pt = int2(gid), offset = int2(p.a.xy);
+    int2 left = pt - offset, right = pt + offset;
+    float4 c = float4(img.read(gid));
+    if (p.i.w != 0u) {
+        int2 low = int2(ceil(p.c.xy - .5f));
+        int2 high = max(low, int2(ceil(p.c.xy + p.c.zw - .5f)) - 1);
+        if (any(pt < low) || any(pt > high)) { dst.write(half4(c), gid); return; }
+        left = clamp(left, low, high);
+        right = clamp(right, low, high);
+    }
+    float4 a = sourceTap(img, left);
+    float4 b = sourceTap(img, right);
+    bool grow = p.i.y != 0u;
+    float alpha = grow ? max(c.a, max(a.a, b.a)) : min(c.a, min(a.a, b.a));
+    float3 rgb = c.rgb / max(c.a, 1e-6f);
+    float3 lo = a.rgb / max(a.a, 1e-6f);
+    float3 hi = b.rgb / max(b.a, 1e-6f);
+    float3 value = grow ? max(rgb, max(lo, hi)) : min(rgb, min(lo, hi));
+    switch (p.i.z) {
+        case 0: rgb = value; break;
+        case 1: rgb = value; c.a = alpha; break;
+        case 2: rgb.r = value.r; break;
+        case 3: rgb.g = value.g; break;
+        case 4: rgb.b = value.b; break;
+        case 5:
+            if (c.a <= 1e-6f) rgb = a.a > b.a ? lo : hi;
+            c.a = alpha;
+            break;
+    }
+    dst.write(half4(float4(rgb * c.a, c.a)), gid);
+}
+
+static float4 sourceCubicWeights(float t) {
+    float t2 = t*t, t3 = t2*t;
+    return float4(-.5f*t + t2 - .5f*t3, 1.f - 2.5f*t2 + 1.5f*t3,
+                  .5f*t + 2.f*t2 - 1.5f*t3, -.5f*t2 + .5f*t3);
+}
+
 kernel void fxSourceAE(texture2d<half,access::sample> src [[texture(0)]],
                        texture2d<half,access::write> dst [[texture(1)]],
                        texture2d<half,access::sample> aux [[texture(2)]],
@@ -42,6 +91,24 @@ kernel void fxSourceAE(texture2d<half,access::sample> src [[texture(0)]],
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
     constexpr sampler s(coord::pixel, address::clamp_to_zero, filter::linear);
     float2 xy = float2(gid) + 0.5f;
+    if (p.i.x == 12u) {
+        float2 delta = xy - p.c.xy - p.a.zw * p.c.zw;
+        float2 q = p.c.xy + p.a.xy * p.c.zw + float2(dot(p.b.xy, delta), dot(p.b.zw, delta));
+        if (p.d.x <= 0 || !all(isfinite(q))) { dst.write(half4(0), gid); return; }
+        if (p.d.y < .5f) { dst.write(half4(float4(src.sample(s, q)) * p.d.x), gid); return; }
+        float2 origin = floor(q - .5f) + .5f;
+        float4 wx = sourceCubicWeights(q.x - origin.x), wy = sourceCubicWeights(q.y - origin.y);
+        float4 sum = 0;
+        for (int j=0; j<4; ++j) {
+            for (int i=0; i<4; ++i) {
+                sum += wx[i]*wy[j]*float4(src.sample(s, origin + float2(i-1, j-1)));
+            }
+        }
+        sum.a = saturate(sum.a);
+        sum.rgb = clamp(sum.rgb, float3(0), float3(sum.a));
+        dst.write(half4(sum * p.d.x), gid);
+        return;
+    }
     float4 c = float4(src.sample(s, xy));
     float3 rgb = c.rgb / max(c.a, 1e-6f);
     if (p.i.x == 0u) {
@@ -156,26 +223,6 @@ kernel void fxSourceAE(texture2d<half,access::sample> src [[texture(0)]],
             float2 uv = xy - p.c.xy;
             c = all(uv >= 0.0f) && all(uv < p.c.zw) ? float4(c.aaa,1.0f) : float4(0);
         }
-    } else if (p.i.x == 11u) {
-        float2 l = xy - p.a.xy, r = xy + p.a.xy;
-        if (p.i.w != 0u) {
-            float2 low = p.c.xy + 0.5f, high = max(low,p.c.xy+p.c.zw-0.5f);
-            if (any(xy < p.c.xy) || any(xy >= p.c.xy+p.c.zw)) { dst.write(half4(c),gid); return; }
-            l = clamp(l,low,high);
-            r = clamp(r,low,high);
-        }
-        float4 a = float4(src.sample(s,l)), b = float4(src.sample(s,r));
-        float3 ca = a.rgb / max(a.a,1e-6f), cb = b.rgb / max(b.a,1e-6f);
-        bool expand = p.i.y != 0u;
-        float3 value = expand ? max(rgb,max(ca,cb)) : min(rgb,min(ca,cb));
-        if (p.i.z == 1u || p.i.z == 5u) {
-            float alpha = expand ? max(c.a,max(a.a,b.a)) : min(c.a,min(a.a,b.a));
-            if (p.i.z == 5u && c.a <= 1e-6f) rgb = a.a > b.a ? ca : cb;
-            c.a = alpha;
-        }
-        if (p.i.z <= 1u) rgb = value;
-        else if (p.i.z <= 4u) rgb[p.i.z-2u] = value[p.i.z-2u];
-        c.rgb = rgb*c.a;
     } else {
         float2 wh = max(float2(1),p.c.zw);
         float span = 0.5f * (p.a.y < .5f ? wh.x : (p.a.y < 1.5f ? wh.y : length(wh)));

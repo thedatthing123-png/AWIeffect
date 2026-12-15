@@ -97,6 +97,8 @@ enum ImportedEffectRenderers {
         "ADBE Minimax": aeMinimax,
         "ADBE Linear Color Key2": aeLinearKey,
         "ADBE Tile": aeTile,
+        "ADBE Geometry2": aeGeometry,
+        "ADBE CM WigglePosition": aePositionControl,
         "ADBE Tint": aeTint,
         "ADBE Fill": aeFill,
         "ADBE Simple Choker": aeChoker,

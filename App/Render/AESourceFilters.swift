@@ -27,6 +27,61 @@ extension ImportedEffectRenderers {
 
     // AEP uses its own field numbers and scaling. These definitions are resolved
     // only by source.ae.v2 IDs, including when the effect is pasted into an AWI project.
+    // The animation preset stores controls in one slot and a position expression
+    // in a second slot. Moving or disabling the control must never paint pixels.
+    static let aePositionControl = EffectDefinition(
+        id: afterEffectsTypeID("ADBE CM WigglePosition"), name: "Wiggle - position", category: .distort, aeMatchNames: [],
+        summary: "Drives a linked Transform position. Copy both source effects to keep the motion.",
+        params: [.number("speed", "Wiggle Speed", 1, 0, 1000, unit: "Hz", ae: 1),
+                 .number("amount", "Wiggle Amount", 0, 0, 100000, unit: "px", ae: 2)],
+        stage: .pixels { $0.input })
+
+    static let aeGeometry = EffectDefinition(
+        id: afterEffectsTypeID("ADBE Geometry2"), name: "Transform", category: .distort, aeMatchNames: [],
+        summary: "Apply a layer-space transform at this point in the stack. The project controls motion blur.",
+        params: [.point("anchor", "Anchor Point", Vec2(0.5, 0.5), ae: 1),
+                 .point("position", "Position", Vec2(0.5, 0.5), ae: 2),
+                 .toggle("uniform", "Uniform Scale", true, ae: 11),
+                 .number("height", "Scale Height", 100, -30000, 30000, unit: "%", ae: 3, scrubTravel: 300),
+                 .number("width", "Scale Width", 100, -30000, 30000, unit: "%", ae: 4, scrubTravel: 300),
+                 .number("skew", "Skew", 0, -89, 89, unit: "°", ae: 5),
+                 .angle("axis", "Skew Axis", 0, ae: 6),
+                 .angle("rotation", "Rotation", 0, ae: 7),
+                 .number("opacity", "Opacity", 100, 0, 100, unit: "%", ae: 8),
+                 .choice("sampling", "Sampling", ["Bilinear", "Bicubic"], 0, ae: 12)],
+        stage: .pixels { ctx in
+            let e = ctx.effect
+            guard e.imported?.support != .unavailable else { return ctx.input }
+            let anchor = e.point("anchor", ctx.time), pos = e.point("position", ctx.time)
+            let sy = ctx.num("height") * 0.01, sx = e.bool("uniform") ? sy : ctx.num("width") * 0.01
+            let rotation = ctx.num("rotation").truncatingRemainder(dividingBy: 360) * .pi / 180
+            let axis = ctx.num("axis").truncatingRemainder(dividingBy: 360) * .pi / 180
+            let skew = tan(max(-89, min(89, ctx.num("skew"))) * .pi / 180)
+            let alpha = ctx.num("opacity") * 0.01
+            if anchor == pos && sx == 1 && sy == 1 && rotation == 0 && skew == 0 && alpha == 1 { return ctx.input }
+            // Undo rotation, axis-relative shear and signed scale in reverse order.
+            let ca = cos(axis), sa = sin(axis), cr = cos(rotation), sr = sin(rotation)
+            let collapsed = abs(sx) < 1e-7 || abs(sy) < 1e-7
+            func inverse(_ x: Double, _ y: Double) -> SIMD2<Float> {
+                if collapsed { return .zero }
+                let u = cr * x + sr * y, v = cr * y - sr * x
+                let delta = (ca * v - sa * u) * skew
+                return SIMD2(Float((u + ca * delta) / sx), Float((v + sa * delta) / sy))
+            }
+            let x = inverse(1, 0), y = inverse(0, 1)
+            var p = EffectParams()
+            p.i.x = 12
+            p.a = SIMD4(Float(anchor.x), Float(anchor.y), Float(pos.x), Float(pos.y))
+            p.b = SIMD4(x.x, y.x, x.y, y.y)
+            p.c = EffectRegistry.layerRect(ctx)
+            if let origin = ctx.layerPixelOrigin { p.c.x = Float(origin.x); p.c.y = Float(origin.y) }
+            p.d.x = collapsed ? 0 : Float(alpha)
+            p.d.y = e.choice("sampling") == 1 ? 1 : 0
+            let output = ctx.temp()
+            ctx.gpu.run("fxSourceAE", ctx.cb, textures: [ctx.input, output, ctx.input], params: p, grid: output)
+            return output
+        })
+
     static let aeTile = EffectDefinition(
         id: afterEffectsTypeID("ADBE Tile"), name: "Motion Tile", category: .distort, aeMatchNames: [],
         summary: "Repeat a layer around Tile Center. Output size sets the bounds, even during a shake.",
@@ -209,7 +264,8 @@ extension ImportedEffectRenderers {
                                     ctx.effect.bool("edges") ? 1 : 0)
                         p.a = SIMD4(axis == 0 ? Float(shift) : 0, axis == 1 ? Float(shift) : 0, 0, 0)
                         p.c = EffectRegistry.layerRect(ctx)
-                        ctx.gpu.run("fxSourceAE", ctx.cb, textures: [input, scratch[dst], input], params: p, grid: scratch[dst])
+                        if let origin = ctx.layerPixelOrigin { p.c.x = Float(origin.x); p.c.y = Float(origin.y) }
+                        ctx.gpu.run("fxSourceExtrema", ctx.cb, textures: [input, scratch[dst]], params: p, grid: scratch[dst])
                         input = scratch[dst]
                         dst = 1 - dst
                         span += shift

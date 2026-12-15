@@ -268,6 +268,36 @@ enum ExpressionResolver {
         return Double(h % 1_000_003)
     }
 
+    /// AE effect points are stored as layer fractions but wiggle's amplitudes
+    /// are pixels. Only recognize the complete expression, never a substring of
+    /// an unrelated program. Ordinary expression evaluation handles other inputs.
+    static func sourceWiggle(_ a: Animated<Vec2>, effects: [EffectInstance], size: Vec2,
+                             time: Double, seed: Double) -> Vec2? {
+        guard a.hasActiveExpression, let expression = a.expression, expression.utf8.count <= 1024 else { return nil }
+        let program = expression.filter { !$0.isWhitespace }.replacingOccurrences(of: "'", with: "\"")
+        let body = program.hasSuffix(";") ? String(program.dropLast()) : program
+        guard body.hasPrefix("wiggle("), body.hasSuffix(")") else { return nil }
+        let base = a.value(at: time)
+        let speed: Double, amount: Double
+        if body == #"wiggle(effect("Wiggle-position")("WiggleSpeed(wigs/sec)"),effect("Wiggle-position")("WiggleAmount(pixels)"))"# {
+            guard let control = effects.first(where: {
+                $0.typeID == "source.ae.v2.ADBE CM WigglePosition" && $0.imported?.support != .unavailable
+            }), control.isEnabled else { return base }
+            speed = control.number("speed", time)
+            amount = control.number("amount", time)
+        } else {
+            let args = body.dropFirst(7).dropLast().split(separator: ",", omittingEmptySubsequences: false)
+            guard args.count == 2, let f = Double(args[0]), let m = Double(args[1]) else { return nil }
+            speed = f
+            amount = m
+        }
+        guard speed.isFinite, amount.isFinite, time.isFinite, size.x > 0, size.y > 0,
+              speed > 0, amount != 0, abs(speed) <= 10000, abs(amount) <= 1000000 else { return base }
+        let dx = Wiggle.value(t: time, freq: speed, octaves: 1, seed: seed)
+        let dy = Wiggle.value(t: time, freq: speed, octaves: 1, seed: seed + 101)
+        return Vec2(base.x + dx * amount / size.x, base.y + dy * amount / size.y)
+    }
+
     static func hasExpressions(_ p: Project) -> Bool {
         p.layers.contains { l in
             let t = l.transform
@@ -324,7 +354,15 @@ enum ExpressionResolver {
                 for (k, v) in p.layers[i].effects[ei].params {
                     switch v {
                     case .number(var a): bake(&a, "\(eid)/\(k)"); p.layers[i].effects[ei].params[k] = .number(a)
-                    case .point(var a): bake(&a, "\(eid)/\(k)"); p.layers[i].effects[ei].params[k] = .point(a)
+                    case .point(var a):
+                        if a.hasActiveExpression, k == "position", l.effects[ei].typeID == "source.ae.v2.ADBE Geometry2",
+                           let position = sourceWiggle(a, effects: l.effects, size: l.size.value(at: time),
+                                                       time: time, seed: Double(l.effects[ei].text?["ae.positionSeed"] ?? "") ?? 101) {
+                            a = Animated(position)
+                        } else {
+                            bake(&a, "\(eid)/\(k)")
+                        }
+                        p.layers[i].effects[ei].params[k] = .point(a)
                     case .color(var a): bake(&a, "\(eid)/\(k)"); p.layers[i].effects[ei].params[k] = .color(a)
                     default: break
                     }

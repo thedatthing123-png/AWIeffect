@@ -671,6 +671,11 @@ enum AEPImporter {
         if let parade = tree.first(where: { $0.matchName == "ADBE Effect Parade" }) {
             for e in parade.children {
                 var instance = importEffect(e, timebase: comp.timebase, layerStart: start, layer: name, report: &report)
+                if e.matchName == "ADBE Geometry2" {
+                    var data = instance.text ?? [:]
+                    data["ae.positionSeed"] = String(UInt64(ldta.u32(0)) * 101 + UInt64(layer.effects.count))
+                    instance.text = data
+                }
                 instance.isEnabled = flags2 & 0x04 != 0
                 layer.effects.append(instance)
             }

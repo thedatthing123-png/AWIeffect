@@ -58,6 +58,12 @@ final class SourceProjectImportTests: XCTestCase {
         XCTAssertEqual(try read("ADBE Minimax", 1, 4).choice("operation"), 3)
         XCTAssertEqual(try read("ADBE Minimax", 2, 31).number("radius", 0), 31)
         XCTAssertEqual(try read("ADBE Fill", 5, 0.61).number("opacity", 0), 61, accuracy: 0.001)
+        XCTAssertFalse(try read("ADBE Geometry2", 11, 0).bool("uniform"))
+        XCTAssertEqual(try read("ADBE Geometry2", 3, 80).number("height", 0), 80)
+        XCTAssertEqual(try read("ADBE Geometry2", 4, -72).number("width", 0), -72)
+        XCTAssertEqual(try read("ADBE Geometry2", 8, 62).number("opacity", 0), 62)
+        XCTAssertEqual(try read("ADBE Geometry2", 12, 2).choice("sampling"), 1)
+        XCTAssertEqual(try read("ADBE CM WigglePosition", 2, 15).number("amount", 0), 15)
         XCTAssertEqual(try read("ADBE Tile", 4, 444).number("outW", 0), 444)
         XCTAssertTrue(try read("ADBE Tile", 6, 1).bool("mirror"))
         XCTAssertEqual(try read("ADBE Exposure2", 3, -0.5).number("stops", 0), -0.5)
@@ -72,6 +78,40 @@ final class SourceProjectImportTests: XCTestCase {
         XCTAssertEqual(try read("ADBE Unsharp Mask2", 3, 17).number("threshold", 0), 17)
     }
 
+
+    func testAEPositionPresetReadsControlsInPixelsAcrossSaveAndReorder() throws {
+        var p = Project.new(name: "Preset", width: 480, height: 320, fps: 60, duration: 2, background: .black)
+        var art = p.makeLayer(name: "Card", content: .solid, size: Vec2(200, 100))
+        var control = try XCTUnwrap(ImportedEffectRenderers.afterEffects("ADBE CM WigglePosition")).makeInstance()
+        control.params["speed"] = .number(Animated(5))
+        control.params["amount"] = .number(Animated(15))
+        var transform = try XCTUnwrap(ImportedEffectRenderers.afterEffects("ADBE Geometry2")).makeInstance()
+        var point = Animated(Vec2(0.45, 0.62))
+        point.expression = #"wiggle(effect("Wiggle - position")("Wiggle Speed (wigs/sec)"), effect("Wiggle - position")("Wiggle Amount (pixels)"))"#
+        transform.params["position"] = .point(point)
+        transform.text = ["ae.positionSeed": "249"]
+        art.effects = [control, transform]
+        p.layers = [art]
+        p = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+        func position(_ t: Double) -> Vec2 {
+            ExpressionResolver.resolve(p, time: t).layers[0].effects.last!.point("position", t)
+        }
+        let first = position(0.18)
+        XCTAssertNotEqual(first, point.staticValue)
+        XCTAssertNotEqual(position(0.38), first)
+        XCTAssertLessThanOrEqual(abs(first.x - 0.45), 15.0 / 200)
+        XCTAssertLessThanOrEqual(abs(first.y - 0.62), 15.0 / 100)
+        p.layers[0].effects[0].params["amount"] = .number(Animated(30))
+        let twice = position(0.18)
+        XCTAssertEqual(twice.x - 0.45, 2 * (first.x - 0.45), accuracy: 1e-9)
+        XCTAssertEqual(twice.y - 0.62, 2 * (first.y - 0.62), accuracy: 1e-9)
+        p.layers[0].effects[0].isEnabled = false
+        XCTAssertEqual(position(0.18), point.staticValue)
+        p.layers[0].effects.removeFirst()
+        XCTAssertEqual(position(0.18), point.staticValue)
+        p.layers[0].effects = [transform, control]
+        XCTAssertEqual(ExpressionResolver.resolve(p, time: 0.18).layers[0].effects[0].point("position", 0.18), first)
+    }
 
     func testAETileAndFillUseSourceBoundsAndAlpha() throws {
         guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
@@ -91,6 +131,18 @@ final class SourceProjectImportTests: XCTestCase {
                                                        mediaURL: { URL(fileURLWithPath: $0) })).rgba
         }
         let center = (48 * 96 + 48) * 4
+        var move = source("ADBE Geometry2")
+        move.params["position"] = .point(Animated(Vec2(0.75, 0.5)))
+        move.params["opacity"] = .number(Animated(50))
+        for sample in [0, 1] {
+            move.params["sampling"] = .choice(sample)
+            let shifted = try pixels([move])
+            XCTAssertEqual(shifted[(48 * 96 + 35) * 4 + 3], 0)
+            XCTAssertEqual(Double(shifted[(48 * 96 + 48) * 4 + 3]), 128, accuracy: 2)
+        }
+        move.params["height"] = .number(Animated(0))
+        XCTAssertEqual(try pixels([move])[(48 * 96 + 48) * 4 + 3], 0)
+
         var key = source("ADBE Linear Color Key2")
         key.params["key"] = .color(Animated(.white))
         key.params["tolerance"] = .number(Animated(1))
@@ -119,6 +171,13 @@ final class SourceProjectImportTests: XCTestCase {
         XCTAssertLessThan(matte[(48 * 96 + 34) * 4 + 3], 8)
         XCTAssertGreaterThan(matte[(34 * 96 + 48) * 4 + 3], 245)
         XCTAssertGreaterThan(matte[center + 3], 245)
+        minimum.params["direction"] = .choice(2)
+        let vertical = try pixels([minimum])
+        XCTAssertLessThan(vertical[(34 * 96 + 48) * 4 + 3], 8)
+        XCTAssertGreaterThan(vertical[(48 * 96 + 34) * 4 + 3], 245)
+        minimum.params["edges"] = .toggle(true)
+        let pinned = try pixels([minimum])
+        XCTAssertGreaterThan(pinned[(34 * 96 + 48) * 4 + 3], 245)
 
         var tile = source("ADBE Tile")
         XCTAssertFalse(tile.bool("mirror"))
