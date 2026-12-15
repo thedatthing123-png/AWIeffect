@@ -95,3 +95,31 @@ Use scripts/check_smart_strokes.py with the DAVIS ZIP path. Append --held-out fo
 | Held out | Remove | 10,256 | 527 | 0 |
 
 The previous 2.5 radius candidate corrected 17,666 and damaged 2,559 pixels on held-out Keep taps. We chose the tighter radius for local corrections. Longer intentional strokes can cover a larger area. Tap positions came from the annotations, so these results do not estimate the success rate of freehand corrections.
+
+## Auto Box subject choice
+
+When the center falls on a gap or a second object, one sample is a poor indicator of the intended foreground. Auto Box in Object and Drawn now ranks detected instances by overlap with the rectangle. Its score is the sum of the bounding-box IoU and the visible-pixel IoU against the user or tracker rectangle. The [Vision label map](https://developer.apple.com/documentation/vision/vninstancemaskobservation/instancemask) is read once with its own row stride. Soft and separated parts of a selected instance survive the final crop. People mode still has a combined mask and uses connected components. Direct tap selection is unchanged.
+
+Run `python scripts/check_boxed_subject.py --remote` with Swift, NumPy, Pillow and remotezip, or substitute the DAVIS 2017 480p zip path. The test uses labels from 72 annotated frames across 24 sequences at one third of source width and height, filters out instances smaller than 32 pixels there, and pads rows with an unrelated label.
+
+| Box | Trials | Target at center | Target selected by Swift | Regressions |
+| --- | ---: | ---: | ---: | ---: |
+| 6% margin | 143 | 113 | 143 | 0 |
+| Same margin, offset horizontally by 15% and vertically by 10% in two directions | 286 | 214 | 285 | 0 |
+
+These trials evaluate label choice with ideal instance maps. A center miss could previously fall back to all subjects and some would still be recovered by flood fill. These numbers cannot predict end-to-end cutout accuracy. Test a missed subject, a soft fringe, an occluded hand and multiple overlapping people on device.
+
+## Candidate prompt model
+
+We evaluated the [EfficientSAM-Ti split ONNX exports](https://github.com/yformer/EfficientSAM) outside the app. Run `python scripts/check_prompt_masks.py MODEL_DIR --remote` with ONNX Runtime, OpenCV, NumPy, Pillow and remotezip. The script checks both model hashes, limits CPU inference to two threads and reads the sampled video frames in memory. Use the model files linked in its docstring.
+
+For each sequence, follow the largest labeled subject at frame zero through frames 0, 3 and 7. Run inference independently at each frame. Score the mask with the highest predicted IoU. Annotations place the initial tap deep inside the object, corrections at the deepest missed or extra pixel, and the box with 5% padding. Ignore void pixels. These simulated prompts are more precise than a moving finger.
+
+| Prompt | Mean IoU | Median IoU | At least 0.90 | Below 0.50 |
+| --- | ---: | ---: | ---: | ---: |
+| One tap | 0.387 | 0.314 | 10 | 50 |
+| One correction | 0.714 | 0.820 | 27 | 16 |
+| Two corrections | 0.807 | 0.883 | 34 | 6 |
+| Loose box alone | 0.855 | 0.882 | 33 | 0 |
+
+Six of 72 masks regressed after two corrections. The lab-coat clip selected an unrelated region in two frames. Median encode time on this Windows CPU was 2.11 seconds, with 53 ms for another prompt on a cached embedding. These timings give no iPhone performance guarantee. Keep this candidate out of the production IPA until it can preserve edits, target parts and recover occlusions on independent art and video. No model weights or dataset frames are committed.

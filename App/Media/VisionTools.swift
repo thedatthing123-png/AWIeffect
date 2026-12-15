@@ -388,7 +388,7 @@ final class CutoutEngine {
 
     /// One-channel matte (0-1) for the image, at the image's resolution or the model's.
     /// `pick` (UV, top-left) keeps only the subject under that point (Object / Drawn modes).
-    static func mask(_ image: CGImage, mode: CutoutMode, pick: CGPoint? = nil) -> CVPixelBuffer? {
+    static func mask(_ image: CGImage, mode: CutoutMode, pick: CGPoint? = nil, box: CGRect? = nil) -> CVPixelBuffer? {
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
         switch mode {
         case .realistic:
@@ -402,7 +402,12 @@ final class CutoutEngine {
             try? handler.perform([r])
             guard let obs = r.results?.first else { return nil }
             var instances = obs.allInstances
-            if let pick {
+            if let box {
+                // A box can have an empty center, or a different subject at its center.
+                // Only ask for the chosen instance so separated limbs keep their alpha.
+                guard let id = boxedInstance(obs.instanceMask, box: box), instances.contains(id) else { return nil }
+                instances = IndexSet(integer: id)
+            } else if let pick {
                 // The instance label under the tap; everything if the tap missed a subject.
                 let labels = obs.instanceMask
                 CVPixelBufferLockBaseAddress(labels, .readOnly)
@@ -416,6 +421,23 @@ final class CutoutEngine {
             }
             return try? obs.generateScaledMaskForImage(forInstances: instances, from: handler)
         }
+    }
+
+    private static func boxedInstance(_ labels: CVPixelBuffer, box: CGRect) -> Int? {
+        guard CVPixelBufferGetPixelFormatType(labels) == kCVPixelFormatType_OneComponent8,
+              box.minX.isFinite, box.minY.isFinite, box.maxX.isFinite, box.maxY.isFinite,
+              CVPixelBufferLockBaseAddress(labels, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(labels, .readOnly) }
+        let w = CVPixelBufferGetWidth(labels), h = CVPixelBufferGetHeight(labels)
+        let stride = CVPixelBufferGetBytesPerRow(labels)
+        guard let base = CVPixelBufferGetBaseAddress(labels)?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        guard h > 0, stride >= w, stride <= Int.max / h else { return nil }
+        let bytes = UnsafeBufferPointer(start: base, count: stride * h)
+        let l = Int(floor(max(0, min(1, box.minX)) * CGFloat(w)))
+        let t = Int(floor(max(0, min(1, box.minY)) * CGFloat(h)))
+        let r = Int(ceil(max(0, min(1, box.maxX)) * CGFloat(w)))
+        let b = Int(ceil(max(0, min(1, box.maxY)) * CGFloat(h)))
+        return BoxedSubject.select(bytes, width: w, height: h, stride: stride, left: l, top: t, right: r, bottom: b)
     }
 
     static func texture(from pb: CVPixelBuffer, device: MTLDevice) -> MTLTexture? {

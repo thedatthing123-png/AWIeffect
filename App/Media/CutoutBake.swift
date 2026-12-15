@@ -110,12 +110,15 @@ enum CutoutBake {
 
     /// Removes everything outside `box` (UV, top-left) and every island that doesn't touch the tracked subject.
     /// This is what clears the leftover bits of background.
-    static func isolate(_ m: inout MatteFrame, box: CGRect) {
+    static func isolate(_ m: inout MatteFrame, box: CGRect, singleInstance: Bool = false) {
         let w = m.width, h = m.height
         let x0 = max(0, Int(box.minX * CGFloat(w))), x1 = min(w - 1, Int(box.maxX * CGFloat(w)))
         let y0 = max(0, Int(box.minY * CGFloat(h))), y1 = min(h - 1, Int(box.maxY * CGFloat(h)))
         guard x1 >= x0, y1 >= y0 else { return }
         for y in 0..<h { for x in 0..<w where x < x0 || x > x1 || y < y0 || y > y1 { m.bytes[y * w + x] = 0 } }
+        // Vision has already separated this person's disconnected hands, hair
+        // and soft edges from other objects. Flood fill would discard them.
+        if singleInstance { return }
         // The island with the most area inside the box's middle is the subject.
         var label = [Int32](repeating: 0, count: w * h)
         var next: Int32 = 0, best: Int32 = 0, bestScore = -1
@@ -127,8 +130,13 @@ enum CutoutBake {
             while let i = stack.popLast() {
                 let x = i % w, y = i / w
                 score += x >= cx0 && x <= cx1 && y >= cy0 && y <= cy1 ? 8 : 1
-                for n in [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1]
-                where n >= 0 && m.bytes[n] > 40 && label[n] == 0 { label[n] = next; stack.append(n) }
+                func visit(_ n: Int) {
+                    if m.bytes[n] > 40 && label[n] == 0 { label[n] = next; stack.append(n) }
+                }
+                if x > 0 { visit(i - 1) }
+                if x + 1 < w { visit(i + 1) }
+                if y > 0 { visit(i - w) }
+                if y + 1 < h { visit(i + w) }
             }
             if score > bestScore { bestScore = score; best = next }
         }
@@ -256,15 +264,14 @@ enum CutoutBake {
                     let b = res.boundingBox
                     box = CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
                 }
-                let center = CGPoint(x: box.midX, y: box.midY)
-                if let pb = CutoutEngine.mask(cg, mode: job.mode, pick: center) ?? CutoutEngine.mask(cg, mode: job.mode) {
+                if let pb = CutoutEngine.mask(cg, mode: job.mode, box: box) {
                     let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
                     var bytes = [UInt8](repeating: 0, count: w * h)
                     context.render(CIImage(cvPixelBuffer: pb), toBitmap: &bytes, rowBytes: w, bounds: CGRect(x: 0, y: 0, width: w, height: h),
                                        format: .L8, colorSpace: CGColorSpaceCreateDeviceGray())
                     if job.refineIllustrationEdges { bytes = IllustrationEdgeModel.refine(bytes, image: cg, width: w, height: h) }
                     var m = MatteFrame(width: w, height: h, bytes: bytes)
-                    isolate(&m, box: box.insetBy(dx: -box.width * 0.2, dy: -box.height * 0.2))
+                    isolate(&m, box: box.insetBy(dx: -box.width * 0.2, dy: -box.height * 0.2), singleInstance: job.mode != .realistic)
                     lastThumb = thumb
                     matte = m
                 }

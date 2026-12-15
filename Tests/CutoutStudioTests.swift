@@ -123,6 +123,45 @@ final class CutoutStudioTests: XCTestCase {
         XCTAssertEqual(m.bytes, [0, 255, 255, 0])
     }
 
+    func testBoxUsesWholeShapeAndIgnoresPaddedRows() {
+        // Subject 7 surrounds a gap with a small, unrelated subject 2 in its center.
+        var labels = [UInt8](repeating: 0, count: 11 * 9)
+        for y in 0..<9 {
+            labels[y*11+9] = 1
+            labels[y*11+10] = 1
+            if y > 0 && y < 8 {
+                labels[y*11+1] = 7
+                labels[y*11+7] = 7
+            }
+        }
+        labels[4*11+4] = 2
+        func select(_ left: Int, _ right: Int) -> Int? {
+            labels.withUnsafeBufferPointer {
+                BoxedSubject.select($0, width: 9, height: 9, stride: 11, left: left, top: 1, right: right, bottom: 8)
+            }
+        }
+        XCTAssertEqual(select(1,8), 7)
+        XCTAssertEqual(select(3,6), 2)
+        XCTAssertNil(select(8,9))
+        XCTAssertNil(select(-1,10))
+        labels[4*11+4] = 0
+        XCTAssertEqual(select(0,9), 7)
+        XCTAssertNil(select(3,6))
+    }
+
+    func testIsolatedInstanceKeepsDetachedFeaturesAndSoftEdges() {
+        var mask = MatteFrame.filled(20,20,0)
+        mask.bytes[210] = 255
+        mask.bytes[215] = 255
+        mask.bytes[216] = 17
+        mask.bytes[19] = 255
+        CutoutBake.isolate(&mask, box: CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8), singleInstance: true)
+        XCTAssertEqual(mask.bytes[210], 255)
+        XCTAssertEqual(mask.bytes[215], 255)
+        XCTAssertEqual(mask.bytes[216], 17)
+        XCTAssertEqual(mask.bytes[19], 0)
+    }
+
     func testIsolateRemovesLeftoverBackground() {
         var m = MatteFrame.filled(40, 40, 0)
         // The subject in the middle, a loose island inside the box, another outside it.

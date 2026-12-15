@@ -305,9 +305,10 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
             guard let cg = pictureCG else { autoProgress = nil; return }
             let mode = settings.mode
             autoTask = Task.detached(priority: .userInitiated) { [weak self] in
-                guard let pb = CutoutEngine.mask(cg, mode: mode, pick: CGPoint(x: box.midX, y: box.midY)) ?? CutoutEngine.mask(cg, mode: mode) else {
+                guard let pb = CutoutEngine.mask(cg, mode: mode, box: box) else {
                     await MainActor.run {
                         guard let self, self.active, self.autoGeneration == generation else { return }
+                        self.state.recoveryNotice = "No subject found in this box. Try a wider box or use the Keep brush."
                         self.autoProgress = nil; self.autoTask = nil
                     }; return
                 }
@@ -316,7 +317,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
                 CIContext().render(CIImage(cvPixelBuffer: pb), toBitmap: &bytes, rowBytes: w, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .L8, colorSpace: CGColorSpaceCreateDeviceGray())
                 if refine { bytes = IllustrationEdgeModel.refine(bytes, image: cg, width: w, height: h) }
                 var matte = MatteFrame(width: w, height: h, bytes: bytes)
-                CutoutBake.isolate(&matte, box: box.insetBy(dx: -box.width * 0.2, dy: -box.height * 0.2))
+                CutoutBake.isolate(&matte, box: box.insetBy(dx: -box.width * 0.2, dy: -box.height * 0.2), singleInstance: mode != .realistic)
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard let self, self.active, self.autoGeneration == generation else { return }
