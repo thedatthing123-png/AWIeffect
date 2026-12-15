@@ -172,6 +172,59 @@ final class ExportTests: XCTestCase {
         }
     }
 
+    // Decode the last 12 ms of a continuous test tone. Checking duration
+    // alone would accept a track padded with silence after the last beat.
+    private func assertAudibleTail(_ asset: AVAsset, track: AVAssetTrack, duration: Double) throws {
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2
+        ])
+        guard reader.canAdd(output) else { return XCTFail("Cannot decode the exported soundtrack") }
+        reader.add(output)
+        XCTAssertTrue(reader.startReading())
+        var peak = 0
+        while let sample = output.copyNextSampleBuffer() {
+            let pts = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+            guard let block = CMSampleBufferGetDataBuffer(sample), pts.isFinite else { continue }
+            let length = CMBlockBufferGetDataLength(block)
+            var pcm = [Int16](repeating: 0, count: length / 2)
+            guard length > 0, length % 4 == 0 else { continue }
+            let result = pcm.withUnsafeMutableBytes { bytes in
+                CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: bytes.baseAddress!)
+            }
+            XCTAssertEqual(result, kCMBlockBufferNoErr)
+            for i in 0..<(length / 4) {
+                let t = pts + Double(i) / 48000
+                if t >= duration - 0.012 && t < duration { peak = max(peak, abs(Int(pcm[2 * i]))) }
+            }
+        }
+        XCTAssertEqual(reader.status, .completed)
+        XCTAssertGreaterThan(peak, 1000, "Trimmed soundtrack went silent before the video ended")
+    }
+
+    func testMixedMovieCanRetryAfterCancellation() async throws {
+        let (p, media) = try project(withAudio: true)
+        var settings = ExportSettings()
+        settings.fps = 30
+        settings.start = 0.25
+        settings.end = 0.75
+        let partial = Exporter()
+        do {
+            let url = try await partial.export(project: p, settings: settings, mediaURL: media) {
+                if $0 > 0.3 { partial.cancel() }
+            }
+            try? FileManager.default.removeItem(at: url)
+            XCTFail("A cancelled movie was published")
+        } catch ExportError.cancelled {}
+        let url = try await export(p, media, settings)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let asset = AVURLAsset(url: url)
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        try assertAudibleTail(asset, track: XCTUnwrap(tracks.first), duration: 0.5)
+    }
+
     func testSingleFrameAndTrimmedMusicUseTheRequestedFrameBoundary() async throws {
         for length in [1, 17] {
             let (p, media) = try project(withAudio: length > 1)
@@ -214,6 +267,7 @@ final class ExportTests: XCTestCase {
                 let range = try await track.load(.timeRange)
                 XCTAssertEqual(range.start.seconds, 0, accuracy: 0.002)
                 XCTAssertEqual(range.duration.seconds, duration.seconds, accuracy: 0.023)
+                try assertAudibleTail(asset, track: track, duration: duration.seconds)
             }
         }
     }

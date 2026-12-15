@@ -152,7 +152,6 @@ enum ExportError: LocalizedError {
 final class Exporter {
     private let cancellationLock = NSLock()
     private var cancellationRequested = false
-    private var finalizingSession: AVAssetExportSession?
     private var cancelled: Bool {
         cancellationLock.lock(); defer { cancellationLock.unlock() }
         return cancellationRequested
@@ -160,17 +159,7 @@ final class Exporter {
     func cancel() {
         cancellationLock.lock()
         cancellationRequested = true
-        let session = finalizingSession
         cancellationLock.unlock()
-        session?.cancelExport()
-    }
-
-    private func setFinalizingSession(_ session: AVAssetExportSession?) {
-        cancellationLock.lock()
-        finalizingSession = session
-        let requested = cancellationRequested
-        cancellationLock.unlock()
-        if requested { session?.cancelExport() }
     }
 
     // Share sheets can read a previous result long after a second render starts.
@@ -291,12 +280,16 @@ final class Exporter {
 
         let url = Self.resultURL(project.name, extension: settings.format.fileExtension)
 
-        // Video is written on its own first; audio is mixed separately and attached at the end, so the two
-        // can never stall each other (the old "export stuck at 11-14%" bug).
-        let videoURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)-video.\(mov ? "mov" : "mp4")")
-        var movedVideo = false
-        defer { if !movedVideo { try? FileManager.default.removeItem(at: videoURL) } }
-        let writer = try AVAssetWriter(outputURL: videoURL, fileType: mov ? .mov : .mp4)
+        let start = max(0, settings.start)
+        let end = min(project.duration, settings.end ?? project.duration)
+        let frames = max(1, Int(((end - start) * fps).rounded()))
+        let length = Double(frames) / fps
+        let music = try Self.audioFeed(project: project, start: start, end: min(end, start + length),
+                                       mediaURL: mediaURL, isCancelled: { self.cancelled })
+        defer { music?.close() }
+        var published = false
+        defer { if !published { try? FileManager.default.removeItem(at: url) } }
+        let writer = try AVAssetWriter(outputURL: url, fileType: mov ? .mov : .mp4)
         defer { if writer.status == .writing { writer.cancelWriting() } }
         var compression: [String: Any] = [
             // Bitrate scales with resolution and frame rate (the setting is for 1080p30), so fast edits never
@@ -344,6 +337,7 @@ final class Exporter {
         ])
         guard writer.canAdd(input) else { throw ExportError.writer("cannot add video input") }
         writer.add(input)
+        if let music { try music.attach(to: writer) }
         guard writer.startWriting() else { throw ExportError.writer(writer.error?.localizedDescription ?? "start") }
         writer.startSession(atSourceTime: .zero)
 
@@ -352,19 +346,30 @@ final class Exporter {
         guard let cache, let comp = r.makeCompTexture(width: w, height: h) else { throw ExportError.writer("texture") }
         let texPool = r.makePool()
 
-        let start = max(0, settings.start)
-        let end = min(project.duration, settings.end ?? project.duration)
-        let frames = max(1, Int(((end - start) * fps).rounded()))
-
-        for i in 0..<frames {
-            if cancelled { writer.cancelWriting(); throw ExportError.cancelled }
-            let waitStart = CFAbsoluteTimeGetCurrent()
-            while !input.isReadyForMoreMediaData {
-                if writer.status == .failed { throw ExportError.writer(writer.error?.localizedDescription ?? "writer failed") }
+        // Interleave the original PCM mix with video in the final container.
+        // Remuxing a separate AAC asset could apply its encoder priming twice.
+        // Always service the other input under backpressure, including the tail
+        // after one producer has finished. Never enqueue a backlog of frames.
+        var i = 0
+        var stalledSince = CFAbsoluteTimeGetCurrent()
+        while i < frames || music?.finished == false {
+            if cancelled || Task.isCancelled { throw ExportError.cancelled }
+            guard writer.status == .writing else {
+                throw ExportError.writer(writer.error?.localizedDescription ?? "Movie encoder stopped.")
+            }
+            let videoReady = i < frames && input.isReadyForMoreMediaData
+            if let music, !music.finished, music.input.isReadyForMoreMediaData,
+               !videoReady || music.nextTime <= Double(i) / fps {
+                try autoreleasepool { try music.appendNext(to: writer) }
+                stalledSince = CFAbsoluteTimeGetCurrent()
+                continue
+            }
+            guard videoReady else {
+                if CFAbsoluteTimeGetCurrent() - stalledSince > 30 {
+                    throw ExportError.writer("Movie encoder stopped responding at frame \(i).")
+                }
                 try await Task.sleep(nanoseconds: 2_000_000)
-                if cancelled { writer.cancelWriting(); throw ExportError.cancelled }
-                // Never sit at a percentage forever: report what stalled instead.
-                if CFAbsoluteTimeGetCurrent() - waitStart > 30 { writer.cancelWriting(); throw ExportError.writer("video encoder stopped responding at frame \(i)") }
+                continue
             }
             try autoreleasepool {
                 guard let pool = adaptor.pixelBufferPool else { throw ExportError.writer("no pixel buffer pool") }
@@ -401,80 +406,76 @@ final class Exporter {
                 CVMetalTextureCacheFlush(cache, 0)
                 await Task.yield()
             }
-            progress(0.9 * Double(i + 1) / Double(frames))
+            i += 1
+            if i == frames { input.markAsFinished() }
+            stalledSince = CFAbsoluteTimeGetCurrent()
+            progress(0.96 * Double(i) / Double(frames))
         }
-        if cancelled { throw ExportError.cancelled }
-        guard writer.status == .writing else { throw ExportError.writer(writer.error?.localizedDescription ?? "Video encoding stopped.") }
-        // The last submitted timestamp is the start of the last frame. A one-frame
-        // cut needs a nonzero session duration even when its sole timestamp is zero.
-        writer.endSession(atSourceTime: CMTime(seconds: Double(frames) / fps, preferredTimescale: timescale))
-        input.markAsFinished()
+        if cancelled || Task.isCancelled { throw ExportError.cancelled }
+        writer.endSession(atSourceTime: CMTime(seconds: length, preferredTimescale: timescale))
         await writer.finishWriting()
-        if cancelled { throw ExportError.cancelled }
-        if writer.status != .completed { throw ExportError.writer(writer.error?.localizedDescription ?? "finish") }
-        progress(0.9)
-
-        // Audio pass: mix every audible layer to AAC, then mux with the video (no re-encode).
-        guard let audioURL = try await Self.renderAudio(project: project, start: start, end: end, mediaURL: mediaURL, isCancelled: { self.cancelled }) else {
-            if cancelled { throw ExportError.cancelled }
-            // Both files are in the same temporary directory. Publish the finished video in one step.
-            let result = videoURL.withUnsafeFileSystemRepresentation { source in
-                url.withUnsafeFileSystemRepresentation { destination in
-                    guard let source, let destination else { return false }
-                    return Darwin.rename(source, destination) == 0
-                }
-            }
-            if !result {
-                throw ExportError.writer("Could not finalize the video file.")
-            }
-            movedVideo = true
-            progress(1)
-            return url
-        }
-        // Video cleanup belongs to the writer scope above. Do not remove it
-        // again when finalizing an audio-backed movie.
-        defer { try? FileManager.default.removeItem(at: audioURL) }
-        let mux = AVMutableComposition()
-        // Use edit-list timing from the finished files. An estimated duration
-        // can drop the end of a short AAC cut when it is remuxed.
-        let precise = [AVURLAssetPreferPreciseDurationAndTimingKey: true]
-        let vAsset = AVURLAsset(url: videoURL, options: precise)
-        let aAsset = AVURLAsset(url: audioURL, options: precise)
-        let vDur = try await vAsset.load(.duration)
-        guard let vt = try await vAsset.loadTracks(withMediaType: .video).first,
-              let videoTrack = mux.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
-              let at = try await aAsset.loadTracks(withMediaType: .audio).first,
-              let audioTrack = mux.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else {
-            throw ExportError.writer("The video or mixed audio track is missing.")
-        }
-        try videoTrack.insertTimeRange(CMTimeRange(start: .zero, duration: vDur), of: vt, at: .zero)
-        let sourceRange = try await at.load(.timeRange)
-        let audioRange = CMTimeRangeGetIntersection(sourceRange, otherRange: CMTimeRange(start: .zero, duration: vDur))
-        guard audioRange.duration.seconds > 0 else { throw ExportError.writer("The mixed soundtrack is empty.") }
-        try audioTrack.insertTimeRange(audioRange, of: at, at: audioRange.start)
-        guard let session = AVAssetExportSession(asset: mux, presetName: AVAssetExportPresetPassthrough) else {
-            throw ExportError.writer("Cannot combine the video and audio tracks.")
-        }
-        session.outputURL = url
-        session.outputFileType = mov ? .mov : .mp4
-        setFinalizingSession(session)
-        defer { setFinalizingSession(nil) }
-        if cancelled { throw ExportError.cancelled }
-        await session.export()
-        if cancelled { try? FileManager.default.removeItem(at: url); throw ExportError.cancelled }
-        if session.status != .completed {
-            try? FileManager.default.removeItem(at: url)
-            throw ExportError.writer(session.error?.localizedDescription ?? "Cannot combine video and audio.")
-        }
+        if cancelled || Task.isCancelled { throw ExportError.cancelled }
+        guard writer.status == .completed else { throw ExportError.writer(writer.error?.localizedDescription ?? "finish") }
+        published = true
         progress(1)
         return url
     }
 
-    /// Mixes the project's audio (all audible layers, volume keys, speed) into an AAC file, or nil when silent.
-    static func renderAudio(project: Project, start: Double, end: Double, mediaURL: @escaping (String) -> URL,
-                            isCancelled: () -> Bool = { false }, wav: Bool = false) async throws -> URL? {
+    private final class AudioFeed {
+        let timeline: AudioTimeline
+        let reader: AVAssetReader
+        let output: AVAssetReaderAudioMixOutput
+        let input: AVAssetWriterInput
+        private(set) var nextTime = 0.0
+        private(set) var finished = false
+
+        init(_ timeline: AudioTimeline, _ reader: AVAssetReader, _ output: AVAssetReaderAudioMixOutput,
+             _ input: AVAssetWriterInput) {
+            self.timeline = timeline
+            self.reader = reader
+            self.output = output
+            self.input = input
+        }
+
+        func attach(to writer: AVAssetWriter) throws {
+            guard writer.canAdd(input) else { throw ExportError.writer("Cannot encode the audio mix.") }
+            writer.add(input)
+            guard reader.startReading() else { throw ExportError.writer(reader.error?.localizedDescription ?? "Cannot start audio reading.") }
+        }
+
+        func appendNext(to writer: AVAssetWriter) throws {
+            guard let sample = output.copyNextSampleBuffer() else {
+                guard reader.status == .completed else {
+                    throw ExportError.writer(reader.error?.localizedDescription ?? "Audio decoding did not finish.")
+                }
+                input.markAsFinished()
+                finished = true
+                return
+            }
+            // The reader uses project time. Map the PCM samples to the movie's
+            // zero origin, retaining intentional silence before the first cue.
+            var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 48000),
+                presentationTimeStamp: CMTimeSubtract(CMSampleBufferGetPresentationTimeStamp(sample), reader.timeRange.start),
+                decodeTimeStamp: .invalid)
+            var relative: CMSampleBuffer?
+            let status = CMSampleBufferCreateCopyWithNewTiming(allocator: kCFAllocatorDefault,
+                sampleBuffer: sample, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+                sampleBufferOut: &relative)
+            guard status == noErr, let relative, input.append(relative) else {
+                throw ExportError.writer(writer.error?.localizedDescription ?? "Cannot write the mixed audio block.")
+            }
+            nextTime = timing.presentationTimeStamp.seconds + Double(CMSampleBufferGetNumSamples(sample)) / 48000
+        }
+
+        func close() {
+            if reader.status == .reading { reader.cancelReading() }
+            withExtendedLifetime(timeline) {}
+        }
+    }
+
+    private static func audioFeed(project: Project, start: Double, end: Double, mediaURL: @escaping (String) -> URL,
+                                  isCancelled: () -> Bool, wav: Bool = false) throws -> AudioFeed? {
         guard let timeline = try AudioPreview.buildComposition(project, mediaURL: mediaURL, isCancelled: isCancelled) else { return nil }
-        defer { withExtendedLifetime(timeline) {} }
         let comp = timeline.composition, mix = timeline.mix
         let tracks = comp.tracks(withMediaType: .audio)
         guard !tracks.isEmpty else { return nil }
@@ -493,14 +494,6 @@ final class Exporter {
         out.audioMix = mix
         guard reader.canAdd(out) else { throw ExportError.writer("Cannot read the audio mix.") }
         reader.add(out)
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)-audio.\(wav ? "wav" : "m4a")")
-        var completed = false
-        defer { if !completed { try? FileManager.default.removeItem(at: url) } }
-        let writer = try AVAssetWriter(outputURL: url, fileType: wav ? .wav : .m4a)
-        defer {
-            if reader.status == .reading { reader.cancelReading() }
-            if writer.status == .writing { writer.cancelWriting() }
-        }
         let ain = AVAssetWriterInput(mediaType: .audio, outputSettings: wav ? [
             AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false,
             AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2,
@@ -508,29 +501,38 @@ final class Exporter {
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: Self.audioBitrate,
         ])
         ain.expectsMediaDataInRealTime = false
-        guard writer.canAdd(ain) else { throw ExportError.writer("Cannot encode the audio mix.") }
-        writer.add(ain)
-        guard reader.startReading() else { throw ExportError.writer(reader.error?.localizedDescription ?? "Cannot start audio reading.") }
+        return AudioFeed(timeline, reader, out, ain)
+    }
+
+    /// Sound only uses the same clipped mix and timestamps as a movie.
+    static func renderAudio(project: Project, start: Double, end: Double, mediaURL: @escaping (String) -> URL,
+                            isCancelled: () -> Bool = { false }, wav: Bool = false) async throws -> URL? {
+        guard let feed = try audioFeed(project: project, start: start, end: end, mediaURL: mediaURL,
+                                       isCancelled: isCancelled, wav: wav) else { return nil }
+        defer { feed.close() }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)-audio.\(wav ? "wav" : "m4a")")
+        var completed = false
+        defer { if !completed { try? FileManager.default.removeItem(at: url) } }
+        let writer = try AVAssetWriter(outputURL: url, fileType: wav ? .wav : .m4a)
+        defer {
+            if writer.status == .writing { writer.cancelWriting() }
+        }
+        try feed.attach(to: writer)
         guard writer.startWriting() else { throw ExportError.writer(writer.error?.localizedDescription ?? "Cannot start audio encoding.") }
-        writer.startSession(atSourceTime: CMTime(seconds: start, preferredTimescale: 48000))
+        writer.startSession(atSourceTime: .zero)
         var lastProgress = CFAbsoluteTimeGetCurrent()
-        while true {
+        while !feed.finished {
             if isCancelled() || Task.isCancelled { throw ExportError.cancelled }
             guard writer.status == .writing else { throw ExportError.writer(writer.error?.localizedDescription ?? "Audio encoder stopped.") }
-            if ain.isReadyForMoreMediaData {
-                guard let sb = out.copyNextSampleBuffer() else { break }
-                guard ain.append(sb) else { throw ExportError.writer(writer.error?.localizedDescription ?? "Audio append failed.") }
+            if feed.input.isReadyForMoreMediaData {
+                try autoreleasepool { try feed.appendNext(to: writer) }
                 lastProgress = CFAbsoluteTimeGetCurrent()
             } else {
                 if CFAbsoluteTimeGetCurrent() - lastProgress > 30 { throw ExportError.writer("Audio encoder stopped responding.") }
                 try await Task.sleep(nanoseconds: 2_000_000)
             }
         }
-        guard reader.status == .completed else { throw ExportError.writer(reader.error?.localizedDescription ?? "Audio decoding did not finish.") }
-        // Bound the session to the selected source interval, including the
-        // last PCM block. Never guess encoder delay or trim it a second time.
-        writer.endSession(atSourceTime: CMTimeRangeGetEnd(range))
-        ain.markAsFinished()
+        writer.endSession(atSourceTime: feed.reader.timeRange.duration)
         await writer.finishWriting()
         guard writer.status == .completed else { throw ExportError.writer(writer.error?.localizedDescription ?? "Audio encoding did not finish.") }
         if isCancelled() || Task.isCancelled { throw ExportError.cancelled }
