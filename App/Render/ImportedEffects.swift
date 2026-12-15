@@ -81,6 +81,11 @@ enum ImportedEffectRenderers {
     // Entries are exact source IDs, with source defaults and units. Shared GPU
     // primitives are independent of the AWI effect browser and its defaults.
     private static let aeDefinitions: [String: EffectDefinition] = [
+        "ADBE Invert": aeInvert,
+        "ADBE Brightness & Contrast 2": aeBrightness,
+        "ADBE Drop Shadow": aeShadow,
+        "ADBE Unsharp Mask2": aeUnsharp,
+        "ADBE Optics Compensation": aeOptics,
         "ADBE Gaussian Blur": aeGaussian("ADBE Gaussian Blur"),
         "ADBE Gaussian Blur 2": aeGaussian("ADBE Gaussian Blur 2"),
         "ADBE Tritone": EffectDefinition(

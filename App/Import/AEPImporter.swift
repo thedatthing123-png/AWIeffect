@@ -729,7 +729,10 @@ enum AEPImporter {
             let v = readValue(c, timebase: timebase, layerStart: layerStart)
             switch pd.kind {
             case .number, .angle:
-                inst.params[pd.id] = .number(animated(v, fallback: inst.number(pd.id, 0)))
+                // Drop Shadow stores opacity in 0...255. Convert both static
+                // and animated samples, preserving the source timing handles.
+                let scale = e.matchName == "ADBE Drop Shadow" && idx == 2 ? 100.0 / 255.0 : 1.0
+                inst.params[pd.id] = .number(animated(v, fallback: inst.number(pd.id, 0)) { $0.map { $0 * scale } })
             case .color:
                 inst.params[pd.id] = .color(animated(v, fallback: .white))
             case .point:
@@ -741,7 +744,12 @@ enum AEPImporter {
             case .choice(let opts):
                 // AE popups are 1-based.
                 guard !opts.isEmpty else { continue }
-                func index(_ value: Double) -> Int { Int(min(Double(opts.count - 1), max(0, value.rounded() - 1))) }
+                func index(_ value: Double) -> Int {
+                    if e.matchName == "ADBE Invert", idx == 1 {
+                        return ImportedEffectRenderers.invertChannels.firstIndex { Double($0) == value.rounded() } ?? 0
+                    }
+                    return Int(min(Double(opts.count - 1), max(0, value.rounded() - 1)))
+                }
                 if let value = v.staticValue.first, value.isFinite { inst.params[pd.id] = .choice(index(value)) }
                 applyDiscreteKeys(v, key: pd.id, to: &inst, decode: index)
             }

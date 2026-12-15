@@ -2,6 +2,30 @@ import XCTest
 @testable import AWIeffect
 
 final class SourceProjectImportTests: XCTestCase {
+    func testAESourceFilterUnitsAndChannelsSurviveReopening() throws {
+        func read(_ match: String, _ index: Int, _ value: Double) throws -> EffectInstance {
+            var bits = value.bitPattern.bigEndian
+            let data = withUnsafeBytes(of: &bits) { Data($0) }
+            let cdat = RIFXChunk(id: "cdat", listType: nil, data: data, children: [])
+            let list = RIFXChunk(id: "LIST", listType: "tdbs", data: Data(), children: [cdat])
+            let property = AEProp(matchName: match + String(format: "-%04d", index), kind: .value(list))
+            var report = ImportReport()
+            let instance = AEPImporter.importEffect(AEProp(matchName: match, kind: .group([property])),
+                timebase: 24576, layerStart: 0, layer: "Art", report: &report)
+            XCTAssertEqual(instance.imported?.support, .approximation)
+            XCTAssertEqual(instance.typeID, "source.ae.v2." + match)
+            XCTAssertEqual(EffectRegistry.definition(instance.typeID)?.id, instance.typeID)
+            return try JSONDecoder().decode(EffectInstance.self, from: JSONEncoder().encode(instance))
+        }
+        XCTAssertEqual(try read("ADBE Invert", 1, 16).choice("channel"), 12)
+        XCTAssertEqual(try read("ADBE Invert", 1, 12).choice("channel"), 9)
+        XCTAssertEqual(try read("ADBE Drop Shadow", 2, 127.5).number("opacity", 0), 50, accuracy: 0.001)
+        XCTAssertEqual(try read("ADBE Drop Shadow", 2, 255).number("opacity", 0), 100, accuracy: 0.001)
+        XCTAssertEqual(try read("ADBE Brightness & Contrast 2", 1, 115).number("brightness", 0), 115)
+        XCTAssertEqual(try read("ADBE Optics Compensation", 1, 64.8).number("fov", 0), 64.8, accuracy: 0.001)
+        XCTAssertEqual(try read("ADBE Unsharp Mask2", 3, 17).number("threshold", 0), 17)
+    }
+
     func testXMLTextShadowUsesSourceOffsetAndNeverInventsDefaultBlur() throws {
         let xml = """
         <scene width="320" height="240" fps="30" totalTime="2000">
