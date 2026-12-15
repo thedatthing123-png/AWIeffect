@@ -22,6 +22,30 @@ final class EffectTests: XCTestCase {
         XCTAssertEqual(state.project.layers[1].effects,[draft])
     }
 
+    @MainActor func testOldImpactGlassUpgradesOnlyOnRequest() throws {
+        var old = EffectRegistry.impactGlass.makeInstance()
+        for key in ["pieces","holdGlass","fork","tumble","gravity","gauge","lens","keyAngle","shine"] {
+            old.params.removeValue(forKey:key)
+        }
+        old.params["origin"] = .point(Animated(Vec2(0.42,0.46)))
+        var progress = Animated(10.0)
+        progress.insertKeyframe(Keyframe(time:0.5,value:60.0))
+        old.params["progress"] = .number(progress)
+        let project = scene(effect:old)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let state = EditorState(project:project, store:ProjectStore(root:folder))
+        state.select(project.layers[1].id)
+        XCTAssertFalse(EffectRegistry.glassControlVisible("fork", in:old))
+        state.setHeldParamR4(old.id,"pieces",value:1,asParam:.toggle(true),label:"Use shards")
+        let upgraded = try XCTUnwrap(state.selectedLayer?.effects.first)
+        XCTAssertTrue(EffectRegistry.glassControlVisible("fork", in:upgraded))
+        XCTAssertEqual(upgraded.number("gravity",0),110)
+        XCTAssertEqual(upgraded.params["origin"],old.params["origin"])
+        XCTAssertEqual(upgraded.params["progress"],old.params["progress"])
+        state.undo()
+        XCTAssertEqual(state.project.layers[1].effects,[old])
+    }
+
     func testImpactGlassCoverageAndFractureHold() throws {
         let r = try renderer()
         var e = EffectRegistry.impactGlass.makeInstance()

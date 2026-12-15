@@ -561,9 +561,10 @@ struct EffectsPanel: View {
                     }
                     .buttonStyle(PrimaryButtonStyle())
                 }
+                let shown = EffectStackR4.resolved(e, at: state.currentTime) ?? e
                 ForEach(def.params.filter { pd in
                     guard def.id != EffectRegistry.grade.id else { return false }
-                    let shown = EffectStackR4.resolved(e, at: state.currentTime) ?? e
+                    if def.id == "awi.impactGlass" { return EffectRegistry.glassControlVisible(pd.id, in: shown) }
                     guard ReferenceFragmentControls.isVisible(pd.id, effect: shown, time: state.currentTime) else { return false }
                     if def.id == MotionTrail.id && (pd.id == "middleColor" || pd.id == "middlePosition") {
                         return shown.bool("middleEnabled")
@@ -979,6 +980,7 @@ private struct EffectAuditionPanel: View {
 
     private var controls: [ParamDef] {
         definition.params.filter { param in
+            if definition.id == "awi.impactGlass", !EffectRegistry.glassControlVisible(param.id, in: draft) { return false }
             switch param.kind {
             case .number(let min, let max, _, _): return min < max
             case .angle, .toggle: return true

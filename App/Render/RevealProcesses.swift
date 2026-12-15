@@ -16,6 +16,16 @@ extension EffectRegistry {
         return out
     }
 
+    static func glassControlVisible(_ key: String, in e: EffectInstance) -> Bool {
+        if !e.bool("pieces") {
+            switch key {
+            case "holdGlass", "fork", "tumble", "gravity", "gauge", "lens", "keyAngle", "shine": return false
+            default: return true
+            }
+        }
+        return !e.bool("holdGlass") || !["slip", "gravity", "tumble", "gauge"].contains(key)
+    }
+
     static let impactGlass = EffectDefinition(
         id: "awi.impactGlass", name: "Impact Glass", category: .transition, aeMatchNames: [],
         summary: "Crack a pane at the impact point. The cracks race ahead of the opening, then the glass slips outward to uncover the layer below.",

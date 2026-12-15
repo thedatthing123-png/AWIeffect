@@ -82,6 +82,13 @@ extension EditorState {
         beginEdit(label)
         editEffect(id) { e in
             if !EffectStackR4.holdKeys(e, key).isEmpty { e = EffectStackR4.settingHold(e, key, value: value, at: t) }
+            // Older projects retain the radial wipe until the editor chooses shards.
+            // Fill only absent parameters; authored values and keyframes win.
+            if key == "pieces", case .toggle(true) = asParam, e.typeID == "awi.impactGlass" {
+                for param in EffectRegistry.impactGlass.params where e.params[param.id] == nil {
+                    e.params[param.id] = param.defaultValue
+                }
+            }
             e.params[key] = asParam
         }
         endEdit()
