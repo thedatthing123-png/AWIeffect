@@ -16,9 +16,15 @@ extension EditorState {
     }
 }
 
+private struct CutoutPeekStyle: ButtonStyle {
+    var changed: (Bool) -> Void
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.onChange(of: configuration.isPressed) { _, active in changed(active) }
+    }
+}
+
 struct InlineCutoutControls: View {
     @ObservedObject var model: CutoutStudioModel
-    @GestureState private var peeking = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -88,23 +94,26 @@ struct InlineCutoutControls: View {
             }
         }.foregroundStyle(Theme.text).tint(Theme.accent).disabled(model.autoProgress != nil && model.tool == .box)
             .accessibilityIdentifier("remove-bg-tools")
-            .onChange(of: peeking) { _, active in model.state.cutoutPeekOriginal = active ? model.layer.id : nil }
             .onDisappear {
                 if model.state.cutoutPeekOriginal == model.layer.id { model.state.cutoutPeekOriginal = nil }
             }
     }
 
     private var compare: some View {
-        Label("Hold Original", systemImage: "square.on.square")
-            .font(.caption.weight(.semibold))
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .foregroundStyle(model.state.cutoutPeekOriginal == model.layer.id ? Theme.playhead : Theme.text)
-            .glass(radius: 8)
-            .contentShape(Rectangle())
-            .simultaneousGesture(DragGesture(minimumDistance: 0).updating($peeking) { drag, active, _ in
-                active = abs(drag.translation.height) < 8 && abs(drag.translation.width) < 12
-            })
-            .accessibilityAddTraits(.isButton)
+        // A zero-distance drag takes the whole row away from the parent
+        // ScrollView. A button press is cancelled naturally when the pan wins.
+        Button(action: {}) {
+            Label("Hold Original", systemImage: "square.on.square")
+                .font(.caption.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(model.state.cutoutPeekOriginal == model.layer.id ? Theme.playhead : Theme.text)
+                .glass(radius: 8)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(CutoutPeekStyle { active in
+            if active { model.state.cutoutPeekOriginal = model.layer.id }
+            else if model.state.cutoutPeekOriginal == model.layer.id { model.state.cutoutPeekOriginal = nil }
+        })
             .accessibilityValue(model.state.cutoutPeekOriginal == model.layer.id ? "Showing original" : "Showing cutout")
             .accessibilityAction {
                 model.state.cutoutPeekOriginal = model.state.cutoutPeekOriginal == model.layer.id ? nil : model.layer.id

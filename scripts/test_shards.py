@@ -70,6 +70,9 @@ def needs_repair_check(target, cls, method):
     return False
 
 def needs_final_repair_check(target, cls, method):
+    # Owner verified Z positioning on device. Keep the startup-sensitive
+    # accessibility check in the full suite, as in the UI remaster scope.
+    if (cls, method) == ('ContainerInteractionUITests', 'testPositionFieldSelectsPadWithoutExtraButtonsAndNumberStillEdits'): return False
     if cls in {'AMImportTests', 'AEPImportTests', 'SourceProjectImportTests', 'PrecompMaskImportTests'}: return True
     if cls == 'EditorPolishUITests' and method in {'testMissingSourceCanBeReachedInsideSceneSettings', 'testUnresolvedSourceEffectKeepsItsVisibleStackSlot'}: return True
     if cls in {'ExportTests','EffectTests','ResponsivePreviewTests','InlineToolsUITests','GlowLightRemakeTests'}: return True

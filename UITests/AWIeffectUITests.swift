@@ -6,6 +6,9 @@ final class AWIeffectUITests: XCTestCase {
     private var shot = 0
 
     override func setUp() {
+        // These tours capture dozens of screenshots across multiple editors.
+        // Individual interaction timeouts stay short even on slower CI hosts.
+        executionTimeAllowance = 480
         continueAfterFailure = true
         app = XCUIApplication()
         // Looping previews never let the app go idle, which stalls UI testing: run them as stills.

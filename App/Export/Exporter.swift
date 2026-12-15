@@ -435,7 +435,11 @@ final class Exporter {
         // again when finalizing an audio-backed movie.
         defer { try? FileManager.default.removeItem(at: audioURL) }
         let mux = AVMutableComposition()
-        let vAsset = AVURLAsset(url: videoURL), aAsset = AVURLAsset(url: audioURL)
+        // Use edit-list timing from the finished files. An estimated duration
+        // can drop the end of a short AAC cut when it is remuxed.
+        let precise = [AVURLAssetPreferPreciseDurationAndTimingKey: true]
+        let vAsset = AVURLAsset(url: videoURL, options: precise)
+        let aAsset = AVURLAsset(url: audioURL, options: precise)
         let vDur = try await vAsset.load(.duration)
         guard let vt = try await vAsset.loadTracks(withMediaType: .video).first,
               let videoTrack = mux.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
@@ -444,8 +448,10 @@ final class Exporter {
             throw ExportError.writer("The video or mixed audio track is missing.")
         }
         try videoTrack.insertTimeRange(CMTimeRange(start: .zero, duration: vDur), of: vt, at: .zero)
-        let aDur = try await aAsset.load(.duration)
-        try audioTrack.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(aDur, vDur)), of: at, at: .zero)
+        let sourceRange = try await at.load(.timeRange)
+        let audioRange = CMTimeRangeGetIntersection(sourceRange, otherRange: CMTimeRange(start: .zero, duration: vDur))
+        guard audioRange.duration.seconds > 0 else { throw ExportError.writer("The mixed soundtrack is empty.") }
+        try audioTrack.insertTimeRange(audioRange, of: at, at: audioRange.start)
         guard let session = AVAssetExportSession(asset: mux, presetName: AVAssetExportPresetPassthrough) else {
             throw ExportError.writer("Cannot combine the video and audio tracks.")
         }
@@ -521,6 +527,9 @@ final class Exporter {
             }
         }
         guard reader.status == .completed else { throw ExportError.writer(reader.error?.localizedDescription ?? "Audio decoding did not finish.") }
+        // Bound the session to the selected source interval, including the
+        // last PCM block. Never guess encoder delay or trim it a second time.
+        writer.endSession(atSourceTime: CMTimeRangeGetEnd(range))
         ain.markAsFinished()
         await writer.finishWriting()
         guard writer.status == .completed else { throw ExportError.writer(writer.error?.localizedDescription ?? "Audio encoding did not finish.") }
