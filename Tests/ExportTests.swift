@@ -174,7 +174,7 @@ final class ExportTests: XCTestCase {
 
     // Decode the last 12 ms of a continuous test tone. Checking duration
     // alone would accept a track padded with silence after the last beat.
-    private func assertAudibleTail(_ asset: AVAsset, track: AVAssetTrack, duration: Double) throws {
+    private func assertAudibleTail(_ asset: AVAsset, track: AVAssetTrack, duration: Double, checkCues: Bool = false) throws {
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 16,
@@ -184,7 +184,7 @@ final class ExportTests: XCTestCase {
         guard reader.canAdd(output) else { return XCTFail("Cannot decode the exported soundtrack") }
         reader.add(output)
         XCTAssertTrue(reader.startReading())
-        var peak = 0
+        var peak = 0, before = 0, first = 0, overlap = 0
         while let sample = output.copyNextSampleBuffer() {
             let pts = CMSampleBufferGetPresentationTimeStamp(sample).seconds
             guard let block = CMSampleBufferGetDataBuffer(sample), pts.isFinite else { continue }
@@ -197,27 +197,74 @@ final class ExportTests: XCTestCase {
             XCTAssertEqual(result, kCMBlockBufferNoErr)
             for i in 0..<(length / 4) {
                 let t = pts + Double(i) / 48000
-                if t >= duration - 0.012 && t < duration { peak = max(peak, abs(Int(pcm[2 * i]))) }
+                let amplitude = abs(Int(pcm[2 * i]))
+                if t >= duration - 0.012 && t < duration { peak = max(peak, amplitude) }
+                if checkCues {
+                    if t >= 0 && t < 0.09 { before = max(before, amplitude) }
+                    if t >= 0.16 && t < 0.22 { first = max(first, amplitude) }
+                    if t >= 0.28 && t < 0.34 { overlap = max(overlap, amplitude) }
+                }
             }
         }
         XCTAssertEqual(reader.status, .completed)
         XCTAssertGreaterThan(peak, 1000, "Trimmed soundtrack went silent before the video ended")
+        if checkCues {
+            XCTAssertLessThan(before, 300, "The first cue moved into the silent lead-in")
+            XCTAssertGreaterThan(first, 1000)
+            // The 440 Hz sources are exactly 55 cycles apart.
+            XCTAssertGreaterThan(overlap, first * 3 / 2, "The overlapping cue was dropped")
+        }
+    }
+
+    func testStaggeredCuesSurviveATrimWithLeadingSilence() async throws {
+        var (p, media) = try project(withAudio: true)
+        // Two separately placed cues inside a clipped selection. A shift to the
+        // first non-silent sample would erase the gap after the in point.
+        p.layers[1].inPoint = 0.375
+        p.layers[1].outPoint = 0.625
+        var second = p.layers[1]
+        second.id = UUID()
+        second.inPoint = 0.50
+        second.outPoint = 0.75
+        p.layers.append(second)
+        var settings = ExportSettings()
+        settings.start = 0.25
+        settings.end = 0.75
+        settings.fps = 30
+        let url = try await export(p, media, settings)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let asset = AVURLAsset(url: url)
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        let track = try XCTUnwrap(tracks.first)
+        XCTAssertEqual(tracks.count, 1)
+        try assertAudibleTail(asset, track: track, duration: 0.5, checkCues: true)
     }
 
     func testMixedMovieCanRetryAfterCancellation() async throws {
-        let (p, media) = try project(withAudio: true)
+        var (p, media) = try project(withAudio: true)
+        p.name = "retry-" + UUID().uuidString
         var settings = ExportSettings()
         settings.fps = 30
         settings.start = 0.25
         settings.end = 0.75
         let partial = Exporter()
+        var stoppedAt: Double?
         do {
             let url = try await partial.export(project: p, settings: settings, mediaURL: media) {
-                if $0 > 0.3 { partial.cancel() }
+                XCTAssertNil(stoppedAt, "No progress should be sent after Stop")
+                if $0 > 0.3 {
+                    stoppedAt = $0
+                    print("SKIP-INFO stopping mixed movie mid-stream")
+                    partial.cancel()
+                }
             }
             try? FileManager.default.removeItem(at: url)
             XCTFail("A cancelled movie was published")
         } catch ExportError.cancelled {}
+        XCTAssertLessThan(try XCTUnwrap(stoppedAt), 1)
+        let files = try FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)
+        XCTAssertFalse(files.contains { $0.hasPrefix(p.name + "-") }, "Cancelled output still on disk")
+        print("SKIP-INFO partial movie cleaned up, starting retry")
         let url = try await export(p, media, settings)
         defer { try? FileManager.default.removeItem(at: url) }
         let asset = AVURLAsset(url: url)

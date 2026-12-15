@@ -353,7 +353,7 @@ final class Exporter {
         var i = 0
         var stalledSince = CFAbsoluteTimeGetCurrent()
         while i < frames || music?.finished == false {
-            if cancelled || Task.isCancelled { throw ExportError.cancelled }
+            if cancelled || Task.isCancelled { break }
             guard writer.status == .writing else {
                 throw ExportError.writer(writer.error?.localizedDescription ?? "Movie encoder stopped.")
             }
@@ -368,7 +368,8 @@ final class Exporter {
                 if CFAbsoluteTimeGetCurrent() - stalledSince > 30 {
                     throw ExportError.writer("Movie encoder stopped responding at frame \(i).")
                 }
-                try await Task.sleep(nanoseconds: 2_000_000)
+                // Cancellation wakes the sleep. Use the same orderly exit as a tap on Stop.
+                try? await Task.sleep(nanoseconds: 2_000_000)
                 continue
             }
             try autoreleasepool {
@@ -396,12 +397,13 @@ final class Exporter {
                     throw ExportError.writer("frame \(i) took too long to render (try a lower resolution)")
                 }
                 if let e = cb.error { throw ExportError.writer("GPU frame \(i): \(e.localizedDescription)") }
-                if cancelled { writer.cancelWriting(); throw ExportError.cancelled }
+                if cancelled || Task.isCancelled { return }
                 let pts = CMTime(value: CMTimeValue((Double(i) / fps * Double(timescale)).rounded()), timescale: timescale)
                 if !adaptor.append(pb, withPresentationTime: pts) {
                     throw ExportError.writer(writer.error?.localizedDescription ?? "append failed")
                 }
             }
+            if cancelled || Task.isCancelled { break }
             if i % 16 == 15 {
                 CVMetalTextureCacheFlush(cache, 0)
                 await Task.yield()
@@ -411,7 +413,15 @@ final class Exporter {
             stalledSince = CFAbsoluteTimeGetCurrent()
             progress(0.96 * Double(i) / Double(frames))
         }
-        if cancelled || Task.isCancelled { throw ExportError.cancelled }
+        if cancelled || Task.isCancelled {
+            // Stop producing samples, then drain only work already handed to the
+            // encoder. Synchronous cancelWriting can block this render worker
+            // while the interleaver is waiting for the other track. Finish closes
+            // all remaining inputs. The unpublished file is removed by defer.
+            music?.close()
+            if writer.status == .writing { await writer.finishWriting() }
+            throw ExportError.cancelled
+        }
         writer.endSession(atSourceTime: CMTime(seconds: length, preferredTimescale: timescale))
         await writer.finishWriting()
         if cancelled || Task.isCancelled { throw ExportError.cancelled }
@@ -522,14 +532,18 @@ final class Exporter {
         writer.startSession(atSourceTime: .zero)
         var lastProgress = CFAbsoluteTimeGetCurrent()
         while !feed.finished {
-            if isCancelled() || Task.isCancelled { throw ExportError.cancelled }
+            if isCancelled() || Task.isCancelled {
+                feed.close()
+                if writer.status == .writing { await writer.finishWriting() }
+                throw ExportError.cancelled
+            }
             guard writer.status == .writing else { throw ExportError.writer(writer.error?.localizedDescription ?? "Audio encoder stopped.") }
             if feed.input.isReadyForMoreMediaData {
                 try autoreleasepool { try feed.appendNext(to: writer) }
                 lastProgress = CFAbsoluteTimeGetCurrent()
             } else {
                 if CFAbsoluteTimeGetCurrent() - lastProgress > 30 { throw ExportError.writer("Audio encoder stopped responding.") }
-                try await Task.sleep(nanoseconds: 2_000_000)
+                try? await Task.sleep(nanoseconds: 2_000_000)
             }
         }
         writer.endSession(atSourceTime: feed.reader.timeRange.duration)
