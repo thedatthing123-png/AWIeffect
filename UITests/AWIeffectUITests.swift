@@ -136,10 +136,13 @@ final class AWIeffectUITests: XCTestCase {
     func testNewFeatureTour() {
         tap("Create New Project")
         tap("Create from scratch")
-        sleep(1)
+        // First launch may still be preparing Metal after the sheet closes.
+        guard app.buttons["Add"].firstMatch.waitForExistence(timeout: 45) else {
+            snap("new-editor-timeout")
+            return XCTFail("Editor never became ready after project creation")
+        }
         tap("Add")
-        tap("Star")
-        sleep(1)
+        tap("Star", timeout: 10)
 
         // Puppet: open, drop two pins on the canvas.
         tap("Puppet")

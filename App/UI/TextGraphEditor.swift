@@ -111,6 +111,7 @@ struct TextGraphPanel: View {
             let segments = state.textEaseSegments(animatorID, key)
             if segments.isEmpty {
                 Text("Add two keyframes on \(key.title) to shape its easing.")
+                    .accessibilityIdentifier("text-easing-needs-keys")
                     .font(.subheadline).foregroundStyle(Theme.textDim).padding()
             } else {
                 let index = segmentIndex(in: segments)

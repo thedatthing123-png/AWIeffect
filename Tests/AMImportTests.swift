@@ -113,6 +113,18 @@ final class AMImportTests: XCTestCase {
 
 /// Frame-time budget for real imported edits (CI GPU is slower than an iPhone 16 Pro Max, so this is a ceiling).
 final class RenderSpeedTests: XCTestCase {
+    func testTiledOverscanBudgetOnlyDuringInteractivePreview() {
+        func density(_ samples: Int?, tiles: Bool = true) -> Double {
+            Renderer.playbackDensity(1, extent: Vec2(1215,1350), width: 1080, height: 1350,
+                                     previewSamples: samples, tiles: tiles)
+        }
+        XCTAssertEqual(density(nil), 1)
+        XCTAssertEqual(density(12), 1)
+        XCTAssertEqual(density(4, tiles: false), 1)
+        XCTAssertLessThan(density(4), density(6))
+        XCTAssertEqual(density(4) * density(4) * 2430 * 2700, 1080.0 * 1350 * 1.75, accuracy: 1e-5)
+    }
+
     private func msPerFrame(_ p: Project, _ renderer: Renderer) -> Double {
         _ = renderer.renderPixels(project: p, time: 1, renderScale: 0.4, mediaURL: { URL(fileURLWithPath: $0) })
         let t0 = CACurrentMediaTime(), frames = 10

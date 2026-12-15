@@ -190,7 +190,7 @@ final class RigAuthoringUITests: XCTestCase {
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: graph)
         XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
         graph.tap()
-        XCTAssertTrue(app.staticTexts["Needs two keyframes"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["text-easing-needs-keys"].waitForExistence(timeout: 5))
         let output = URL(fileURLWithPath: "/tmp/awi-ui")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         try XCUIScreen.main.screenshot().pngRepresentation.write(to: output.appendingPathComponent("text-studio-animator.png"))

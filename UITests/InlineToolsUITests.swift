@@ -16,14 +16,18 @@ final class InlineToolsUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Open Cutout Studio"].exists)
         save("inline-transport-header-remove-bg")
         let scroll = app.scrollViews["remove-bg-scroll"]
-        let before = app.buttons["Auto Remove Background"].firstMatch.frame.minY
+        let invert = scroll.switches["Invert"].firstMatch
+        XCTAssertTrue(invert.waitForExistence(timeout: 5))
+        let before = invert.frame.minY
+        let needsScroll = !invert.isHittable
         for page in 0..<4 {
             // The middle contains Hold Original and scrubbers; use the panel gutter to scroll.
-            let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.75))
+            let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.78))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -140)))
-            if page == 0 { XCTAssertLessThan(app.buttons["Auto Remove Background"].firstMatch.frame.minY, before - 20) }
+            if needsScroll && page == 1 { XCTAssertLessThan(invert.frame.minY, before - 20) }
             save("inline-remove-bg-\(page)")
         }
+        XCTAssertTrue(invert.isHittable, "Lower edge controls must be reachable without expanding the inspector")
     }
     private func save(_ name: String) {
         let shot = XCUIScreen.main.screenshot()

@@ -560,6 +560,17 @@ final class Renderer {
 
     // MARK: Transforms
 
+    // Imported tile stacks can render several screens of invisible overscan
+    // per pass. Keep the full sampling domain during playback, budgeting the
+    // raster separately from geometry. Settled preview and export stay intact.
+    static func playbackDensity(_ density: Double, extent: Vec2, width: Int, height: Int,
+                                previewSamples: Int?, tiles: Bool) -> Double {
+        guard tiles, let previewSamples, previewSamples <= 6,
+              extent.x > 0, extent.y > 0, width > 0, height > 0 else { return density }
+        let budget = Double(width) * Double(height) * (previewSamples <= 4 ? 1.75 : 3)
+        return min(density, sqrt(budget / (4 * extent.x * extent.y)))
+    }
+
     /// Sum of transform-stage effects (shake) at `time`.
     static func transformOffsets(_ layer: Layer, time: Double) -> (dx: Double, dy: Double, dr: Double, ds: Double, sy: Double, dz: Double) {
         var o = (dx: 0.0, dy: 0.0, dr: 0.0, ds: 1.0, sy: 1.0, dz: 0.0)
@@ -1068,6 +1079,10 @@ final class Renderer {
             guard hs.x.isFinite, hs.y.isFinite, pxPerLocal.isFinite else { continue }
             let ext = Vec2(min(max(reach.x, 0.5), 1e6) + margin, min(max(reach.y, 0.5), 1e6) + margin)
             var density = min(1.5, max(0.05, pxPerLocal))
+            if let samples = previewBlurSampleCap, samples <= 6, hasExpandedOutput {
+                density = Self.playbackDensity(density, extent: ext, width: comp.width, height: comp.height,
+                    previewSamples: samples, tiles: pixelFX.contains { $0.imported?.matchName == ImportedEffectRenderers.tilesSourceID })
+            }
             let maxSide = max(ext.x, ext.y) * 2 * density
             if maxSide > Double(Self.maxLayerTexture) { density *= Double(Self.maxLayerTexture) / maxSide }
             let tw = max(1, Int(ceil(ext.x * 2 * density))), th = max(1, Int(ceil(ext.y * 2 * density)))
