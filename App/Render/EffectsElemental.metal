@@ -238,3 +238,55 @@ kernel void fxLeafGustReveal(texture2d<half, access::sample> src [[texture(0)]],
     }
     dst.write(half4(result), gid);
 }
+
+// A gobo is a slide in the light path. Project it in local pixels so padded
+// glow buffers and non-square layers preserve the optical angle.
+kernel void fxProjectedLight(texture2d<half,access::read> src [[texture(0)]],
+                             texture2d<half,access::write> dst [[texture(1)]],
+                             texture2d<half,access::sample> slide [[texture(2)]],
+                             constant ElementalParams& p [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    float4 c = float4(src.read(gid));
+    if (c.a < .0001f) { dst.write(half4(c),gid); return; }
+    float2 size = max(p.a.zw,float2(1));
+    float unit = min(size.x,size.y);
+    float2 offset = float2(gid)+.5f-p.a.xy-p.b.xy*size;
+    float2 rot = float2(dot(offset,p.b.zw),dot(offset,float2(-p.b.w,p.b.z)));
+    float perspective = max(.12f,1.f + rot.x*p.c.y/unit);
+    float scale = max(.01f,p.c.x*perspective);
+    float2 q = rot/scale;
+    float radius = max(.01f,p.c.w*unit);
+    float envelope = exp(-1.4f*dot(rot,rot)/(radius*radius));
+    float blur = max(.55f,p.c.z*perspective)/scale;
+    float transmission;
+    if (p.i.x == 0u) {
+        // Analytic penumbra across the slats and the vertical support.
+        float pitch = max(1.f,.135f*unit);
+        float distance = abs(fract(q.y/pitch+.5f)-.5f)*pitch;
+        float slat = 1.f-smoothstep(.27f*pitch-blur,.27f*pitch+blur,distance);
+        float rail = smoothstep(.014f*unit-blur,.014f*unit+blur,abs(q.x+.23f*unit));
+        transmission = mix(slat,.54f,smoothstep(.28f,1.f,blur/pitch))*rail;
+    } else {
+        float2 uv = p.a.xy+size*.5f+q;
+        const float3 luma = float3(.2126f,.7152f,.0722f);
+        transmission = dot(float3(slide.sample(elementalSampler,uv).rgb),luma);
+        if (p.c.z > .01f) {
+            float2 spoke = float2(1,0);
+            for(int k=0;k<12;k++) {
+                float2 d = spoke*blur*sqrt((float(k)+.5f)/12.f);
+                transmission += dot(float3(slide.sample(elementalSampler,uv+d).rgb),luma);
+                spoke = float2(-.737369f*spoke.x-.67549f*spoke.y,.67549f*spoke.x-.737369f*spoke.y);
+            }
+            transmission /= 13.f;
+        }
+    }
+    transmission = saturate(transmission);
+    float gate = (p.i.y == 0u ? transmission : 1.f-transmission)*envelope;
+    float3 base = saturate(c.rgb/c.a);
+    float3 shaded = base*exp2(-.5f*as_type<float>(p.i.w)*(1.f-gate));
+    float3 gain = (exp2(.5f*as_type<float>(p.i.z))-1.f)*gate*p.d.rgb;
+    // A soft highlight shoulder keeps faces readable and preserves black ink.
+    float3 lit = shaded*(1.f+gain)/(1.f+shaded*gain);
+    c.rgb += (lit-base)*c.a*p.d.w;
+    dst.write(half4(c),gid);
+}

@@ -2,7 +2,42 @@ import Foundation
 import Metal
 
 extension EffectRegistry {
-    static let elementalEffects = [volumetricBacklight, waterlineReveal, leafGustReveal]
+    static let elementalEffects = [volumetricBacklight, waterlineReveal, leafGustReveal, projectedLight]
+
+    static let projectedLight = EffectDefinition(
+        id: "awi.projectedLight", name: "Projected Light", category: .stylize, aeMatchNames: [],
+        summary: "Cast light through blinds or the brightness of a second layer. Animate the focus or angle to rake a pattern across the subject.",
+        params: [
+            .point("center", "Beam Center", Vec2(0.42, 0.37)),
+            .angle("angle", "Rotation", -24),
+            .number("zoom", "Projection Scale", 100, 15, 400, unit: "%"),
+            .number("perspective", "Keystone", 42, -95, 95, unit: "%"),
+            .number("focus", "Defocus", 9, 0, 90, unit: "px"),
+            .number("spread", "Beam Radius", 67, 4, 200, unit: "%"),
+            .number("light", "Light Gain", 1.35, 0, 5, step: 0.01, unit: " stops"),
+            .number("shadow", "Shadow Loss", 0.75, 0, 4, step: 0.01, unit: " stops"),
+            .color("color", "Gel", RGBA(hex: 0xFFD595)),
+            .toggle("invert", "Invert Pattern", false),
+            .number("mix", "Mix", 100, 0, 100, unit: "%")
+        ], stage: .pixels { ctx in
+            guard ctx.num("mix") > 0 else { return ctx.input }
+            let angle = ctx.num("angle") * .pi / 180
+            let center = ctx.effect.point("center",ctx.time)
+            var p = EffectParams()
+            p.a = layerRect(ctx)
+            p.b = SIMD4(Float(center.x), Float(center.y), Float(cos(angle)), Float(sin(angle)))
+            p.c = SIMD4(Float(ctx.num("zoom")/100), Float(ctx.num("perspective")/100),
+                        Float(ctx.num("focus")*ctx.unit), Float(ctx.num("spread")/100))
+            p.d = ctx.effect.color("color",ctx.time).simd
+            p.d.w *= Float(ctx.num("mix")/100)
+            p.i.x = ctx.reference == nil ? 0 : 1
+            p.i.y = ctx.effect.bool("invert") ? 1 : 0
+            p.i.z = Float(ctx.num("light")).bitPattern
+            p.i.w = Float(ctx.num("shadow")).bitPattern
+            let out = ctx.temp()
+            ctx.gpu.run("fxProjectedLight",ctx.cb,textures:[ctx.input,out,ctx.reference ?? ctx.input],params:p,grid:out)
+            return out
+        })
 
     private static let volumetricBacklight = EffectDefinition(
         id: "awi.volumetricBacklight", name: "Volumetric Backlight", category: .generate, aeMatchNames: [],

@@ -103,15 +103,8 @@ final class Renderer {
                                placement M: simd_double3x3, toLocal: simd_double3x3, size: (Int, Int),
                                cb: MTLCommandBuffer, pool: TexturePool, mediaURL: (String) -> URL) -> MTLTexture? {
         guard currentDepth < 8 else { return nil }
-        let library = precompLibrary, depth = currentDepth, savedParts = groupParts, savedCams = groupCameras
-        var sub = project
-        sub.precompDepth = currentDepth + 1
-        var one = ref; one.trackMatte = .none; one.isSolo = false; one.isVisible = true; one.groupID = nil
-        sub.layers = project.layers.filter { $0.content == .camera } + [one]
-        sub.background = RGBA(0, 0, 0, 0)
-        let full = pool.acquire(width: comp.width, height: comp.height)
-        encode(project: sub, time: time, renderScale: renderScale, into: full, commandBuffer: cb, pool: pool, mediaURL: mediaURL)
-        precompLibrary = library; currentPool = pool; currentDepth = depth; groupParts = savedParts; groupCameras = savedCams
+        let full = fullLayer(ref, project: project, time: time, renderScale: renderScale,
+                             comp: comp, cb: cb, pool: pool, mediaURL: mediaURL)
         let out = pool.acquire(width: size.0, height: size.1)
         fx.run("fxClear", cb, textures: [out], grid: out)
         // comp-image local (centered) -> comp px -> layer local -> buffer px.
@@ -259,7 +252,7 @@ final class Renderer {
                                         cb: MTLCommandBuffer, pool: TexturePool, mediaURL: (String) -> URL) {
         let original = pool.acquire(width: comp.width, height: comp.height)
         fx.run("fxCopy", cb, textures: [comp, original], grid: original)
-        encodeAdjustment(layer, effects: layer.effects.filter(\.isEnabled), time: time, renderScale: renderScale,
+        encodeAdjustment(layer, project: project, mediaURL: mediaURL, effects: layer.effects.filter(\.isEnabled), time: time, renderScale: renderScale,
                          opacity: opacity, comp: comp, cb: cb, pool: pool,
                          shutter: project.blurs(layer, at: time) ? project.shutterAngle / 360 / max(project.fps, 1) : 0,
                          sampleCount: min(project.blurSamples, effectiveBlurSampleCap ?? project.blurSamples))
@@ -852,7 +845,7 @@ final class Renderer {
 
             if case .adjustment = layer.content {
                 guard layer.effects.contains(where: { $0.isEnabled }) else { continue }
-                encodeAdjustment(layer, effects: layer.effects.filter(\.isEnabled), time: time, renderScale: renderScale, opacity: opacity,
+                encodeAdjustment(layer, project: project, mediaURL: mediaURL, effects: layer.effects.filter(\.isEnabled), time: time, renderScale: renderScale, opacity: opacity,
                                  comp: comp, cb: cb, pool: pool,
                                  shutter: project.blurs(layer, at: time) ? project.shutterAngle / 360 / max(project.fps, 1) : 0,
                                  sampleCount: min(project.blurSamples, effectiveBlurSampleCap ?? project.blurSamples))
@@ -1490,10 +1483,13 @@ final class Renderer {
         enc.endEncoding()
     }
 
-    private func encodeAdjustment(_ layer: Layer, effects: [EffectInstance], time: Double, renderScale: Double, opacity: Double,
+    private func encodeAdjustment(_ layer: Layer, project: Project, mediaURL: (String) -> URL, effects: [EffectInstance], time: Double, renderScale: Double, opacity: Double,
                                   comp: MTLTexture, cb: MTLCommandBuffer, pool: TexturePool, shutter: Double = 0, sampleCount: Int = 1) {
         let copy = pool.acquire(width: comp.width, height: comp.height)
         fx.run("fxCopy", cb, textures: [comp, copy], grid: copy)
+        // An adjustment has no local source texture. Render each requested mask
+        // once at the center of the shutter, just like the underlying composite.
+        var guides: [UUID: MTLTexture] = [:]
         func process(at evaluationTime: Double) -> MTLTexture {
         var current = copy
         var tiledEdges: UInt32 = 0
@@ -1522,6 +1518,23 @@ final class Renderer {
                 var context = EffectContext(gpu: fx, cb: cb, input: current, effect: e, time: evaluationTime, unit: renderScale, pool: pool)
                 context.layerPixels = SIMD2(Double(comp.width), Double(comp.height))
                 context.compositionPixels = context.layerPixels
+                if (e.typeID == "awi.projectedLight" || e.typeID == "awi.fogBank"),
+                   let id = e.text?["layer"].flatMap(UUID.init(uuidString:)), id != layer.id,
+                   let ref = project.layers.first(where: { $0.id == id }) {
+                    if let cached = guides[id], cached.width == current.width, cached.height == current.height {
+                        context.reference = cached
+                    } else if current.width == comp.width && current.height == comp.height {
+                        context.reference = fullLayer(ref, project: project, time: time, renderScale: renderScale,
+                            comp: comp, cb: cb, pool: pool, mediaURL: mediaURL)
+                    } else {
+                        var local = matrix_identity_double3x3
+                        local.columns.2 = SIMD3(Double(comp.width-current.width)/2, Double(comp.height-current.height)/2, 1)
+                        context.reference = layerInBuffer(ref, project: project, time: time, renderScale: renderScale,
+                            comp: comp, placement: matrix_identity_double3x3, toLocal: local, size: (current.width,current.height),
+                            cb: cb, pool: pool, mediaURL: mediaURL)
+                    }
+                    guides[id] = context.reference
+                }
                 current = run(context)
                 if def.id == "ae.motionTile", !e.bool("manualOutput") {
                     tiledEdges = e.bool("mirror") ? 2 : 1

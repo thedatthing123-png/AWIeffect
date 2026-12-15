@@ -79,6 +79,31 @@ final class EffectTests: XCTestCase {
         }
     }
 
+    func testProjectedLightReadsHiddenMaskOnLayerAndAdjustment() throws {
+        let r = try renderer()
+        for adjustment in [false, true] {
+            var fx = EffectRegistry.projectedLight.makeInstance()
+            var p = scene(effect: fx, onAdjustment: adjustment)
+            let index = try XCTUnwrap(p.layers.firstIndex { !$0.effects.isEmpty })
+            var mask = p.makeLayer(name: "Slide", content: .solid, size: Vec2(160,160))
+            mask.fill = Animated(.white)
+            mask.isVisible = false
+            p.layers.append(mask)
+            fx.text = ["layer": mask.id.uuidString]
+            p.layers[index].effects = [fx]
+            let open = try render(r, p)
+            fx.params["invert"] = .toggle(true)
+            p.layers[index].effects = [fx]
+            let closed = try render(r, p)
+            XCTAssertGreaterThan(diff(open,closed), 0.25)
+            fx.params["mix"] = .number(Animated(0.0))
+            p.layers[index].effects = [fx]
+            let bypass = try render(r, p)
+            p.layers[index].effects = []
+            assertSamePlate(bypass, try render(r, p), "Projected Light bypass")
+        }
+    }
+
     func testFogBankUsesHiddenGuideAndInvertsNearAndFar() throws {
         let r = try renderer()
         var p = scene(effect: nil)
