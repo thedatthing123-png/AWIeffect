@@ -4,18 +4,27 @@ Reimport the original file to exercise new renderer bindings. An existing projec
 
 Run `python scripts/audit_source_routes.py` at the repository root. Add `--json` to see per-file counts, unavailable IDs and XML parameter names with no mapped control. The scanner counts stored instances in every composition once, including hidden entries. It reads AEP effect parades independently of the app parser and compares identifiers with the Swift registries. A matching route can still have unsupported property values, timing or pixels.
 
-## Snapshot at 49bd24a
+## Snapshot at 69b8c65
 
 | Files | Route | Instances |
 | --- | --- | ---: |
-| 24 AEP | Dedicated AE implementation | 312 |
-| | No implementation for an ADBE ID | 159 |
+| 24 AEP | AE effect or controller implementation | 394 |
+| | No implementation for an ADBE ID | 77 |
 | | Other unresolved IDs | 374 |
 | 3 XML | Bundled fragment | 346 |
 | | Host or layer control path | 204 |
 | | Custom Black Bars | 2 |
 
-One project accounts for 826 of the 845 AE entries. The sample cannot predict general compatibility. There are 16 registered AE match names and 15 appear in these files. Some unresolved ADBE entries are audio effects and controller properties. Treat these separately from image effects. Third-party entries include Twitch, BCC, Keylight and Deep Glow. Preserve the source data when a renderer is missing.
+One project accounts for 826 of the 845 AE entries. The sample cannot predict general compatibility. There are 26 registered AE match names and 25 appear in these files. Some unresolved ADBE entries are audio effects and controller properties. Treat these separately from image effects. Third-party entries include Twitch, BCC, Keylight and Deep Glow. Preserve the source data when a renderer is missing.
+
+## What the counts cover
+
+The 394 include 29 controls. A control contributes its keyed value to another property and has no visible output of its own. AEP records describe an effect and its parameters. They do not normally contain a copy of its renderer. XML can address a shader in the bundled reference catalog or a host operation. Appearance still requires matching coordinates, timing, color and sampling.
+
+- [Expression controls](https://helpx.adobe.com/after-effects/desktop/work-with-expressions/expression-controls/expression-controls.html) support Slider, Checkbox, Color, Point and Angle. Reference a control by its saved instance name, source ID or stack index. Read the value on this layer or a named controller layer at the current time. Duplicate names resolve to the first supported match. The snapshot precedes expression evaluation. Chained expressions, 3D Point and Layer Control remain open.
+- [Transform and Turbulent Displace](https://helpx.adobe.com/after-effects/desktop/apply-effects-and-animation-presets/list-of-effects/distort-effects.html) use the source fields, including scale linking, anchor, skew axis, sampling, pinning and evolution. The built-in wiggle controller supplies frequency and pixel amplitude. This uses deterministic local noise. Noise, displacement fields, sampling, motion blur and trajectories still need visual comparisons.
+- [Bevel Alpha](https://helpx.adobe.com/after-effects/using/perspective-effects.html) uses the alpha contour and a directional derivative. Check the cutouts in an O against the outside edges. [Color Balance (HLS)](https://helpx.adobe.com/after-effects/using/color-correction-effects.html) has separate Hue, Lightness and Saturation values. Check hue wrap, grays, alpha and the zero adjustment.
+- The 77 unmatched ADBE occurrences include 29 audio effects, 24 Warp, 11 Lumetri, six Hue/Saturation, two Upscale, and one each of Curves, FreePin3, Lens Flare, Layer Control and 3D Point. Other vendor IDs account for another 374 entries.
 
 ## Comparisons
 

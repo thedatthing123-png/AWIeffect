@@ -67,3 +67,31 @@ both the classification boundary and preservation of confident pixels.
 The synthetic cases include one-pixel dimensions, widths up to 8191, and both
 sides of the cutoffs. The two implementations agreed on the binary label of
 every sample. These checks omit image decoding, mask selection and tracking.
+
+## Motion and local corrections
+
+Run `python scripts/check_temporal_masks.py path/to/DAVIS-2017-trainval-480p.zip` with the [DAVIS dataset](https://davischallenge.org/davis2017/code.html). The checker extracts the Swift temporal cleanup from CutoutBake. In each of 12 sequences it chooses the largest first-frame instance, halves both dimensions, discards void pixels across three frames and scores six center frames. The total is 7,418,880 valid pixels per condition. For the noisy run it flips each label independently with probability 0.004 and seed 806.
+
+| Input | Initial errors | Three-frame median | Motion-aware cleanup |
+| --- | ---: | ---: | ---: |
+| Clean annotations | 0 | 9,577 | 1,618 |
+| Flipped masks | 29,878 | 10,980 | 3,128 |
+
+On noisy input the new filter corrected 7,881 misses from the median and introduced 29 regressions. This measures loss of fine detail when the object moves. It does not measure automatic selection, tracking or recovery after occlusion.
+
+New Keep and Remove gestures limit their search around the stroke. Replay mixed manual and assisted corrections in chronological order. A reopened earlier project retains the prior reach when the optional local flag is absent.
+
+Run `python scripts/check_ink_repair.py` for parallel lines and isolated lines at varied angles and gap sizes. The smallest paired round selection improved from about 0.57 F1 to 0.924 after using the incoming line tangents. Check neighboring paper and thin parallel gaps at full size. The method fills continuing strokes inside the selection. Reconstructing unseen objects and textures needs a separate model and evaluation.
+
+## Small brush benchmark
+
+Use scripts/check_smart_strokes.py with the DAVIS ZIP path. Append --held-out for a separate group of 12 sequences. Each group has 144 Keep and 144 Remove taps placed inside a simulated 8 px edge error. Count threshold crossings where the stroke corrects a mistake or damages a previously correct pixel. The new reach is 1.75 brush radii for Keep and 1.35 for Remove.
+
+| Set | Tap | Corrected | Damaged | Beyond reach + 1 px |
+| --- | --- | ---: | ---: | ---: |
+| Development | Keep | 14,173 | 1,531 | 0 |
+| Development | Remove | 10,847 | 574 | 0 |
+| Held out | Keep | 13,295 | 1,145 | 0 |
+| Held out | Remove | 10,256 | 527 | 0 |
+
+The previous 2.5 radius candidate corrected 17,666 and damaged 2,559 pixels on held-out Keep taps. We chose the tighter radius for local corrections. Longer intentional strokes can cover a larger area. Tap positions came from the annotations, so these results do not estimate the success rate of freehand corrections.

@@ -282,7 +282,7 @@ final class CutoutEngine {
             }
             // Reach: the stroke's box grown by a few brush sizes (so one stroke on an eye fills the eye, not the face).
             let local = st.localReach == true
-            let extent = local ? (st.subtract ? 1.35 : 2.5) : 4.0
+            let extent = local ? (st.subtract ? 1.35 : 1.75) : 4.0
             let reach = Int((r * extent).rounded(local ? .up : .down))
             let x0 = max(0, (pts.map(\.0).min() ?? 0) - reach), x1 = min(w - 1, (pts.map(\.0).max() ?? 0) + reach)
             let y0 = max(0, (pts.map(\.1).min() ?? 0) - reach), y1 = min(h - 1, (pts.map(\.1).max() ?? 0) + reach)
