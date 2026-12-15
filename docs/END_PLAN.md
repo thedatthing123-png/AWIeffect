@@ -234,3 +234,11 @@ These are planned features. Finish the export repair first. Keep animation edita
 - [x] Limit new assisted brush strokes locally and replay manual and assisted edits chronologically. Test small Keep/Remove taps with independent footage and thin moving mattes. Check the [illustration and brush benchmarks](ILLUSTRATION_EDGES.md) for coverage and limitations.
 - [x] Implement editable Letter Repeat in Animate, including selected graphemes, delayed spread, spacing, slide, direction, depth, per-step turn, scale, fade, per-copy overrides, retiming and a timeline lane. The render budget is 48 copies and 1,024 additional glyph draws, with whole selections only.
 - [ ] Check the editable Break Free study on the phone. Select the last E, change Motion and Copy, reverse scrub and export. Confirm glyph masks, line breaks, imported text, variable fonts and the limits on long selections. Test 3D mesh placement separately from projection on a flat text layer. Add on-canvas direction and pivot handles, isolated copies and camera-aware per-copy Z on ordinary 3D layers.
+
+### Auto Box, imported Curves and comparison checks for e2289fe
+
+- [x] Read and retain the five sampled Curves channels, draw individual edits, restore a channel and resolve the 3D Point expression vector. Check the import inventory and [comparison instructions](SOURCE_ROUTES.md).
+- [x] Rank the detected instances over the drawn box. Keep disconnected soft features on the same instance and use this for Auto Box on stills and video. The trial on labeled masks selected 428 of 429 targets. See [cutout test conditions](ILLUSTRATION_EDGES.md).
+- [x] Evaluate EfficientSAM-Ti separately on a Windows CPU. A loose box beat a single tap on average, and corrections occasionally lost the whole subject. Keep the production path on Vision while testing alternative models.
+- [x] Compare video frames for both study previews before and after audio muxing. All 108 frames matched. Reuse the displayed Art Studio filter result when committing an unchanged preview.
+- [ ] Verify unfamiliar Curves records and animated controller depth in an actual AE render. Verify one-frame subject loss, Smart brush correction, parented text and tracking recovery in a real phone export. Continue the remaining release checks above.

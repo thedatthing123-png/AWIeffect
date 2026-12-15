@@ -40,3 +40,9 @@ The 431 include 32 controls. A control contributes its keyed value to another pr
 7. Compare original and rendered frames with the same footage and fonts. Check disabled steps, preserved settings, relinking, reverse scrubs, preview and export. Log each visual difference independently of the dispatch counts.
 
 For the intended controls see Adobe's [Generate effects](https://helpx.adobe.com/after-effects/desktop/apply-effects-and-animation-presets/list-of-effects/generate-effects.html), [Keying effects](https://helpx.adobe.com/after-effects/desktop/animate-in-after-effects/work-with-keying-effects/keying-effects.html) and [Channel effects](https://helpx.adobe.com/after-effects/desktop/apply-effects-and-animation-presets/list-of-effects/channel-effects.html).
+
+## Frame comparison
+
+Run `python scripts/compare_exports.py source.mov app.mov --report comparison.json` for matching SDR renders. Use a fresh output path. Provide straight-alpha content, matching color settings, the same display orientation and raster, and identical start times. For lossy proxies, state the chosen tolerance in code levels with `--tolerance N`. For lossless reference frames keep the default zero.
+
+The check reads every video frame with FFmpeg, checks presentation timestamps within 1 ms and compares the 8-bit result over both white and black, including opacity. The report records every frame's time, maximum error, mean maximum-channel error and count of out-of-tolerance pixels. It also gives the coordinates of the largest difference. It cannot establish higher-bit-depth parity, infer an unknown color space, compare audio, or validate that controls behave alike. Use the same export setup across a reference pair and inspect the marked frames before declaring a renderer verified.
