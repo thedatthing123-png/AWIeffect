@@ -157,10 +157,12 @@ final class HomeLibraryUITests: XCTestCase {
         XCTAssertTrue(app.scrollViews["home-project-list"].waitForExistence(timeout: 5))
         filter("AWI", expect: 3)
 
-        // Video Enhance stays visibly unavailable.
-        let enhance = app.buttons["Video Enhance, coming soon"]
-        XCTAssertTrue(enhance.exists)
-        XCTAssertFalse(enhance.isEnabled)
+        let enhance = app.buttons["Video Enhance"]
+        XCTAssertTrue(enhance.isEnabled)
+        enhance.tap()
+        XCTAssertTrue(app.buttons["Files"].waitForExistence(timeout: 5))
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(enhance.waitForExistence(timeout: 5))
 
         // Row tap opens the project in the editor.
         filter("All", expect: 5)

@@ -1,0 +1,260 @@
+import SwiftUI
+import PhotosUI
+import AVKit
+
+struct VideoEnhanceStudio: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var selection: PhotosPickerItem?
+    @State private var files = false
+    @State private var clip: VideoEnhancer.Clip?
+    @State private var settings = EnhanceSettings()
+    @State private var seconds = 0.0
+    @State private var split = 0.5
+    @State private var pair: UIImage?
+    @State private var result: URL?
+    @State private var player: AVPlayer?
+    @State private var share: SharedFile?
+    @State private var job: Task<Void, Never>?
+    @State private var stage = ""
+    @State private var progress = 0.0
+    @State private var error: String?
+    @State private var token = UUID()
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    if let clip {
+                        if let player {
+                            VideoPlayer(player: player).frame(height: 290).clipShape(RoundedRectangle(cornerRadius: 16))
+                        } else if let pair {
+                            EnhanceComparison(pair: pair, split: $split)
+                        } else {
+                            Label("Choose a frame and preview the result.", systemImage: "rectangle.split.2x1")
+                                .frame(maxWidth: .infinity, minHeight: 125).glass()
+                        }
+                        controls(clip).disabled(job != nil)
+                    } else {
+                        VStack(spacing: 14) {
+                            Image(systemName: "camera.filters").font(.system(size: 44)).foregroundStyle(Theme.accentGlow)
+                            Text("Restore a finished edit").font(.title2.bold())
+                            Text("Keep the original size or upscale a smaller video. Check the result against the source before saving a new copy.")
+                                .font(.subheadline).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
+                        }.padding(.horizontal, 20).padding(.vertical, 45)
+                    }
+                    if let error { Text(error).font(.callout).foregroundStyle(Theme.warning) }
+                    HStack {
+                        PhotosPicker(selection: $selection, matching: .videos, preferredItemEncoding: .current) {
+                            Label("Photos", systemImage: "photo.on.rectangle")
+                        }
+                        Spacer()
+                        Button { files = true } label: { Label("Files", systemImage: "folder") }
+                    }.padding().glass().disabled(job != nil)
+                }.padding()
+            }
+            .background(Theme.shell.ignoresSafeArea())
+            .navigationTitle("Video Enhance").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+            .safeAreaInset(edge: .bottom) { footer }
+        }
+        .onChange(of: selection) { _, item in
+            guard let item else { return }
+            load {
+                guard let file = try await item.loadTransferable(type: PickedMovie.self) else { throw VideoEnhancer.Failure.source }
+                return file.url
+            }
+            selection = nil
+        }
+        .fileImporter(isPresented: $files, allowedContentTypes: [.movie]) { chosen in
+            guard case .success(let source) = chosen else { return }
+            load {
+                let access = source.startAccessingSecurityScopedResource()
+                defer { if access { source.stopAccessingSecurityScopedResource() } }
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                    .appendingPathExtension(source.pathExtension)
+                do { try FileManager.default.copyItem(at: source, to: url) }
+                catch { try? FileManager.default.removeItem(at: url); throw error }
+                return url
+            }
+        }
+        .sheet(item: $share) { item in ActivitySheet(items: [item.url]) }
+        .onChange(of: settings) { _, _ in if job == nil { invalidate() } }
+        .onDisappear {
+            job?.cancel()
+            invalidate()
+            if let clip { try? FileManager.default.removeItem(at: clip.url) }
+        }
+    }
+
+    private func controls(_ clip: VideoEnhancer.Clip) -> some View {
+        VStack(spacing: 14) {
+            HStack {
+                Text("Preview frame").font(.subheadline)
+                Spacer()
+                Text(String(format: "%.2f s", seconds)).monospacedDigit()
+            }
+            Slider(value: $seconds, in: 0...max(0.001, clip.duration - 0.1))
+                .onChange(of: seconds) { _, _ in if job == nil { invalidate() } }
+                .accessibilityLabel("Preview time")
+            Picker("Output size", selection: $settings.doubleSize) {
+                Text("Original").tag(false)
+                if clip.canDouble { Text("2×").tag(true) }
+            }.pickerStyle(.segmented)
+            if clip.hardware && clip.canDouble && !settings.doubleSize {
+                Toggle("Reconstruct at 2× then downsample", isOn: $settings.reconstruct)
+                    .font(.subheadline)
+            }
+            let factor = settings.doubleSize ? 2 : 1
+            let method = settings.doubleSize ? (clip.hardware ? "Apple super resolution" : "Lanczos resize") : (settings.reconstruct ? "Super resolution to original" : "Native resolution")
+            let portrait = abs(clip.transform.b) > 0.5
+            let width = (portrait ? clip.height : clip.width) * factor
+            let height = (portrait ? clip.width : clip.height) * factor
+            Text("\(width) × \(height)  ·  \(method)  ·  SDR")
+                .font(.caption).foregroundStyle(Theme.textDim)
+            Divider()
+            row("Denoise", $settings.noise)
+            row("Fine detail", $settings.detail)
+            row("Local contrast", $settings.texture)
+            row("Halo protection", $settings.protection)
+            HStack {
+                Text("Reduce detail if outlines shimmer.").font(.caption).foregroundStyle(Theme.textDim)
+                Spacer()
+                Button("Reset") { settings = EnhanceSettings() }
+            }
+        }.padding(14).glass()
+    }
+
+    private func row(_ name: String, _ value: Binding<Double>) -> some View {
+        VStack(spacing: 1) {
+            HStack {
+                Text(name)
+                Spacer()
+                Text(value.wrappedValue, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+            }.font(.subheadline)
+            Slider(value: value).accessibilityLabel(name)
+        }
+    }
+
+    @ViewBuilder private var footer: some View {
+        if job != nil {
+            HStack(spacing: 16) {
+                if stage == "Rendering" { ProgressView(stage, value: progress) }
+                else { ProgressView(); Text(stage); Spacer() }
+                Button("Cancel") { job?.cancel() }
+            }.padding().background(Theme.surface)
+        } else if let clip {
+            HStack {
+                Button("Preview") { process(clip, preview: true) }.buttonStyle(.bordered)
+                Spacer()
+                if let result {
+                    Button("Save or Share") { share = SharedFile(url: result) }.buttonStyle(.borderedProminent)
+                } else {
+                    Button("Render Video") { process(clip, preview: false) }.buttonStyle(.borderedProminent)
+                }
+            }.padding().background(Theme.surface)
+        }
+    }
+
+    private func invalidate() {
+        player?.pause()
+        player = nil
+        pair = nil
+        if let result { try? FileManager.default.removeItem(at: result) }
+        result = nil
+    }
+
+    private func load(_ copy: @escaping @Sendable () async throws -> URL) {
+        guard job == nil else { return }
+        stage = "Reading clip"
+        error = nil
+        job = Task {
+            defer { job = nil }
+            do {
+                let url = try await copy()
+                do {
+                    try Task.checkCancellation()
+                    let info = try await VideoEnhancer.Clip.read(url)
+                    try Task.checkCancellation()
+                    invalidate()
+                    if let clip { try? FileManager.default.removeItem(at: clip.url) }
+                    clip = info
+                    seconds = min(info.duration * 0.25, max(0, info.duration - 0.1))
+                    if !info.canDouble { settings.doubleSize = false }
+                    settings.reconstruct = info.canDouble && info.hardware
+                } catch { try? FileManager.default.removeItem(at: url); throw error }
+            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            if !Task.isCancelled, error == nil, let clip {
+                await render(clip, preview: true)
+            }
+        }
+    }
+
+    private func process(_ clip: VideoEnhancer.Clip, preview: Bool) {
+        guard job == nil else { return }
+        job = Task { await render(clip, preview: preview); job = nil }
+    }
+
+    private func render(_ clip: VideoEnhancer.Clip, preview: Bool) async {
+        let id = UUID()
+        token = id
+        player?.pause()
+        error = nil
+        progress = 0
+        stage = preview ? "Preparing comparison" : "Rendering"
+        defer { token = UUID() }
+        do {
+            let url = try await VideoEnhancer.run(clip, settings: settings, previewAt: preview ? seconds : nil) { fraction in
+                Task { @MainActor in
+                    guard token == id else { return }
+                    progress = fraction
+                    if fraction >= 0.97 { stage = "Finishing" }
+                }
+            }
+            if Task.isCancelled { try? FileManager.default.removeItem(at: url); return }
+            if preview {
+                defer { try? FileManager.default.removeItem(at: url) }
+                guard let image = UIImage(contentsOfFile: url.path) else { throw VideoEnhancer.Failure.buffer }
+                pair = image
+                player = nil
+            } else {
+                result = url
+                player = AVPlayer(url: url)
+            }
+        } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+    }
+}
+
+private struct EnhanceComparison: View {
+    let pair: UIImage
+    @Binding var split: Double
+    var body: some View {
+        VStack(spacing: 8) {
+            if let cg = pair.cgImage {
+                let w = cg.width / 2, h = cg.height
+                if let before = cg.cropping(to: CGRect(x: 0, y: 0, width: w, height: h)),
+                   let after = cg.cropping(to: CGRect(x: w, y: 0, width: w, height: h)) {
+                    Image(decorative: after, scale: 1).resizable().scaledToFit()
+                        .overlay {
+                            GeometryReader { box in
+                                let x = box.size.width * CGFloat(split)
+                                Image(decorative: before, scale: 1).resizable()
+                                    .mask(alignment: .leading) { Rectangle().frame(width: x) }
+                                Rectangle().fill(.white).frame(width: 1).offset(x: x)
+                            }
+                        }
+                        .frame(maxHeight: 330).clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+            }
+            HStack {
+                Text("Original")
+                Slider(value: $split).accessibilityLabel("Comparison divider")
+                Text("Enhanced")
+            }.font(.caption.weight(.medium))
+        }
+    }
+}
+

@@ -1,4 +1,6 @@
 import XCTest
+import UIKit
+import CoreImage
 import AVFoundation
 import Metal
 @testable import AWIeffect
@@ -41,6 +43,58 @@ final class ExportTests: XCTestCase {
         let url = try await Exporter().export(project: p, settings: settings, mediaURL: media) { last = $0 }
         XCTAssertEqual(last, 1, accuracy: 0.02, "progress never reached 100%")
         return url
+    }
+
+    func testEnhanceRestrainsEdgeHalosAndKeepsFlatFields() throws {
+        let w = 128, h = 32
+        var bytes = [UInt8](repeating: 255, count: w * h * 4)
+        for i in 0..<(w * h) {
+            let x = i % w
+            let level: UInt8 = x < 60 ? 62 : (x < 68 ? 198 : 92)
+            for channel in 0..<3 { bytes[i * 4 + channel] = level }
+        }
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let source = CIImage(bitmapData: Data(bytes), bytesPerRow: w * 4, size: CGSize(width: w, height: h),
+                             format: .RGBA8, colorSpace: space)
+        var settings = EnhanceSettings()
+        settings.noise = 0
+        settings.detail = 1
+        settings.texture = 1
+        settings.protection = 1
+        let image = settings.restore(source)
+        XCTAssertEqual(image.extent, source.extent)
+        var pixels = bytes
+        CIContext().render(image, toBitmap: &pixels, rowBytes: w * 4, bounds: image.extent, format: .RGBA8, colorSpace: space)
+        for x in 0..<w {
+            let i = (16 * w + x) * 4
+            let value = Int(pixels[i])
+            XCTAssertTrue((60...200).contains(value))
+            if x < 58 || x > 69 { XCTAssertLessThanOrEqual(abs(value - Int(bytes[i])), 2) }
+        }
+    }
+
+    func testEnhancePreviewAndDeliveryPreserveAudioDurationAndDimensions() async throws {
+        let (p, media) = try project(withAudio: true)
+        let source = try await export(p, media, ExportSettings())
+        defer { try? FileManager.default.removeItem(at: source) }
+        let clip = try await VideoEnhancer.Clip.read(source)
+        for factor in [1, 2] {
+            var settings = EnhanceSettings()
+            settings.doubleSize = factor == 2
+            let preview = try await VideoEnhancer.run(clip, settings: settings, previewAt: 0.5) { _ in }
+            defer { try? FileManager.default.removeItem(at: preview) }
+            let pair = try XCTUnwrap(UIImage(contentsOfFile: preview.path)?.cgImage)
+            XCTAssertEqual(pair.width, clip.width * factor * 2)
+            XCTAssertEqual(pair.height, clip.height * factor)
+            let movie = try await VideoEnhancer.run(clip, settings: settings) { _ in }
+            defer { try? FileManager.default.removeItem(at: movie) }
+            let output = try await VideoEnhancer.Clip.read(movie)
+            XCTAssertEqual(output.width, clip.width * factor)
+            XCTAssertEqual(output.height, clip.height * factor)
+            XCTAssertEqual(output.duration, clip.duration, accuracy: 1.0 / 30)
+            let audio = try await AVURLAsset(url: movie).loadTracks(withMediaType: .audio)
+            XCTAssertEqual(audio.count, 1)
+        }
     }
 
     func testExportWithMusicFinishesWithBothTracks() async throws {

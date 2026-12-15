@@ -8,6 +8,7 @@ struct HomeView: View {
     @State private var openingID: UUID?
     @State private var projects: [ProjectSummary] = []
     @State private var showCreate = false
+    @State private var showEnhance = false
     @State private var pendingDelete: ProjectSummary?
     @State private var renameTarget: ProjectSummary?
     @State private var renameText = ""
@@ -108,6 +109,7 @@ struct HomeView: View {
             }
         } message: { Text("They move to Recently Deleted for 30 days, where you can restore them.") }
 
+        .fullScreenCover(isPresented: $showEnhance) { VideoEnhanceStudio() }
         .sheet(item: $shareFile) { f in ActivitySheet(items: [f.url]) }
         .sheet(isPresented: Binding(get: { !shareFiles.isEmpty }, set: { if !$0 { shareFiles = [] } })) { ActivitySheet(items: shareFiles) }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.aep, .xml, UTType(filenameExtension: "awi") ?? .data, .data]) { result in
@@ -249,35 +251,25 @@ struct HomeView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Create New Project")
-            // Video Enhance has no destination yet (END_PLAN), so it stays visibly unavailable.
-            dockItem("Video Enhance", icon: "film", active: false, soon: true) {}
-                .disabled(true)
+            dockItem("Video Enhance", icon: "film", active: false) { showEnhance = true }
         }
         .padding(.top, 6).padding(.bottom, 2)
         .background(Theme.background.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Rectangle().fill(Theme.stroke).frame(height: 1) }
     }
 
-    private func dockItem(_ title: String, icon: String, active: Bool, soon: Bool = false, action: @escaping () -> Void) -> some View {
+    private func dockItem(_ title: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 5) {
                 Image(systemName: active ? icon + ".fill" : icon).font(.system(size: 22, weight: .medium))
                     .frame(height: 28)
-                    .overlay(alignment: .topTrailing) {
-                        if soon {
-                            Text("SOON").font(.system(size: 8, weight: .heavy)).foregroundStyle(Theme.text)
-                                .padding(.horizontal, 4).padding(.vertical, 1)
-                                .background(Capsule().fill(Theme.raised)).overlay(Capsule().stroke(Theme.stroke))
-                                .fixedSize().offset(x: 22, y: -4)
-                        }
-                    }
                 Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .foregroundStyle(active ? Theme.accentGlow : Theme.textDim.opacity(soon ? 0.7 : 1))
+            .foregroundStyle(active ? Theme.accentGlow : Theme.textDim)
             .frame(maxWidth: .infinity, minHeight: 50).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(soon ? "\(title), coming soon" : title)
+        .accessibilityLabel(title)
     }
 
     private var emptyState: some View {

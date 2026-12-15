@@ -29,7 +29,7 @@ SCOPES = {
     'spatial-light': ['RelightStudioTests', 'ThreeDTests', 'EditorPolishUITests', 'Model3DSceneTests', 'Text3DTests'],
     'motion-rig': ['AnimationTimingTests', 'AnimationTimingUITests', 'ArtworkRigTests', 'RigOverhaulTests',
                    'RigAuthoringUITests', 'PhysicsModelTests', 'ThreeDTests', 'PriorityEditingTests'],
-    'home': ['RenewMediaTests', 'HomeLibraryUITests', 'SourceProjectImportTests'],
+    'home': ['RenewMediaTests', 'HomeLibraryUITests', 'SourceProjectImportTests', 'ExportTests'],
     'ui-remaster': ['HomeLibraryUITests', 'EditorPolishUITests', 'AnimationTimingTests',
                     'AnimationTimingUITests', 'InlineToolsUITests', 'DrawStudioTests', 'RigAuthoringUITests',
                     'TextWorkspaceUITests', 'AWIeffectUITests', 'ExportTests', 'StabilityUITests',
