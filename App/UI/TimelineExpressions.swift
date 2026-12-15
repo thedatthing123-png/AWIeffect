@@ -35,6 +35,10 @@ extension ExpressionResolver {
             ]
             var entry = transform
             entry["transform"] = transform
+            if !l.effects.isEmpty {
+                let controls = sourceProperties(l, time: time)
+                if !controls.isEmpty { entry["__controls"] = controls }
+            }
             entry["name"] = l.name
             entry["index"] = i + 1
             entry["inPoint"] = l.inPoint

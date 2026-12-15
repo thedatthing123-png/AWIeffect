@@ -93,6 +93,11 @@ enum ImportedEffectRenderers {
     // Entries are exact source IDs, with source defaults and units. Shared GPU
     // primitives are independent of the AWI effect browser and its defaults.
     private static let aeDefinitions: [String: EffectDefinition] = [
+        "ADBE Slider Control": control("ADBE Slider Control", "Slider Control", .number("value", "Slider", 0, -1000000, 1000000, ae: 1, scrubTravel: 200)),
+        "ADBE Angle Control": control("ADBE Angle Control", "Angle Control", .angle("value", "Angle", 0, ae: 1)),
+        "ADBE Point Control": control("ADBE Point Control", "Point Control", .point("value", "Point", Vec2(0.5, 0.5), ae: 1)),
+        "ADBE Checkbox Control": control("ADBE Checkbox Control", "Checkbox Control", .toggle("value", "Checkbox", false, ae: 1)),
+        "ADBE Color Control": control("ADBE Color Control", "Color Control", .color("value", "Color", RGBA(1,0,0,1), ae: 1)),
         "ADBE 4ColorGradient": aeFourColor,
         "ADBE Minimax": aeMinimax,
         "ADBE Linear Color Key2": aeLinearKey,

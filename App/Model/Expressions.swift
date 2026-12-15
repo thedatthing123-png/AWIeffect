@@ -131,12 +131,40 @@ final class ExpressionEngine {
     /// JS prelude implementing AE's expression API on top of the native hooks.
     static let prelude = #"""
     var __seedOverride = null, __timeless = false, __rng = null, __rngKey = null;
+    // Snapshot the source controls once per frame in the host and resolve
+    // by layer, effect and field. An absent name must never fall through to
+    // a same-named native effect or a different property.
+    function __sourceEffect(layer, name) {
+        var rows = (layer && layer.__controls) || [];
+        var row = rows.find(function (item) {
+            return typeof name === "number" ? item.index === name : item.name === name;
+        });
+        if (!row) row = rows.find(function (item) { return item.id === name; });
+        if (!row) throw new Error("No source effect " + name);
+        function read(field) {
+            var key = (typeof field === "number" ? "i:" : "n:") + field;
+            if (!Object.prototype.hasOwnProperty.call(row.fields, key)) throw new Error("No source control " + field);
+            var v = row.fields[key];
+            if (Array.isArray(v)) {
+                var a = v.slice();
+                Object.defineProperty(a, "value", {get: function() { return this.slice(); }});
+                return a;
+            }
+            return v;
+        }
+        read.property = read;
+        return read;
+    }
+    Object.defineProperty(Number.prototype, "value", {get: function() { return this.valueOf(); }, configurable: true});
+    function effect(name) { return __sourceEffect(__layersByIndex[index - 1], name); }
     function __run() {
+        thisLayer.effect = effect;
         // Same frame + same property = same random numbers, like AE: restart the stream every evaluation.
         __rng = null; __rngKey = null; __seedOverride = null; __timeless = false;
         thisComp.layer = function (n) {
             var L = (typeof n === "number") ? __layersByIndex[n - 1] : __layers[n];
             if (!L) throw new Error("No layer " + (typeof n === "number" ? n : "named \"" + n + "\""));
+            L.effect = function(name) { return __sourceEffect(L, name); };
             return L;
         };
         // Fresh scope per evaluation; `eval` returns the value of the last statement, like AE.
@@ -320,7 +348,9 @@ enum ExpressionResolver {
         guard hasExpressions(project) else { return project }
         var p = project
         let engine = ExpressionEngine.shared
-        let refs = layerReferences(project, time: time)
+        // The built-in source wiggle path never enters JS. Build layer and
+        // effect snapshots only when the first JS expression needs them.
+        lazy var refs = layerReferences(project, time: time)
         for i in p.layers.indices {
             let l = p.layers[i]
             func scope(_ salt: String) -> ExpressionScope {

@@ -714,7 +714,18 @@ enum AEPImporter {
     static func importEffect(_ effect: AEProp, timebase: Double, layerStart: Double, layer: String, report: inout ImportReport) -> EffectInstance {
         let match = effect.matchName
         let adapter = ImportedEffectRenderers.afterEffects(match)
-        let displayName = adapter?.name ?? PluginSwap.lookup(match)?.plugin ?? match
+        // An effect instance may be renamed ("Beat" instead of "Slider Control").
+        // Keep the authored title for pick-whip references without changing its ID.
+        func title(_ chunk: RIFXChunk?) -> String? {
+            guard let chunk, chunk.data.count >= 8, chunk.data.prefix(4).elementsEqual("Utf8".utf8) else { return nil }
+            let length = Int(chunk.u32(4))
+            guard length > 0, length <= 4096, length <= chunk.data.count - 8 else { return nil }
+            let name = String(decoding: chunk.data.dropFirst(8).prefix(length).prefix { $0 != 0 }, as: UTF8.self)
+            return name.isEmpty || name == "-_0_/-" ? nil : name
+        }
+        let custom = title(effect.sourceChunk?.child("tdgp")?.child("tdsn"))
+        let source = title(effect.sourceChunk?.child("fnam"))
+        let displayName = custom ?? source ?? adapter?.name ?? PluginSwap.lookup(match)?.plugin ?? match
         var instance = adapter.map { effectInstance($0, from: effect, timebase: timebase, layerStart: layerStart) }
             ?? EffectInstance(typeID: ImportedEffectRenderers.afterEffectsTypeID(match), params: [:])
         instance.typeID = ImportedEffectRenderers.afterEffectsTypeID(match)

@@ -2,6 +2,52 @@ import XCTest
 @testable import AWIeffect
 
 final class SourceProjectImportTests: XCTestCase {
+    func testSourceExpressionControlsResolveByLayerNameAndStackIndex() throws {
+        var p = Project.new(name: "Pick whip", width: 640, height: 360, fps: 60, duration: 2, background: .black)
+        var rig = p.makeLayer(name: "Timing", content: .solid, size: Vec2(320, 180))
+        var art = p.makeLayer(name: "Ink", content: .solid, size: Vec2(30, 40))
+        func effect(_ name: String) -> EffectInstance {
+            var report = ImportReport()
+            return AEPImporter.importEffect(AEProp(matchName: "ADBE " + name + " Control", kind: .group([])),
+                                            timebase: 24576, layerStart: 0, layer: "Timing", report: &report)
+        }
+        var slider = effect("Slider")
+        slider.imported?.displayName = "Beat"
+        var amount = Animated(0.0)
+        amount.insertKeyframe(Keyframe(time: 0, value: 10))
+        amount.insertKeyframe(Keyframe(time: 1, value: 90))
+        slider.params["value"] = .number(amount)
+        var duplicate = effect("Slider")
+        duplicate.imported?.displayName = "Beat"
+        duplicate.params["value"] = .number(Animated(3.0))
+        var point = effect("Point")
+        point.params["value"] = .point(Animated(Vec2(0.25,0.75)))
+        var check = effect("Checkbox")
+        check.params["value"] = .toggle(true)
+        var color = effect("Color")
+        color.params["value"] = .color(Animated(RGBA(0.1,0.5,0.2,1)))
+        var angle = effect("Angle")
+        angle.params["value"] = .number(Animated(37))
+        rig.effects = [slider, duplicate, point, check, color, angle]
+        rig.transform.rotation.expression = #"effect("Beat")("Slider").value + thisLayer.effect(2)(1)"#
+        art.transform.position.expression = #"thisComp.layer("Timing").effect("Point Control")("Point")"#
+        art.transform.opacity.expression = #"thisComp.layer(1).effect("Beat")(1)"#
+        art.transform.rotation.expression = #"thisComp.layer("Timing").effect(4)(1) ? thisComp.layer(1).effect(6)("Angle") : -1"#
+        art.fill.expression = #"thisComp.layer("Timing").effect("Color Control")("Color").value"#
+        p.layers = [rig, art]
+        let copy = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+        let evaluated = ExpressionResolver.resolve(copy, time: 0.5)
+        XCTAssertEqual(evaluated.layers[0].transform.rotation.value(at: 0.5), 53, accuracy: 0.001)
+        let title = evaluated.layers[1]
+        XCTAssertEqual(title.transform.position.value(at: 0.5), Vec2(80,135))
+        XCTAssertEqual(title.transform.opacity.value(at: 0.5), 50, accuracy: 0.001)
+        XCTAssertEqual(title.transform.rotation.value(at: 0.5), 37, accuracy: 0.001)
+        XCTAssertEqual(title.fill.value(at: 0.5).g, 0.5, accuracy: 0.001)
+        XCTAssertEqual(ExpressionResolver.resolve(copy, time: 1).layers[1].transform.opacity.value(at: 1), 90)
+        XCTAssertEqual(copy.layers[0].effects[0].number("value", 0), 10)
+        XCTAssertTrue(copy.layers[1].transform.opacity.hasActiveExpression)
+    }
+
     func testImportedTextRepeatFollowsOnlyLastEAcrossSaveRetimeAnd3D() throws {
         let xml = """
         <scene width="1080" height="1080" fps="60" totalTime="2000">
