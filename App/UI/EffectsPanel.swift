@@ -564,6 +564,7 @@ struct EffectsPanel: View {
                 let shown = EffectStackR4.resolved(e, at: state.currentTime) ?? e
                 ForEach(def.params.filter { pd in
                     guard def.id != EffectRegistry.grade.id else { return false }
+                    if def.id == "awi.edgeCurrent", (pd.id == "spill" || pd.id == "halo") { return shown.bool("filament") }
                     if def.id == "awi.impactGlass" { return EffectRegistry.glassControlVisible(pd.id, in: shown) }
                     guard ReferenceFragmentControls.isVisible(pd.id, effect: shown, time: state.currentTime) else { return false }
                     if def.id == MotionTrail.id && (pd.id == "middleColor" || pd.id == "middlePosition") {
@@ -689,7 +690,9 @@ struct ParamRow: View {
     @ViewBuilder private func control(t: Double) -> some View {
         switch def.kind {
         case .number(let lo, let hi, let step, let unit):
-            ValueScrubber(value: effect.number(def.id, t), range: lo...hi, step: step, unit: unit,
+            let isGlow = effect.typeID == "awi.edgeCurrent" && (def.id == "spill" || def.id == "halo")
+            let initial = isGlow && effect.value(def.id) == nil ? def.defaultValue.number(at:t) : effect.number(def.id,t)
+            ValueScrubber(value: initial, range: lo...hi, step: step, unit: unit,
                           onBegin: { state.beginEdit("Edit \(def.name)") },
                           onChange: { setNumber($0) }, onEnd: { state.endEdit() }, precisionTravel: def.scrubTravel, controlHeight: 44)
                 .accessibilityIdentifier("effect-param-\(effect.typeID)-\(def.id)")
@@ -980,6 +983,7 @@ private struct EffectAuditionPanel: View {
 
     private var controls: [ParamDef] {
         definition.params.filter { param in
+            if definition.id == "awi.edgeCurrent", (param.id == "spill" || param.id == "halo") { return draft.bool("filament") }
             if definition.id == "awi.impactGlass", !EffectRegistry.glassControlVisible(param.id, in: draft) { return false }
             switch param.kind {
             case .number(let min, let max, _, _): return min < max

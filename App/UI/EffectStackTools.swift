@@ -89,6 +89,11 @@ extension EditorState {
                     e.params[param.id] = param.defaultValue
                 }
             }
+            if key == "filament", case .toggle(true) = asParam, e.typeID == "awi.edgeCurrent" {
+                for param in EffectRegistry.edgeCurrent.params where e.params[param.id] == nil {
+                    e.params[param.id] = param.defaultValue
+                }
+            }
             e.params[key] = asParam
         }
         endEdit()

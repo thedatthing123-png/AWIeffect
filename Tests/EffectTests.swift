@@ -46,6 +46,44 @@ final class EffectTests: XCTestCase {
         XCTAssertEqual(state.project.layers[1].effects,[old])
     }
 
+    func testEdgeCurrentRespectsCountersAndNegativeSpace() throws {
+        let r = try renderer()
+        let definition = EffectRegistry.edgeCurrent
+        var e = definition.makeInstance()
+        e.params["spill"] = .number(Animated(0.0))
+        e.params["speed"] = .number(Animated(1.0))
+        var p = EffectThumbnails.previewProject(effect:e)
+        p.background = RGBA(0,0,0,0)
+        var raw = p
+        raw.layers[0].effects = []
+        func bytes(_ shot:Project,_ t:Double) throws -> [UInt8] {
+            try XCTUnwrap(r.renderPixels(project:shot,time:t,preserveAlpha:true,mediaURL:{ URL(fileURLWithPath:$0) })).rgba
+        }
+        let clean = try bytes(raw,0)
+        let gaps = stride(from:3,to:clean.count,by:4).filter { clean[$0] == 0 }
+        XCTAssertFalse(gaps.isEmpty)
+        XCTAssertTrue(clean.indices.contains { $0%4 == 3 && clean[$0] > 220 })
+        let baseAlpha = stride(from:3,to:clean.count,by:4).map { clean[$0] }
+        var insideChanged = false, hasBloom = false
+        for i in 0..<24 {
+            try autoreleasepool {
+                let time = Double(i)/24
+                let hard = try bytes(p,time)
+                let alpha = stride(from:3,to:hard.count,by:4).map { hard[$0] }
+                XCTAssertTrue(alpha == baseAlpha,"Filament changed the glyph silhouette at sample \(i)")
+                if diff(hard,clean)>0.01 { insideChanged = true }
+                var lit = p
+                lit.layers[0].effects[0].params["spill"] = .number(Animated(58.0))
+                let bloom = try bytes(lit,time)
+                let maxOutside = gaps.reduce(UInt8(0)) { max($0,bloom[$1]) }
+                XCTAssertLessThanOrEqual(maxOutside,150,"Hot spike outside the original glyphs")
+                if maxOutside > 2 { hasBloom = true }
+            }
+        }
+        XCTAssertTrue(insideChanged)
+        XCTAssertTrue(hasBloom)
+    }
+
     func testImpactGlassCoverageAndFractureHold() throws {
         let r = try renderer()
         var e = EffectRegistry.impactGlass.makeInstance()

@@ -15,9 +15,15 @@ extension EffectRegistry {
             .number("width", "Edge Width", 7, 1, 60, unit: "px"),
             .number("intensity", "Intensity", 100, 0, 300, unit: "%"),
             .color("tint", "Light Color", RGBA(0.66, 0.88, 1)),
-            .toggle("filament", "Filament & Bloom", true)
+            .toggle("filament", "Filament & Bloom", true),
+            .number("spill", "Light Spill", 58, 0, 100, unit:"%"),
+            .number("halo", "Glow Radius", 6, 1, 32, step:0.1, unit:"px")
         ],
-        margin: { effect, time in effect.value("width")?.number(at: time) ?? 7 },
+        margin: { effect, time in
+            let width = effect.value("width")?.number(at: time) ?? 7
+            guard effect.bool("filament") else { return width }
+            return max(width,min(32,effect.value("halo")?.number(at:time) ?? 6)+1)
+        },
         stage: .pixels { context in
             let amount = effectNumber(context, "intensity", 100) / 100
             guard amount > 0 else { return context.input }
@@ -33,7 +39,26 @@ extension EffectRegistry {
             params.c = tint.simd
             params.b.z = context.effect.bool("filament") ? 1 : 0
             params.b.w = effectNumber(context,"speed",0.55) < 0 ? -1 : 1
-            return renderRemadeEffect("fxEdgeCurrent", context, params)
+            guard params.b.z > 0 else { return renderRemadeEffect("fxEdgeCurrent", context, params) }
+            params.d.x = Float(effectNumber(context,"spill",58)/100)
+            params.d.y = Float(effectNumber(context,"halo",6)*context.unit)
+            let w = context.width, h = context.height
+            let emitter = context.pool.acquire(width:w,height:h,format:.r16Float)
+            guard emitter.width == w, emitter.height == h else { return context.input }
+            context.gpu.run("fxEdgeEmitter",context.cb,textures:[context.input,emitter],params:params,grid:emitter)
+            var diffuse = emitter
+            if params.d.x > 0 {
+                let horizontal = context.pool.acquire(width:w,height:h,format:.r16Float)
+                if horizontal.width == w, horizontal.height == h {
+                    context.gpu.run("fxEdgeSpillX",context.cb,textures:[emitter,horizontal],params:params,grid:horizontal)
+                    diffuse = horizontal
+                } else { params.d.x = 0 }
+            }
+            let result = context.temp()
+            guard result.width == w, result.height == h else { return context.input }
+            context.gpu.run("fxEdgeFinish",context.cb,textures:[context.input,emitter,diffuse,result],
+                            params:params,grid:result)
+            return result
         })
 
     static let syncRoll = EffectDefinition(

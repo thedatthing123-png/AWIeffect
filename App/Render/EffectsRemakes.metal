@@ -27,29 +27,6 @@ kernel void fxEdgeCurrent(texture2d<half, access::sample> input [[texture(0)]],
         float2(0.7071, 0.7071), float2(-0.7071, 0.7071),
         float2(-0.7071, -0.7071), float2(0.7071, -0.7071)
     };
-    if (p.b.z > 0) {
-        // Coverage on concentric rings gives a narrow hot edge, a softer
-        // reflected shoulder and a diffuse lobe without blurring the artwork.
-        float3 coverage = float3(0);
-        for (uint k=0;k<8;k++) {
-            float2 ray = directions[k]*radius;
-            float3 a = float3(input.sample(sampleEdge,uv+ray*max(.12f,.85f/max(p.b.x,1.f))).a,
-                              input.sample(sampleEdge,uv+ray*.42f).a,
-                              input.sample(sampleEdge,uv+ray).a);
-            coverage += abs(a-src.a)*.125f;
-        }
-        float run = (fract(bearing-p.a.z+.5f)-.5f)*p.b.w/p.a.w;
-        float head = exp(-21.f*(run-.36f)*(run-.36f));
-        float pulse = (1.f-smoothstep(.46f,1.f,abs(run)))*(.48f+.29f*run+.8f*head);
-        float energy = p.b.y*p.c.a*pulse;
-        float core = saturate(coverage.x*3.7f*energy);
-        float haze = saturate(dot(coverage.yz,float2(1.28f,.66f))*energy);
-        float3 tint = mix(p.c.rgb,float3(1),.45f*head);
-        float3 light = saturate(p.c.rgb*haze + tint*core);
-        float opacity = (1.f-src.a)*saturate(core+haze);
-        output.write(half4(float4(src.rgb + light*(1.f-src.rgb),src.a+opacity)),gid);
-        return;
-    }
     float low = src.a;
     float high = src.a;
     for (uint index = 0; index < 8; ++index) {
@@ -63,6 +40,84 @@ kernel void fxEdgeCurrent(texture2d<half, access::sample> input [[texture(0)]],
     const float inner = saturate((src.a - low) * intensity);
     const float3 lit = src.rgb + (src.a - min(src.rgb, src.a)) * saturate(p.c.rgb * inner);
     output.write(half4(float4(lit + p.c.rgb * outer, src.a + outer)), gid);
+}
+
+// The light source is a *covered* edge. Sampling the absolute alpha
+// difference at the output pixel lets a hard beam form in an empty counter
+// or between two nearby letters. Emit on the ink, then diffuse its light.
+kernel void fxEdgeEmitter(texture2d<half, access::sample> image [[texture(0)]],
+                          texture2d<half, access::write> out [[texture(1)]],
+                          constant EffectParams& p [[buffer(0)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= out.get_width() || gid.y >= out.get_height()) return;
+    constexpr sampler s(coord::pixel,address::clamp_to_zero,filter::linear);
+    float2 xy = float2(gid)+.5f;
+    float alpha = float(image.sample(s,xy).a);
+    float2 v = xy-p.a.xy;
+    float angle = dot(v,v)<.00001f ? 0.f : atan2(v.y,v.x)*.15915494309f;
+    float u = (fract(angle-p.a.z+.5f)-.5f)*p.b.w/p.a.w;
+    if (alpha<=0.f || abs(u)>=1.f) { out.write(half4(0),gid); return; }
+    // Approximate a one-sided erosion with a soft knee. Use both maximum
+    // and mean exposure so diagonals, curves and thin stems stay connected.
+    const float2 dirs[] = {float2(1,0),float2(.707107f,.707107f),float2(0,1),float2(-.707107f,.707107f)};
+    float radius = max(1.f,.205f*p.b.x);
+    float peak = 0.f, total = 0.f;
+    for (uint i=0;i<4;i++) {
+        float2 d = radius*dirs[i];
+        float2 gap = saturate(alpha-float2(image.sample(s,xy+d).a,image.sample(s,xy-d).a));
+        total += gap.x+gap.y;
+        peak = max(peak,max(gap.x,gap.y));
+    }
+    float coverage = min(alpha,.69f*peak+.127f*total);
+    float head = exp(-21.f*(u-.36f)*(u-.36f));
+    float pulse = (1.f-smoothstep(.46f,1.f,abs(u)))*(.49f+.29f*u+.82f*head);
+    // Fade the direction singularity inside the pivot's subpixel footprint.
+    float beam = pulse*smoothstep(.35f,2.15f,length(v));
+    float hot = min(alpha,coverage*beam*p.b.y*p.c.a*1.35f);
+    out.write(half4(half(hot),0,0,0),gid);
+}
+
+// Compact separable lobe, adjacent texels combined by the hardware sampler.
+// Only the scalar emitter is filtered. Original RGB and type stay sharp.
+inline float edgeSpill(texture2d<half,access::sample> source,float2 pos,float2 axis,float width) {
+    constexpr sampler s(coord::pixel,address::clamp_to_zero,filter::linear);
+    float r = clamp(width,1.5f,32.f);
+    float sum = float(source.sample(s,pos).r), norm = 1.f;
+    for (float x=1.f;x<r;x+=2.f) {
+        float2 t = float2(x,x+1.f)/r;
+        float2 w = saturate(1.f-t*t);
+        w = w*w*w;
+        float pair = w.x+w.y;
+        float2 d = axis*(x+w.y/max(1.e-7f,pair));
+        sum += pair*(float(source.sample(s,pos+d).r)+float(source.sample(s,pos-d).r));
+        norm += 2.f*pair;
+    }
+    return sum/norm;
+}
+
+kernel void fxEdgeSpillX(texture2d<half,access::sample> emitter [[texture(0)]],
+                         texture2d<half,access::write> output [[texture(1)]],
+                         constant EffectParams& p [[buffer(0)]],
+                         uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x>=output.get_width() || gid.y>=output.get_height()) return;
+    float x = edgeSpill(emitter,float2(gid)+.5f,float2(1,0),p.d.y);
+    output.write(half4(half(x),0,0,0),gid);
+}
+
+kernel void fxEdgeFinish(texture2d<half,access::read> image [[texture(0)]],
+                         texture2d<half,access::read> emitter [[texture(1)]],
+                         texture2d<half,access::sample> diffuse [[texture(2)]],
+                         texture2d<half,access::write> output [[texture(3)]],
+                         constant EffectParams& p [[buffer(0)]],
+                         uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x>=output.get_width() || gid.y>=output.get_height()) return;
+    float4 base = float4(image.read(gid));
+    float heat = float(emitter.read(gid).r);
+    float spill = p.d.x>0.f ? p.d.x*edgeSpill(diffuse,float2(gid)+.5f,float2(0,1),p.d.y) : 0.f;
+    float3 tint = mix(p.c.rgb,float3(1),.44f*smoothstep(.50f,1.f,heat));
+    float3 lit = base.rgb + max(float3(0),base.a-base.rgb)*tint*(heat/max(base.a,.00001f));
+    lit += (1.f-lit)*p.c.rgb*spill;
+    output.write(half4(float4(lit,base.a+(1.f-base.a)*spill)),gid);
 }
 
 kernel void fxSyncRoll(texture2d<half, access::sample> input [[texture(0)]],
