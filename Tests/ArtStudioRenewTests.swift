@@ -275,7 +275,7 @@ final class ArtStudioRenewTests: XCTestCase {
         XCTAssertEqual(e.selectionBytes()[5 * 96 + 5], 0)
     }
 
-    func testLiveFilterPreviewsCancelsAndCommitsWithOneUndo() throws {
+    @MainActor func testLiveFilterPreviewsCancelsAndCommitsWithOneUndo() async throws {
         let e = try engine()
         e.brush.size = 40; e.brush.hardness = 0.95; e.brush.color = RGBA(1, 0, 0)
         e.beginStroke(at: SIMD2(48, 48), pressure: 1); e.endStroke()
@@ -283,19 +283,29 @@ final class ArtStudioRenewTests: XCTestCase {
         var f = DrawFilter(); f.saturation = 0
         e.beginFilter()
         e.updateFilter(f)
-        let shown = expectation(description: "preview")
-        let deadline = Date().addingTimeInterval(15)
-        func observePreview() {
-            if !e.isFilterUpdating { shown.fulfill() }
-            else if Date() < deadline { DispatchQueue.main.asyncAfter(deadline:.now()+0.05) { observePreview() } }
+        // Yield the main actor while Core Image cold-starts on Intel software
+        // rendering. A blocked waiter can starve the preview publication.
+        func waitForPreview() async throws {
+            let deadline = Date().addingTimeInterval(45)
+            while e.isFilterUpdating && Date() < deadline {
+                try await Task.sleep(nanoseconds: 25_000_000)
+            }
+            XCTAssertFalse(e.isFilterUpdating, "The live filter never published a preview")
         }
-        observePreview()
-        guard XCTWaiter.wait(for: [shown], timeout: 15) == .completed else {
-            XCTFail("The live filter never published a preview")
-            return
-        }
+        try await waitForPreview()
         XCTAssertGreaterThan(px(e, 48, 48)[1], 40, "gray now, while the slider is live")
         e.cancelFilter()
+        XCTAssertEqual(px(e, 48, 48), before)
+        e.beginFilter()
+        e.updateFilter(DrawFilter())
+        e.updateFilter(f)
+        try await waitForPreview()
+        let displayed = px(e, 48, 48)
+        e.commitFilter(f)
+        XCTAssertEqual(px(e, 48, 48), displayed)
+        XCTAssertFalse(e.isFiltering)
+        XCTAssertGreaterThan(px(e, 48, 48)[1], 40)
+        e.undo()
         XCTAssertEqual(px(e, 48, 48), before)
         e.beginFilter(); e.commitFilter(f)
         XCTAssertGreaterThan(px(e, 48, 48)[1], 40)

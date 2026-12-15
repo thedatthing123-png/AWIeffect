@@ -1276,6 +1276,7 @@ final class DrawEngine: ObservableObject {
     private var filterBase: (id: UUID, layer: DrawLayer, bytes: [UInt8], mask: [UInt8]?, image: CGImage)?
     private var filterPending: DrawFilter?
     private var filterBusy = false
+    private var displayedFilter: (session: UUID, settings: DrawFilter, revision: Int)?
     var isFiltering: Bool { filterBase != nil }
     var isFilterUpdating:Bool { filterBusy || filterPending != nil }
 
@@ -1306,6 +1307,7 @@ final class DrawEngine: ObservableObject {
                 if self.filterBase?.id == base.id, self.filterPending == nil {
                     self.setBytes(out, of: base.layer)
                     self.revision += 1
+                    self.displayedFilter = (base.id, f, self.revision)
                 }
                 self.renderNextFilter()
             }
@@ -1315,15 +1317,23 @@ final class DrawEngine: ObservableObject {
     func commitFilter(_ f: DrawFilter) {
         guard let base = filterBase else { return }
         filterPending = nil
-        filterQueue.sync {}
-        setBytes(Self.filtered(base.image, base.bytes, mask: base.mask, f, width, height), of: base.layer)
+        // When the requested revision is already on the layer there is no
+        // reason to synchronously render a second full canvas on the UI thread.
+        // Invalidate the session before any stale callback can publish.
+        let preview = displayedFilter
+        displayedFilter = nil
         filterBase = nil
+        if preview?.session != base.id || preview?.settings != f || preview?.revision != revision {
+            filterQueue.sync {}
+            setBytes(Self.filtered(base.image, base.bytes, mask: base.mask, f, width, height), of: base.layer)
+        }
         revision += 1
     }
 
     func cancelFilter() {
         guard let base = filterBase else { return }
         filterPending = nil
+        displayedFilter = nil
         filterBase = nil
         setBytes(base.bytes, of: base.layer)
         dropLastUndo()

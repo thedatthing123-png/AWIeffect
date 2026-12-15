@@ -97,8 +97,15 @@ final class SourceProjectImportTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(draws.first).state.opacity, 0.5, accuracy: 0.001)
         XCTAssertTrue(TextEngine.repeats(restored, layout: layout, states: states, time: 0).isEmpty)
         XCTAssertEqual(Renderer.text3DGlyphs(saved, time: 1, beats: []).count, 7)
-        let bounds = TextEngine.animatedBounds(restored, layout: layout, time: 1)
+        // The imported 900 px wrap box already contains the 270 px fan.
+        // Force a real overflow independently of font and paragraph alignment.
+        let contained = TextEngine.animatedBounds(restored, layout: layout, time: 1)
+        XCTAssertGreaterThanOrEqual(contained.maxX, layout.bounds.maxX)
+        var wide = restored
+        wide.letterRepeat?.spacing = Animated(Double(layout.bounds.width) + 100)
+        let bounds = TextEngine.animatedBounds(wide, layout: layout, time: 1)
         XCTAssertGreaterThan(bounds.maxX, layout.bounds.maxX + 100)
+        XCTAssertGreaterThan(bounds.maxX, contained.maxX + 100)
         var shift = AnimationTraversal(operation: .shift(2))
         saved.traverseAnimations(&shift)
         let moved = try XCTUnwrap(saved.text?.letterRepeat)
