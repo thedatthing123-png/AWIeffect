@@ -621,6 +621,7 @@ enum AMImporter {
         project.smoothMotion = false
         project.layers = layers(of: scene, project: &project, media: media, report: &report)
         project.markers = bookmarks(scene)
+        project.identifyFootageSources()
         return AEPImportResult(project: project, report: report)
     }
 

@@ -38,4 +38,6 @@ struct ImportedEffect: Codable, Equatable {
 struct ImportedFootage: Codable, Equatable {
     var name: String
     var sourceReference: String
+    /// Numeric AEP footage IDs are only unique within their originating document.
+    var sourceDocument: UUID? = nil
 }

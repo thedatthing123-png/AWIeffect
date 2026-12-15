@@ -21,6 +21,7 @@ struct ScenePanel: View {
                             .onSubmit(rename)
                         Button("Rename", action: rename).font(.system(size: 13, weight: .semibold))
                     }
+                    MissingFootageList(state: state)
                     label("Size  \(state.project.width)×\(state.project.height)")
                     chips(Self.sizes.map(\.0), selected: Self.sizes.first { $0.1 == state.project.width && $0.2 == state.project.height }?.0) { k in
                         if let s = Self.sizes.first(where: { $0.0 == k }) { state.resizeComp(width: s.1, height: s.2) }

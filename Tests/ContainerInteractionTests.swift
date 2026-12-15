@@ -10,6 +10,72 @@ final class ContainerInteractionTests: XCTestCase {
         return EditorState(project: p, store: ProjectStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
     }
 
+    @MainActor func testDeepEditSurvivesBothClosesSaveUndoAndReopen() throws {
+        let s = editor()
+        defer { try? FileManager.default.removeItem(at: s.store.root) }
+        s.select(s.project.layers[0].id)
+        s.precomposeSelected()
+        let outer = try XCTUnwrap(s.project.precomps.first).id
+        s.openPrecomp()
+        XCTAssertEqual(s.project.id, outer)
+        s.select(s.project.layers[0].id)
+        s.precomposeSelected()
+        let inner = try XCTUnwrap(s.project.precomps.first).id
+        s.closePrecomp()
+        XCTAssertEqual(s.project.precomps.count, 2)
+        s.select(s.project.layers[0].id)
+        s.openPrecomp()
+        s.select(s.project.layers[0].id)
+        s.openPrecomp()
+        XCTAssertEqual(s.project.id, inner)
+        s.mutate("Revise nested plate") { $0.layers[0].name = "Keep this" }
+        func title(_ project: Project) -> String? {
+            project.precomps.first(where: { $0.id == inner })?.layers.first?.name
+        }
+        XCTAssertEqual(title(s.rootProject), "Keep this")
+        s.closePrecomp()
+        XCTAssertEqual(title(s.rootProject), "Keep this")
+        XCTAssertFalse(s.project.precomps.contains { $0.id == outer })
+        s.closePrecomp()
+        XCTAssertEqual(title(s.project), "Keep this")
+        XCTAssertEqual(Set(s.project.precomps.map(\.id)), [outer, inner])
+        XCTAssertTrue(s.project.precomps.allSatisfy { $0.precomps.isEmpty })
+        try s.store.save(s.project)
+        let reopened = try s.store.load(s.project.id)
+        XCTAssertEqual(title(reopened), "Keep this")
+        s.undo()
+        XCTAssertEqual(title(s.project), "A")
+        s.redo()
+        XCTAssertEqual(title(s.project), "Keep this")
+    }
+
+    @MainActor func testMissingFootageSkipsLocksStaleTargetsAndOtherDocuments() throws {
+        var root = editor().project
+        let missing = ImportedFootage(name: "shot.mov", sourceReference: "14")
+        root.layers[0].importedFootage = missing
+        root.layers[1].importedFootage = missing
+        root.layers[1].isLocked = true
+        root.layers[2].importedFootage = missing
+        var comp = Project.new(name: "Child", width: 128, height: 128, fps: 30)
+        comp.layers = [comp.makeLayer(name: "Child clip", content: .solid, size: Vec2(32,32))]
+        comp.layers[0].importedFootage = missing
+        root.precomps = [comp]
+        root.identifyFootageSources()
+        root.layers[3].importedFootage = ImportedFootage(name: "shot.mov", sourceReference: "14", sourceDocument: UUID())
+        let batches = root.missingFootageBatches(includeLibrary: true)
+        XCTAssertEqual(batches.count, 2)
+        let batch = try XCTUnwrap(batches.first)
+        XCTAssertEqual(batch.targets.count, 3)
+        XCTAssertEqual(batch.locked, 1)
+        root.layers[2].importedFootage?.sourceReference = "15"
+        let replacement = LayerContent.image(fileName: "linked.png", pixelWidth: 64, pixelHeight: 64)
+        XCTAssertEqual(root.relink(batch, with: replacement), 2)
+        XCTAssertEqual(root.layers[0].content, replacement)
+        XCTAssertEqual(root.precomps[0].layers[0].content, replacement)
+        XCTAssertTrue(root.layers.dropFirst().allSatisfy { $0.importedFootage != nil })
+        XCTAssertEqual(root.relink(batch, with: replacement), 0)
+    }
+
     @MainActor func testGroupIsOneRowAndInsideEditsReturnToParent() throws {
         let s = editor(), original = s.project.layers
         s.multiSelection = Set(original.prefix(2).map(\.id)); s.groupSelected()

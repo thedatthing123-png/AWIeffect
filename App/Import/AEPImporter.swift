@@ -145,6 +145,7 @@ enum AEPImporter {
         var cache: [UInt32: Project] = [:]
         project.layers = buildLayers(comp, footage: footage, comps: compByID, report: &report, cache: &cache, ancestors: [comp.id])
         project.precomps = Array(cache.values)
+        project.identifyFootageSources()
         return AEPImportResult(project: project, report: report)
     }
 

@@ -22,7 +22,7 @@ struct LayerHomePanel: View {
         VStack(spacing: 0) {
             PanelHeader(state: state, title: state.selectedLayer?.name ?? "Layer")
             if let selected = state.selectedLayer, let missing = selected.importedFootage {
-                Button { mediaLauncher.relinkFileTarget = selected.id } label: {
+                Button { mediaLauncher.relinkFileTarget = FootageBatch(missing, in: state.project.id, layer: selected.id) } label: {
                     HStack {
                         Label("Relink Footage", systemImage: "link")
                         Spacer()

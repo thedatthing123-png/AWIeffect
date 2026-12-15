@@ -95,7 +95,7 @@ extension EditorState {
             parent.shutterAngleStore = child.shutterAngleStore; parent.shutterPhaseStore = child.shutterPhaseStore
             parent.blurSamplesStore = child.blurSamplesStore; parent.smoothMotionStore = child.smoothMotionStore
         } else {
-            parent.precomps = closing(child, into: parent.precomps)
+            parent.precomps = closing(child, into: parent.precomps, parentID: parent.id)
         }
         return parent
     }
@@ -165,16 +165,22 @@ extension EditorState {
         select(nil)
     }
 
-    /// Writes an edited nested comp back into a library: strips its working copy of the library and keeps any
-    /// comps that were created while it was open (pre-composing inside a pre-comp).
-    private static func closing(_ comp: Project, into list: [Project]) -> [Project] {
+    /// The working library contains edits to previously existing descendants too.
+    /// Never put its snapshot of the enclosing comp back inside that same comp.
+    private static func closing(_ comp: Project, into list: [Project], parentID: UUID) -> [Project] {
         var edited = comp
         let extras = edited.precomps
         edited.precompList = nil
         edited.parentContext = nil
         var l = replacing(edited, in: list)
-        for e in extras where e.id != edited.id && !l.contains(where: { $0.id == e.id }) {
-            var c = e; c.precompList = nil; l.append(c)
+        var byID: [UUID: Int] = [:]
+        for index in l.indices { byID[l[index].id] = index }
+        for e in extras where e.id != edited.id && e.id != parentID {
+            var c = e
+            c.precompList = nil
+            c.parentContext = nil
+            if let index = byID[e.id] { l[index] = c }
+            else { byID[e.id] = l.count; l.append(c) }
         }
         return l
     }

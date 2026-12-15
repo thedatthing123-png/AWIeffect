@@ -9,6 +9,35 @@ final class AMImportTests: XCTestCase {
         return try AMImporter.load(data: Data(contentsOf: u), fallbackName: name)
     }
 
+    @MainActor func testOneLinkRestoresFourCutsAndUndoRetainsEverySourceOffset() throws {
+        let original = try load("am_shakes").project
+        let editor = EditorState(project: original)
+        let batches = original.missingFootageBatches(includeLibrary: true)
+        XCTAssertEqual(batches.count, 1)
+        let batch = try XCTUnwrap(batches.first)
+        XCTAssertEqual(batch.targets.count, 4)
+        let footage = LayerContent.video(fileName: "relinked.mp4", pixelWidth: 1080, pixelHeight: 1350, hasAudio: true)
+        editor.mutate("Relink") { project in
+            XCTAssertEqual(project.relink(batch, with: footage), 4)
+        }
+        let reopened = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(editor.project))
+        XCTAssertTrue(reopened.missingFootageBatches(includeLibrary: true).isEmpty)
+        XCTAssertEqual(reopened.layers.map(\.sourceStart).sorted(), [5.784, 6.367, 10.417, 11.0])
+        for (now, before) in zip(reopened.layers, original.layers) {
+            XCTAssertEqual(now.content, footage)
+            XCTAssertEqual(now.inPoint, before.inPoint)
+            XCTAssertEqual(now.outPoint, before.outPoint)
+            XCTAssertEqual(now.size, before.size)
+            XCTAssertEqual(now.transform, before.transform)
+            XCTAssertEqual(now.effects, before.effects)
+            XCTAssertEqual(now.volume, before.volume)
+        }
+        editor.undo()
+        XCTAssertEqual(editor.project.layers, original.layers)
+        editor.redo()
+        XCTAssertTrue(editor.project.layers.allSatisfy { $0.content == footage })
+    }
+
     func testShakeEditImports() throws {
         let r = try load("am_shakes")
         XCTAssertEqual(r.project.width, 1080); XCTAssertEqual(r.project.height, 1350)

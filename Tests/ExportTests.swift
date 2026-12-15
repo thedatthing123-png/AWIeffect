@@ -228,6 +228,30 @@ final class ExportTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: saved), original)
     }
 
+    func testRelinkCopyStoresTheRealMovieAndRejectsCorruptInput() async throws {
+        let (p, media) = try project(withAudio: true)
+        var settings = ExportSettings()
+        settings.format = .mp4
+        settings.end = 0.3
+        let movie = try await export(p, media, settings)
+        let store = ProjectStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer {
+            try? FileManager.default.removeItem(at: store.root)
+            try? FileManager.default.removeItem(at: movie)
+        }
+        let copy = try await RelinkCopy.prepare(movie, store: store, projectID: p.id)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copy.storedURL.path))
+        XCTAssertEqual(copy.content, .video(fileName: copy.storedURL.lastPathComponent, pixelWidth: 320, pixelHeight: 240, hasAudio: true))
+        let bad = store.root.appendingPathComponent("broken.png")
+        try Data([1, 2, 3]).write(to: bad)
+        do {
+            _ = try await RelinkCopy.prepare(bad, store: store, projectID: p.id)
+            XCTFail("An invalid file must not replace the edit")
+        } catch {}
+        let files = try FileManager.default.contentsOfDirectory(atPath: store.mediaFolder(for: p.id).path)
+        XCTAssertEqual(files, [copy.storedURL.lastPathComponent])
+    }
+
     func testExportWithMusicFinishesWithBothTracks() async throws {
         let (p, media) = try project(withAudio: true)
         let url = try await export(p, media, ExportSettings())

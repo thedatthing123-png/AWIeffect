@@ -144,6 +144,24 @@ final class EditorPolishUITests: XCTestCase {
         try XCUIScreen.main.screenshot().pngRepresentation.write(to: output.appendingPathComponent("lighting-shadow-spread.png"))
     }
 
+    func testMissingSourceCanBeReachedInsideSceneSettings() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTesting", "-uiTesting-sourceImport", "-uiTesting-sourceList"]
+        app.launch()
+        let list = app.buttons["scene-missing-sources"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 25))
+        XCTAssertTrue(list.isHittable)
+        list.tap()
+        let link = app.buttons["link-source-1"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        XCTAssertTrue(link.isHittable)
+        let output = URL(fileURLWithPath: "/tmp/awi-ui", isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to: output.appendingPathComponent("scene-missing-sources.png"))
+        list.tap()
+        XCTAssertFalse(link.exists)
+    }
+
     func testUnresolvedSourceEffectKeepsItsVisibleStackSlot() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTesting", "-uiTesting-sourceImport"]
