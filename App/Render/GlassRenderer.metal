@@ -5,8 +5,8 @@ struct GlassControls { float4 a,b,c,d; uint4 i; };
 struct GlassEdge { float4 endpoints, center, pose; };
 struct GlassVarying {
     float4 position [[position]];
-    float2 texel;
-    float distanceToCut;
+    float2 texel [[centroid_perspective]];
+    float distanceToCut [[centroid_perspective]];
     float4 light;
     float2 offset;
 };

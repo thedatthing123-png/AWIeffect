@@ -12,14 +12,40 @@ final class GlassRenderer {
     }
     private let lock = NSLock()
     private var meshes = FrameBudgetCache<GlassPane, MTLBuffer>(bytes: 3 << 20, entries: 8)
-    private var pipeline: MTLRenderPipelineState?
+    private var pipelines = [Int:MTLRenderPipelineState]()
+    private var coverage: MTLTexture?
 
-    private func resources(_ device: MTLDevice, _ pane: GlassPane) -> (MTLRenderPipelineState, MTLBuffer)? {
+    // Separate coverage from shading. On iPhone the multisample color buffer
+    // lives only in tile memory; only the resolved pane survives this pass.
+    private func coverageTarget(_ device: MTLDevice, width:Int, height:Int) -> MTLTexture? {
+        guard device.supportsTextureSampleCount(4) else { return nil }
         lock.lock()
         defer { lock.unlock() }
-        if pipeline == nil {
+        if let coverage, coverage.width == width, coverage.height == height,
+           coverage.device.registryID == device.registryID { return coverage }
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba16Float,
+                                                            width:width,height:height,mipmapped:false)
+        desc.textureType = .type2DMultisample
+        desc.sampleCount = 4
+        desc.usage = .renderTarget
+        #if targetEnvironment(simulator)
+        // Simulator transient targets can consume host RAM. Cap the scratch surface.
+        guard width*height <= 1536*1536 else { return nil }
+        desc.storageMode = .private
+        #else
+        desc.storageMode = .memoryless
+        #endif
+        coverage = device.makeTexture(descriptor:desc)
+        return coverage
+    }
+
+    private func resources(_ device: MTLDevice, _ pane: GlassPane, samples:Int) -> (MTLRenderPipelineState, MTLBuffer)? {
+        lock.lock()
+        defer { lock.unlock() }
+        if pipelines[samples] == nil {
             guard let library = device.makeDefaultLibrary() else { return nil }
             let descriptor = MTLRenderPipelineDescriptor()
+            descriptor.rasterSampleCount = samples
             descriptor.vertexFunction = library.makeFunction(name:"glassShardVertex")
             descriptor.fragmentFunction = library.makeFunction(name:"glassShardFragment")
             let target = descriptor.colorAttachments[0]!
@@ -29,9 +55,9 @@ final class GlassRenderer {
             target.sourceAlphaBlendFactor = .one
             target.destinationRGBBlendFactor = .oneMinusSourceAlpha
             target.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-            pipeline = try? device.makeRenderPipelineState(descriptor:descriptor)
+            pipelines[samples] = try? device.makeRenderPipelineState(descriptor:descriptor)
         }
-        guard let pipeline else { return nil }
+        guard let pipeline = pipelines[samples] else { return nil }
         if let found = meshes.lookup(pane) { return (pipeline,found) }
         var edges = [Edge]()
         for shard in pane.shards() {
@@ -79,13 +105,23 @@ final class GlassRenderer {
         let pane = GlassPane(size:size,origin:anchor,spokes:Int(ctx.num("spokes").rounded()),
                              bands:Int(ctx.num("rings").rounded()),seed:Int(ctx.num("seed").rounded()),
                              branching:ctx.num("fork")/100)
-        guard let (pso,buffer) = resources(ctx.gpu.device,pane) else { return nil }
+        let device = ctx.gpu.device
+        var surface = coverageTarget(device,width:ctx.width,height:ctx.height)
+        var draw = resources(device,pane,samples:surface?.sampleCount ?? 1)
+        if draw == nil, surface != nil {
+            surface = nil
+            draw = resources(device,pane,samples:1)
+        }
+        guard let (pso,buffer) = draw else { return nil }
         let descriptor = MTLRenderPassDescriptor()
         let target = descriptor.colorAttachments[0]!
-        target.texture = output
+        target.texture = surface ?? output
         target.loadAction = .clear
         target.clearColor = MTLClearColorMake(0,0,0,0)
-        target.storeAction = .store
+        if surface != nil {
+            target.resolveTexture = output
+            target.storeAction = .multisampleResolve
+        } else { target.storeAction = .store }
         guard let enc = ctx.cb.makeRenderCommandEncoder(descriptor:descriptor) else { return nil }
         var u = EffectParams()
         u.a = SIMD4(Float(size.x), Float(size.y), Float(anchor.x), Float(anchor.y))

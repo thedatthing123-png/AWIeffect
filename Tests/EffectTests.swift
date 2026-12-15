@@ -1,5 +1,6 @@
 import XCTest
 import UIKit
+import Metal
 @testable import AWIeffect
 
 /// Anti-stub tests: every registered effect must visibly change the image, and every control must do something.
@@ -144,6 +145,53 @@ final class EffectTests: XCTestCase {
 
     /// Save real GPU frames at identical times for comparison. No overlaid
     /// artwork, simulated particles, or extra effects in the review pass.
+    /// Across a thin vertical stroke the exact visibility integral is known.
+    /// A sparse radial blur produces sets of bright and dark copies here.
+    func testBacklightDoesNotRepeatNarrowStrokes() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal unavailable") }
+        let queue = try XCTUnwrap(device.makeCommandQueue())
+        let gpu = try EffectGPU(device:device,library:try XCTUnwrap(device.makeDefaultLibrary()))
+        let w = 256, h = 64
+        func texture(_ format:MTLPixelFormat, _ width:Int, _ height:Int) throws -> MTLTexture {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:width,height:height,mipmapped:false)
+            d.usage = [.shaderRead,.shaderWrite]
+            d.storageMode = .shared
+            return try XCTUnwrap(device.makeTexture(descriptor:d))
+        }
+        let ink = try texture(.rgba16Float,w,h)
+        let density = try texture(.r16Float,w/2,h/2)
+        let lit = try texture(.rgba16Float,w,h)
+        let region = MTLRegionMake2D(0,0,w,h)
+        var pixels = [Float16](repeating:0,count:w*h*4)
+        for y in 0..<h { for x in 125..<134 { pixels[4*(y*w+x)+3] = 1 } }
+        pixels.withUnsafeBytes { ink.replace(region:region,mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:w*8) }
+        for origin in [180.0,200.0,216.0,238.0] {
+            var p = EffectParams()
+            p.a = SIMD4(0,0,Float(w),Float(h))
+            p.b = SIMD4(Float(origin)/Float(w),0.5,1,0)
+            p.c = SIMD4(1,1,1,1)
+            p.d = SIMD4(1,0,0.87,1)
+            let cb = try XCTUnwrap(queue.makeCommandBuffer())
+            gpu.run("fxBacklightDensity",cb,textures:[ink,density],params:p,grid:density)
+            gpu.run("fxBacklightScatter",cb,textures:[ink,lit,density],params:p,grid:lit)
+            cb.commit()
+            cb.waitUntilCompleted()
+            XCTAssertEqual(cb.status,.completed)
+            pixels.withUnsafeMutableBytes { lit.getBytes($0.baseAddress!,bytesPerRow:w*8,from:region,mipmapLevel:0) }
+            var error = 0.0
+            for x in 0..<110 {
+                let start = Double(x)+0.5
+                let lo = (125-start)/(origin-start), hi = (134-start)/(origin-start)
+                let integral = 0.65*(hi-lo)+0.35*(hi*hi-lo*lo)
+                let expected = exp(-5.76*0.87*integral)
+                for y in 8..<56 {
+                    error += abs(Double(pixels[(y*w+x)*4+3])/0.68-expected)
+                }
+            }
+            XCTAssertLessThan(error/(110.0*48),0.024,"Repeated bands at light x = \(origin)")
+        }
+    }
+
     func testLightDetailAtDeliveryResolution() throws {
         let r = try renderer()
         let url = PreviewImage.url()
