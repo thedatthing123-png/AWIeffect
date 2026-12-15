@@ -5,10 +5,35 @@ import VideoToolbox
 struct EnhanceSettings: Equatable {
     var doubleSize = false
     var reconstruct = false
+    var temporal = 0.0
     var noise = 0.24
     var detail = 0.36
     var texture = 0.12
     var protection = 0.85
+
+    /// Only borrow from the last unfiltered frame. The mask rejects changed
+    /// color channels and expands motion boundaries by one pixel.
+    func stabilize(_ current: CIImage, previous: CIImage?) -> CIImage {
+        guard temporal > 0, let previous, previous.extent == current.extent else { return current }
+        let amount = CGFloat(min(1, temporal)) * 0.5
+        let slope = -amount / 0.09
+        let bias = -0.12 * slope
+        let mask = current.applyingFilter("CIDifferenceBlendMode", parameters: [kCIInputBackgroundImageKey: previous])
+            .applyingFilter("CIMaximumComponent")
+            .clampedToExtent()
+            .applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: 1.0])
+            .applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: slope, y: 0, z: 0, w: 0),
+                "inputGVector": CIVector(x: slope, y: 0, z: 0, w: 0),
+                "inputBVector": CIVector(x: slope, y: 0, z: 0, w: 0),
+                "inputBiasVector": CIVector(x: bias, y: bias, z: bias, w: 0)])
+            .applyingFilter("CIColorClamp", parameters: [
+                "inputMinComponents": CIVector(x: 0, y: 0, z: 0, w: 1),
+                "inputMaxComponents": CIVector(x: amount, y: amount, z: amount, w: 1)])
+            .cropped(to: current.extent)
+        return previous.applyingFilter("CIBlendWithMask", parameters: [
+            kCIInputBackgroundImageKey: current, kCIInputMaskImageKey: mask])
+    }
 
     func restore(_ image: CIImage) -> CIImage {
         let rect = image.extent
@@ -149,11 +174,11 @@ enum VideoEnhancer {
         let motionStart = min(max(0, motionAt ?? 0), max(0, clip.duration - 2))
         let motionRange = CMTimeRange(start: CMTime(seconds: motionStart, preferredTimescale: 60000),
                                       end: CMTimeMinimum(total, CMTime(seconds: motionStart + 2, preferredTimescale: 60000)))
-        if motionAt != nil {
-            reader.timeRange = motionRange
-        } else if let previewAt {
-            let start = CMTime(seconds: min(max(0, previewAt), max(0, clip.duration - 0.1)), preferredTimescale: 60000)
-            reader.timeRange = CMTimeRange(start: start, end: total)
+        let target = motionAt == nil ? min(max(0, previewAt ?? 0), max(0, clip.duration - 0.1)) : motionStart
+        if motionAt != nil || previewAt != nil {
+            let start = max(0, target - (settings.temporal > 0 ? 0.125 : 0))
+            reader.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 60000),
+                                           end: motionAt == nil ? total : motionRange.end)
         }
         guard reader.startReading() else { throw reader.error ?? Failure.source }
         defer { reader.cancelReading() }
@@ -164,6 +189,7 @@ enum VideoEnhancer {
         var delivered = false
         defer { if !delivered { try? FileManager.default.removeItem(at: result) } }
 
+        var prior: (image: CIImage, pts: CMTime, signature: [Int])?
         func images(_ frame: CVPixelBuffer, _ time: CMTime) async throws -> (CIImage, CIImage) {
             let original = CIImage(cvPixelBuffer: frame)
             let scaled: CIImage
@@ -175,12 +201,36 @@ enum VideoEnhancer {
                 scaled = original.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: 2.0, kCIInputAspectRatioKey: 1.0])
             } else { scaled = original }
             guard scaled.extent.size == rect.size else { throw Failure.buffer }
-            return (original, settings.restore(scaled))
+            guard settings.temporal > 0 else { return (original, settings.restore(scaled)) }
+            let signature = SlowMotion.signature(frame)
+            let reference: CIImage?
+            if let prior, time > prior.pts, time.seconds - prior.pts.seconds <= 0.125,
+               !SlowMotion.isCut(prior.signature, signature, threshold: 0.15) {
+                reference = prior.image
+            } else { reference = nil }
+            prior = (scaled, time, signature)
+            return (original, settings.restore(settings.stabilize(scaled, previous: reference)))
         }
 
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        // Seek with one reference frame of history, even for a still preview.
+        // Keep only the most recent sample before the chosen display time.
+        var pending = output.copyNextSampleBuffer()
+        if settings.temporal > 0 && target > 0 {
+            var previous: CMSampleBuffer?
+            let boundary = CMTime(seconds: target, preferredTimescale: 60000)
+            while let sample = pending, CMSampleBufferGetPresentationTimeStamp(sample) < boundary {
+                try Task.checkCancellation()
+                previous = sample
+                pending = output.copyNextSampleBuffer()
+            }
+            if pending == nil && previewAt != nil { pending = previous }
+            else if let previous, let buffer = CMSampleBufferGetImageBuffer(previous) {
+                _ = try await images(buffer, CMSampleBufferGetPresentationTimeStamp(previous))
+            }
+        }
         if previewAt != nil {
-            guard let sample = output.copyNextSampleBuffer(), let buffer = CMSampleBufferGetImageBuffer(sample) else { throw Failure.source }
+            guard let sample = pending, let buffer = CMSampleBufferGetImageBuffer(sample) else { throw Failure.source }
             let (original, enhanced) = try await images(buffer, CMSampleBufferGetPresentationTimeStamp(sample))
             try Task.checkCancellation()
             func upright(_ image: CIImage) -> CIImage {
@@ -224,7 +274,8 @@ enum VideoEnhancer {
         guard let pool = adapter.pixelBufferPool else { throw Failure.buffer }
         var last: CMTime?
         var lastProgress = -1.0
-        while let sample = output.copyNextSampleBuffer() {
+        while let sample = pending {
+            pending = nil
             try Task.checkCancellation()
             guard let buffer = CMSampleBufferGetImageBuffer(sample) else { throw Failure.source }
             let pts = CMSampleBufferGetPresentationTimeStamp(sample)
@@ -258,6 +309,7 @@ enum VideoEnhancer {
                 guard adapter.append(pixel, withPresentationTime: pts) else { throw writer.error ?? Failure.encode }
             }
             last = pts
+            pending = output.copyNextSampleBuffer()
             let elapsed = motionAt == nil ? pts.seconds / clip.duration : (pts.seconds - motionStart) / motionRange.duration.seconds
             let fraction = min(0.96, max(0, elapsed * 0.96))
             if fraction - lastProgress > 0.005 { progress(fraction); lastProgress = fraction }

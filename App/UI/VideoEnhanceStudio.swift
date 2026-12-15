@@ -121,7 +121,12 @@ struct VideoEnhanceStudio: View {
             Text("\(width) × \(height)  ·  \(method)  ·  SDR")
                 .font(.caption).foregroundStyle(Theme.textDim)
             Divider()
-            row("Denoise", $settings.noise)
+            row("Temporal denoise", $settings.temporal)
+            if settings.temporal > 0 {
+                Text("Uses the previous frame in still areas. Compare 2 seconds to check fine motion.")
+                    .font(.caption).foregroundStyle(Theme.textDim)
+            }
+            row("Spatial denoise", $settings.noise)
             row("Fine detail", $settings.detail)
             row("Local contrast", $settings.texture)
             row("Halo protection", $settings.protection)

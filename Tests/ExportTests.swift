@@ -58,6 +58,24 @@ final class ExportTests: XCTestCase {
         return url
     }
 
+    func testTemporalEnhanceRejectsMovingEdgesAndBlendsSmallDifferences() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 32, height: 16)
+        let context = CIContext(options: [.workingColorSpace: NSNull()])
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.linearSRGB))
+        func flat(_ value: CGFloat) -> CIImage {
+            CIImage(color: CIColor(red: value, green: value, blue: value)).cropped(to: bounds)
+        }
+        var settings = EnhanceSettings()
+        settings.temporal = 1
+        let bright = flat(1).cropped(to: CGRect(x: 12, y: 0, width: 4, height: 16))
+        let previous = bright.composited(over: flat(0.42))
+        let image = settings.stabilize(flat(0.4), previous: previous)
+        var pixels = [Float](repeating: 0, count: 32 * 16 * 4)
+        context.render(image, toBitmap: &pixels, rowBytes: 32 * 16, bounds: bounds, format: .RGBAf, colorSpace: space)
+        XCTAssertEqual(pixels[4 * 5], 0.41, accuracy: 0.003)
+        XCTAssertEqual(pixels[4 * 13], 0.40, accuracy: 0.003)
+    }
+
     func testEnhanceRestrainsEdgeHalosAndKeepsFlatFields() throws {
         let w = 128, h = 32
         var bytes = [UInt8](repeating: 255, count: w * h * 4)
@@ -94,6 +112,7 @@ final class ExportTests: XCTestCase {
         for factor in [1, 2] {
             var settings = EnhanceSettings()
             settings.doubleSize = factor == 2
+            settings.temporal = factor == 2 ? 0.75 : 0
             let preview = try await VideoEnhancer.run(clip, settings: settings, previewAt: 0.5) { _ in }
             defer { try? FileManager.default.removeItem(at: preview) }
             let pair = try XCTUnwrap(UIImage(contentsOfFile: preview.path)?.cgImage)
