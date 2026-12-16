@@ -873,9 +873,11 @@ final class DrawEngine: ObservableObject {
         quickReach = max(24, Int(reach))
         quickRadius = max(1, radius)
         quickBefore = hasSelection ? selectionBytes() : nil
-        pushSelectionUndo()
-        quickPixels = samplePixels()
-        quickBase = hasSelection ? selectionBytes() : [UInt8](repeating: 0, count: width * height)
+        record(UndoState(layer: nil, selection: quickBefore))
+        // Removing should not flood a same-colour shirt or hair mass when the
+        // editor is just trimming a fingertip. It needs no image readback.
+        quickPixels = subtract ? [] : samplePixels()
+        quickBase = quickBefore ?? [UInt8](repeating: 0, count: width * height)
         quickSeeds = []
         quickSubtract = subtract
         continueQuickSelect(to: p)
@@ -885,15 +887,15 @@ final class DrawEngine: ObservableObject {
 
     /// Each new seed floods its region (bounded by line art and color changes) into the selection.
     func continueQuickSelect(to p: SIMD2<Double>) {
-        guard quickPixels.count == width * height * 4 else { return }
+        guard quickBase.count == width * height, quickSubtract || quickPixels.count == width * height * 4 else { return }
         let previous = quickSeeds.last ?? p
         let x = Int(p.x), y = Int(p.y)
         guard x >= 0, y >= 0, x < width, y < height else { return }
         quickSeeds.append(p)
         // Region growing assists the brush. The swept disk remains authoritative over ink edges.
-        if quickSubtract || quickBase[y * width + x] <= 200 {
+        if !quickSubtract && quickBase[y * width + x] <= 200 {
             Self.floodRegion(quickPixels, width, height, seeds: [(x, y)], tolerance: quickTolerance, reach: quickReach) { i in
-                quickBase[i] = quickSubtract ? 0 : 255
+                quickBase[i] = 255
             }
         }
         let steps = max(1, Int(ceil(simd_length(p - previous) / max(1, quickRadius * 0.4))))
@@ -957,20 +959,34 @@ final class DrawEngine: ObservableObject {
     }
 
     func cancelQuickSelect() {
-        guard !quickPixels.isEmpty else { return }
-        restoreSelection(quickBefore); quickPixels = []
+        guard !quickBase.isEmpty else { return }
+        restoreSelection(quickBefore); clearQuickStroke()
         if undoStack.last?.layer == nil { _ = undoStack.popLast() }
         canUndo = !undoStack.isEmpty; revision += 1
     }
 
+    private func clearQuickStroke() {
+        quickBase = []
+        quickPixels = []
+        quickBefore = nil
+        quickSeeds = []
+    }
+
     func endQuickSelect() {
-        hasSelection = quickBase.contains { $0 > 0 }
-        if hasSelection {
+        guard !quickBase.isEmpty else { return }
+        if quickBase.contains(where: { $0 > 0 }) {
+            // Filter only pixels changed by this gesture. Refiltering the previous
+            // selection on each lift gradually destroyed unrelated fine lines.
             var show = quickBase
             Self.soften(&show, width, height)
-            selection.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: show, bytesPerRow: width)
+            for i in show.indices {
+                let old = quickBefore?[i] ?? 0
+                if quickBase[i] == old { show[i] = old }
+                else { show[i] = quickSubtract ? min(old, show[i]) : max(old, show[i]) }
+            }
+            restoreSelection(show)
         } else { clearSelection() }
-        quickPixels = []
+        clearQuickStroke()
         revision += 1
     }
 
@@ -1602,7 +1618,6 @@ final class DrawEngine: ObservableObject {
                     // Subject inference assists the stroke; it must never erase explicit paint on
                     // thin ink outlines, fingertips or details the model did not recognise.
                     mask = Self.assistedSelection(mask, previous: before, painted: painted)
-                    self.selBuf = mask
                 } else { self.pushSelectionUndo() }
                 self.restoreSelection(mask); self.revision += 1
             }
@@ -1698,29 +1713,50 @@ final class DrawEngine: ObservableObject {
         if !hasSelection { clearSelection() }
         selLast = nil
         revision += 1
-        if snapToSubject { beginSubjectSelection(brush: true) }
+        if snapToSubject && !selSubtract { beginSubjectSelection(brush: true) }
+        selBefore = []; selBuf = []; selStroke = []
     }
 
-    /// The stroke becomes the part it was painted on: spreads to that part's edges and drops what spilled over them.
+    /// Grow short pieces independently so a diagonal gesture can't flood its
+    /// entire bounding box. Soft coverage belongs to the new stroke only.
     private func snapStrokeToEdges() {
+        // Remove is a local correction even on an unbroken area of flat colour.
+        guard !selSubtract, !selStroke.isEmpty else { return }
         let px = samplePixels()
-        // Dense seeds: the color under the whole stroke, not just where touch events landed.
+        guard px.count == width * height * 4 else { return }
+        let reach = min(max(width, height), Int(selRadius * 2.5))
+        let strideLimit = max(3, reach / 2)
         var seeds: [(Int, Int)] = []
+        func grow() {
+            guard let seed = seeds.first else { return }
+            let left = max(0, seed.0 - strideLimit - reach - 1)
+            let top = max(0, seed.1 - strideLimit - reach - 1)
+            let w = min(width, seed.0 + strideLimit + reach + 2) - left
+            let h = min(height, seed.1 + strideLimit + reach + 2) - top
+            var delta = [UInt8](repeating: 0, count: w * h)
+            Self.floodRegion(px, width, height, seeds: seeds, tolerance: 0.1, reach: reach) { i in
+                delta[(i / width - top) * w + i % width - left] = 255
+            }
+            Self.soften(&delta, w, h)
+            for y in 0..<h {
+                let offset = (y + top) * width + left
+                for x in 0..<w where delta[y * w + x] > 0 {
+                    selBuf[offset + x] = max(selBuf[offset + x], delta[y * w + x])
+                }
+            }
+            seeds.removeAll(keepingCapacity: true)
+        }
         for (a, b) in zip(selStroke, selStroke.dropFirst() + [selStroke.last ?? .zero]) {
-            let steps = max(1, Int(simd_length(b - a) / 3))
+            let steps = max(1, Int(ceil(simd_length(b - a) / 3)))
             for k in 0..<steps {
                 let q = a + (b - a) * (Double(k) / Double(steps))
-                seeds.append((Int(q.x), Int(q.y)))
+                let x = Int(q.x), y = Int(q.y)
+                guard x >= 0, y >= 0, x < width, y < height else { continue }
+                if let first = seeds.first, max(abs(first.0 - x), abs(first.1 - y)) > strideLimit { grow() }
+                seeds.append((x, y))
             }
         }
-        var out = selBefore
-        Self.floodRegion(px, width, height, seeds: seeds, tolerance: 0.1, reach: Int(selRadius * 2.5)) { i in
-            out[i] = selSubtract ? 0 : 255
-        }
-        Self.soften(&out, width, height)
-        // Edge assistance may expand a stroke, but must never undo the user's painted coverage.
-        for i in out.indices { out[i] = selSubtract ? min(out[i], selBuf[i]) : max(out[i], selBuf[i]) }
-        selBuf = out
+        grow()
     }
 
     private func paintSelection(at p: SIMD2<Double>) {
@@ -1741,8 +1777,9 @@ final class DrawEngine: ObservableObject {
 
     func cancelSelectStroke() {
         guard selLast != nil else { return }
-        selBuf = selBefore; selLast = nil; uploadSelection()
-        if !hasSelection { clearSelection() }
+        selLast = nil
+        restoreSelection(selBeforeHadSelection ? selBefore : nil)
+        selBefore = []; selBuf = []; selStroke = []
         revision += 1
     }
 

@@ -208,6 +208,51 @@ final class ArtStudioRenewTests: XCTestCase {
         XCTAssertLessThan(m[5 * 96 + 60], 30, "stops at its reach")
     }
 
+    func testSmallEraseNeverClearsFlatArtOrChangesDistantSoftEdges() throws {
+        for quick in [true, false] {
+            let e = try engine()
+            let l = try XCTUnwrap(e.activeLayer)
+            e.setBytes([UInt8](repeating: 255, count: 96 * 96 * 4), of: l)
+            var original = [UInt8](repeating: 255, count: 96 * 96)
+            original[22 * 96 + 15] = 30
+            original[20 * 96 + 15] = 0
+            e.restoreSelection(original)
+            if quick {
+                e.beginQuickSelect(at: SIMD2(48, 48), subtract: true, reach: 120, radius: 4)
+                e.endQuickSelect()
+            } else {
+                e.beginSelectStroke(at: SIMD2(48, 48), radius: 4, subtract: true)
+                e.endSelectStroke(snapToSubject: false, snapToEdges: true)
+            }
+            let updated = e.selectionBytes()
+            XCTAssertEqual(updated[48 * 96 + 48], 0)
+            XCTAssertTrue(updated.indices.allSatisfy { i in
+                if abs(i % 96 - 48) <= 4 && abs(i / 96 - 48) <= 4 { return updated[i] <= original[i] }
+                return updated[i] == original[i]
+            })
+            e.undo()
+            XCTAssertEqual(e.selectionBytes(), original)
+        }
+    }
+
+    func testDiagonalSnapDoesNotFillCornersOrFeatherPreviousSelection() throws {
+        let e = try engine()
+        let l = try XCTUnwrap(e.activeLayer)
+        e.setBytes([UInt8](repeating: 255, count: 96 * 96 * 4), of: l)
+        var original = [UInt8](repeating: 0, count: 96 * 96)
+        original[2 * 96 + 80] = 215
+        e.restoreSelection(original)
+        e.beginSelectStroke(at: SIMD2(16, 16), radius: 4, subtract: false)
+        e.continueSelectStroke(to: SIMD2(80, 80))
+        e.endSelectStroke(snapToSubject: false, snapToEdges: true)
+        let result = e.selectionBytes()
+        XCTAssertEqual(result[16 * 96 + 80], 0)
+        XCTAssertEqual(result[80 * 96 + 16], 0)
+        XCTAssertEqual(result[2 * 96 + 79], 0)
+        XCTAssertEqual(result[2 * 96 + 80], 215)
+        XCTAssertEqual(result[48 * 96 + 48], 255)
+    }
+
     func testAIBrushGrowsToPartWithoutDiscardingExplicitPaint() throws {
         let e = try engine()
         let l = try XCTUnwrap(e.activeLayer)
