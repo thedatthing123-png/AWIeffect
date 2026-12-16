@@ -151,13 +151,28 @@ final class TexturePool {
     /// The frame's pool must still never be shared with another in-flight command buffer.
     func beginEncodingScope() -> Int { used.count }
     func endEncodingScope(_ mark: Int) {
-        guard mark >= 0, mark <= used.count else { return }
-        for texture in used[mark...] {
-            let key = "\(texture.pixelFormat.rawValue):\(texture.width)x\(texture.height)"
-            free[key, default: []].append(texture)
-        }
-        used.removeSubrange(mark...)
+        recycleScratch(since: mark) { _ in false }
         trimSpares()
+    }
+
+    /// All encoders using these resources have ended in this command buffer.
+    /// Preserve the still-live outputs in their original allocation order.
+    /// Leave budget trimming to the outer layer so two large ping-pong
+    /// textures aren't discarded and allocated on each shutter sample.
+    func recycleScratch(since mark: Int, keeping live: (MTLTexture) -> Bool) {
+        guard mark >= 0, mark < used.count else { return }
+        var write = mark
+        for i in mark..<used.count {
+            let texture = used[i]
+            if live(texture) {
+                if write != i { used[write] = texture }
+                write += 1
+            } else {
+                let key = "\(texture.pixelFormat.rawValue):\(texture.width)x\(texture.height)"
+                free[key, default: []].append(texture)
+            }
+        }
+        if write < used.count { used.removeSubrange(write...) }
     }
 
     /// Returns all textures handed out since the last recycle to the free list, then trims memory:

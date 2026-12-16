@@ -199,12 +199,23 @@ final class ReferenceFragmentGPU {
         let parameter=effect.iterationParameter.flatMap { key in effect.parameters.first { $0.definition.id == key } }
         let requested=parameter.map { (context.effect.params[$0.definition.id] ?? $0.definition.defaultValue).number(at:context.time) } ?? 1
         let iterations=Int(min(12,max(1,requested)))
+        // Box Blur's shader truncates its sample count to an integer. Both
+        // passes are identity when neither axis reaches the second tap.
+        if effect.sourceID == "com.alightcreative.effects.innerblur" ||
+           effect.sourceID == "com.alightcreative.effects.boxblur2" {
+            let strength = context.effect.params["strength"]?.number(at: context.time) ?? 0.15
+            if strength >= 0 && abs(strength) * Double(max(context.width, context.height)) < 7.999 * requested {
+                return context.input
+            }
+        }
+        let iterationStart = context.pool.beginEncodingScope()
         var output=context.input
         for _ in 0..<iterations {
             let next=EffectContext(gpu:context.gpu,cb:context.cb,input:output,effect:context.effect,time:context.time,
                                   unit:context.unit,pool:context.pool,reference:context.reference,
                                   layerPixels:context.layerPixels,compositionPixels:context.compositionPixels)
             output=renderPasses(effect,next,depth:depth)
+            context.pool.recycleScratch(since: iterationStart) { $0 === output }
         }
         return output
     }

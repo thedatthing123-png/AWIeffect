@@ -1157,7 +1157,11 @@ final class Renderer {
             }
             var backdrop: MTLTexture?
             var keySource: MTLTexture?
+            let stackStart = pool.beginEncodingScope()
             for e in pixelFX {
+                defer {
+                    pool.recycleScratch(since: stackStart) { $0 === current || $0 === keySource || $0 === backdrop }
+                }
                 if let pass = layer.activeRelight?.preview, pass != .split { break }
                 guard let def = EffectRegistry.definition(e.typeID), case .pixels(let run) = def.stage else { continue }
                 var ctx = EffectContext(gpu: fx, cb: cb, input: current, effect: e, time: time, unit: density, pool: pool)
@@ -1547,8 +1551,14 @@ final class Renderer {
         var current = copy
         var tiledEdges: UInt32 = 0
         var keySource: MTLTexture?
+        let stackStart = pool.beginEncodingScope()
         for (effectIndex, e) in effects.enumerated() {
-            guard let def = EffectRegistry.definition(e.typeID) else { continue }
+            defer {
+                pool.recycleScratch(since: stackStart) { texture in
+                    texture === current || texture === keySource || guides.values.contains { $0 === texture }
+                }
+            }
+            guard let def = EffectRegistry.definition(e.typeID), !SourceSoundPlan.handles(e.typeID) else { continue }
             switch def.stage {
             case .pixels(let run):
                 if def.id == "ae.motionTile", !e.bool("manualOutput"), current.width == comp.width, current.height == comp.height,
@@ -1657,7 +1667,9 @@ final class Renderer {
             fx.run("fxClear", cb, textures: [accumulation], grid: accumulation)
             var carrier = layer; carrier.fill = Animated(.white)
             let matrix = simd_double3x3(columns: (SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(Double(comp.width) / 2, Double(comp.height) / 2, 1)))
+            let sampleStart = pool.beginEncodingScope()
             for index in 0..<samples {
+                defer { pool.recycleScratch(since: sampleStart) { texture in guides.values.contains { $0 === texture } } }
                 let evaluationTime = time + (Double(index) / Double(samples - 1) - 0.5) * shutter
                 let image = process(at: evaluationTime)
                 drawQuad(cb: cb, target: accumulation, matrix: matrix, halfSize: Vec2(Double(comp.width) / 2, Double(comp.height) / 2), aa: 1,

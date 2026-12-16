@@ -57,6 +57,31 @@ final class AuditRenderRegressionTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: store.mediaURL(file, projectID: imported.id)), data)
         XCTAssertEqual(try store.load(p.id).id, p.id)
     }
+    func testLongStackReusesScratchButNeverAliasesGuides() throws {
+        let pool = TexturePool(device: try renderer().device)
+        let backing = pool.acquire(width: 64, height: 64)
+        let outer = pool.beginEncodingScope()
+        let guide = pool.acquire(width: 64, height: 64)
+        var current = backing
+        var identities = Set<ObjectIdentifier>()
+        for _ in 0..<120 {
+            let nested = pool.beginEncodingScope()
+            let scratch = pool.acquire(width: 64, height: 64)
+            let next = pool.acquire(width: 64, height: 64)
+            XCTAssertFalse(next === scratch || current === scratch || next === current)
+            for t in [next, scratch] {
+                XCTAssertFalse(t === backing || t === guide)
+                identities.insert(ObjectIdentifier(t))
+            }
+            pool.recycleScratch(since: nested) { $0 === next }
+            current = next
+            pool.recycleScratch(since: outer) { $0 === current || $0 === guide }
+        }
+        XCTAssertEqual(identities.count, 3)
+        pool.endEncodingScope(outer)
+        XCTAssertEqual(pool.beginEncodingScope(), 1)
+    }
+
     func testTexturePoolSeparatesFormatsAndInFlightTargets() throws {
         let r = try renderer(), pool = TexturePool(device: r.device)
         let a = pool.acquire(width: 64, height: 64, format: .bgra8Unorm)
