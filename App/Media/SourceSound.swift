@@ -32,7 +32,10 @@ struct SourceSoundPlan: Codable, Equatable {
     }
 
     static func active(_ layer: Layer) -> [EffectInstance] {
-        layer.effects.filter { $0.isEnabled && handles($0.typeID) && !EffectStackR4.isMuted($0) }
+        layer.effects.filter {
+            $0.isEnabled && handles($0.typeID) && $0.imported?.support != .unavailable &&
+            !$0.params.isEmpty && !EffectStackR4.isMuted($0)
+        }
     }
 }
 
@@ -81,16 +84,17 @@ final class SourceSoundProcessor {
 
         static func controls(_ e: EffectInstance, _ tone: Bool, _ t: Double) -> SIMD8<Float> {
             func value(_ k: String) -> Float { Float(min(100, max(0, e.number(k, t)))) * 0.01 }
+            let mix = Float(EffectStackR4.mix(e, t)) * 0.01
             if tone {
                 func gain(_ k: String) -> Float {
                     let amount = Float(min(100, max(-100, e.number(k, t)))) / 100
                     return amount > 0 ? amount * (1 + 2 * amount) : amount
                 }
-                return SIMD8(gain("bass"), gain("treble"), 0, 0, 0, 0, 0, 0)
+                return SIMD8(gain("bass") * mix, gain("treble") * mix, 0, 0, 0, 0, 0, 0)
             }
             let ms = Float(min(300, max(0, e.number("time", t))))
             return SIMD8(max(2, ms*48), value("diffusion"), 0.95 * value("decay"),
-                         0.12 + 0.88 * value("brightness"), value("dry"), value("wet"), 0, 0)
+                         0.12 + 0.88 * value("brightness"), 1 - mix + mix * value("dry"), mix * value("wet"), 0, 0)
         }
 
         func process(_ p: UnsafeMutablePointer<Float>, _ frames: Int, _ time: Double, step: Double) {

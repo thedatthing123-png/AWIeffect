@@ -92,6 +92,14 @@ final class EssentialRegressionTests: XCTestCase {
         XCTAssertNotEqual(key, AudioPreviewKey(p) { _ in url })
         let changed = try XCTUnwrap(AudioPreview.buildComposition(p, mediaURL: { _ in url }))
         XCTAssertNotEqual(changed.sources.last?.asset.url, source.asset.url)
+        p.layers[0].effects[0].params["fxMix"] = .number(Animated(0.0))
+        let muted = try XCTUnwrap(AudioPreview.buildComposition(p, mediaURL: { _ in url }))
+        let dry = try AVAudioFile(forReading: XCTUnwrap(muted.sources.last).asset.url)
+        try dry.read(into: buffer)
+        XCTAssertGreaterThan(buffer.frameLength, 7500)
+        if buffer.frameLength > 7500 {
+            XCTAssertEqual(try XCTUnwrap(buffer.floatChannelData)[0][7500], 0.225, accuracy: 0.002)
+        }
         p.layers[0].effects[0].isEnabled = false
         let bypass = try XCTUnwrap(AudioPreview.buildComposition(p, mediaURL: { _ in url }))
         XCTAssertTrue(bypass.sources.isEmpty)
