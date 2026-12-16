@@ -110,7 +110,7 @@ final class CutoutEngine {
     /// One frame's matte as bytes (computed once, cached).
     private func rawMatte(_ layer: Layer, file: String, frame: Int, timing: MatteTiming?, mode: CutoutMode, pick: Vec2? = nil, mediaURL: (String) -> URL) -> (w: Int, h: Int, bytes: [UInt8])? {
         let refine = layer.cutout?.refineIllustrationEdges == true
-        let key = "\(refine)|\(sourceKey(file, mediaURL: mediaURL))|\(frame)|\(mode.rawValue)|\(pick.map { "\(Int($0.x * 1000)),\(Int($0.y * 1000))" } ?? "-")"
+        let key = "\(refine)|\(sourceKey(file, mediaURL: mediaURL))|\(frame)|\(mode.rawValue)|\(pick.map { "\($0.x.bitPattern),\($0.y.bitPattern)" } ?? "-")"
         lock.lock()
         if let r = raw.lookup(key) { lock.unlock(); return r }
         lock.unlock()
@@ -427,19 +427,20 @@ final class CutoutEngine {
                 guard let id = boxedInstance(obs.instanceMask, box: box), instances.contains(id) else { return nil }
                 instances = IndexSet(integer: id)
             } else if let pick {
-                // The instance label under the tap; everything if the tap missed a subject.
+                // A missed point must never turn into the explicit All Subjects command.
                 let labels = obs.instanceMask
-                guard pick.x.isFinite, pick.y.isFinite,
+                guard (0...1).contains(pick.x), (0...1).contains(pick.y),
                       CVPixelBufferGetPixelFormatType(labels) == kCVPixelFormatType_OneComponent8,
                       CVPixelBufferLockBaseAddress(labels, .readOnly) == kCVReturnSuccess else { return nil }
+                defer { CVPixelBufferUnlockBaseAddress(labels, .readOnly) }
                 let lw = CVPixelBufferGetWidth(labels), lh = CVPixelBufferGetHeight(labels), row = CVPixelBufferGetBytesPerRow(labels)
-                if let base = CVPixelBufferGetBaseAddress(labels)?.assumingMemoryBound(to: UInt8.self) {
-                    let x = min(lw - 1, Int(max(0, min(1, pick.x)) * CGFloat(lw)))
-                    let y = min(lh - 1, Int(max(0, min(1, pick.y)) * CGFloat(lh)))
-                    let v = Int(base[y * row + x])
-                    if v > 0 { instances = IndexSet(integer: v) }
-                }
-                CVPixelBufferUnlockBaseAddress(labels, .readOnly)
+                guard lw > 0, lh > 0, row >= lw,
+                      let base = CVPixelBufferGetBaseAddress(labels)?.assumingMemoryBound(to: UInt8.self) else { return nil }
+                let x = min(lw - 1, Int(pick.x * CGFloat(lw)))
+                let y = min(lh - 1, Int(pick.y * CGFloat(lh)))
+                let id = Int(base[y * row + x])
+                guard id > 0, instances.contains(id) else { return nil }
+                instances = IndexSet(integer: id)
             }
             return (try? obs.generateScaledMaskForImage(forInstances: instances, from: handler))
                 ?? PaperMatte.buffer(image, pick: pick, box: box)

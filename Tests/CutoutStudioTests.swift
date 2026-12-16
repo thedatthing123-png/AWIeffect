@@ -123,6 +123,27 @@ final class CutoutStudioTests: XCTestCase {
         XCTAssertEqual(m.bytes, [0, 255, 255, 0])
     }
 
+    func testThinWholeSubjectStrokeIgnoresPriorPaintAndPaddedLabels() {
+        let labels: [UInt8] = [2, 0, 255, 3, 4, 255]
+        var previous = [UInt8](repeating: 0, count: 64)
+        previous[0] = 255
+        var brush = previous
+        func picks() -> [Int] {
+            labels.withUnsafeBufferPointer {
+                BoxedSubject.brushed($0, width: 2, height: 2, stride: 3, touched: brush,
+                                     previous: previous, canvasWidth: 8, canvasHeight: 8)
+            }
+        }
+        brush[7] = 255
+        XCTAssertEqual(picks(), [])
+        brush[63] = 1
+        XCTAssertEqual(picks(), [4])
+        brush[58] = 234
+        XCTAssertEqual(picks(), [3, 4])
+        brush.removeLast()
+        XCTAssertEqual(picks(), [])
+    }
+
     func testBoxUsesWholeShapeAndIgnoresPaddedRows() {
         // Subject 7 surrounds a gap with a small, unrelated subject 2 in its center.
         var labels = [UInt8](repeating: 0, count: 11 * 9)

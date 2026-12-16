@@ -1723,18 +1723,15 @@ final class DrawEngine: ObservableObject {
         let instances: IndexSet
         if let touched {
             let labels = observation.instanceMask
-            CVPixelBufferLockBaseAddress(labels, .readOnly)
+            guard CVPixelBufferLockBaseAddress(labels, .readOnly) == kCVReturnSuccess else { return nil }
             defer { CVPixelBufferUnlockBaseAddress(labels, .readOnly) }
             guard CVPixelBufferGetPixelFormatType(labels) == kCVPixelFormatType_OneComponent8,
                   let base = CVPixelBufferGetBaseAddress(labels)?.assumingMemoryBound(to: UInt8.self) else { return nil }
             let w = CVPixelBufferGetWidth(labels), h = CVPixelBufferGetHeight(labels), row = CVPixelBufferGetBytesPerRow(labels)
-            var picked = IndexSet()
-            // Use the brushed area, including its radius, rather than only the center of each touch.
-            for y in 0..<h { for x in 0..<w {
-                let px = min(width - 1, x * width / w), py = min(height - 1, y * height / h), i = py * width + px
-                let label = Int(base[y * row + x])
-                if label > 0 && touched[i] > previous[i] { picked.insert(label) }
-            } }
+            let hits = BoxedSubject.brushed(UnsafeBufferPointer(start: base, count: h * row),
+                                            width: w, height: h, stride: row, touched: touched, previous: previous,
+                                            canvasWidth: width, canvasHeight: height)
+            let picked = IndexSet(hits).intersection(observation.allInstances)
             guard !picked.isEmpty else { return nil }
             instances = picked
         } else { instances = observation.allInstances }

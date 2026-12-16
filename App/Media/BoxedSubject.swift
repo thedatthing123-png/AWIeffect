@@ -1,6 +1,30 @@
 /// Select a single instance from the *whole* user or tracker rectangle.
 /// Label numbers can change from frame to frame. Do not track them by ID.
 enum BoxedSubject {
+    /// Labels can be much smaller than the artwork. Sample all new paint,
+    /// including strokes too fine to hit a label pixel's upper-left corner.
+    static func brushed(_ labels: UnsafeBufferPointer<UInt8>, width w: Int, height h: Int, stride: Int,
+                        touched: [UInt8], previous: [UInt8], canvasWidth cw: Int, canvasHeight ch: Int) -> [Int] {
+        guard w > 0, h > 0, stride >= w, h <= labels.count / stride,
+              cw > 0, ch > 0, ch <= touched.count / cw,
+              cw * ch == touched.count, previous.count == touched.count else { return [] }
+        var hits = [Bool](repeating: false, count: 256)
+        let cols = max(w, cw), rows = max(h, ch)
+        for y in 0..<rows {
+            if y & 31 == 0 && Task.isCancelled { return [] }
+            let source = ((2 * y + 1) * ch / (2 * rows)) * cw
+            let row = ((2 * y + 1) * h / (2 * rows)) * stride
+            for x in 0..<cols {
+                let i = source + (cols == cw ? x : (2 * x + 1) * cw / (2 * cols))
+                if touched[i] > previous[i] {
+                    let column = cols == w ? x : (2 * x + 1) * w / (2 * cols)
+                    hits[Int(labels[row + column])] = true
+                }
+            }
+        }
+        return (1...255).filter { hits[$0] }
+    }
+
     private struct Bounds {
         var left = Int.max, top = Int.max, right = -1, bottom = -1
         var inside = 0, total = 0
