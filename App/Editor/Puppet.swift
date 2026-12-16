@@ -735,7 +735,7 @@ struct PuppetPanel: View {
             FollowMotionControls(settings: settings, update: { state.setPuppetFollow(index, settings: $0) },
                                  bake: bake, begin: { state.beginEdit("Puppet Spring Follow") }, end: state.endEdit)
                 .disabled(layer.isLocked)
-            Text("Animate the pin position to add lag and settle to its motion.")
+            Text("\(layer.name) · Pin \(index + 1) follows its own position keys. Bake writes only this pin’s motion and leaves the layer transform intact.")
                 .font(.caption).foregroundStyle(Theme.textDim)
         } else {
             Text("Select a movable pin to tune follow-through.").font(.caption).foregroundStyle(Theme.textDim)

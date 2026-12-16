@@ -47,7 +47,7 @@ extension EditorState {
     /// Drops the selected layer as a soft body (it falls from `drop` px above, hits the floor and wobbles), baked into
     /// Puppet Pins keyframes so the real image deforms. `squash` adds an initial impact squash.
     func bakeSoftBody(_ m: SoftMaterial, drop: Double, gravity: Double, duration: Double, floorAtBottom: Bool) {
-        guard let i = selectedIndex else { return }
+        guard let i = selectedIndex, !project.layers[i].isLocked, PhysicsSelection.supports(project.layers[i]) else { return }
         let l = project.layers[i]
         let hs = Renderer.layerHalfSize(l, time: currentTime)
         guard hs.x > 1, hs.y > 1 else { return }
@@ -120,7 +120,7 @@ extension EditorState {
 
     /// The selected layer hangs from its top edge and swings like rope / hair / cloth, baked into Puppet Pins.
     func bakeHang(swing: Double, wind: Double, stiffness: Double, duration: Double) {
-        guard let i = selectedIndex else { return }
+        guard let i = selectedIndex, !project.layers[i].isLocked, PhysicsSelection.supports(project.layers[i]) else { return }
         let l = project.layers[i]
         let hs = Renderer.layerHalfSize(l, time: currentTime)
         guard hs.x > 1, hs.y > 1 else { return }
@@ -169,10 +169,13 @@ extension EditorState {
             if s % keyEvery == 0 { frames.append((t, x)) }
         }
         let t0 = currentTime
-        ensurePuppet()
-        guard let j = puppetEffectIndex else { return }
         mutate("Hang / Swing") { pr in
-            var params = pr.layers[i].effects[j].params.filter { !$0.key.hasPrefix("pinR") && !$0.key.hasPrefix("pinD") && !$0.key.hasPrefix("pinS") }
+            let j = pr.layers[i].effects.firstIndex { $0.typeID == EffectRegistry.puppet18.id } ?? 0
+            if !pr.layers[i].effects.contains(where: { $0.typeID == EffectRegistry.puppet18.id }) {
+                pr.layers[i].effects.insert(EffectRegistry.puppet18.makeInstance(), at: j)
+            }
+            pr.layers[i].effects[j].puppetGroups = nil
+            var params = pr.layers[i].effects[j].params.filter { !$0.key.hasPrefix("pin") }
             params["stiffness"] = .number(Animated(1.4))
             for k in rest.indices {
                 params["pinR\(k)"] = .point(Animated(Vec2(rest[k].x, rest[k].y)))
@@ -381,10 +384,23 @@ struct SoftPhysicsSection: View {
     @State private var liquidProgress: Double?
     @State private var softProgress: Double?
     @State private var throwX = 0.0
+    @State private var replacePins = false
+    private var canDeform: Bool {
+        guard let layer = state.selectedLayer else { return false }
+        return PhysicsSelection.supports(layer) && !layer.isLocked && !layer.isNull && softProgress == nil
+    }
+
+    private func hang() {
+        state.bakeHang(swing: swing, wind: wind, stiffness: clothStiff, duration: duration)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            block("Soft Body", "The selected layer becomes a real soft body: a mesh over its own shape falls, squashes (bulging sideways), wobbles and, for slime, splats and stays flattened.") {
+            if let layer = state.selectedLayer {
+                Label(layer.name, systemImage: layer.isLocked ? "lock.fill" : layer.content.symbol)
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
+            }
+            block("Soft Body", "Adds a mesh to this layer and keeps Puppet pins. Baking again replaces the mesh.") {
                 Picker("", selection: $material) { ForEach(SoftMaterial.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
                 row("Drop Height", $drop, 0...1500)
                 row("Gravity", $gravity, 200...5000)
@@ -395,7 +411,7 @@ struct SoftPhysicsSection: View {
                     ProgressView(value: p).tint(Theme.accent)
                     Text("Simulating \(Int(p * 100))%").font(.caption).foregroundStyle(Theme.textDim)
                 } else {
-                    bake("Make Soft Body", enabled: state.selectedLayer != nil) {
+                    bake("Make Soft Body", enabled: canDeform) {
                         softProgress = 0
                         state.bakeSoftMesh(material, drop: drop, gravity: gravity, duration: duration, floorAtBottom: floor, throwX: throwX) { p in
                             softProgress = p >= 1 ? nil : p
@@ -408,8 +424,12 @@ struct SoftPhysicsSection: View {
                 row("Wind", $wind, -1500...1500)
                 row("Cloth Stiffness", $clothStiff, 0...1)
                 row("Duration s", $duration, 0.5...8)
-                bake("Make It Hang", enabled: state.selectedLayer != nil) {
-                    state.bakeHang(swing: swing, wind: wind, stiffness: clothStiff, duration: duration)
+                bake("Make It Hang", enabled: canDeform) {
+                    if state.puppetPins.isEmpty { hang() } else { replacePins = true }
+                }
+                .confirmationDialog("Replace this layer’s Puppet pins and groups with hanging motion?", isPresented: $replacePins, titleVisibility: .visible) {
+                    Button("Replace Pins", role: .destructive) { hang() }
+                    Button("Cancel", role: .cancel) {}
                 }
             }
             block("Liquid", "Pours a liquid into the frame (particle fluid with glossy blobs) as a new layer at the playhead.") {

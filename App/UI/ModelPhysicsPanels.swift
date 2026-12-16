@@ -96,11 +96,44 @@ struct PhysicsPanel: View {
     @State private var settings = PhysicsSettings()
     @State private var dynamic: Set<UUID> = []
     @State private var obstacles: Set<UUID> = []
+    @State private var running: Task<Void, Never>?
+    @State private var initialized = false
+
+    private var selection: PhysicsSelection {
+        PhysicsSelection(state.project, moving: dynamic, solid: obstacles)
+    }
+
+    private func report(_ choices: PhysicsSelection) -> some View {
+        let layers = state.project.layers.filter { choices.moving.contains($0.id) }
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("\(layers.count) moving  ·  \(choices.solid.count) solid")
+                .font(.caption.monospacedDigit()).foregroundStyle(Theme.textDim)
+            if layers.isEmpty {
+                Text("Choose an unlocked layer in Bodies.").font(.caption).foregroundStyle(Theme.textDim)
+            }
+            ForEach(layers) { layer in
+                HStack {
+                    Image(systemName: layer.content.symbol).foregroundStyle(Theme.accentGlow)
+                    Text(layer.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if let parent = state.project.layers.first(where: { $0.id == layer.parentID }) {
+                        Label(parent.name, systemImage: "link").lineLimit(1).font(.caption).foregroundStyle(Theme.textDim)
+                    }
+                }
+            }
+            if layers.contains(where: { $0.transform.positionFollow != nil || $0.transform.autoOrient }) {
+                Text("Position follow or auto-orient stays active over baked motion. Disable it in Motion Path for a direct simulation.")
+                    .font(.caption).foregroundStyle(Theme.warning)
+            }
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
+            let choices = selection
             PanelHeader(state: state, title: "Physics Studio", showKeyNav: false)
             TSSegmented(options: Page.allCases.map { ($0, $0.rawValue) }, selection: page, label: "Physics Studio") { page = $0 }
+                .disabled(running != nil)
                 .padding(.horizontal, 12).padding(.bottom, 6)
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -108,14 +141,18 @@ struct PhysicsPanel: View {
                     case .soft:
                         SoftPhysicsSection(state: state)
                     case .bodies:
-                    group("Bodies", "Tap a layer to switch it: Falls → Solid → Off. Colliders from Rig are solid automatically.") {
+                    group("Bodies", "Tap to cycle Falls, Solid and Off. Rig colliders stay solid unless set to fall. Use Rig or Puppet for local springs.") {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 2), spacing: 6) {
-                            ForEach(state.project.layers.filter { l in
-                                switch l.content { case .audio, .camera, .adjustment, .light: return false; default: return true }
-                            }) { l in
-                                let mode = dynamic.contains(l.id) ? 1 : (obstacles.contains(l.id) ? 2 : 0)
+                            ForEach(state.project.layers.filter(PhysicsSelection.supports)) { l in
+                                let mode = choices.moving.contains(l.id) ? 1 : (choices.solid.contains(l.id) ? 2 : 0)
                                 Button {
-                                    if mode == 0 { dynamic.insert(l.id) } else if mode == 1 { dynamic.remove(l.id); obstacles.insert(l.id) } else { obstacles.remove(l.id) }
+                                    dynamic.remove(l.id)
+                                    obstacles.remove(l.id)
+                                    if (mode == 0 || l.isCollider && mode == 2) && !l.isLocked {
+                                        dynamic.insert(l.id)
+                                    } else if mode != 2 {
+                                        obstacles.insert(l.id)
+                                    }
                                     UISelectionFeedbackGenerator().selectionChanged()
                                 } label: {
                                     HStack(spacing: 6) {
@@ -125,12 +162,15 @@ struct PhysicsPanel: View {
                                             Text(mode == 1 ? "Falls" : (mode == 2 ? "Solid" : "Off")).font(.system(size: 10)).foregroundStyle(Theme.textDim)
                                         }
                                         Spacer(minLength: 0)
+                                        if l.isLocked { Image(systemName: "lock.fill").font(.caption) }
+                                        if l.isCollider { Image(systemName: "shield.fill").font(.caption) }
                                     }
                                     .padding(8)
                                     .background(RoundedRectangle(cornerRadius: 10).fill(mode == 0 ? Theme.raised : (mode == 1 ? Theme.accent.opacity(0.4) : Theme.warning.opacity(0.35))))
                                     .foregroundStyle(Theme.text)
                                 }
                                 .buttonStyle(.plain)
+                                .disabled(l.isLocked && l.isCollider)
                             }
                         }
                         slider("Bounciness", $settings.bounciness, 0...1)
@@ -138,6 +178,7 @@ struct PhysicsPanel: View {
                         slider("Air Drag", $settings.airDrag, 0...0.5)
                     }
                     case .forces:
+                    report(choices)
                     group("World", nil) {
                         slider("Gravity", $settings.gravity, -3000...5000)
                         HStack(spacing: 6) {
@@ -156,29 +197,44 @@ struct PhysicsPanel: View {
                             .tint(Theme.accent).foregroundStyle(Theme.text).font(.system(size: 13))
                     }
                     case .bake:
-                    group("Bake", "Writes position and rotation keys from the playhead so you can edit them in Graph.") {
-                        Text("\(dynamic.count) moving  ·  \(obstacles.count) solid")
-                            .font(.caption.monospacedDigit()).foregroundStyle(Theme.textDim)
+                    group("Bake", "Replaces position and rotation keys from the playhead for the duration below. Linked layers keep their parent. Pin and bone keys stay intact.") {
+                        report(choices)
                         slider("Duration s", $settings.duration, 0.5...10)
                         slider("Accuracy", Binding(get: { Double(settings.substeps) }, set: { settings.substeps = Int($0.rounded()) }), 1...32)
                         Button {
-                            state.bakePhysics(dynamicIDs: Array(dynamic), staticIDs: Array(obstacles), settings: settings)
-                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            if let running {
+                                running.cancel()
+                            } else {
+                                let jobSettings = settings
+                                running = Task { @MainActor in
+                                    await state.bakePhysicsInBackground(choices, settings: jobSettings)
+                                    running = nil
+                                }
+                            }
                         } label: {
-                            Label("Simulate & Bake Keyframes", systemImage: "play.circle.fill").font(.system(size: 14, weight: .bold))
+                            Label(running == nil ? "Simulate & Bake Keyframes" : "Cancel Simulation",
+                                  systemImage: running == nil ? "play.circle.fill" : "stop.circle.fill")
+                                .font(.system(size: 14, weight: .bold))
                                 .frame(maxWidth: .infinity, minHeight: 44)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(dynamic.isEmpty ? Theme.raised : Theme.accent))
+                                .background(RoundedRectangle(cornerRadius: 12).fill(choices.moving.isEmpty ? Theme.raised : Theme.accent))
                                 .foregroundStyle(.white)
                         }
                         .buttonStyle(.plain)
-                        .disabled(dynamic.isEmpty)
+                        .disabled(choices.moving.isEmpty && running == nil)
                     }
                     }
                 }
                 .padding(.horizontal, 12).padding(.bottom, 14)
             }
         }
-        .onAppear { if let id = state.selectedLayerID { dynamic.insert(id) } }
+        .onAppear {
+            guard !initialized else { return }
+            initialized = true
+            if let layer = state.selectedLayer, PhysicsSelection.supports(layer), !layer.isLocked, !layer.isCollider {
+                dynamic.insert(layer.id)
+            }
+        }
+        .onDisappear { running?.cancel() }
     }
 
     private func group<C: View>(_ title: String, _ hint: String?, @ViewBuilder _ content: () -> C) -> some View {
@@ -207,6 +263,7 @@ struct PhysicsPanel: View {
         HStack {
             Text(title).font(.system(size: 12)).foregroundStyle(Theme.text).frame(width: 86, alignment: .leading)
             ValueScrubber(value: v.wrappedValue, range: r, onChange: { v.wrappedValue = $0 })
+                .disabled(running != nil)
         }
     }
 }

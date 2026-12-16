@@ -211,7 +211,7 @@ struct ArtworkRigStudio: View {
                                                    value: { rig.authoredRotation(bone, at: $0) }) else { return }
                 changeBone(bone.id, "Bake Bone Spring") { $0.rotation = keys; $0.follow = nil }
             } : nil
-            TSSection(title: bone.name)
+            TSSection(title: "\(layer.name)  ·  \(bone.name)")
             TSMenuRow(title: "Motion Driver", options: BoneFollowDriver.allCases.map { ($0, $0.rawValue) },
                       selection: bone.followDriver ?? .combined) { driver in
                 changeBone(bone.id, "Set Bone Motion Driver") { $0.followDriver = driver == .combined ? nil : driver }

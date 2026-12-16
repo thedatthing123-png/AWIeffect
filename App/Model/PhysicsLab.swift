@@ -100,6 +100,7 @@ enum PhysicsLab {
         let dt = 1 / fps / Double(sub)
         let frames = Int((s.duration * fps).rounded())
         for f in 0...frames {
+            if Task.isCancelled { return [:] }
             for i in 0..<nUser {
                 out[input[i].id, default: []].append(Sample(time: Double(f) / fps, position: bodies[i].p, rotation: bodies[i].a * 180 / .pi))
             }
@@ -269,23 +270,85 @@ enum PhysicsLab {
     }
 }
 
+/// One resolution of the choices is shared by the inspector and the solver.
+/// Locked artwork can be a wall, but never receives generated tracks.
+struct PhysicsSelection {
+    let moving: Set<UUID>
+    let solid: Set<UUID>
+
+    static func supports(_ layer: Layer) -> Bool {
+        switch layer.content {
+        case .audio, .camera, .adjustment, .light: return false
+        default: return true
+        }
+    }
+
+    init(_ p: Project, moving: Set<UUID>, solid: Set<UUID>) {
+        var falls = Set<UUID>(), walls = Set<UUID>()
+        for layer in p.layers where Self.supports(layer) {
+            if moving.contains(layer.id) && !layer.isLocked { falls.insert(layer.id) }
+            else if layer.isCollider || solid.contains(layer.id) { walls.insert(layer.id) }
+        }
+        self.moving = falls
+        self.solid = walls
+    }
+
+    /// Write simulated parents first, even with a non-moving intermediate null.
+    /// Resolve each child against the new parent pose at that sample.
+    func writeOrder(in p: Project) -> [Int] {
+        let index = Dictionary(p.layers.indices.map { (p.layers[$0].id, $0) }, uniquingKeysWith: { a, _ in a })
+        var done = Set<UUID>(), order: [Int] = []
+        for layer in p.layers where moving.contains(layer.id) {
+            var trail: [Int] = [], id: UUID? = layer.id
+            while let key = id, let i = index[key], done.insert(key).inserted {
+                if moving.contains(key) { trail.append(i) }
+                id = p.layers[i].parentID
+            }
+            order.append(contentsOf: trail.reversed())
+        }
+        return order
+    }
+}
+
 extension EditorState {
-    /// Simulates the chosen layers (others with `staticIDs` act as fixed obstacles) and bakes keyframes from the playhead.
     func bakePhysics(dynamicIDs: [UUID], staticIDs: [UUID] = [], settings: PhysicsSettings) {
-        let t0 = currentTime
-        // Collider layers always join as static walls.
-        let staticIDs = staticIDs + project.layers.filter { $0.isCollider && !dynamicIDs.contains($0.id) && !staticIDs.contains($0.id) }.map(\.id)
+        let choices = PhysicsSelection(project, moving: Set(dynamicIDs), solid: Set(staticIDs))
+        if let baked = Self.simulatedProject(project, at: currentTime, choices: choices, settings: settings) {
+            mutate("Bake Physics") { $0 = baked }
+        }
+    }
+
+    func bakePhysicsInBackground(_ choices: PhysicsSelection, settings: PhysicsSettings) async {
+        let original = project, start = currentTime
+        let worker = Task.detached(priority: .userInitiated) {
+            Self.simulatedProject(original, at: start, choices: choices, settings: settings)
+        }
+        let baked = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+        guard !Task.isCancelled, let baked else { return }
+        guard project == original else {
+            recoveryNotice = "The composition changed during simulation. Review the layers and bake again."
+            return
+        }
+        mutate("Bake Physics") { $0 = baked }
+    }
+
+    nonisolated static func simulatedProject(_ project: Project, at t0: Double, choices: PhysicsSelection,
+                                             settings: PhysicsSettings) -> Project? {
+        let moving = choices.moving, solid = choices.solid
+        guard !moving.isEmpty, project.fps.isFinite, project.fps > 0,
+              settings.duration.isFinite, settings.duration > 0,
+              settings.duration * project.fps <= 3600 else { return nil }
         var bodies: [PhysicsLab.Body] = []
         var anchors: [UUID: (anchor: Vec2, scale: Vec2)] = [:]
         // Simulate where the layers really are: parenting baked into comp space (a linked layer's own values are in
         // its parent's space, which made bodies start in the wrong place).
         let world0 = Renderer.resolveParenting(project, time: t0)
         let worldPrev = Renderer.resolveParenting(project, time: t0 - 1 / max(project.fps, 1))
-        for l in world0.layers where dynamicIDs.contains(l.id) || staticIDs.contains(l.id) {
+        for l in world0.layers where moving.contains(l.id) || solid.contains(l.id) {
             let hs = Renderer.layerHalfSize(l, time: t0)
             let sc = l.transform.scale.value(at: t0) * 0.01
             let ex = Vec2(max(2, hs.x * abs(sc.x)), max(2, hs.y * abs(sc.y)))
-            let isStatic = staticIDs.contains(l.id)
+            let isStatic = solid.contains(l.id)
             var shape: [Vec2]? = [Vec2(-ex.x, -ex.y), Vec2(ex.x, -ex.y), Vec2(ex.x, ex.y), Vec2(-ex.x, ex.y)]
             var r = min(ex.x, ex.y)
             if case .shape(let k) = l.content {
@@ -317,28 +380,34 @@ extension EditorState {
                                 w: w0, r: r, invMass: isStatic ? 0 : 1, isStatic: isStatic, shape: shape))
         }
         let result = PhysicsLab.simulate(bodies, width: Double(project.width), height: Double(project.height), settings: settings, fps: project.fps)
-        let source = project
-        mutate("Bake Physics") { p in
-            for (id, samples) in result where dynamicIDs.contains(id) {
-                guard let i = p.layers.firstIndex(where: { $0.id == id }) else { continue }
-                var pos = p.layers[i].transform.position, rot = p.layers[i].transform.rotation
-                pos.keyframes.removeAll { $0.time >= t0 - 1e-6 && $0.time <= t0 + settings.duration + 1e-6 }
-                rot.keyframes.removeAll { $0.time >= t0 - 1e-6 && $0.time <= t0 + settings.duration + 1e-6 }
-                let ac = anchors[id] ?? (Vec2.zero, Vec2(1, 1))
-                let parentID = p.layers[i].parentID
-                // Every simulated frame is kept (results past the comp's end used to be dropped, cutting the motion).
-                for s in samples {
-                    let a = s.rotation * .pi / 180, off = Vec2(ac.anchor.x * ac.scale.x, ac.anchor.y * ac.scale.y)
-                    let world = s.position + Vec2(off.x * cos(a) - off.y * sin(a), off.x * sin(a) + off.y * cos(a))
-                    let time = p.snapToFrame(t0 + s.time)
-                    let local = Self.physicsLocal(world: world, rotation: s.rotation, parent: parentID, in: source, time: time)
-                    pos.insertKeyframe(Keyframe(time: time, value: local.position, interpolation: .linear))
-                    rot.insertKeyframe(Keyframe(time: time, value: local.rotation, interpolation: .linear))
-                }
-                p.layers[i].transform.position = pos
-                p.layers[i].transform.rotation = rot
+        var p = project
+        for i in choices.writeOrder(in: project) {
+            let id = p.layers[i].id
+            guard !Task.isCancelled, let samples = result[id], let last = samples.last else { return nil }
+            let start = p.snapToFrame(t0), end = p.snapToFrame(t0 + last.time)
+            var pos = p.layers[i].transform.position, rot = p.layers[i].transform.rotation
+            let ac = anchors[id] ?? (Vec2.zero, Vec2(1, 1))
+            let parentID = p.layers[i].parentID
+            let off = Vec2(ac.anchor.x * ac.scale.x, ac.anchor.y * ac.scale.y)
+            // Each sample is already ordered. Splice the run into both tracks once.
+            var xy: [Keyframe<Vec2>] = [], angles: [Keyframe<Double>] = []
+            xy.reserveCapacity(samples.count)
+            angles.reserveCapacity(samples.count)
+            for sample in samples {
+                let time = p.snapToFrame(t0 + sample.time)
+                if time == xy.last?.time { break }
+                let a = sample.rotation * .pi / 180
+                let world = sample.position + Vec2(off.x * cos(a) - off.y * sin(a), off.x * sin(a) + off.y * cos(a))
+                let local = Self.physicsLocal(world: world, rotation: sample.rotation, parent: parentID, in: p, time: time)
+                xy.append(Keyframe(time: time, value: local.position, interpolation: .linear))
+                angles.append(Keyframe(time: time, value: local.rotation, interpolation: .linear))
             }
+            pos.keyframes = pos.keyframes.filter { $0.time < start - 1e-6 } + xy + pos.keyframes.filter { $0.time > end + 1e-6 }
+            rot.keyframes = rot.keyframes.filter { $0.time < start - 1e-6 } + angles + rot.keyframes.filter { $0.time > end + 1e-6 }
+            p.layers[i].transform.position = pos
+            p.layers[i].transform.rotation = rot
         }
+        return p
     }
 
     /// Comp-space body pose -> the layer's own position / rotation (in its parent's space at `time`).

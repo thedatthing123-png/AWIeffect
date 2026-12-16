@@ -20,17 +20,23 @@ extension SoftMaterial {
 extension EditorState {
     func bakeSoftMesh(_ m: SoftMaterial, drop: Double, gravity: Double, duration: Double, floorAtBottom: Bool,
                       throwX: Double = 0, progress: @escaping (Double) -> Void) {
-        guard let i = selectedIndex else { return }
+        guard let i = selectedIndex, !project.layers[i].isLocked, PhysicsSelection.supports(project.layers[i]) else { progress(1); return }
         let l = project.layers[i]
         let hs = Renderer.layerHalfSize(l, time: currentTime)
-        guard hs.x > 1, hs.y > 1 else { return }
+        guard hs.x > 1, hs.y > 1, let placement = displayPlacement(of: l.id) else { progress(1); return }
         // Grid: ~26 points across the longer side.
         let cells = 26.0
         let step = max(hs.x, hs.y) * 2 / cells
         let nx = max(4, Int((hs.x * 2 / step).rounded()) + 1), ny = max(4, Int((hs.y * 2 / step).rounded()) + 1)
         // Which grid points are inside the layer's visible shape (alpha), from a render of the layer alone.
         var solo = project
-        solo.layers = [l]
+        // Sample the same world-space footprint as the pin overlay. Keep the camera
+        // and resolve parents before isolating the artwork. Ignore an earlier bake.
+        solo = Renderer.resolveParenting(canvasViewProject(solo), time: currentTime)
+        solo.layers.removeAll { $0.id != l.id && $0.content != .camera }
+        if let index = solo.layers.firstIndex(where: { $0.id == l.id }) {
+            solo.layers[index].effects.removeAll { $0.typeID == EffectRegistry.softBody20.id }
+        }
         solo.background = RGBA(0, 0, 0, 0)
         let scale = min(1.0, 900 / Double(max(project.width, project.height)))
         let img = Renderer.shared?.renderImage(project: solo, time: currentTime, maxDimension: Double(max(project.width, project.height)) * scale,
@@ -48,7 +54,10 @@ extension EditorState {
         }
         let compW = Double(project.width)
         func inside(_ local: SIMD2<Double>) -> Bool {
-            guard aw > 0, let c = compPoint(fromLocal: Vec2(local.x, local.y)) else { return true }
+            guard aw > 0 else { return true }
+            let h = placement * SIMD3(local.x, local.y, 1)
+            guard abs(h.z) > 1e-9 else { return false }
+            let c = Vec2(h.x / h.z, h.y / h.z)
             let k = Double(aw) / compW
             for (dx, dy) in [(0.0, 0.0), (0.3, 0.0), (-0.3, 0.0), (0.0, 0.3), (0.0, -0.3)] {
                 let x = Int((c.x + dx * step) * k), y = Int((c.y + dy * step) * k)
@@ -70,7 +79,7 @@ extension EditorState {
         let t0 = currentTime
         let fps = 30.0
         let mp = m.mesh
-        let projID = project.id, store = self.store
+        let projID = rootProject.id, scopeID = project.id, store = self.store
         Task.detached(priority: .userInitiated) {
             let n = rest.count
             var x = rest.map { $0 - SIMD2(0, drop) }
@@ -167,21 +176,32 @@ extension EditorState {
                 if s % every == 0 {
                     record()
                     let pr = Double(s) / Double(steps)
-                    Task { @MainActor in progress(pr * 0.95) }
+                    await MainActor.run { progress(pr * 0.95) }
                 }
             }
             let frameCount = frames.count / (n * 2)
             let cache = SoftMeshCache(nx: nx, ny: ny, frames: frameCount, fps: fps, data: frames)
             let file = try? store.importMedia(data: cache.encoded(), ext: "awisoft", into: projID)
             await MainActor.run {
-                guard let file else { progress(1); return }
+                guard let file else {
+                    self.recoveryNotice = "Couldn’t save the soft body. Check available storage and try again."
+                    progress(1)
+                    return
+                }
+                guard self.project.id == scopeID, self.rootProject.id == projID,
+                      self.project.layers.first(where: { $0.id == l.id }) == l else {
+                    self.recoveryNotice = "The layer changed during simulation. Bake again from its new pose."
+                    progress(1)
+                    return
+                }
                 self.mutate("Soft Body (\(m.title))") { pr in
                     guard let li = pr.layers.firstIndex(where: { $0.id == l.id }) else { return }
-                    pr.layers[li].effects.removeAll { $0.typeID == EffectRegistry.softBody20.id || $0.typeID == EffectRegistry.puppet18.id }
+                    pr.layers[li].effects.removeAll { $0.typeID == EffectRegistry.softBody20.id }
                     var e = EffectRegistry.softBody20.makeInstance()
                     e.text = ["file": file]
                     e.params["start"] = .number(Animated(t0))
-                    pr.layers[li].effects.insert(e, at: 0)
+                    let afterPins = pr.layers[li].effects.lastIndex { $0.typeID == EffectRegistry.puppet18.id }.map { $0 + 1 } ?? 0
+                    pr.layers[li].effects.insert(e, at: afterPins)
                     if t0 + duration > pr.duration { pr.duration = t0 + duration }
                 }
                 self.redrawToken += 1

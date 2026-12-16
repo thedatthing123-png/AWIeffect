@@ -56,6 +56,82 @@ final class PhysicsModelTests: XCTestCase {
         XCTAssertFalse(s.project.layers[0].transform.position.isAnimated)
     }
 
+    @MainActor
+    func testLinkedPrecompAndParentBakeOnceInEitherOrder() throws {
+        var p = Project.new(name: "linked", width: 1000, height: 1000, fps: 60, duration: 3)
+        let comp = Project.new(name: "Art", width: 40, height: 40, fps: 60, duration: 3)
+        p.precomps = [comp]
+        var parent = p.makeLayer(name: "driver", content: .solid, size: Vec2(30, 30))
+        parent.transform.position = Animated(Vec2(300, 200))
+        var joint = p.makeLayer(name: "joint", content: .solid, size: Vec2(4, 4))
+        joint.parentID = parent.id
+        joint.isNull = true
+        joint.transform.position = Animated(Vec2(50, 0))
+        var art = p.makeLayer(name: "art", content: .precomp(id: comp.id), size: Vec2(40, 40))
+        art.parentID = joint.id
+        art.transform.position = Animated(Vec2(100, 0))
+        art.transform.position.insertKeyframe(Keyframe(time: 0, value: Vec2(100, 0), interpolation: .linear))
+        art.transform.position.insertKeyframe(Keyframe(time: 2, value: Vec2(100, 0), interpolation: .linear))
+        for order in [[art, joint, parent], [parent, joint, art]] {
+            p.layers = order
+            let state = EditorState(project: p, store: ProjectStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+            var settings = PhysicsSettings()
+            settings.duration = 1
+            settings.gravity = 0
+            settings.airDrag = 0
+            settings.launch = Vec2(120, 0)
+            settings.keepMotion = false
+            state.bakePhysics(dynamicIDs: [parent.id, art.id], settings: settings)
+            let saved = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(state.project))
+            let track = try XCTUnwrap(saved.layers.first(where: { $0.id == art.id })).transform.position
+            XCTAssertEqual(track.keyframes.last?.time, 2)
+            for t in [1.0, 0.5, 0, 0.75] {
+                let world = Renderer.resolveParenting(saved, time: t)
+                let point = try XCTUnwrap(world.layers.first(where: { $0.id == art.id })).transform.position.value(at: t)
+                XCTAssertEqual(point.x, 450 + 120 * t, accuracy: 0.1)
+                XCTAssertEqual(track.value(at: t).x, 100, accuracy: 0.1)
+            }
+            state.undo()
+            XCTAssertEqual(state.project.layers, order)
+        }
+    }
+
+    @MainActor
+    func testBakeOnlyWritesUnlockedBodiesAndKeepsRigWalls() async throws {
+        var p = Project.new(name: "walls", width: 400, height: 400, fps: 30, duration: 2)
+        var wall = p.makeLayer(name: "wall", content: .solid, size: Vec2(200, 20))
+        wall.isCollider = true
+        wall.isLocked = true
+        let camera = p.makeLayer(name: "camera", content: .camera, size: Vec2(10, 10))
+        var ball = p.makeLayer(name: "ball", content: .shape(.ellipse), size: Vec2(30, 30))
+        ball.transform.position = Animated(Vec2(200, 50))
+        p.layers = [wall, camera, ball]
+        let choices = PhysicsSelection(p, moving: [wall.id, camera.id, ball.id, UUID()], solid: [ball.id])
+        XCTAssertEqual(choices.moving, [ball.id])
+        XCTAssertEqual(choices.solid, [wall.id])
+        let state = EditorState(project: p, store: ProjectStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+        await state.bakePhysicsInBackground(choices, settings: PhysicsSettings())
+        XCTAssertEqual(state.project.layers[0], wall)
+        XCTAssertEqual(state.project.layers[1], camera)
+        XCTAssertTrue(state.project.layers[2].transform.position.isAnimated)
+    }
+
+    @MainActor
+    func testHangBakesInOneUndoAndRejectsLockedArt() {
+        var p = Project.new(name: "Cloth", width: 400, height: 400, fps: 30, duration: 2)
+        var art = p.makeLayer(name: "flag", content: .solid, size: Vec2(100, 100))
+        for locked in [false, true] {
+            art.isLocked = locked
+            p.layers = [art]
+            let state = EditorState(project: p, store: ProjectStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+            state.selectedLayerID = art.id
+            state.bakeHang(swing: 100, wind: 10, stiffness: 0.5, duration: 0.5)
+            XCTAssertEqual(state.project.layers[0].effects.count, locked ? 0 : 1)
+            if !locked { state.undo() }
+            XCTAssertEqual(state.project.layers, [art])
+        }
+    }
+
     func testThreeDTextRenders() throws {
         guard let r = Renderer.shared, ModelRenderer.shared != nil else { throw XCTSkip("SKIP-GPU: no Metal device") }
         var p = Project.new(name: "m", width: 200, height: 200, fps: 30, duration: 1, background: .black)
