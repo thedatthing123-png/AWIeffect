@@ -1,0 +1,88 @@
+import Foundation
+import Metal
+
+enum LandmarkMorph {
+    static let id = "awi.landmarkMorph"
+    static let initial = [
+        Vec2(0.36, 0.40), Vec2(0.64, 0.40), Vec2(0.5, 0.65), Vec2(0.5, 0.26),
+        Vec2(0.25, 0.55), Vec2(0.75, 0.55), Vec2(0.36, 0.79), Vec2(0.64, 0.79)
+    ]
+
+    static func count(_ e: EffectInstance) -> Int { min(initial.count, max(1, e.choice("pairs") + 1)) }
+
+    static func destination(_ e: EffectInstance, source: Layer, project: Project, time: Double) -> Layer? {
+        guard let raw = e.text?["layer"], let id = UUID(uuidString: raw), id != source.id,
+              let target = project.layers.first(where: { $0.id == id }),
+              time >= target.inPoint, time < target.outPoint, !target.isAudioOnly,
+              target.content != .camera, target.content != .light, target.content != .adjustment,
+              !target.isNull else { return nil }
+        // Never nest a morph through an ancestor or a reference chain back to the source.
+        var pending = [target.id]
+        var seen = Set<UUID>()
+        while let next = pending.popLast() {
+            if next == source.id { return nil }
+            guard seen.insert(next).inserted, let l = project.layers.first(where: { $0.id == next }) else { continue }
+            if l.isGroup {
+                pending += project.layers.filter { $0.groupID == next }.map(\.id)
+            }
+            for fx in l.effects where fx.isEnabled {
+                if let ref = fx.text?["layer"].flatMap(UUID.init(uuidString:)) { pending.append(ref) }
+            }
+        }
+        return target
+    }
+
+    private static func parameters() -> [ParamDef] {
+        var p: [ParamDef] = [
+            .number("progress", "Progress", 50, 0, 100, unit: "%"),
+            .choice("pairs", "Landmarks", (1...initial.count).map { String($0) }, 2),
+            .number("bend", "Arc", 0, -100, 100, unit: "%"),
+            .number("influence", "Reach", 38, 2, 150, unit: "%"),
+            .number("pinEdges", "Hold Edges", 65, 0, 100, unit: "%"),
+            .number("blend", "Blend Span", 80, 1, 100, unit: "%"),
+            .number("bias", "Blend Center", 50, 1, 99, unit: "%"),
+            .choice("extend", "Outside", ["Clear", "Extend"], 0)
+        ]
+        for (i, uv) in initial.enumerated() {
+            p.append(.point("from\(i)", "From \(i+1)", uv))
+            p.append(.point("to\(i)", "To \(i+1)", uv))
+        }
+        return p
+    }
+
+    static let definition = EffectDefinition(
+        id: id, name: "Landmark Morph", category: .transition, aeMatchNames: [],
+        summary: "Pair features on two layers. Warp both toward the same moving landmarks and blend their surfaces.",
+        params: parameters(), stage: .pixels { ctx in
+            let t = ctx.num("progress") * 0.01
+            guard t > 0, let ref = ctx.reference, ref.width == ctx.width, ref.height == ctx.height else { return ctx.input }
+            if t >= 1 { return ref }
+            let size = ctx.layerPixels ?? SIMD2(Double(ctx.width), Double(ctx.height))
+            let origin = ctx.layerPixelOrigin ?? (SIMD2(Double(ctx.width), Double(ctx.height)) - size) * 0.5
+            let n = count(ctx.effect)
+            func point(_ key: String, _ i: Int) -> SIMD2<Float> {
+                let uv = ctx.effect.params[key]?.point(at: ctx.time) ?? initial[i]
+                let x = uv.x.isFinite ? min(2, max(-1, uv.x)) : initial[i].x
+                let y = uv.y.isFinite ? min(2, max(-1, uv.y)) : initial[i].y
+                return SIMD2<Float>(Float(origin.x + size.x * x), Float(origin.y + size.y * y))
+            }
+            var pins: [SIMD4<Float>] = []
+            for i in 0..<n {
+                let a = point("from\(i)", i), b = point("to\(i)", i)
+                pins.append(SIMD4(a.x, a.y, b.x, b.y))
+            }
+            let center = ctx.num("bias") * 0.01
+            let half = ctx.num("blend") * 0.005
+            let start = max(0, center - half), end = min(1, center + half)
+            let v = min(1, max(0, (t - start) / max(0.001, end - start)))
+            var p = EffectParams()
+            p.a = SIMD4(Float(t), Float(v * v * (3 - 2 * v)), Float(ctx.num("bend") * 0.01), Float(ctx.num("pinEdges") * 0.01))
+            p.b = SIMD4(Float(origin.x), Float(origin.y), Float(size.x), Float(size.y))
+            p.c.x = Float(max(1, min(size.x, size.y) * ctx.num("influence") * 0.01))
+            p.i.x = UInt32(n)
+            p.i.y = ctx.effect.choice("extend") == 1 ? 1 : 0
+            let out = ctx.temp()
+            ctx.gpu.run("fxLandmarkMorph", ctx.cb, textures: [ctx.input, out, ref], params: p, extra: pins, grid: out)
+            return out
+        })
+}

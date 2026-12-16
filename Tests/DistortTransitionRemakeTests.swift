@@ -145,6 +145,79 @@ final class DistortTransitionRemakeTests: XCTestCase {
         try data.write(to: output.appendingPathComponent("repeat-glow-warp.mp4"), options: .atomic)
     }
 
+    func testLandmarkMorphAlignsBothFeaturesBeforeBlending() throws {
+        let r = try renderer()
+        var p = Project.new(name: "Alignment", width: 160, height: 100, fps: 60, duration: 2, background: .black)
+        var first = p.makeLayer(name: "Left", content: .shape(.ellipse), size: Vec2(16, 16))
+        first.fill = Animated(.white)
+        first.transform.position = Animated(Vec2(52, 50))
+        var second = first
+        second.id = UUID()
+        second.name = "Right"
+        second.transform.position = Animated(Vec2(108, 50))
+        second.isVisible = false
+        var adjustment = p.makeLayer(name: "Join", content: .adjustment, size: Vec2(160, 100))
+        var e = try instance(LandmarkMorph.id)
+        e.text = ["layer": second.id.uuidString]
+        e.params["pairs"] = .choice(0)
+        e.params["from0"] = .point(Animated(Vec2(0.325, 0.5)))
+        e.params["to0"] = .point(Animated(Vec2(0.675, 0.5)))
+        var progress = Animated(0.0)
+        progress.insertKeyframe(Keyframe(time: 0, value: 0))
+        progress.insertKeyframe(Keyframe(time: 1, value: 100))
+        e.params["progress"] = .number(progress)
+        adjustment.effects = [e]
+        p.layers = [adjustment, first, second]
+        func peak(_ pixels: [UInt8], _ x: Int, _ y: Int = 50) -> Int {
+            Int(pixels[(y * 160 + x) * 4])
+        }
+        let a = try render(r, p, t: 0)
+        let b = try render(r, p, t: 1)
+        XCTAssertGreaterThan(peak(a, 52), 240)
+        XCTAssertLessThan(peak(a, 108), 10)
+        XCTAssertGreaterThan(peak(b, 108), 240)
+        XCTAssertLessThan(peak(b, 52), 10)
+        let mid = try render(r, p, t: 0.5)
+        XCTAssertGreaterThan(peak(mid, 80), 230)
+        XCTAssertLessThan(peak(mid, 52), 16)
+        XCTAssertLessThan(peak(mid, 108), 16)
+        num(&p.layers[0].effects[0], "bend", 50)
+        let arc = try render(r, p, t: 0.5)
+        XCTAssertGreaterThan(peak(arc, 80, 64), 230)
+        num(&p.layers[0].effects[0], "bend", 0)
+        XCTAssertEqual(try render(r, p, t: 0.5), mid)
+        p.layers.removeLast()
+        XCTAssertEqual(try render(r, p, t: 0.5), a)
+    }
+
+    func testMorphDestinationGuardsAndLocalLayerBounds() throws {
+        let r = try renderer()
+        var p = Project.new(name: "Local", width: 160, height: 100, fps: 60, duration: 2, background: .black)
+        var first = p.makeLayer(name: "From", content: .solid, size: Vec2(120, 80))
+        first.fill = Animated(RGBA(1, 0, 0))
+        var second = p.makeLayer(name: "To", content: .solid, size: Vec2(120, 80))
+        second.fill = Animated(RGBA(0, 1, 0))
+        second.isVisible = false
+        var e = try instance(LandmarkMorph.id)
+        e.text = ["layer": second.id.uuidString]
+        num(&e, "progress", 100)
+        first.effects = [e]
+        p.layers = [first, second]
+        let b = try render(r, p)
+        let center = (50 * 160 + 80) * 4
+        XCTAssertGreaterThan(b[center + 1], 240)
+        XCTAssertLessThan(b[center], 8)
+        XCTAssertLessThan(b[4], 8)
+        p.layers[1].outPoint = 0.3
+        let original = try render(r, p)
+        XCTAssertGreaterThan(original[center], 240)
+        p.layers[1].outPoint = 2
+        e.text = ["layer": first.id.uuidString]
+        p.layers[1].effects = [e]
+        XCTAssertNil(LandmarkMorph.destination(first.effects[0], source: first, project: p, time: 0.4))
+        XCTAssertEqual(try render(r, p), original)
+    }
+
     func testNewControlsDefaultToPreviousBehavior() throws {
         let td = try instance("ae.turbulentDisplace")
         XCTAssertEqual(td.choice("edge"), 0, "Turbulent Displace keeps Repeat Edge Pixels")

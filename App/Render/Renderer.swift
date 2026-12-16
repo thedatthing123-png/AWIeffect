@@ -173,6 +173,8 @@ final class Renderer {
             context.trackKeySource(&keySource)
             if ImportedEffectRenderers.backdropTypes.contains(effect.typeID) { context.reference = copy }
             context.layerPixels = SIMD2(Double(comp.width), Double(comp.height))
+            if effect.typeID == LandmarkMorph.id && (context.num("progress") <= 0 ||
+                LandmarkMorph.destination(effect, source: layer, project: project, time: time) == nil) { continue }
             if let id = effect.text?["layer"].flatMap(UUID.init(uuidString:)), id != layer.id,
                let reference = project.layers.first(where: { $0.id == id }) {
                 context.reference = fullLayer(reference, project: project, time: time, renderScale: renderScale, comp: comp, cb: cb, pool: pool, mediaURL: mediaURL)
@@ -1161,6 +1163,8 @@ final class Renderer {
                         ctx.reference = backdrop
                     }
                 }
+                if e.typeID == LandmarkMorph.id && (ctx.num("progress") <= 0 ||
+                    LandmarkMorph.destination(e, source: layer, project: project, time: time) == nil) { continue }
                 if EffectRegistry.layerRefIDs.contains(e.typeID), let rid = e.text?["layer"].flatMap(UUID.init(uuidString:)),
                    let refLayer = project.layers.first(where: { $0.id == rid }), rid != layer.id {
                     ctx.reference = layerInBuffer(refLayer, project: project, time: time, renderScale: renderScale, comp: comp,
@@ -1565,7 +1569,9 @@ final class Renderer {
                     }
                 }
                 context.compositionPixels = context.layerPixels
-                if (e.typeID == "awi.projectedLight" || e.typeID == "awi.fogBank"),
+                if e.typeID == LandmarkMorph.id && (context.num("progress") <= 0 ||
+                    LandmarkMorph.destination(e, source: layer, project: project, time: time) == nil) { continue }
+                if (e.typeID == "awi.projectedLight" || e.typeID == "awi.fogBank" || e.typeID == LandmarkMorph.id),
                    let id = e.text?["layer"].flatMap(UUID.init(uuidString:)), id != layer.id,
                    let ref = project.layers.first(where: { $0.id == id }) {
                     if let cached = guides[id], cached.width == current.width, cached.height == current.height {

@@ -555,6 +555,7 @@ struct EffectsPanel: View {
                 let shown = EffectStackR4.resolved(e, at: state.currentTime) ?? e
                 ForEach(def.params.filter { pd in
                     guard def.id != EffectRegistry.grade.id else { return false }
+                    if def.id == LandmarkMorph.id && (pd.id.hasPrefix("from") || pd.id.hasPrefix("to")) { return false }
                     if def.id == "awi.ignition", pd.id == "protectSource" { return shown.choice("fuel") == 0 }
                     if def.id == "awi.edgeCurrent", (pd.id == "spill" || pd.id == "halo") { return shown.bool("filament") }
                     if def.id == "awi.impactGlass" { return EffectRegistry.glassControlVisible(pd.id, in: shown) }
@@ -567,6 +568,7 @@ struct EffectsPanel: View {
                     if version == 0 { return ["size", "angle", "color", "version"].contains(pd.id) }
                     return pd.id != (version == 2 ? "size" : "amount")
                 }) { pd in ParamRow(state: state, effect: e, def: pd) }
+                if def.id == LandmarkMorph.id { MorphLandmarks(state: state, effect: e).id(e.id) }
                 if def.id != EffectRegistry.grade.id && (e.imported == nil || e.params[EffectStackR4.mixKey] != nil) { mixRow(e) }
             }
         }
@@ -586,7 +588,7 @@ struct EffectsPanel: View {
         let current = e.text?["layer"]
         let others = state.project.layers.filter { $0.id != state.selectedLayerID && !$0.isAudioOnly && $0.content != .camera && $0.content != .light }
         return HStack {
-            Text(e.typeID == "awi.projectedLight" ? "Light Mask" : e.typeID == "awi.fogBank" ? "Depth Map" : "Layer").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text).frame(width: 96, alignment: .leading)
+            Text(e.typeID == LandmarkMorph.id ? "Destination" : e.typeID == "awi.projectedLight" ? "Light Mask" : e.typeID == "awi.fogBank" ? "Depth Map" : "Layer").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text).frame(width: 96, alignment: .leading)
             Menu {
                 Button(e.typeID == "awi.projectedLight" ? "Blinds" : e.typeID == "awi.fogBank" ? "Vertical Slope" : "None") { setRef(e, nil) }
                 ForEach(others) { l in Button(l.name) { setRef(e, l.id.uuidString) } }
