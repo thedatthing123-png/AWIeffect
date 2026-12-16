@@ -77,6 +77,11 @@ enum IllustrationEdgeModel {
                         gate = min(1, max(0, (0.65 - (high - low)) / 0.32))
                         if gate == 0 { break }
                     }
+                    // No third ring is needed if the final support will be zero.
+                    if k == 1 && preserveSoft && high3 - low3 <= 0.53 {
+                        gate = 0
+                        break
+                    }
                     responses += bank[k*2+1] * (near / (mass + 1))
                     responses += bank[k*2+2] * (far / (9 - mass))
                 }
