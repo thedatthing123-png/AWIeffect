@@ -103,6 +103,35 @@ final class DrawStudioTests: XCTestCase {
         XCTAssertNil(TextureRepair.patch([], mask: mask, width: w, height: w))
     }
 
+    @MainActor func testCroppedRepairPreservesOffsetFeatherAndUndo() async throws {
+        let w = 841, h = 625
+        let e = try engine(w, h)
+        let original = try XCTUnwrap(e.activeLayer)
+        let rgba = [UInt8](repeating: 255, count: 4*w*h)
+        e.setBytes(rgba, of: original)
+        var mask = [UInt8](repeating: 0, count: w*h)
+        for y in 415..<430 { for x in 51..<60 { mask[y*w+x] = x == 51 ? 96 : 255 } }
+        let region = try XCTUnwrap(RepairRegion.enclosing(mask, width: w, height: h, texture: false))
+        XCTAssertEqual(region, RepairRegion(x: 11, y: 375, width: 89, height: 95))
+        e.restoreSelection(mask)
+        e.repairInkSelection()
+        for _ in 0..<250 {
+            if !e.isSelectingSubject { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertFalse(e.isSelectingSubject)
+        XCTAssertFalse(e.hasSelection)
+        XCTAssertEqual(e.layers.count, 2)
+        XCTAssertEqual(alpha(e, 51, 415), 96)
+        XCTAssertEqual(alpha(e, 52, 415), 255)
+        XCTAssertEqual(alpha(e, 53, 430), 0)
+        XCTAssertEqual(alpha(e, w-1, h-1), 0)
+        e.undo()
+        XCTAssertEqual(e.activeLayer?.id, original.id)
+        XCTAssertEqual(e.bytes(of: original), rgba)
+        XCTAssertEqual(e.selectionBytes(), mask)
+    }
+
     func testInkRepairOnlyBridgesSupportedSelectedPixels() throws {
         let w = 17, h = 11
         var image = [UInt8](repeating: 255, count: w * h * 4)

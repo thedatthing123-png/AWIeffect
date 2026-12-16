@@ -239,8 +239,27 @@ final class DrawEngine: ObservableObject {
     @discardableResult
     func addLayer(name: String? = nil, bytes: [UInt8]? = nil, at index: Int? = nil) -> DrawLayer? {
         guard let t = Self.makeTexture(device, width, height, .rgba8Unorm) else { return nil }
-        let bytesToWrite = bytes ?? [UInt8](repeating: 0, count: width * height * 4)
-        t.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: bytesToWrite, bytesPerRow: width * 4)
+        if let bytes {
+            guard bytes.count == width * height * 4 else { return nil }
+            t.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: bytes, bytesPerRow: width * 4)
+        } else {
+            clearNewTexture(t)
+        }
+        return insertLayer(t, name: name, at: index)
+    }
+
+    private func clearNewTexture(_ t: MTLTexture) {
+        // Reuse a single stripe instead of allocating another full RGBA canvas.
+        let rows = max(1, min(height, 1_048_576 / (width * 4)))
+        let blank = [UInt8](repeating: 0, count: width * rows * 4)
+        for y in stride(from: 0, to: height, by: rows) {
+            t.replace(region: MTLRegionMake2D(0, y, width, min(rows, height-y)), mipmapLevel: 0,
+                      withBytes: blank, bytesPerRow: width * 4)
+        }
+    }
+
+    @discardableResult
+    private func insertLayer(_ t: MTLTexture, name: String?, at index: Int?) -> DrawLayer {
         let l = DrawLayer(name: name ?? "Layer \(layers.count + 1)", texture: t)
         let i = index ?? (layers.isEmpty ? 0 : activeIndex + 1)
         layers.insert(l, at: min(i, layers.count))
@@ -780,8 +799,12 @@ final class DrawEngine: ObservableObject {
         if recordUndo && hasSelection { pushSelectionUndo() }
         // Strokes still on the GPU read the selection, so they must finish before it changes.
         finishQueuedPainting()
-        let full = [UInt8](repeating: 255, count: width * height)
-        selection.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: full, bytesPerRow: width)
+        let rows = max(1, min(height, 1_048_576 / width))
+        let full = [UInt8](repeating: 255, count: width * rows)
+        for y in stride(from: 0, to: height, by: rows) {
+            selection.replace(region: MTLRegionMake2D(0, y, width, min(rows, height-y)), mipmapLevel: 0,
+                              withBytes: full, bytesPerRow: width)
+        }
         hasSelection = false
         revision += 1
     }
@@ -1644,32 +1667,53 @@ final class DrawEngine: ObservableObject {
             return
         }
         cancelSubjectSelection()
-        let source = bytes(of: layer), mask = selectionBytes()
+        finishQueuedPainting()
+        let mask = selectionBytes()
         let w = width, h = height, layerID = layer.id
         let generation = selectionGeneration, expected = revision
         selectionMessage = nil
         isSelectingSubject = true
         selectionTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let patch = texture
-                ? TextureRepair.patch(source, mask: mask, width: w, height: h)
-                : InkRepair.patch(source, mask: mask, width: w, height: h)
+            let region = RepairRegion.enclosing(mask, width: w, height: h, texture: texture)
+            var result: [UInt8]?
+            if let region, !Task.isCancelled {
+                let source: [UInt8]? = await MainActor.run { [weak self] in
+                    guard let self, self.selectionGeneration == generation, self.revision == expected,
+                          let active = self.activeLayer, active.id == layerID, self.width == w, self.height == h else { return nil }
+                    var bytes = [UInt8](repeating: 0, count: 4 * region.width * region.height)
+                    let rect = MTLRegionMake2D(region.x, region.y, region.width, region.height)
+                    active.texture.getBytes(&bytes, bytesPerRow: region.width * 4, from: rect, mipmapLevel: 0)
+                    return bytes
+                }
+                if let source, !Task.isCancelled {
+                    let local = region.croppedMask(mask, stride: w)
+                    result = texture
+                        ? TextureRepair.patch(source, mask: local, width: region.width, height: region.height)
+                        : InkRepair.patch(source, mask: local, width: region.width, height: region.height)
+                }
+            }
+            let patch = result
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self, self.selectionGeneration == generation else { return }
                 self.isSelectingSubject = false
                 guard self.revision == expected, self.activeLayer?.id == layerID,
                       self.hasSelection, !self.isFloating, self.selectionBytes() == mask else { return }
-                guard let patch else {
+                guard let region, let patch else {
                     self.selectionMessage = texture
                         ? "Select a smaller gap with unselected, opaque texture nearby."
                         : "Choose a gap up to 128 px across with artwork on both sides."
                     return
                 }
-                self.recordStructure()
-                guard self.addLayer(name: texture ? "Texture repair" : "Ink repair", bytes: patch) != nil else {
+                guard let output = Self.makeTexture(self.device, w, h, .rgba8Unorm) else {
                     self.selectionMessage = "Unable to create the repair layer."
                     return
                 }
+                if region.width != w || region.height != h { self.clearNewTexture(output) }
+                output.replace(region: MTLRegionMake2D(region.x, region.y, region.width, region.height),
+                               mipmapLevel: 0, withBytes: patch, bytesPerRow: region.width * 4)
+                self.record(UndoState(layer: nil, selection: mask, structure: self.layers, activeIndex: self.activeIndex))
+                self.insertLayer(output, name: texture ? "Texture repair" : "Ink repair", at: nil)
                 self.clearSelection()
             }
         }

@@ -90,7 +90,6 @@ enum InkRepair {
         for y in 0..<height {
             if Task.isCancelled { return nil }
             scan(0, y, 1, 0)
-            if y > 0 { scan(0, y, 1, 1); scan(width - 1, y, -1, 1) }
         }
         let rows = (starts, ends)
         starts = []
@@ -98,8 +97,18 @@ enum InkRepair {
         for x in 0..<width {
             if Task.isCancelled { return nil }
             scan(x, 0, 0, 1)
-            scan(x, 0, 1, 1)
-            scan(x, 0, -1, 1)
+        }
+        // Break equal costs by direction, independent of whether a diagonal
+        // starts at the top or side of the cropped repair region.
+        for dx in [1, -1] {
+            for y in 1..<height {
+                if Task.isCancelled { return nil }
+                scan(dx > 0 ? 0 : width - 1, y, dx, 1)
+            }
+            for x in 0..<width {
+                if Task.isCancelled { return nil }
+                scan(x, 0, dx, 1)
+            }
         }
         guard painted else { return nil }
         let vertical = starts + ends
