@@ -96,8 +96,14 @@ final class CutoutEngine {
         return "\(url.path)|\(attributes?[.size] ?? 0)|\(attributes?[.modificationDate] ?? "")"
     }
 
+    private func timing(_ layer: Layer, url: URL) -> MatteTiming? {
+        guard case .video = layer.content else { return nil }
+        let video = VideoSources.shared
+        return MatteTiming(fps: video.fps(url), duration: video.duration(url))
+    }
+
     /// One frame's matte as bytes (computed once, cached).
-    private func rawMatte(_ layer: Layer, file: String, frame: Int, mode: CutoutMode, pick: Vec2? = nil, mediaURL: (String) -> URL) -> (w: Int, h: Int, bytes: [UInt8])? {
+    private func rawMatte(_ layer: Layer, file: String, frame: Int, timing: MatteTiming?, mode: CutoutMode, pick: Vec2? = nil, mediaURL: (String) -> URL) -> (w: Int, h: Int, bytes: [UInt8])? {
         let refine = layer.cutout?.refineIllustrationEdges == true
         let key = "\(refine)|\(sourceKey(file, mediaURL: mediaURL))|\(frame)|\(mode.rawValue)|\(pick.map { "\(Int($0.x * 1000)),\(Int($0.y * 1000))" } ?? "-")"
         lock.lock()
@@ -106,7 +112,7 @@ final class CutoutEngine {
         let url = mediaURL(file)
         let cg: CGImage?
         switch layer.content {
-        case .video: cg = VideoSources.shared.cgImage(url: url, time: (Double(frame) + 0.5) / 30)
+        case .video: cg = VideoSources.shared.cgImage(url: url, time: timing?.sample(frame) ?? 0)
         case .image: cg = CIImage(contentsOf: url).flatMap { ci in
             let scale = min(1, 1024 / max(ci.extent.width, ci.extent.height))
             return self.context.createCGImage(ci.transformed(by: CGAffineTransform(scaleX: scale, y: scale)),
@@ -131,36 +137,33 @@ final class CutoutEngine {
         guard let s = layer.cutout, let file = layer.mediaFile else { return nil }
         if let baked = bakedMatte(s, layer: layer, sourceTime: sourceTime, mediaURL: mediaURL, device: device) { return baked }
         if s.manualOnly == true { return nil }
-        var frameKey = 0
-        var isVideo = false
-        if case .video = layer.content { frameKey = Int((sourceTime * 30).rounded(.down)); isVideo = true }
-        let stab = isVideo ? min(100, max(0, s.stability)) / 100 : 0
-        let frameTime = Double(frameKey) / 30
+        let clock = timing(layer, url: mediaURL(file))
+        let frameKey = clock?.frame(at: sourceTime) ?? 0
+        let stab = clock == nil ? 0 : min(100, max(0, s.stability)) / 100
+        let frameTime = Double(frameKey) / (clock?.fps ?? 1)
         let active = s.strokes.filter { st in st.time.map { abs($0 - frameTime) <= st.span } ?? true }
-        let key = "\(s.refineIllustrationEdges == true)|\(sourceKey(file, mediaURL: mediaURL))|\(frameKey)|\(s.mode.rawValue)|\(Int(stab * 100))|\(s.pick.map { "\($0.x),\($0.y)" } ?? "-")|\(active.hashValue)"
+        let key = "\(s.refineIllustrationEdges == true)|\(sourceKey(file, mediaURL: mediaURL))|\(frameKey)|\(s.mode.rawValue)|\(stab)|\(s.pick.map { "\($0.x),\($0.y)" } ?? "-")|\(active.hashValue)"
         lock.lock()
         if let t = cache.lookup(key) { lock.unlock(); return t }
         lock.unlock()
-        guard var cur = rawMatte(layer, file: file, frame: frameKey, mode: s.mode, pick: s.pick, mediaURL: mediaURL) else { return nil }
-        if stab > 0.001 {
-            // Temporal smoothing: a weighted window of neighbouring frames (wider with more Stability) so the edge
-            // stops boiling; the current frame always weighs most so fast motion does not ghost.
+        guard var cur = rawMatte(layer, file: file, frame: frameKey, timing: clock, mode: s.mode, pick: s.pick, mediaURL: mediaURL) else { return nil }
+        if let clock, stab > 0.001 {
             let reach = stab > 0.66 ? 3 : (stab > 0.33 ? 2 : 1)
-            var acc = cur.bytes.map { Double($0) }
-            var wsum = 1.0
+            var filter = MatteStabilizer(cur.bytes)
             for d in 1...reach {
-                let w = stab * (1 - Double(d - 1) / Double(reach + 1)) * 0.7
-                for f in [frameKey - d, frameKey + d] where f >= 0 {
-                    guard let n = rawMatte(layer, file: file, frame: f, mode: s.mode, pick: s.pick, mediaURL: mediaURL), n.w == cur.w, n.h == cur.h else { continue }
-                    for i in acc.indices { acc[i] += Double(n.bytes[i]) * w }
-                    wsum += w
+                let weight = stab * (1 - Double(d - 1) / Double(reach + 1)) * 0.7
+                for f in [frameKey - d, frameKey + d] where f >= 0 && f <= clock.last {
+                    guard let n = rawMatte(layer, file: file, frame: f, timing: clock, mode: s.mode,
+                                           pick: s.pick, mediaURL: mediaURL),
+                          n.w == cur.w, n.h == cur.h else { continue }
+                    filter.add(n.bytes, weight: weight)
                 }
             }
-            cur.bytes = acc.map { UInt8(min(255, max(0, $0 / wsum))) }
+            cur.bytes = filter.resolve()
         }
         if !active.isEmpty {
             let src = active.contains(where: { $0.smart == true })
-                ? sourcePixels(layer, file: file, frame: frameKey, w: cur.w, h: cur.h, mediaURL: mediaURL) : nil
+                ? sourcePixels(layer, file: file, frame: frameKey, timing: clock, w: cur.w, h: cur.h, mediaURL: mediaURL) : nil
             Self.applyCorrections(active, source: src, into: &cur.bytes, w: cur.w, h: cur.h)
         }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: cur.w, height: cur.h, mipmapped: false)
@@ -177,7 +180,7 @@ final class CutoutEngine {
     private func bakedMatte(_ s: CutoutSettings, layer: Layer, sourceTime: Double, mediaURL: (String) -> URL, device: MTLDevice) -> MTLTexture? {
         guard let id = s.bakeID else { return nil }
         var frame = 0
-        if case .video = layer.content { frame = Int((sourceTime * (s.bakeRate ?? 30)).rounded(.down)) }
+        if case .video = layer.content { frame = MatteTiming.index(sourceTime, fps: s.bakeRate ?? 30) }
         let namespace = s.bakeOverrides?[String(frame)] ?? id
         guard !namespace.isEmpty else { return nil }
         let url = mediaURL(CutoutBake.fileName(namespace, frame: frame))
@@ -199,8 +202,8 @@ final class CutoutEngine {
     /// Previous single-frame path (kept for callers that want the raw AI matte only).
     func rawMatteTexture(for layer: Layer, sourceTime: Double, mediaURL: (String) -> URL, device: MTLDevice) -> MTLTexture? {
         guard let s = layer.cutout, let file = layer.mediaFile else { return nil }
-        var frameKey = 0
-        if case .video = layer.content { frameKey = Int((sourceTime * 30).rounded(.down)) }
+        let clock = timing(layer, url: mediaURL(file))
+        let frameKey = clock?.frame(at: sourceTime) ?? 0
         let key = "\(sourceKey(file, mediaURL: mediaURL))|\(frameKey)|\(s.mode.rawValue)"
         lock.lock()
         if let t = cache.lookup(key) { lock.unlock(); return t }
@@ -208,7 +211,7 @@ final class CutoutEngine {
         let url = mediaURL(file)
         let cg: CGImage?
         switch layer.content {
-        case .video: cg = VideoSources.shared.cgImage(url: url, time: sourceTime)
+        case .video: cg = VideoSources.shared.cgImage(url: url, time: clock?.sample(frameKey) ?? 0)
         case .image: cg = CIImage(contentsOf: url).flatMap { ci in
             let scale = min(1, 1024 / max(ci.extent.width, ci.extent.height))
             return self.context.createCGImage(ci.transformed(by: CGAffineTransform(scaleX: scale, y: scale)),
@@ -226,13 +229,13 @@ final class CutoutEngine {
 
 
     /// The frame's pixels at the matte's size (for edge-aware refine strokes).
-    private func sourcePixels(_ layer: Layer, file: String, frame: Int, w: Int, h: Int, mediaURL: (String) -> URL) -> [UInt8]? {
+    private func sourcePixels(_ layer: Layer, file: String, frame: Int, timing: MatteTiming?, w: Int, h: Int, mediaURL: (String) -> URL) -> [UInt8]? {
         let key = "\(sourceKey(file, mediaURL: mediaURL))|\(frame)|\(w)x\(h)"
         lock.lock(); if let c = srcCache.lookup(key) { lock.unlock(); return c }; lock.unlock()
         let url = mediaURL(file)
         let cg: CGImage?
         switch layer.content {
-        case .video: cg = VideoSources.shared.cgImage(url: url, time: (Double(frame) + 0.5) / 30)
+        case .video: cg = VideoSources.shared.cgImage(url: url, time: timing?.sample(frame) ?? 0)
         case .image: cg = CIImage(contentsOf: url).flatMap { self.context.createCGImage($0, from: $0.extent) }
         default: cg = nil
         }

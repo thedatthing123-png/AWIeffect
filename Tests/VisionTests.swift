@@ -34,6 +34,27 @@ final class VisionTests: XCTestCase {
         return url
     }
 
+    func testCutoutTracksNativeFramesAndIgnoresOppositeSilhouettes() {
+        for fps in [15.0, 23.976, 24, 29.97, 30, 59.94, 60, 120] {
+            let clock = MatteTiming(fps: fps, duration: 240 / fps)
+            XCTAssertEqual(clock.last, 239)
+            for f in 0...239 {
+                XCTAssertEqual(clock.frame(at: Double(f) / fps), f)
+                XCTAssertEqual(clock.frame(at: clock.sample(f)), f)
+            }
+            XCTAssertEqual(clock.frame(at: 1000), 239)
+            XCTAssertEqual(clock.frame(at: -.infinity), 0)
+        }
+        var filter = MatteStabilizer([0, 255, 36, 172, 90])
+        filter.add([255, 0, 221, 190, 90], weight: 0.7)
+        filter.add([255, 0, 255, 184, 90], weight: 0.7)
+        filter.add([0], weight: 1)
+        let result = filter.resolve()
+        XCTAssertEqual(Array(result.prefix(3)), [0, 255, 36])
+        XCTAssertTrue((173...183).contains(result[3]))
+        XCTAssertEqual(result[4], 90)
+    }
+
     func testTrackerFollowsMovingSquare() throws {
         let url = try movingSquareVideo()
         let box = CGRect(x: 40.0 / 320, y: 95.0 / 240, width: 50.0 / 320, height: 50.0 / 240)

@@ -67,10 +67,11 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
             if let t = asset.tracks(withMediaType: .video).first, t.nominalFrameRate > 0 { fps = min(60, Double(t.nominalFrameRate)) }
         }
         if video { duration = AVURLAsset(url: url).duration.seconds }
-        s.bakeRate = fps
-        settings = s; rate = fps
-        lastFrame = video ? max(0, Int(duration * fps) - 1) : 0
-        frame = video ? min(max(0, Int(layer.sourceTime(at: state.currentTime) * fps)), max(0, Int(duration * fps) - 1)) : 0
+        let clock = MatteTiming(fps: fps, duration: duration)
+        s.bakeRate = clock.fps
+        settings = s; rate = clock.fps
+        lastFrame = video ? clock.last : 0
+        frame = video ? clock.frame(at: layer.sourceTime(at: state.currentTime)) : 0
         scanBaked()
         load()
     }
@@ -83,7 +84,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
 
     func followPlayhead() {
         guard isVideo else { return }
-        let target = min(lastFrame, max(0, Int(layer.sourceTime(at: state.currentTime) * rate)))
+        let target = min(lastFrame, MatteTiming.index(layer.sourceTime(at: state.currentTime), fps: rate))
         // The normal video renderer already decodes playback. Do not launch a second detached image/matte decode
         // for every playhead tick merely to keep the refinement panel open.
         if state.isPlaying || tool == .none { frame = target; return }
