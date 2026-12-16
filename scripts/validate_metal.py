@@ -14,10 +14,16 @@ sources = sorted((root / 'App').rglob('*.metal'))
 # Metal will link a valid kernel even when EffectGPU never builds its pipeline.
 # Check the fx namespace before starting either compiler.
 registry = (root / 'App/Render/EffectRegistry.swift').read_text(encoding='utf-8')
-registration = registry.split('for name in ["fxCopy"', 1)[1].split('] {', 1)[0]
-registered = {'fxCopy', *re.findall(r'"(fx\w+)"', registration)}
-kernels = {name for path in sources for name in
-           re.findall(r'\bkernel\s+void\s+(fx\w+)\b', path.read_text(encoding='utf-8'))}
+registration = re.search(r'static\s+let\s+kernels\s*:\s*Set<String>\s*=\s*\[([^\]]+)\]', registry)
+if not registration:
+    sys.exit('Missing EffectGPU.kernels manifest')
+entries = re.findall(r'"(\w+)"', registration.group(1))
+registered = set(entries)
+if not registered or len(registered) != len(entries):
+    sys.exit('Empty or duplicate EffectGPU kernel registration')
+definitions = {name for path in sources for name in
+               re.findall(r'\bkernel\s+void\s+(\w+)\b', path.read_text(encoding='utf-8'))}
+kernels = {name for name in definitions if name.startswith('fx') or name in registered}
 if kernels != registered:
     sys.exit(f'Unregistered Metal effects: {sorted(kernels - registered)}. '
              f'Missing kernel definitions: {sorted(registered - kernels)}')
