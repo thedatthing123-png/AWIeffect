@@ -174,9 +174,18 @@ final class AEPImportTests: XCTestCase {
     }
 
     func testRealLayerStretchAndRemapUseCompSecondsAndPreserveSourceValues() throws {
-        let timing = try load("layer_timing").project
-        XCTAssertEqual(timing.layers[1].outPoint, 120, accuracy: 0.00001)
-        let preroll = try XCTUnwrap(timing.layers.first { $0.outPoint <= 0 })
+        // Each stretch case is its own one-layer comp, independent of the default comp.
+        let url = try fixture("layer_timing")
+        func firstLayer(in name: String) throws -> Layer {
+            let result = try AEPImporter.load(url: url, compName: name)
+            XCTAssertEqual(result.report.compName, name)
+            return try XCTUnwrap(result.project.layers.first)
+        }
+        let stretchedLayer = try firstLayer(in: "stretch_200")
+        XCTAssertEqual(stretchedLayer.outPoint, 120, accuracy: 0.00001)
+        let preroll = try firstLayer(in: "stretch_minus100")
+        XCTAssertLessThanOrEqual(preroll.outPoint, 0)
+        XCTAssertEqual(preroll.outPoint - preroll.inPoint, 60, accuracy: 0.00001)
         XCTAssertLessThan(preroll.inPoint, preroll.outPoint)
         XCTAssertFalse(preroll.isActive(at: 0))
         let text = try AEPImporter.load(url: fixture("text_ink"), compName: "PROBE_MAIN").project
