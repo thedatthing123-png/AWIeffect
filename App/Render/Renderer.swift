@@ -689,6 +689,49 @@ final class Renderer {
 
     // MARK: Compositing
 
+    /// SceneKit derives horizontal FOV from the target aspect. Cap both axes by
+    /// the same ratio, including when rendering individual shutter samples.
+    static func sceneTarget(width: Int, height: Int) -> (Int, Int) {
+        let ratio = 2048.0 / Double(max(2048, width, height))
+        return (max(1, Int((Double(width) * ratio).rounded())),
+                max(1, Int((Double(height) * ratio).rounded())))
+    }
+
+    private func compositeScene(_ source: MTLTexture, layer: Layer, camera: CameraState, time: Double,
+                                renderScale: Double, opacity: Double, comp: MTLTexture, pool: TexturePool,
+                                cb: MTLCommandBuffer) {
+        var picture = source
+        let unit = renderScale * Double(source.height) / Double(comp.height)
+        for e in layer.effects where e.isEnabled {
+            guard let d = EffectRegistry.definition(e.typeID), !d.isTransformEffect, case .pixels(let run) = d.stage else { continue }
+            picture = run(EffectContext(gpu: fx, cb: cb, input: picture, effect: e, time: time, unit: unit,
+                                        pool: pool, backgroundFollowsArtwork: true))
+        }
+        // Masks cut the surface like any layer: they live in the layer's own plane.
+        let modelMasks = layer.masks.filter { $0.mode != .none && !$0.effectsOnly }
+        if !modelMasks.isEmpty {
+            let cut = pool.acquire(width: picture.width, height: picture.height)
+            fx.run("fxCopy", cb, textures: [picture, cut], grid: cut)
+            let M = Self.placementMatrix(layer, camera: camera, time: time, renderScale: renderScale)
+            // Mask paths are drawn with an affine map: scale the projection so the layer's center sits at depth 1 (exact head-on, close when turned).
+            let w0 = max(1e-6, (M * SIMD3(0, 0, 1)).z)
+            let scaleToPicture = simd_double3x3(diagonal: SIMD3(Double(picture.width) / Double(comp.width), Double(picture.height) / Double(comp.height), 1))
+            PathGPU.shared?.applyMasks(cb: cb, layer: cut, masks: modelMasks, time: time, matrix: scaleToPicture * (M * (1 / w0)), aa: 1, pool: pool)
+            picture = cut
+        }
+        // Camera depth of field: the surface blurs by how far it is from the focus distance.
+        let sigma = Self.dofSigma(layer, camera: camera, time: time) * unit
+        if sigma > 0.5, let blur = EffectRegistry.definition("ae.gaussianBlur"), case .pixels(let run) = blur.stage {
+            let e = EffectInstance(typeID: "ae.gaussianBlur", params: ["blurriness": .number(Animated(sigma))])
+            picture = run(EffectContext(gpu: fx, cb: cb, input: picture, effect: e, time: time, unit: 1,
+                                        pool: pool, backgroundFollowsArtwork: true))
+        }
+        let whole = simd_double3x3(columns: (SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(Double(comp.width) / 2, Double(comp.height) / 2, 1)))
+        drawQuad(cb: cb, target: comp, matrix: whole, halfSize: Vec2(Double(comp.width) / 2, Double(comp.height) / 2), aa: 1, opacity: opacity,
+                 layer: layer, time: time, source: .model(picture), premultipliedImage: true)
+    }
+
+
     /// Preview encoding needs a larger stack and must leave the editor free to process input.
     static func submitPreview(_ operation: @escaping () -> Void) {
         previewStack.submit(operation)
@@ -867,7 +910,7 @@ final class Renderer {
             // A 3D model is an object in the scene: it renders through the scene camera over the whole frame.
             if layer.content == .model, layer.is3D, let options = layer.model3D {
                 let placement = Self.modelPlacement(layer, project: project, camera: camera, time: time)
-                let mw = min(2048, comp.width), mh = min(2048, comp.height)
+                let (mw, mh) = Self.sceneTarget(width: comp.width, height: comp.height)
                 var blurred: MTLTexture?
                 if project.blurs(layer, at: time) {
                     // Each sample renders the model where it is at that moment of the shutter (camera included).
@@ -882,41 +925,16 @@ final class Renderer {
                     }
                     if shots.count == n {
                         let whole = simd_double3x3(columns: (SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(Double(mw) / 2, Double(mh) / 2, 1)))
-                        blurred = shutterAverage(n, comp: comp, pool: pool, cb: cb) { k, target in
+                        blurred = shutterAverage(n, comp: shots[0], pool: pool, cb: cb) { k, target in
                             drawQuad(cb: cb, target: target, matrix: whole, halfSize: Vec2(Double(mw) / 2, Double(mh) / 2), aa: 1, opacity: 1,
                                      layer: layer, time: time, source: .model(shots[k]), premultipliedImage: true, blendOverride: .normal)
                         }
                     }
                 }
-                if var picture = blurred ?? ModelRenderer.shared?.render(options, time: time, width: mw, height: mh, cb: cb,
+                if let picture = blurred ?? ModelRenderer.shared?.render(options, time: time, width: mw, height: mh, cb: cb,
                                                               pool: pool, placement: placement, mediaURL: mediaURL) {
-                    for e in layer.effects where e.isEnabled {
-                        guard let d = EffectRegistry.definition(e.typeID), !d.isTransformEffect, case .pixels(let run) = d.stage else { continue }
-                        picture = run(EffectContext(gpu: fx, cb: cb, input: picture, effect: e, time: time, unit: renderScale,
-                                                    pool: pool, backgroundFollowsArtwork: true))
-                    }
-                    // Masks cut the model like any layer: they live in the layer's own plane.
-                    let modelMasks = layer.masks.filter { $0.mode != .none && !$0.effectsOnly }
-                    if !modelMasks.isEmpty {
-                        let cut = pool.acquire(width: picture.width, height: picture.height)
-                        fx.run("fxCopy", cb, textures: [picture, cut], grid: cut)
-                        let M = Self.placementMatrix(layer, camera: camera, time: time, renderScale: renderScale)
-                        // Mask paths are drawn with an affine map: scale the projection so the layer's center sits at depth 1 (exact head-on, close when turned).
-                        let w0 = max(1e-6, (M * SIMD3(0, 0, 1)).z)
-                        let scaleToPicture = simd_double3x3(diagonal: SIMD3(Double(picture.width) / Double(comp.width), Double(picture.height) / Double(comp.height), 1))
-                        PathGPU.shared?.applyMasks(cb: cb, layer: cut, masks: modelMasks, time: time, matrix: scaleToPicture * (M * (1 / w0)), aa: 1, pool: pool)
-                        picture = cut
-                    }
-                    // Camera depth of field: the model blurs by how far it is from the focus distance.
-                    let dofModel = Self.dofSigma(layer, camera: camera, time: time) * renderScale
-                    if dofModel > 0.5, let blur = EffectRegistry.definition("ae.gaussianBlur"), case .pixels(let run) = blur.stage {
-                        let e = EffectInstance(typeID: "ae.gaussianBlur", params: ["blurriness": .number(Animated(dofModel))])
-                        picture = run(EffectContext(gpu: fx, cb: cb, input: picture, effect: e, time: time, unit: 1,
-                                                    pool: pool, backgroundFollowsArtwork: true))
-                    }
-                    let whole = simd_double3x3(columns: (SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(Double(comp.width) / 2, Double(comp.height) / 2, 1)))
-                    drawQuad(cb: cb, target: comp, matrix: whole, halfSize: Vec2(Double(comp.width) / 2, Double(comp.height) / 2), aa: 1, opacity: opacity,
-                             layer: layer, time: time, source: .model(picture), premultipliedImage: true)
+                    compositeScene(picture, layer: layer, camera: camera, time: time, renderScale: renderScale,
+                                   opacity: opacity, comp: comp, pool: pool, cb: cb)
                 }
                 continue
             }
@@ -924,7 +942,7 @@ final class Renderer {
             // Real 3D text (Text Studio 3D tab): extruded, bevelled letters through the scene camera; the letter
             // animators drive each letter's real 3D transform.
             if case .text = layer.content, let options3D = layer.text?.text3D, let text3D = Text3DRenderer.shared {
-                let mw = min(2048, comp.width), mh = min(2048, comp.height)
+                let (mw, mh) = Self.sceneTarget(width: comp.width, height: comp.height)
                 let shotSize = CGSize(width: mw, height: mh)
                 var blurred: MTLTexture?
                 if project.blurs(layer, at: time) {
@@ -940,29 +958,17 @@ final class Renderer {
                     }
                     if shots.count == n {
                         let whole = simd_double3x3(columns: (SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(Double(mw) / 2, Double(mh) / 2, 1)))
-                        blurred = shutterAverage(n, comp: comp, pool: pool, cb: cb) { k, target in
+                        blurred = shutterAverage(n, comp: shots[0], pool: pool, cb: cb) { k, target in
                             drawQuad(cb: cb, target: target, matrix: whole, halfSize: Vec2(Double(mw) / 2, Double(mh) / 2), aa: 1, opacity: 1,
                                      layer: layer, time: time, source: .model(shots[k]), premultipliedImage: true, blendOverride: .normal)
                         }
                     }
                 }
                 let placement = Self.modelPlacement(layer, project: project, camera: camera, time: time)
-                if var picture = blurred ?? text3D.render(glyphs: Self.text3DGlyphs(layer, time: time, beats: textBeats), options: options3D,
+                if let picture = blurred ?? text3D.render(glyphs: Self.text3DGlyphs(layer, time: time, beats: textBeats), options: options3D,
                                                          time: time, placement: placement, size: shotSize, pool: pool) {
-                    for e in layer.effects where e.isEnabled {
-                        guard let d = EffectRegistry.definition(e.typeID), !d.isTransformEffect, case .pixels(let run) = d.stage else { continue }
-                        picture = run(EffectContext(gpu: fx, cb: cb, input: picture, effect: e, time: time, unit: renderScale,
-                                                    pool: pool, backgroundFollowsArtwork: true))
-                    }
-                    let dof3D = Self.dofSigma(layer, camera: camera, time: time) * renderScale
-                    if dof3D > 0.5, let blur = EffectRegistry.definition("ae.gaussianBlur"), case .pixels(let run) = blur.stage {
-                        let e = EffectInstance(typeID: "ae.gaussianBlur", params: ["blurriness": .number(Animated(dof3D))])
-                        picture = run(EffectContext(gpu: fx, cb: cb, input: picture, effect: e, time: time, unit: 1,
-                                                    pool: pool, backgroundFollowsArtwork: true))
-                    }
-                    let whole = simd_double3x3(columns: (SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(Double(comp.width) / 2, Double(comp.height) / 2, 1)))
-                    drawQuad(cb: cb, target: comp, matrix: whole, halfSize: Vec2(Double(comp.width) / 2, Double(comp.height) / 2), aa: 1, opacity: opacity,
-                             layer: layer, time: time, source: .model(picture), premultipliedImage: true)
+                    compositeScene(picture, layer: layer, camera: camera, time: time, renderScale: renderScale,
+                                   opacity: opacity, comp: comp, pool: pool, cb: cb)
                 }
                 continue
             }

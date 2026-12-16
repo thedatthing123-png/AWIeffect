@@ -47,12 +47,23 @@ extension TextEngine {
             let turn = step * r.rotation.value(at: t) * spread + (adjust?.turn.value(at: time) ?? 0)
             let scale = min(16, pow(min(4, max(0.01, r.scale.value(at: t)/100)), step * spread))
             guard abs(x) <= 100000, abs(y) <= 100000, abs(z) <= 100000, turn.isFinite else { continue }
+            let angleStep = step * spread
+            let base = r.hinge, local = adjust?.hinge
+            let tiltX = (base?.tiltX.value(at: t) ?? 0) * angleStep + (local?.tiltX.value(at: time) ?? 0)
+            let tiltY = (base?.tiltY.value(at: t) ?? 0) * angleStep + (local?.tiltY.value(at: time) ?? 0)
+            // Each pivot is relative to its own glyph. Only the angles build up along the train.
+            let pivotX = (base?.pivotX.value(at: t) ?? 0) + (local?.pivotX.value(at: time) ?? 0)
+            let pivotY = (base?.pivotY.value(at: t) ?? 0) + (local?.pivotY.value(at: time) ?? 0)
+            guard tiltX.isFinite, tiltY.isFinite, pivotX.isFinite, pivotY.isFinite else { continue }
             for i in indices {
                 var st = states[i]
                 st.offset = st.offset + Vec2(x,y)
                 st.z += z
                 st.scale = st.scale * scale
                 st.rotation += turn
+                st.rotX += tiltX
+                st.rotY += tiltY
+                st.anchor = st.anchor + Vec2(pivotX, pivotY)
                 st.opacity *= opacity
                 list.append(RepeatInstance(source: i, copy: n, state: st))
             }

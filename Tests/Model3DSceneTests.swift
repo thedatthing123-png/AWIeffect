@@ -31,6 +31,14 @@ final class Model3DSceneTests: XCTestCase {
     }
 
     /// A flat picture turned 90° is a line. A real object shows its side, which is deep here.
+    func testSceneTargetPreservesCameraAspectAt4K() {
+        for (w, h) in [(3840, 2160), (2160, 3840), (1080, 1920), (3072, 3072), (3503, 1181)] {
+            let (x, y) = Renderer.sceneTarget(width: w, height: h)
+            XCTAssertEqual(max(x, y), min(2048, max(w, h)))
+            XCTAssertLessThanOrEqual(abs(x * h - y * w), max(w, h) / 2)
+        }
+    }
+
     func testTurningAModelShowsItsSideInsteadOfALine() throws {
         let front = try litColumns(scene()).count
         XCTAssertGreaterThan(front, 0, "the model must render")

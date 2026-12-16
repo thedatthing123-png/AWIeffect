@@ -40,6 +40,7 @@ struct LetterRepeatEditor: View {
                         number("Turn per copy", r, \.rotation, -180...180, "\u{00B0}")
                         number("Scale per copy", r, \.scale, 1...200, "%")
                         number("Fade per copy", r, \.falloff, 0...100, "%")
+                        hingeRows(r.hinge, copy: nil)
                         Text("Keyframe Spread or Slide, then add Delay to stagger the copies.")
                             .font(.caption).foregroundStyle(Theme.textDim)
                     default:
@@ -105,6 +106,42 @@ struct LetterRepeatEditor: View {
         }
     }
 
+    private func hingeRows(_ pose: LetterRepeat.Hinge?, copy: Int?) -> some View {
+        let value = pose ?? LetterRepeat.Hinge()
+        return DisclosureGroup(copy == nil ? "Tilt per copy & pivot" : "Adjust tilt & pivot") {
+            VStack(alignment: .leading, spacing: 7) {
+                axis("Tilt X", value, \.tiltX, copy, true)
+                axis("Tilt Y", value, \.tiltY, copy, true)
+                axis("Pivot X", value, \.pivotX, copy, false)
+                axis("Pivot Y", value, \.pivotY, copy, false)
+                Text(copy == nil ? "Tilt builds with each copy. Move the pivot up from the baseline with negative Y." :
+                     "These offsets only affect copy \(copy ?? 1).")
+                    .font(.caption).foregroundStyle(Theme.textDim)
+            }
+        }.font(.subheadline)
+    }
+
+    private func axis(_ label: String, _ pose: LetterRepeat.Hinge,
+                      _ key: WritableKeyPath<LetterRepeat.Hinge, Animated<Double>>,
+                      _ copy: Int?, _ angle: Bool) -> some View {
+        TextRows(state: state).number(label, pose[keyPath: key], angle ? -180...180 : -500...500,
+                                      unit: angle ? "°" : " px") { td, write in
+            guard var current = td.letterRepeat else { return }
+            if let copy {
+                var extra = current.adjustments[copy] ?? LetterRepeat.Adjustment()
+                var hinge = extra.hinge ?? LetterRepeat.Hinge()
+                write(&hinge[keyPath: key])
+                extra.hinge = hinge
+                current.adjustments[copy] = extra
+            } else {
+                var hinge = current.hinge ?? LetterRepeat.Hinge()
+                write(&hinge[keyPath: key])
+                current.hinge = hinge
+            }
+            td.letterRepeat = current
+        }
+    }
+
     private func individual(_ r: LetterRepeat) -> some View {
         let n = index
         let a = r.adjustments[n] ?? LetterRepeat.Adjustment()
@@ -119,6 +156,7 @@ struct LetterRepeatEditor: View {
             offset("Z", n, a, \.z, -500...500, " px")
             offset("Rotation", n, a, \.turn, -360...360, "\u{00B0}")
             offset("Opacity", n, a, \.opacity, 0...100, "%")
+            hingeRows(a.hinge, copy: n)
             Button("Reset copy \(n)") {
                 state.editText("Reset copy") { $0.letterRepeat?.adjustments[n] = nil }
             }.disabled(r.adjustments[n] == nil).font(.subheadline)

@@ -5,6 +5,37 @@ import simd
 
 /// Text Studio Part 1: ids, migration, selectors, animated bounds, style stack, real per-letter 3D.
 final class TextStudioEngineTests: XCTestCase {
+    func testRepeatHingeFollowsSpreadAndKeepsLocalKeys() throws {
+        var text = TextData(string: "E", fontSize: 80)
+        var copies = LetterRepeat()
+        copies.count = Animated(2)
+        copies.spread = Animated(50)
+        let oldData = try JSONEncoder().encode(copies)
+        XCTAssertNil(try JSONDecoder().decode(LetterRepeat.self, from: oldData).hinge)
+        var h = LetterRepeat.Hinge()
+        h.tiltX = Animated(30)
+        h.tiltY.insertKeyframe(Keyframe(time: 0, value: -15))
+        h.pivotY = Animated(-40)
+        copies.hinge = h
+        var local = LetterRepeat.Adjustment()
+        local.hinge = LetterRepeat.Hinge()
+        local.hinge?.tiltX.insertKeyframe(Keyframe(time: 0, value: -5))
+        local.hinge?.pivotY = Animated(10)
+        copies.adjustments[2] = local
+        var shift = AnimationTraversal(operation: .shift(2))
+        copies.traverse(&shift)
+        text.letterRepeat = try JSONDecoder().decode(LetterRepeat.self, from: JSONEncoder().encode(copies))
+        XCTAssertEqual(text.letterRepeat?.hinge?.tiltY.keyframeTimes, [2])
+        XCTAssertEqual(text.letterRepeat?.adjustments[2]?.hinge?.tiltX.keyframeTimes, [2])
+        let layout = TextEngine.shared.layout(text, time: 2)
+        let states = TextEngine.glyphStates(text, layout: layout, time: 2)
+        let instances = TextEngine.repeats(text, layout: layout, states: states, time: 2)
+        XCTAssertEqual(instances.map { $0.state.rotX }, [25, 15])
+        XCTAssertEqual(instances.map { $0.state.rotY }, [-15, -7.5])
+        XCTAssertEqual(instances.map { $0.state.anchor.y }, [-30, -40])
+        XCTAssertEqual(states.first?.anchor, Vec2.zero)
+    }
+
     func testCascadeEditableTitleRoundTripAndMovie() async throws {
         guard Renderer.shared != nil else { throw XCTSkip("SKIP-GPU: no Metal device") }
         let fm = FileManager.default
