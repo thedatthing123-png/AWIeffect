@@ -39,14 +39,17 @@ enum InkRepair {
                         if n >= 3, ink < 630, mismatch < 350 {
                             func paperBeyond(_ direction: Int) -> Bool {
                                 let origin = direction < 0 ? -n : 0
-                                for distance in 3...4 {
+                                // Even one strip of paper can separate close outlines.
+                                // A longer lookahead catches shallow slopes.
+                                for distance in 2...5 {
                                     let step = origin + distance * direction
                                     let px = x + step * dx, py = y + step * dy
                                     if px < 0 || py < 0 || px >= width || py >= height { return false }
                                     let j = i + step * stride
-                                    if mask[j] > 0 || source[j*4+3] != 255 || source[j*4+1] < 236 { return false }
+                                    if mask[j] > 0 || source[j*4+3] != 255 { return false }
+                                    if source[j*4+1] >= 236 { return true }
                                 }
-                                return true
+                                return false
                             }
                             if paperBeyond(-1) && paperBeyond(1) { cost += 2600 }
                         }
