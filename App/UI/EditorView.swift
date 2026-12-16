@@ -306,7 +306,15 @@ struct EditorView: View {
             else { state.addAudio(from: url) }
         })
         .background(Color.clear.fileImporter(isPresented: $mediaLauncher.pickModel, allowedContentTypes: [.usdz, .usdzModel, .objModel, .data]) { r in
-            if case .success(let url) = r { state.addModelLayer(text: nil, fileURL: url) }
+            let destination = mediaLauncher.modelInsertion
+            mediaLauncher.modelInsertion = nil
+            if case .success(let url) = r {
+                guard let destination, destination.composition == state.project.id else {
+                    state.recoveryNotice = "The composition changed. Select the model again in the destination composition."
+                    return
+                }
+                state.addModelLayer(text: nil, fileURL: url, startingAt: destination.time)
+            }
         })
         .confirmationDialog("Add music or sound", isPresented: $mediaLauncher.pickAudio, titleVisibility: .visible) {
             Button("From Files (music, sound effects)") { mediaLauncher.pickAudioFile = true }

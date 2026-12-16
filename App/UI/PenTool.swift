@@ -3,7 +3,7 @@ import simd
 
 /// What a pen session creates.
 enum PenTarget: Equatable {
-    case newShape
+    case newShape(startingAt: Double)
     case shapePath(UUID, UUID)
     case mask(UUID)
     case textGuide(UUID, editing: UUID?)
@@ -13,7 +13,7 @@ enum PenStyle: Equatable { case points, freehand }
 
 extension EditorState {
     /// Creates a path shape layer from comp-space vertices.
-    func addPathLayer(_ compPath: BezierPath) {
+    func addPathLayer(_ compPath: BezierPath, startingAt: Double = 0) {
         let b = compPath.bounds
         let center = Vec2((b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2)
         var local = compPath
@@ -23,6 +23,7 @@ extension EditorState {
                                 size: Vec2(max(1, b.max.x - b.min.x), max(1, b.max.y - b.min.y)))
             l.transform.position = Animated(center)
             l.path = Animated(local)
+            l.inPoint = p.insertionTime(startingAt)
             l.fill = Animated(compPath.closed ? RGBA(hex: 0x9B5CFF) : RGBA(0, 0, 0, 0))
             l.stroke.enabled = !compPath.closed
             l.stroke.color = Animated(RGBA(hex: 0xB98CFF))
@@ -471,7 +472,7 @@ struct PenOverlay: View {
             path = BezierPath(vertices: vertices, closed: isMask ? true : closed)
         }
         switch target {
-        case .newShape: state.addPathLayer(path)
+        case .newShape(let start): state.addPathLayer(path, startingAt: start)
         case .shapePath(let layer, let content): state.commitShapePen(path, layer: layer, content: content)
         case .mask(let id): state.addMask(path, to: id)
         case .textGuide(let id, let guideID): state.commitTextGuide(path, to: id, editing: guideID)

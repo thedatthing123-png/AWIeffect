@@ -159,15 +159,19 @@ struct AddPanel: View {
         atPlayhead ? state.project.insertionTime(state.currentTime) : 0
     }
 
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(minimum: 48), spacing: 5), count: 4)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             PanelHeader(state: state, title: "Add", showKeyNav: false)
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
                         Label(state.project.name, systemImage: "square.stack.3d.up")
                             .lineLimit(1).truncationMode(.middle)
-                        Spacer()
+                        Spacer(minLength: 0)
                         if layerClipboard.payload != nil {
                             Button { state.pasteLayer() } label: {
                                 Label(layerClipboard.busy ? "Pasting\u{2026}" : "Paste Layer", systemImage: "doc.on.clipboard")
@@ -175,53 +179,75 @@ struct AddPanel: View {
                             }.disabled(layerClipboard.busy)
                         }
                     }.font(.caption.weight(.semibold)).foregroundStyle(Theme.textDim)
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                    LazyVGrid(columns: columns, spacing: 4) {
                         ToolTile(icon: "photo.on.rectangle", title: "Media") { showPhotoPicker = true }
                         ToolTile(icon: "music.note", title: "Audio") { mediaLauncher.pickAudio = true }
                         ToolTile(icon: "sun.haze", title: "Overlays") { state.panel = .overlays }
                         ToolTile(icon: "paintbrush.pointed.fill", title: "Draw Studio") { drawLauncher.open(nil) }
                     }
-                    .padding(.vertical, 4)
-                    .background(Theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
-                    HStack {
-                        Text("New layers").font(.caption.weight(.semibold))
-                        Spacer()
-                        Menu {
-                            Button("Composition start") { atPlayhead = false }
-                            Button("At playhead") { atPlayhead = true }
-                        } label: {
-                            Label(atPlayhead ? formatTimecode(start, fps: state.project.fps) : "Composition start",
-                                  systemImage: "clock").font(.caption.weight(.semibold)).monospacedDigit().frame(minHeight: 44)
-                        }.accessibilityLabel("Layer start")
+                    .padding(.vertical, 3)
+                    .background(Theme.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 12))
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.to.line").foregroundStyle(Theme.textDim)
+                        Text("Add on top").font(.caption.weight(.semibold)).foregroundStyle(Theme.textDim)
+                        Spacer(minLength: 0)
+                        startButton(false, title: "Start", icon: "backward.end.fill")
+                        startButton(true, title: formatTimecode(state.project.insertionTime(state.currentTime), fps: state.project.fps),
+                                    icon: "clock")
                     }
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
-                        ToolTile(icon: "textformat", title: "Text") { state.addText(startingAt: start) }
-                        ToolTile(icon: "slider.horizontal.below.rectangle", title: "Adjustment") { state.addAdjustmentLayer(startingAt: start) }
-                        ToolTile(icon: "video", title: "Camera") { state.addCamera(startingAt: start) }
-                        ToolTile(icon: "lightbulb.fill", title: "Light") { state.addLight(startingAt: start) }
-                        ForEach(ShapeKind.allCases.filter { $0 != .path }) { k in
-                            ToolTile(icon: k.symbol, title: k.title) { state.addShape(k, startingAt: start) }
-                        }
-                        ToolTile(icon: "circle.dashed", title: "Null") { state.addNull(startingAt: start) }
-                        ToolTile(icon: "rectangle.fill", title: "Solid") { state.addSolid(startingAt: start) }
-                        ToolTile(icon: "sparkles", title: "Particles") { state.addParticleLayer(startingAt: start) }
-                        ToolTile(icon: "video.badge.plus", title: "3D Camera") { state.addCamera(spatial: true, startingAt: start) }
-                    }
-                    section("Drawing & models") {
-                        ToolTile(icon: "pencil.tip", title: "Vector Shape") { startPen(.newShape, .points) }
-                        ToolTile(icon: "scribble", title: "Draw Path") { startPen(.newShape, .freehand) }
-                        ToolTile(icon: "cube.transparent", title: "3D Text") { state.addModelLayer(text: "AWI", fileURL: nil) }
-                        ToolTile(icon: "shippingbox", title: "3D Model") { mediaLauncher.pickModel = true }
-                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Layer start")
+                    layerGrid
                 }.padding(.horizontal, 12).padding(.bottom, 14)
             }
         }
     }
 
-    private func section<C: View>(_ title: String, @ViewBuilder _ c: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title.uppercased()).font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textDim)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) { c() }
+    private func startButton(_ playhead: Bool, title: String, icon: String) -> some View {
+        let selected = atPlayhead == playhead
+        return Button { atPlayhead = playhead } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                Text(title).monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(selected ? Theme.text : Theme.textDim)
+            .padding(.horizontal, 9).frame(height: 32)
+            .background(selected ? Theme.accent.opacity(0.34) : Theme.raised, in: Capsule())
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(playhead ? "At playhead" : "Composition start")
+        .accessibilityValue(playhead ? title : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var layerGrid: some View {
+        VStack(spacing: 7) {
+            LazyVGrid(columns: columns, spacing: 5) {
+                ToolTile(icon: "textformat", title: "Text") { state.addText(startingAt: start) }
+                ToolTile(icon: "slider.horizontal.below.rectangle", title: "Adjustment") { state.addAdjustmentLayer(startingAt: start) }
+                ToolTile(icon: "video", title: "Camera") { state.addCamera(startingAt: start) }
+                ToolTile(icon: "lightbulb.fill", title: "Light") { state.addLight(startingAt: start) }
+                ForEach(ShapeKind.allCases.filter { $0 != .path }) { k in
+                    ToolTile(icon: k.symbol, title: k.title) { state.addShape(k, startingAt: start) }
+                }
+                ToolTile(icon: "circle.dashed", title: "Null") { state.addNull(startingAt: start) }
+                ToolTile(icon: "rectangle.fill", title: "Solid") { state.addSolid(startingAt: start) }
+                ToolTile(icon: "pencil.tip", title: "Vector Shape") { startPen(.newShape(startingAt: start), .points) }
+                ToolTile(icon: "scribble", title: "Draw Path") { startPen(.newShape(startingAt: start), .freehand) }
+            }
+            .background(Theme.raised.opacity(0.48), in: RoundedRectangle(cornerRadius: 12))
+            LazyVGrid(columns: columns, spacing: 5) {
+                ToolTile(icon: "video.badge.plus", title: "3D Camera") { state.addCamera(spatial: true, startingAt: start) }
+                ToolTile(icon: "cube.transparent", title: "3D Text") { state.addModelLayer(text: "AWI", fileURL: nil, startingAt: start) }
+                ToolTile(icon: "shippingbox", title: "3D Model") {
+                    mediaLauncher.modelInsertion = (state.project.id, start)
+                    mediaLauncher.pickModel = true
+                }
+                ToolTile(icon: "sparkles", title: "Particles") { state.addParticleLayer(startingAt: start) }
+            }
+            .background(Theme.raised.opacity(0.48), in: RoundedRectangle(cornerRadius: 12))
         }
     }
 }

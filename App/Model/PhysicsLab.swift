@@ -419,7 +419,7 @@ extension EditorState {
         return (Vec2(q.x, q.y), rotation - a.rot)
     }
 
-    func addModelLayer(text: String?, fileURL: URL?) {
+    func addModelLayer(text: String?, fileURL: URL?, startingAt: Double = 0) {
         if let url = fileURL {
             let projectID = rootProject.id, scopeID = project.id
             recoveryNotice = "Loading 3D model…"
@@ -442,7 +442,7 @@ extension EditorState {
                     }
                     let name = try store.importMedia(data: archive, ext: "scn", into: projectID)
                     var options = Model3DOptions(); options.fileName = name
-                    insertModel(options, name: url.deletingPathExtension().lastPathComponent)
+                    insertModel(options, name: url.deletingPathExtension().lastPathComponent, start: startingAt)
                     recoveryNotice = nil
                 } catch { recoveryNotice = "Couldn't import this model: \(error.localizedDescription)" }
             }
@@ -451,14 +451,15 @@ extension EditorState {
         var opts = Model3DOptions()
         if let text { opts.text = text }
 
-        insertModel(opts, name: "3D \(opts.text)")
+        insertModel(opts, name: "3D \(opts.text)", start: startingAt)
     }
 
-    private func insertModel(_ opts: Model3DOptions, name: String) {
+    private func insertModel(_ opts: Model3DOptions, name: String, start: Double) {
         let side = Double(min(project.width, project.height)) * 0.7
         mutate("Add 3D Model") { p in
             var l = p.makeLayer(name: name, content: .model,
                                 size: Vec2(side, side))
+            l.inPoint = p.insertionTime(start)
             l.model3D = opts
             l.is3D = true
             l.fill = Animated(.white)
