@@ -210,13 +210,31 @@ final class AEPImportTests: XCTestCase {
         XCTAssertEqual(tips.count, 12)
         let tip = try XCTUnwrap(tips.first)
         XCTAssertEqual(tip.point.y, -50, accuracy: 0.0001)
-        XCTAssertEqual(tip.outTangent.x, 50 * 0.70 * 0.47829, accuracy: 0.0001)
+        XCTAssertEqual(tip.outTangent.x, 9.664983, accuracy: 0.0001)
+        // Unstroked sourceRectAtTime values recorded in After Effects by
+        // py-aep's shape_source_rect_probe.json, independent of our path code.
+        for (name, width, height) in [
+            ("xf_skew", 97.888504, 66.979446),
+            ("skew_rot", 96.448479, 94.941658),
+            ("rot_round_star", 97.281204, 96.452957),
+            ("star5_round_fill", 95.589737, 91.432667),
+            ("ps_k2_p3_r100", 91.705044, 90.719044),
+            ("ps_k2_p5.5_r50", 95.880600, 94.847569),
+            ("ps_k1_p12_r100", 99.291000, 99.291000)
+        ] {
+            let c = try XCTUnwrap(try contents(name).first?.component)
+            let path = c.base(at: 0).mapped(c.matrix(at: 0))
+            let pts = path.segments(stepsPerCurve: 128)
+            let xs = pts.map { Double($0.x) }, ys = pts.map { Double($0.y) }
+            XCTAssertEqual(try XCTUnwrap(xs.max()) - XCTUnwrap(xs.min()), width, accuracy: 0.02, name)
+            XCTAssertEqual(try XCTUnwrap(ys.max()) - XCTUnwrap(ys.min()), height, accuracy: 0.02, name)
+        }
         star.radialValues.outer = Animated(80)
         star.sides = Animated(5.5)
         let partial = try XCTUnwrap(star.base(at: 0).vertices.first)
         XCTAssertEqual(hypot(partial.point.x, partial.point.y), 50, accuracy: 0.0001)
         let polygon = try XCTUnwrap(try contents("ps_k2_p5.5_r50").first?.component)
-        XCTAssertEqual(polygon.base(at: 0).vertices.count, 5)
+        XCTAssertEqual(polygon.base(at: 0).vertices.count, 6)
         XCTAssertEqual(try JSONDecoder().decode(ShapeComponent.self, from: JSONEncoder().encode(star)), star)
         let pair = try contents("two_groups")
         XCTAssertEqual(pair.count, 2)

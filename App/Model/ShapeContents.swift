@@ -57,8 +57,8 @@ struct VectorSpace: Codable, Equatable {
         let direction = axis.value(at: t)
         var shear = matrix_identity_double3x3
         shear.columns.1.x = -tan(max(-89.99, min(89.99, angle)) * .pi / 180)
-        let before = Self.affine(.zero, s, -direction) * local
-        return Self.affine(p, unit, r + direction) * (shear * before)
+        let before = Self.affine(.zero, s, direction) * local
+        return Self.affine(p, unit, r - direction) * (shear * before)
     }
 }
 

@@ -139,7 +139,7 @@ struct ShapeComponentControls: View {
             }
             if let profile = component.radial, component.kind == .star || component.kind == .polygon {
                 let star = component.kind == .star
-                scalar("Points", component.sides, \.sides, (star ? 2.0 : 3.0)...50, step: star ? 0.01 : 1)
+                scalar("Points", component.sides, \.sides, (star ? 2.0 : 3.0)...50, step: 0.01)
                 scalar("Outer px", profile.outer, \.radialValues.outer, 0...2000, step: 0.1)
                 scalar("Tip curve %", component.roundness, \.roundness, -200...200, step: 0.1)
                 if star {
