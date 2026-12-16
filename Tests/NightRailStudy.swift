@@ -144,7 +144,7 @@ enum NightRailStudy {
             Keyframe(time: hit + 0.57, value: Vec2(1194,808), spatialIn: Vec2(-145,33))]
         pointer.transform.scale = button.transform.scale
         let rule = plate("Perforation", 540, 613, 758, 4, ink)
-        var sun = plate("Sun", 733, 791, 238, 238, citrus)
+        var sun = plate("Sun", 733, 779, 238, 238, citrus)
         sun.content = .shape(.ellipse)
         let mountain = path("Ridge", 540, 813, Vec2(780,248), [
             Vec2(-380,92),Vec2(-197,19),Vec2(-124,35),Vec2(38,-109),Vec2(75,-108),
