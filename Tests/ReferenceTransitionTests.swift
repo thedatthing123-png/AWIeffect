@@ -52,6 +52,33 @@ final class ReferenceTransitionTests: XCTestCase {
         return Array(UnsafeBufferPointer(start: readback.contents().assumingMemoryBound(to: Float16.self), count: pixels.count))
     }
 
+    func testFragmentPassKeepsSubpixelPivotAndDownsampledSourceRect() throws {
+        let (device, queue, gpu) = try resources()
+        let effect = try XCTUnwrap(ReferenceFragmentCatalog.bySourceID["com.alightcreative.effects.boxblur2"])
+        func texture(_ width: Int, _ height: Int) throws -> MTLTexture {
+            try XCTUnwrap(device.makeTexture(descriptor: MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false)))
+        }
+        let input = try texture(101, 83)
+        let ctx = EffectContext(gpu: gpu, cb: try XCTUnwrap(queue.makeCommandBuffer()), input: input,
+                                effect: effect.definition.makeInstance(), time: 0.3, unit: 1,
+                                pool: TexturePool(device: device), layerPixels: SIMD2(94,72),
+                                layerPixelOrigin: SIMD2(3.125,5.25), compositionPixels: SIMD2(1920,1080))
+        let first = ctx.fragmentPass(input: input, effect: ctx.effect)
+        let full = effect.uniforms(first)
+        XCTAssertEqual(full[1], SIMD4(3.125,5.25,94,72))
+        let smaller = ctx.fragmentPass(input: try texture(50,41), effect: ctx.effect)
+        let nested = effect.uniforms(smaller)
+        let direct = effect.uniforms(ctx, outputSize: SIMD2(50,41))
+        for row in [1,3,4,7,8] {
+            for channel in 0..<4 {
+                XCTAssertEqual(nested[row][channel], direct[row][channel], accuracy: 0.00001)
+            }
+        }
+        XCTAssertEqual(nested[2].x, 1920)
+        XCTAssertEqual(nested[2].y, 1080)
+    }
+
     func testLinearTapPairsMatchDirectSourcePasses() throws {
         let box = try XCTUnwrap(ReferenceFragmentCatalog.bySourceID["com.alightcreative.effects.boxblur2"])
         let def = box.definition

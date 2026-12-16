@@ -22,6 +22,20 @@ struct ReferenceFragmentBuffer {
     let downsample: Int
 }
 
+extension EffectContext {
+    /// A referenced pass can consume a reduced-size buffer. Preserve the
+    /// artist's original source rectangle in the new buffer's coordinate space.
+    func fragmentPass(input next: MTLTexture, effect instance: EffectInstance) -> EffectContext {
+        let scale = SIMD2(Double(next.width) / Double(width), Double(next.height) / Double(height))
+        return EffectContext(gpu: gpu, cb: cb, input: next, effect: instance,
+                             time: time, unit: unit, pool: pool, reference: reference,
+                             layerPixels: layerPixels.map { $0 * scale },
+                             layerPixelOrigin: layerPixelOrigin.map { $0 * scale },
+                             compositionPixels: compositionPixels,
+                             backgroundFollowsArtwork: backgroundFollowsArtwork)
+    }
+}
+
 struct ReferenceFragmentDefinition {
     let id: String
     let name: String
@@ -62,7 +76,13 @@ struct ReferenceFragmentDefinition {
     func uniforms(_ context: EffectContext, outputSize: SIMD2<Int>? = nil, pass: Int = 0) -> [SIMD4<Float>] {
         var data = [SIMD4<Float>](repeating: .zero, count: slots)
         let width = Float(outputSize?.x ?? context.width), height = Float(outputSize?.y ?? context.height)
-        let original = EffectRegistry.layerRect(context)
+        var original = EffectRegistry.layerRect(context)
+        // The texture is rounded up to a whole texel. Re-centering after that
+        // rounding shifts the artwork by up to half a pixel on each axis.
+        if let origin = context.layerPixelOrigin {
+            original.x = Float(origin.x)
+            original.y = Float(origin.y)
+        }
         let rx = width / Float(context.width), ry = height / Float(context.height)
         let rect = original * SIMD4(rx, ry, rx, ry)
         let source = context.effect.imported
@@ -238,16 +258,14 @@ final class ReferenceFragmentGPU {
         let iterationStart = context.pool.beginEncodingScope()
         var output=context.input
         for _ in 0..<iterations {
-            let next=EffectContext(gpu:context.gpu,cb:context.cb,input:output,effect:context.effect,time:context.time,
-                                  unit:context.unit,pool:context.pool,reference:context.reference,
-                                  layerPixels:context.layerPixels,compositionPixels:context.compositionPixels)
-            output=renderPasses(effect,next,depth:depth)
+            let next = context.fragmentPass(input: output, effect: context.effect)
+            output=renderPasses(effect,next,depth:depth,allowPairs:allowPairs)
             context.pool.recycleScratch(since: iterationStart) { $0 === output }
         }
         return output
     }
 
-    private func renderPasses(_ effect: ReferenceFragmentDefinition, _ context: EffectContext, depth:Int) -> MTLTexture {
+    private func renderPasses(_ effect: ReferenceFragmentDefinition, _ context: EffectContext, depth:Int, allowPairs:Bool) -> MTLTexture {
         guard let pipeline = pipeline(effect.function, format: context.input.pixelFormat) else { return context.input }
         let images = effect.images.compactMap { image($0) }
         guard images.count == effect.images.count else { return context.input }
@@ -285,10 +303,8 @@ final class ReferenceFragmentGPU {
                     guard let texture=scratch[source] else { failure(effect.id,"Missing pass input: "+source);return context.input }
                     input=texture
                 } else { input=context.input }
-                let nested = EffectContext(gpu: context.gpu, cb: context.cb, input: input, effect: instance,
-                    time: context.time, unit: context.unit, pool: context.pool, reference: context.reference,
-                    layerPixels: context.layerPixels, compositionPixels: context.compositionPixels)
-                let output = render(dependency, nested, depth:depth+1)
+                let nested = context.fragmentPass(input: input, effect: instance)
+                let output = render(dependency, nested, depth:depth+1, allowPairs: allowPairs)
                 if target.isEmpty { final = output } else { scratch[target] = output }
                 continue
             }
