@@ -307,6 +307,15 @@ final class EffectGPU {
         return failures.object(forKey: cb as AnyObject).map { $0 as String }
     }
 
+    /// Keep the earliest failure on this frame. Other previews and exports can
+    /// continue using the same renderer without inheriting a stale diagnostic.
+    func recordFailure(_ message: String, for cb: MTLCommandBuffer) {
+        condition.lock(); defer { condition.unlock() }
+        if failures.object(forKey: cb as AnyObject) == nil {
+            failures.setObject(message as NSString, forKey: cb as AnyObject)
+        }
+    }
+
     /// Cold projects need only their own kernels. A simultaneous preview,
     /// export and thumbnail can share a compile without serializing unrelated
     /// kernels or holding the cache lock across a driver call.
@@ -342,8 +351,9 @@ final class EffectGPU {
         do { return try pipeline(name) }
         catch {
             condition.lock()
-            failures.setObject((errors[name] ?? name) as NSString, forKey: cb as AnyObject)
+            let message = errors[name] ?? name
             condition.unlock()
+            recordFailure(message, for: cb)
             // Do not present stale private texture memory on the preview.
             if grid.usage.contains(.shaderWrite), let enc = cb.makeComputeCommandEncoder() {
                 enc.setComputePipelineState(clear)
@@ -358,7 +368,11 @@ final class EffectGPU {
 
     /// Runs one kernel: textures bound in order at indices 0..n, params at buffer 0, grid = out size.
     func run(_ name: String, _ cb: MTLCommandBuffer, textures: [MTLTexture], params: EffectParams? = nil, grid: MTLTexture) {
-        guard let pso = compute(name, cb, grid: grid), let enc = cb.makeComputeCommandEncoder() else { return }
+        guard let pso = compute(name, cb, grid: grid) else { return }
+        guard let enc = cb.makeComputeCommandEncoder() else {
+            recordFailure("Could not create compute encoder for \(name)", for: cb)
+            return
+        }
         enc.setComputePipelineState(pso)
         for (i, t) in textures.enumerated() { enc.setTexture(t, index: i) }
         if var p = params { enc.setBytes(&p, length: MemoryLayout<EffectParams>.stride, index: 0) }
@@ -371,7 +385,11 @@ final class EffectGPU {
 
     /// Like `run`, plus an array of float4 bound at buffer 1 (variable-length data such as puppet pins).
     func run(_ name: String, _ cb: MTLCommandBuffer, textures: [MTLTexture], params: EffectParams, extra: [SIMD4<Float>], grid: MTLTexture) {
-        guard let pso = compute(name, cb, grid: grid), let enc = cb.makeComputeCommandEncoder() else { return }
+        guard let pso = compute(name, cb, grid: grid) else { return }
+        guard let enc = cb.makeComputeCommandEncoder() else {
+            recordFailure("Could not create compute encoder for \(name)", for: cb)
+            return
+        }
         enc.setComputePipelineState(pso)
         for (i, t) in textures.enumerated() { enc.setTexture(t, index: i) }
         var p = params

@@ -138,7 +138,8 @@ final class ReferenceFragmentGPU {
     private let inputSampler: MTLSamplerState
     private let imageSampler: MTLSamplerState
     private let empty: MTLTexture
-    private let lock = NSLock()
+    private let lock = NSCondition()
+    private var compiling: Set<String> = []
     private var pipelines: [String: MTLRenderPipelineState] = [:]
     private var textures: [String: MTLTexture] = [:]
     private var failures: [String: String] = [:]
@@ -171,11 +172,25 @@ final class ReferenceFragmentGPU {
 
     private func pipeline(_ function: String, format: MTLPixelFormat) -> MTLRenderPipelineState? {
         let key = "\(function)/\(format.rawValue)"
-        lock.lock(); let cached = pipelines[key]; lock.unlock()
-        if let cached { return cached }
+        lock.lock()
+        while compiling.contains(key) { lock.wait() }
+        if let cached = pipelines[key] { lock.unlock(); return cached }
+        compiling.insert(key)
+        lock.unlock()
+        defer {
+            lock.lock()
+            compiling.remove(key)
+            lock.broadcast()
+            lock.unlock()
+        }
+        guard let vertex = library.makeFunction(name: "referenceVertexAM35"),
+              let fragment = library.makeFunction(name: function) else {
+            failure(key, "Missing fragment program")
+            return nil
+        }
         let descriptor = MTLRenderPipelineDescriptor()
-        descriptor.vertexFunction = library.makeFunction(name: "referenceVertexAM35")
-        descriptor.fragmentFunction = library.makeFunction(name: function)
+        descriptor.vertexFunction = vertex
+        descriptor.fragmentFunction = fragment
         descriptor.colorAttachments[0].pixelFormat = format
         do {
             let pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
@@ -203,7 +218,11 @@ final class ReferenceFragmentGPU {
     }
 
     private func render(_ effect: ReferenceFragmentDefinition, _ context: EffectContext, depth:Int, allowPairs: Bool = true) -> MTLTexture {
-        guard depth<8 else { failure(effect.id,"Recursive reference pass graph");return context.input }
+        guard depth < 8 else {
+            failure(effect.id, "Recursive reference pass graph")
+            context.gpu.recordFailure(effect.name + " has a recursive pass graph", for: context.cb)
+            return context.input
+        }
         // The reference Gaussian normally downsamples twice, even after the
         // radius animates to zero. Preserve the exact source pixels at rest.
         if effect.sourceID == "com.alightcreative.effects.gaussianblur",
@@ -266,9 +285,19 @@ final class ReferenceFragmentGPU {
     }
 
     private func renderPasses(_ effect: ReferenceFragmentDefinition, _ context: EffectContext, depth:Int, allowPairs:Bool) -> MTLTexture {
-        guard let pipeline = pipeline(effect.function, format: context.input.pixelFormat) else { return context.input }
-        let images = effect.images.compactMap { image($0) }
-        guard images.count == effect.images.count else { return context.input }
+        func failed(_ reason: String) -> MTLTexture {
+            failure(effect.id, reason)
+            context.gpu.recordFailure(effect.name + " · " + reason, for: context.cb)
+            return context.input
+        }
+        guard let pipeline = pipeline(effect.function, format: context.input.pixelFormat) else {
+            return failed("Could not compile " + effect.function)
+        }
+        var images: [MTLTexture] = []
+        for name in effect.images {
+            guard let texture = image(name) else { return failed("Could not load " + name) }
+            images.append(texture)
+        }
         var scratch: [String: MTLTexture] = [:]
         let stages = effect.passes.isEmpty ? [""] : effect.passes
         var final = context.input
@@ -276,7 +305,7 @@ final class ReferenceFragmentGPU {
             if let sourceID = effect.externalPasses[index] {
                 guard let dependency = ReferenceFragmentCatalog.bySourceID[sourceID],
                       dependency.id != effect.id else {
-                    failure(effect.id, "Unresolved or recursive reference pass: " + sourceID); return context.input
+                    return failed("Unresolved or recursive reference pass " + sourceID)
                 }
                 var instance = dependency.definition.makeInstance()
                 for parameter in dependency.parameters {
@@ -300,7 +329,7 @@ final class ReferenceFragmentGPU {
                 }
                 let input:MTLTexture
                 if let source=effect.sourcePasses[index] {
-                    guard let texture=scratch[source] else { failure(effect.id,"Missing pass input: "+source);return context.input }
+                    guard let texture=scratch[source] else { return failed("Missing pass input " + source) }
                     input=texture
                 } else { input=context.input }
                 let nested = context.fragmentPass(input: input, effect: instance)
@@ -325,7 +354,9 @@ final class ReferenceFragmentGPU {
         pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
         pass.colorAttachments[0].storeAction = .store
         guard let encoder = context.cb.makeRenderCommandEncoder(descriptor: pass) else {
-            failure(effect.id, "Could not create reference render encoder"); return false
+            failure(effect.id, "Could not create reference render encoder")
+            context.gpu.recordFailure(effect.name + " failed to create a render encoder", for: context.cb)
+            return false
         }
         encoder.label = effect.name
         encoder.setRenderPipelineState(pipeline)

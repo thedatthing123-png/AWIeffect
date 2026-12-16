@@ -29,6 +29,23 @@ final class EffectTests: XCTestCase {
         XCTAssertNil(r.fx.failure(for: good))
     }
 
+    func testUnavailableFragmentFailsOnlyItsOwnExportFrame() throws {
+        let r = try Renderer()
+        let failed = try XCTUnwrap(r.queue.makeCommandBuffer())
+        let next = try XCTUnwrap(r.queue.makeCommandBuffer())
+        let texture = try XCTUnwrap(r.makeCompTexture(width: 16, height: 16))
+        let missing = ReferenceFragmentDefinition(id: "test.unavailable", name: "Missing fragment",
+            summary: "", category: .color, function: "missingFragmentForTest", slots: 11,
+            parameters: [], images: [])
+        let context = EffectContext(gpu: r.fx, cb: failed, input: texture, effect: missing.definition.makeInstance(),
+                                    time: 0, unit: 1, pool: r.makePool())
+        let output = r.fx.referenceFragments.render(missing, context)
+        XCTAssertTrue(output === texture)
+        r.fx.recordFailure("secondary failure", for: failed)
+        XCTAssertTrue(r.fx.failure(for: failed)?.contains("missingFragmentForTest") == true)
+        XCTAssertNil(r.fx.failure(for: next))
+    }
+
     func testAuditionLoopRespectsLayerTrimAndExclusiveEnd() throws {
         let short = try XCTUnwrap(EffectAuditionRange(startTime:0.101,endTime:0.2,playhead:0.18,fps:60))
         XCTAssertEqual(short.start,7)
