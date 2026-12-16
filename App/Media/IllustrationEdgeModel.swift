@@ -6,6 +6,16 @@ import Foundation
 enum IllustrationEdgeModel {
     private static let weights: [Float] = [0.35101622, 0.62407845, -1.71887722,
                                             0.86560614, 0.13364550, 0.09426486, -0.26942158]
+    // Three responses fit on the same pixels as the baseline. Use SIMD so
+    // evaluating all four shares the same taps, color distances and alphas.
+    private static let adaptive: [Float] = [
+         0.25458507, -1.24943587, -4.24838973, 0.60032919, -0.78725280, 0.42032870, -0.22091874,
+         0.22291598,  0.81781705,  0.39398606, 0.99963507,  0.31849159, 0.17007425,  0.13553090,
+         0.82683693,  1.25892009, -1.41077089, 1.06690572,  0.79882402,-0.34361735, -0.66811108
+    ]
+    private static let bank: [SIMD4<Float>] = (0..<7).map { i in
+        SIMD4(weights[i], adaptive[i], adaptive[i+7], adaptive[i+14])
+    }
     private static let neighbors = [(1,0),(-1,0),(0,1),(0,-1),(1,1),(-1,-1),(1,-1),(-1,1)]
 
     static func refine(_ bytes: [UInt8], image: CGImage, width: Int, height: Int) -> [UInt8] {
@@ -42,7 +52,8 @@ enum IllustrationEdgeModel {
                 let base = Float(a) / 255
                 var low = base, high = base
                 let offset = ((y / divisor) * row + x / divisor) * 4
-                var correction = (2 * base - 1) * weights[0]
+                var responses = bank[0] * (2 * base - 1)
+                var low3 = base, high3 = base
                 var gate: Float = 1
                 for k in 0..<3 {
                     let radius = k == 0 ? 1 : k * 3
@@ -57,6 +68,7 @@ enum IllustrationEdgeModel {
                         let g = Float(rgba[offset+1]) - Float(rgba[j+1])
                         let b = Float(rgba[offset+2]) - Float(rgba[j+2])
                         let affinity: Float = 2400 / (2400 + r*r + g*g + b*b)
+                        if k == 1 { low3 = min(low3, alpha); high3 = max(high3, alpha) }
                         mass += affinity
                         near += affinity * (alpha - base)
                         far += (1 - affinity) * (alpha - base)
@@ -65,8 +77,17 @@ enum IllustrationEdgeModel {
                         gate = min(1, max(0, (0.65 - (high - low)) / 0.32))
                         if gate == 0 { break }
                     }
-                    correction += weights[k*2+1] * near / (mass + 1) + weights[k*2+2] * far / (9 - mass)
+                    responses += bank[k*2+1] * (near / (mass + 1))
+                    responses += bank[k*2+2] * (far / (9 - mass))
                 }
+                if gate == 0 { continue }
+                let close = min(1, max(0, (high - low - 0.13) / 0.36))
+                let medium = min(1, max(0, (high3 - low3 - 0.36) / 0.50))
+                let soft = responses.y + medium * (responses.z - responses.y)
+                let detail = soft + close * (responses.w - soft)
+                // A broad, uncertain boundary lacks evidence for a new contour.
+                let trust = min(1, max(0, (high3 - low3 - 0.51) / 0.25))
+                let correction = responses.x + trust * (detail - responses.x)
                 let delta = min(0.23, max(-0.23, correction * gate * 4 * base * (1 - base)))
                 let estimate = (base + delta) * 255
                 let safe = a >= 128 ? max(128, estimate) : min(127, estimate)

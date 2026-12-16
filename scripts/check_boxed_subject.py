@@ -65,6 +65,9 @@ def evaluate(archive):
                     trials.append((case,subject,center))
             frames.extend([f"{w} {h} {len(boxes)}", labels.tobytes().hex(), *boxes])
     code = (ROOT/"App/Media/BoxedSubject.swift").read_text(encoding="utf8")
+    if sys.platform == "win32":
+        # The Windows Swift interpreter does not link the concurrency runtime.
+        code = code.replace("Task.isCancelled", "false")
     with tempfile.TemporaryDirectory(prefix="awi-box-") as tmp:
         path = Path(tmp)/"box.swift"
         path.write_text(code+DRIVER, encoding="utf8")

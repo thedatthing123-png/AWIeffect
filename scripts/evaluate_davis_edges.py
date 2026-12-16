@@ -15,6 +15,9 @@ cv2.setNumThreads(1)
 weights = np.fromstring((Path(__file__).resolve().parents[1] / "App/Media/IllustrationEdgeModel.swift")
                         .read_text().split("weights: [Float] = [")[1].split("]")[0], sep=",")
 assert len(weights) == 7
+adaptive = np.fromstring((Path(__file__).resolve().parents[1] / "App/Media/IllustrationEdgeModel.swift")
+                         .read_text().split("adaptive: [Float] = [")[1].split("]")[0], sep=",")
+bank = np.vstack((weights, adaptive.reshape(3,7)))
 
 
 def score(rgb, truth, factor):
@@ -28,25 +31,34 @@ def score(rgb, truth, factor):
                      np.count_nonzero((base >= .5) != (value >= .5))])
 
 
-def refine(rgb, coarse):
+def refine(rgb, coarse, *, baseline=False):
     h, w = coarse.shape
     y, x = np.nonzero((coarse > 6) & (coarse < 249))
     base = coarse[y, x] / 255
     colors = rgb[y, x]
     lo, hi = base.copy(), base.copy()
-    prediction = weights[0] * (2 * base - 1)
+    midlo, midhi = base.copy(), base.copy()
+    prediction = bank[:,0,None] * (2 * base - 1)
     for i, r in enumerate((1, 3, 6)):
         near, far, mass = [np.zeros_like(base) for _ in range(3)]
         for dx, dy in [(r, 0), (-r, 0), (0, r), (0, -r), (r, r), (-r, -r), (-r, r), (r, -r)]:
             xx, yy = (x + dx).clip(0, w - 1), (y + dy).clip(0, h - 1)
             a = coarse[yy, xx] / 255
+            if i == 1:
+                midlo, midhi = np.minimum(midlo,a), np.maximum(midhi,a)
             if i == 0:
                 lo, hi = np.minimum(lo, a), np.maximum(hi, a)
             affinity = 2400 / (2400 + np.square(rgb[yy, xx] - colors).sum(axis=1))
             mass += affinity
             near += affinity * (a - base)
             far += (1 - affinity) * (a - base)
-        prediction += weights[2*i+1] * near / (1 + mass) + weights[2*i+2] * far / (9 - mass)
+        prediction += bank[:,2*i+1,None] * near / (1 + mass) + bank[:,2*i+2,None] * far / (9 - mass)
+    close = ((hi-lo-.13)/.36).clip(0,1)
+    medium = ((midhi-midlo-.36)/.50).clip(0,1)
+    trust = ((midhi-midlo-.51)/.25).clip(0,1)
+    soft = prediction[1]*(1-medium) + prediction[2]*medium
+    detail = soft*(1-close) + prediction[3]*close
+    prediction = prediction[0] if baseline else prediction[0]*(1-trust) + detail*trust
     gate = ((0.65 - hi + lo) / 0.32).clip(0, 1)
     value = base + (4 * gate * prediction * base * (1-base)).clip(-0.23, 0.23)
     value = np.where(base >= .5, np.maximum(128/255, value), np.minimum(127/255, value))
@@ -132,9 +144,56 @@ def evaluate_instances(archive, count=6, probe=refine):
     assert results[4] == 0 and results[5] == results[6] and results[0] == 12 * count
 
 
+def compare_adaptive(archive):
+    """Compare old and new responses on the same simulated coarse input.
+    The subjects were used for prior comparisons, not fitting the edge model.
+    """
+    from train_prompt_ranker import REFINEMENT
+    totals = np.zeros((4, 6))
+    for scene in REFINEMENT:
+        previous = [None] * 4
+        for frame in (5, 6, 7):
+            name = f"480p/{scene}/{frame:05d}"
+            data = archive.read(f'DAVIS/JPEGImages/{name}.jpg')
+            rgb = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR).astype(np.float32)
+            with Image.open(io.BytesIO(archive.read(f'DAVIS/Annotations/{name}.png'))) as mask:
+                labels = np.asarray(mask)
+            valid = labels != 255
+            truth = ((labels > 0) & valid).astype(np.float32)
+            h, w = truth.shape
+            for i, factor in enumerate((2, 4, 6, 8)):
+                low = cv2.resize(truth*255, (w//factor, h//factor), interpolation=cv2.INTER_AREA)
+                coarse = cv2.GaussianBlur(cv2.resize(low, (w,h)), (5,5), .9).round()
+                y, x, base, old = refine(rgb, coarse, baseline=True)
+                updated = refine(rgb, coarse)[3]
+                assert ((old >= .5) == (updated >= .5)).all()
+                errors = np.zeros((2,h,w), dtype=np.float32)
+                errors[:,y,x] = np.array([old,updated]) - truth[y,x]
+                edge = (coarse > 6) & (coarse < 249) & valid
+                totals[i,0] += edge.sum()
+                totals[i,1:3] += abs(errors[:,edge]).sum(axis=1)
+                if previous[i] is not None:
+                    old_errors, old_mask = previous[i]
+                    overlap = edge & old_mask
+                    totals[i,3] += overlap.sum()
+                    totals[i,4:] += abs(errors[:,overlap] - old_errors[:,overlap]).sum(axis=1)
+                previous[i] = errors, edge
+        print(scene, flush=True)
+    for factor, row in zip((2,4,6,8,'all'), [*totals, totals.sum(axis=0)]):
+        print(factor, 'samples', int(row[0]), 'MAE', row[1:3]/row[0], 'delta', row[4:]/row[3])
+    assert (totals[:,2] < totals[:,1]).all() and (totals[:,5] < totals[:,4]).all()
+
+
 if __name__ == '__main__':
-    with zipfile.ZipFile(sys.argv[1]) as data:
-        if '--instances' in sys.argv:
+    if sys.argv[1] == '--remote':
+        from remotezip import RemoteZip
+        source = RemoteZip("https://data.vision.ee.ethz.ch/csergi/share/davis/DAVIS-2017-trainval-480p.zip", timeout=60)
+    else:
+        source = zipfile.ZipFile(sys.argv[1])
+    with source as data:
+        if '--adaptive' in sys.argv:
+            compare_adaptive(data)
+        elif '--instances' in sys.argv:
             evaluate_instances(data)
         else:
             evaluate(data)
