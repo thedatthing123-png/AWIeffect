@@ -8,24 +8,26 @@ Run `python scripts/audit_source_routes.py` at the repository root. Add `--json`
 
 | Files | Route | Instances |
 | --- | --- | ---: |
-| 24 AEP | AE effect or controller implementation | 493 |
-| | No implementation for an ADBE ID | 15 |
+| 24 AEP | AE effect or controller implementation | 507 |
+| | No implementation for an ADBE ID | 1 |
 | | Other unresolved IDs | 428 |
 | 3 XML | Bundled fragment | 346 |
 | | Host or layer control path | 204 |
 | | Custom Black Bars, approximate | 2 |
 
-One project accounts for 917 of the 936 AE entries. The sample cannot predict general compatibility. There are 34 registered AE match names and 33 appear in these files. Count audio and controllers separately from image effects. Third-party entries include Twitch, BCC, Keylight and Deep Glow. Preserve the source data when a renderer is missing.
+One project accounts for 917 of the 936 AE entries. The sample cannot predict general compatibility. There are 36 registered AE match names and 35 appear in these files. Count audio and controllers separately from image effects. Third-party entries include Twitch, BCC, Keylight and Deep Glow. Preserve the source data when a renderer is missing.
 
 ## What the counts cover
 
-The 493 include 33 controls and 32 audio effects. A control contributes its keyed value to another property and has no visible output of its own. AEP records describe an effect and its parameters. They do not normally contain a copy of its renderer. XML can address a shader in the bundled reference catalog or a host operation. Appearance still requires matching coordinates, timing, color and sampling.
+The 507 include 33 controls and 32 audio effects. A control contributes its keyed value to another property and has no visible output of its own. AEP records describe an effect and its parameters. They do not normally contain a copy of its renderer. XML can address a shader in the bundled reference catalog or a host operation. Appearance still requires matching coordinates, timing, color and sampling.
 
 - [Expression controls](https://helpx.adobe.com/after-effects/desktop/work-with-expressions/expression-controls/expression-controls.html) support Slider, Checkbox, Color, Point, 3D Point and Angle. Reference a control by its saved instance name, source ID or stack index. Read the value on this layer or a named controller layer at the current time. Duplicate names resolve to the first supported match. The snapshot precedes expression evaluation. 3D Point exposes the layer-relative point and a separate Z track scaled to the layer height. Verify nondefault depth against a reference export. Layer Control resolves a one-based source slot to a stable project identity and follows changes to layer order. None and deleted links return null. The real fixture contains an unassigned control. Verify populated binary references and chained expressions separately.
 - [Transform and Turbulent Displace](https://helpx.adobe.com/after-effects/desktop/apply-effects-and-animation-presets/list-of-effects/distort-effects.html) use the source fields, including scale linking, anchor, skew axis, sampling, pinning and evolution. The built-in wiggle controller supplies frequency and pixel amplitude. This uses deterministic local noise. Noise, displacement fields, sampling, motion blur and trajectories still need visual comparisons.
 - [Bevel Alpha](https://helpx.adobe.com/after-effects/using/perspective-effects.html) uses the alpha contour and a directional derivative. Check the cutouts in an O against the outside edges. [Color Balance (HLS)](https://helpx.adobe.com/after-effects/using/color-correction-effects.html) has separate Hue, Lightness and Saturation values. Check hue wrap, grays, alpha and the zero adjustment.
 - Curves reads five 256-entry tables from the live 1644-byte v1 record. The factory table is different. Draw and restore channels separately. Compare the order of channel and composite operations, intermediate precision and alpha against exported frames. Unknown formats and multiple records stay unavailable.
-- The remaining 15 ADBE occurrences are 13 Lumetri instances and one each of FreePin3 and Lens Flare. Other vendor IDs account for another 428 entries.
+- All 13 Lumetri Color instances in the sample use the source field suffixes. [Basic correction](https://helpx.adobe.com/premiere/desktop/correct-color/color-correction-fundamentals/basic-color-correction-options.html), Creative fade, sharpening, vibrance, both saturation controls and Vignette have an approximate SDR renderer. Active switches gate the three groups. LUTs, custom curves, wheels, split toning, HDR and secondary keys are retained without rendering. The ordering of the descriptor list differs from the saved field numbers.
+- [Lens Flare](https://helpx.adobe.com/after-effects/desktop/apply-effects-and-animation-presets/list-of-effects/generate-effects.html) reads the layer-relative centre, brightness, three lens options and original mix. Its three optical profiles are local approximations. Compare highlight shape, reflections and color against source frames before treating an imported shot as matched.
+- The one remaining unresolved ADBE instance in these samples is FreePin3. Other vendor IDs account for another 428 entries.
 
 ### Source-specific additions
 

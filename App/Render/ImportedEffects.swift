@@ -104,6 +104,8 @@ enum ImportedEffectRenderers {
         "ADBE Aud Reverb": sourceRoom,
         "ADBE Upscale": aeUpscale,
         "ADBE WRPMESH": aeWarp,
+        "ADBE Lumetri": aeLumetri,
+        "ADBE Lens Flare": aeLensFlare,
         "ADBE 4ColorGradient": aeFourColor,
         "ADBE Minimax": aeMinimax,
         "ADBE Linear Color Key2": aeLinearKey,

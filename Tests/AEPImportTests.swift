@@ -174,6 +174,35 @@ final class AEPImportTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode([EffectInstance].self, from: JSONEncoder().encode(sounds)), sounds)
     }
 
+    func testLumetriReadsSparseSourceFieldsAndPreservesTheArchive() throws {
+        let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
+        let match = "ADBE Lumetri"
+        var grades: [EffectInstance] = []
+        var report = ImportReport()
+        func visit(_ chunk: RIFXChunk) {
+            if chunk.key == "tdgp", chunk.children("tdmn").contains(where: { $0.string == match }) {
+                for prop in AEPImporter.walkGroup(chunk) where prop.matchName == match {
+                    grades.append(AEPImporter.importEffect(prop, timebase: 24576, layerStart: 0, layer: "Grade", report: &report))
+                }
+            }
+            for child in chunk.children { visit(child) }
+        }
+        visit(root)
+        XCTAssertEqual(grades.count, 13)
+        let reopened = try JSONDecoder().decode([EffectInstance].self, from: JSONEncoder().encode(grades))
+        XCTAssertEqual(reopened, grades)
+        XCTAssertTrue(reopened.allSatisfy { $0.typeID == "source.ae.v2.ADBE Lumetri" && $0.imported?.support == .approximation })
+        XCTAssertEqual(reopened.filter { $0.number("temperature", 0) == -16 }.count, 9)
+        let warm = try XCTUnwrap(reopened.first { $0.number("temperature", 0) == 8 })
+        XCTAssertEqual(warm.number("tint", 0), 5.1202, accuracy: 0.0001)
+        XCTAssertEqual(warm.number("contrast", 0), 10)
+        XCTAssertEqual(warm.number("shadows", 0), -18)
+        XCTAssertEqual(warm.number("whites", 0), -13)
+        XCTAssertEqual(warm.number("saturation", 0), 100)
+        XCTAssertEqual(warm.number("creativeSat", 0), 99)
+        XCTAssertEqual(warm.number("sharpen", 0), 100)
+    }
+
     func testRealWarpEffectsRetainStyleKeysAndSourceIdentity() throws {
         let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
         let match = "ADBE WRPMESH"

@@ -16,7 +16,7 @@ extension ImportedEffectRenderers {
         p.a = a
         p.b = b
         p.c = EffectRegistry.layerRect(ctx)
-        if (operation == 5 || operation == 10 || operation == 15 || operation == 16), let origin = ctx.layerPixelOrigin {
+        if (operation == 5 || operation == 10 || operation == 15 || operation == 16 || operation == 19), let origin = ctx.layerPixelOrigin {
             p.c.x = Float(origin.x)
             p.c.y = Float(origin.y)
         }
@@ -79,6 +79,89 @@ extension ImportedEffectRenderers {
             let axis: Float = ctx.effect.choice("axis") == 1 ? 1 : 0
             return sourcePass(ctx, 15, SIMD4(bend, x, y, style), SIMD4(axis, 0, 0, 0))
         })
+
+    static let aeLensFlare = EffectDefinition(
+        id: afterEffectsTypeID("ADBE Lens Flare"), name: "Lens Flare", category: .generate, aeMatchNames: [],
+        summary: "Source flare position and brightness with three optical profiles. Ghosts follow the lens axis.",
+        params: [
+            .point("center", "Flare Center", Vec2(0.4, 0.4), ae: 1),
+            .number("brightness", "Flare Brightness", 100, 0, 300, step: 0.1, unit: "%", ae: 2),
+            .choice("lens", "Lens Type", ["50-300mm Zoom", "35mm Prime", "105mm Prime"], 0, ae: 4),
+            .number("blend", "Blend With Original", 0, 0, 100, step: 0.1, unit: "%", ae: 3)
+        ], stage: .pixels { ctx in
+            let center = ctx.effect.point("center", ctx.time)
+            let strength = ctx.num("brightness"), original = ctx.num("blend")
+            guard strength.isFinite, original.isFinite, strength > 0, original < 100,
+                  center.x.isFinite, center.y.isFinite else { return ctx.input }
+            let a = SIMD4(Float(max(-100, min(100, center.x))), Float(max(-100, min(100, center.y))),
+                          Float(min(3, strength / 100)), Float(max(0, original / 100)))
+            return sourcePass(ctx, 19, a, SIMD4(Float(ctx.effect.choice("lens")), 0, 0, 0))
+        })
+
+    // The descriptor order differs from the property suffixes. For example,
+    // Basic Saturation appears before Exposure but is stored as field 20.
+    static let aeLumetri = EffectDefinition(
+        id: afterEffectsTypeID("ADBE Lumetri"), name: "Lumetri Color", category: .color, aeMatchNames: [],
+        summary: "Source basic correction, creative adjustments and vignette. LUTs, wheels, curves, split toning, HDR and secondary keys are retained without rendering.",
+        params: [
+            .toggle("basic", "Basic Correction", true, ae: 3),
+            .number("temperature", "Temperature", 0, -100, 100, step: 0.1, ae: 7),
+            .number("tint", "Tint", 0, -100, 100, step: 0.1, ae: 8),
+            .number("saturation", "Saturation", 100, 0, 200, step: 0.1, ae: 20),
+            .number("exposure", "Exposure", 0, -5, 5, step: 0.01, ae: 11),
+            .number("contrast", "Contrast", 0, -100, 100, step: 0.1, ae: 12),
+            .number("highlights", "Highlights", 0, -100, 100, step: 0.1, ae: 13),
+            .number("shadows", "Shadows", 0, -100, 100, step: 0.1, ae: 14),
+            .number("whites", "Whites", 0, -100, 100, step: 0.1, ae: 15),
+            .number("blacks", "Blacks", 0, -100, 100, step: 0.1, ae: 16),
+            .toggle("creative", "Creative", true, ae: 23),
+            .number("fadeFilm", "Faded Film", 0, 0, 100, step: 0.1, ae: 28),
+            .number("sharpen", "Sharpen", 0, -100, 100, step: 0.1, ae: 29),
+            .number("vibrance", "Vibrance", 0, -100, 100, step: 0.1, ae: 30),
+            .number("creativeSat", "Creative Saturation", 100, 0, 200, step: 0.1, ae: 31),
+            .toggle("vignette", "Vignette", true, ae: 50),
+            .number("vAmount", "Amount", 0, -3, 3, step: 0.01, ae: 51),
+            .number("vMid", "Midpoint", 50, 0, 100, step: 0.1, ae: 52),
+            .number("vRound", "Roundness", 0, -100, 100, step: 0.1, ae: 53),
+            .number("vFeather", "Feather", 50, 0, 100, step: 0.1, ae: 54)
+        ], stage: .pixels { ctx in lumetriPass(ctx) })
+
+    private static func lumetriPass(_ ctx: EffectContext) -> MTLTexture {
+        guard ctx.effect.imported?.support != .unavailable else { return ctx.input }
+        var p = EffectParams()
+        func value(_ key: String, _ range: ClosedRange<Double> = -100...100, _ fallback: Double = 0) -> Float {
+            let n = ctx.num(key)
+            return Float(n.isFinite ? min(range.upperBound, max(range.lowerBound, n)) : fallback)
+        }
+        if ctx.effect.bool("basic") {
+            p.a = SIMD4(value("temperature") / 100, value("tint") / 100, value("exposure", -5...5), value("contrast") / 100)
+            p.b = SIMD4(value("highlights"), value("shadows"), value("whites"), value("blacks")) / 100
+            p.c.x = value("saturation", 0...200, 100) / 100 - 1
+        }
+        if ctx.effect.bool("creative") {
+            p.c.y = value("fadeFilm", 0...100) / 100
+            p.c.z = value("sharpen") / 100
+            p.c.w = value("vibrance") / 100
+            p.d.x = value("creativeSat", 0...200, 100) / 100 - 1
+        }
+        var current = ctx.input
+        if p.a != .zero || p.b != .zero || p.c != .zero || p.d.x != 0 {
+            p.i.x = 17
+            p.d.y = Float(min(4, max(0.5, ctx.unit)))
+            let out = ctx.temp()
+            ctx.gpu.run("fxSourceAE", ctx.cb, textures: [current, out, current], params: p, grid: out)
+            current = out
+        }
+        let amount = value("vAmount", -3...3)
+        guard ctx.effect.bool("vignette"), amount != 0 else { return current }
+        p.i.x = 18
+        p.a = SIMD4(amount, value("vMid", 0...100) / 100, value("vRound") / 100, value("vFeather", 0...100) / 100)
+        p.c = EffectRegistry.layerRect(ctx)
+        if let origin = ctx.layerPixelOrigin { p.c.x = Float(origin.x); p.c.y = Float(origin.y) }
+        let out = ctx.temp()
+        ctx.gpu.run("fxSourceAE", ctx.cb, textures: [current, out, current], params: p, grid: out)
+        return out
+    }
 
     static let aeBalanceHLS = EffectDefinition(
         id: afterEffectsTypeID("ADBE Color Balance (HLS)"), name: "Color Balance (HLS)", category: .color, aeMatchNames: [],

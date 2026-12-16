@@ -308,6 +308,74 @@ static float4 sourceAEUpscale(texture2d<half,access::sample> src, float2 xy, con
     return float4(max(float3(0), result.rgb) * (alpha / result.a), alpha);
 }
 
+// Pupil reflections travel along the line from the light to the optical
+// centre. Use physical pixel distance so a portrait layer keeps round rings.
+static float3 sourcePupil(float2 delta, float radius, float softness, float pixel) {
+    float d = length(delta);
+    float w = max(pixel * 1.4f, radius * softness);
+    float3 edge = (float3(d) - radius * float3(1.036f, 1.0f, 0.957f)) / w;
+    float disc = 1.0f - smoothstep(radius - w, radius + w, d);
+    return 0.27f * disc + exp2(-edge*edge*1.6f) * min(1.0f, radius*softness/w);
+}
+
+static float3 sourceLens(float2 xy, constant EffectParams& p) {
+    float2 size = max(p.c.zw, float2(1));
+    float pixel = 1.0f / max(size.x, size.y);
+    float2 q = (xy - p.c.xy - size * 0.5f) * pixel;
+    float2 axis = (p.a.xy - 0.5f) * size * pixel;
+    float2 ray = q - axis;
+    int lens = int(p.b.x);
+    float radius = lens == 1 ? 0.046f : (lens == 2 ? 0.017f : 0.029f);
+    radius = max(radius * sqrt(p.a.z), pixel * 1.25f);
+    float d = length(ray);
+    float r = d / radius;
+    float3 tint = lens == 1 ? float3(0.72f,0.88f,1.0f) : (lens == 2 ? float3(1.0f,0.93f,0.81f) : float3(1.0f,0.66f,0.39f));
+    float3 glow = 4.5f * exp2(-r*r*2.6f) + tint * (0.9f / (1.0f + 0.38f*r*r));
+    // Integrate the blade streaks over a finite width even at preview scale.
+    float width = max(pixel, radius * 0.061f);
+    float2 a = abs(ray) / width;
+    float2 b = abs(float2(ray.x + ray.y, ray.x - ray.y)) * (0.70710678f / width);
+    float star = exp2(-min(a.x,a.y)) + 0.58f * exp2(-min(b.x,b.y));
+    glow += tint * star * exp2(-0.38f*r) * (lens == 2 ? 0.87f : 0.45f);
+    float3 ghosts;
+    if (lens == 0) {
+        ghosts = float3(0.13f,0.08f,0.04f) * sourcePupil(q - axis,0.172f,0.047f,pixel)
+               + float3(0.04f,0.17f,0.12f) * sourcePupil(q + axis*0.52f,0.036f,0.16f,pixel)
+               + float3(0.21f,0.087f,0.044f) * sourcePupil(q + axis*1.20f,0.085f,0.112f,pixel)
+               + float3(0.10f,0.17f,0.25f) * sourcePupil(q - axis*0.36f,0.013f,0.48f,pixel);
+    } else if (lens == 1) {
+        ghosts = float3(0.07f,0.13f,0.24f) * sourcePupil(q + axis*0.92f,0.137f,0.32f,pixel)
+               + float3(0.16f,0.07f,0.13f) * sourcePupil(q - axis*0.15f,0.041f,0.22f,pixel);
+    } else {
+        ghosts = float3(0.28f,0.20f,0.08f) * sourcePupil(q + axis*1.34f,0.022f,0.19f,pixel)
+               + float3(0.09f,0.13f,0.14f) * sourcePupil(q - axis,0.071f,0.065f,pixel);
+    }
+    return 1.0f - exp2(-p.a.z * (glow + ghosts));
+}
+
+// SDR grading in straight color. Keep the blend weights smooth at the
+// boundaries between shadows, middle values and highlights.
+static float3 sourceBasicGrade(float3 rgb, constant EffectParams& p) {
+    const float3 Y = float3(0.2126f, 0.7152f, 0.0722f);
+    float3 gains = exp2(float3(0.42f*p.a.x + 0.17f*p.a.y, -0.24f*p.a.y, -0.52f*p.a.x + 0.17f*p.a.y));
+    rgb *= gains * (exp2(p.a.z) / dot(Y, gains));
+    float luma = dot(Y, rgb);
+    rgb += p.c.x * (rgb - luma);
+    float y = saturate(luma);
+    // A contrast pivot followed by an ordered quartic curve keeps a
+    // grayscale ramp monotone even when the controls oppose one another.
+    float k = exp2(p.a.w * 1.6f) - 1.0f;
+    float t = saturate(0.5f + (y - 0.5f) * (1.0f + k) / (1.0f + 2.0f*k*abs(y - 0.5f)));
+    float u = 1.0f - t;
+    float black = p.b.w * 0.23f, white = 1.0f + p.b.z * 0.23f;
+    float shadow = max(black, 0.25f + p.b.y * 0.25f);
+    float light = min(white, 0.75f + p.b.x * 0.25f);
+    float tone = u*u*u*(u*black + 4.0f*t*shadow) + 3.0f*u*u*t*t
+               + t*t*t*(4.0f*u*light + t*white);
+    rgb += tone - y;
+    return mix(rgb, float3(0.14f) + 0.75f * rgb, p.c.y);
+}
+
 kernel void fxSourceAE(texture2d<half,access::sample> src [[texture(0)]],
                        texture2d<half,access::write> dst [[texture(1)]],
                        texture2d<half,access::sample> aux [[texture(2)]],
@@ -357,7 +425,37 @@ kernel void fxSourceAE(texture2d<half,access::sample> src [[texture(0)]],
     }
     float4 c = float4(src.sample(s, xy));
     float3 rgb = c.rgb / max(c.a, 1e-6f);
-    if (p.i.x == 0u) {
+    if (p.i.x == 19u) {
+        float3 light = sourceLens(xy, p) * (1.0f - p.a.w);
+        c.rgb += light * max(float3(0.0f), float3(c.a) - c.rgb);
+    } else if (p.i.x == 17u) {
+        float3 v = sourceBasicGrade(rgb, p);
+        if (p.c.z != 0.0f && c.a > 0.0f) {
+            // Sum premultiplied samples before division. Transparent neighbours
+            // must not paint an outline into a partly covered foreground.
+            float2 dx = float2(p.d.y, 0.0f), dy = dx.yx;
+            float4 neighbours = float4(src.sample(s, xy-dx)) + float4(src.sample(s, xy+dx))
+                              + float4(src.sample(s, xy-dy)) + float4(src.sample(s, xy+dy));
+            if (neighbours.a > 1e-5f) {
+                float3 base = sourceBasicGrade(neighbours.rgb / neighbours.a, p);
+                v += clamp(v - base, float3(-0.20f), float3(0.20f)) * p.c.z;
+            }
+        }
+        float chroma = saturate(max(v.r, max(v.g, v.b)) - min(v.r, min(v.g, v.b)));
+        float gray = dot(v, float3(0.2126f, 0.7152f, 0.0722f));
+        float gain = (1.0f + p.c.w * (1.0f - chroma)) * (1.0f + p.d.x);
+        c.rgb = saturate(gray + (v - gray) * gain) * c.a;
+    } else if (p.i.x == 18u) {
+        float2 size = max(p.c.zw, float2(1.0f));
+        float2 uv = abs((xy - p.c.xy) * 2.0f / size - 1.0f);
+        float circular = length(uv * (size / min(size.x, size.y)));
+        float radius = mix(length(uv), circular, max(p.a.z, 0.0f));
+        radius = mix(radius, max(uv.x, uv.y), max(-p.a.z, 0.0f));
+        float soft = max(1.0f / min(size.x, size.y), p.a.w * 0.72f);
+        float middle = 0.25f + 1.16f * p.a.y;
+        float weight = smoothstep(middle - soft, middle + soft, radius);
+        c.rgb = saturate(rgb * exp2(p.a.x * weight)) * c.a;
+    } else if (p.i.x == 0u) {
         int channel = clamp(int(p.a.x), 0, 12);
         if (channel == 12) {
             float2 local = xy - p.c.xy;

@@ -185,6 +185,12 @@ final class SourceProjectImportTests: XCTestCase {
             XCTAssertEqual(EffectRegistry.definition(instance.typeID)?.id, instance.typeID)
             return try JSONDecoder().decode(EffectInstance.self, from: JSONEncoder().encode(instance))
         }
+        XCTAssertEqual(try read("ADBE Lens Flare", 4, 3).choice("lens"), 2)
+        XCTAssertEqual(try read("ADBE Lens Flare", 3, 67).number("blend", 0), 67)
+        XCTAssertFalse(try read("ADBE Lumetri", 3, 0).bool("basic"))
+        XCTAssertEqual(try read("ADBE Lumetri", 20, 122).number("saturation", 0), 122)
+        XCTAssertEqual(try read("ADBE Lumetri", 31, 116).number("creativeSat", 0), 116)
+        XCTAssertEqual(try read("ADBE Lumetri", 51, -1.4).number("vAmount", 0), -1.4)
         XCTAssertEqual(try read("ADBE WRPMESH", 1, 12).choice("style"), 11)
         XCTAssertEqual(try read("ADBE WRPMESH", 2, 2).choice("axis"), 1)
         XCTAssertEqual(try read("ADBE WRPMESH", 3, -100).number("bend", 0), -100)
@@ -316,6 +322,82 @@ final class SourceProjectImportTests: XCTestCase {
             XCTAssertEqual(image[(58*192+139)*4+3], 0)
             XCTAssertEqual(image[3], 0)
         }
+    }
+
+    func testAELensFlareFollowsTheLayerAndRespectsSourceMix() throws {
+        let renderer = try XCTUnwrap(Renderer.shared)
+        var p = Project.new(name: "Optics", width: 240, height: 144, fps: 60, duration: 2, background: RGBA(0,0,0,0))
+        var card = p.makeLayer(name: "Slate", content: .solid, size: Vec2(160, 96))
+        card.fill = Animated(.black)
+        var report = ImportReport()
+        var flare = AEPImporter.importEffect(AEProp(matchName: "ADBE Lens Flare", kind: .group([])),
+            timebase: 24576, layerStart: 0, layer: "Slate", report: &report)
+        XCTAssertEqual(flare.point("center", 0), Vec2(0.4, 0.4))
+        var path = Animated(Vec2(0.25, 0.5))
+        path.insertKeyframe(Keyframe(time: 0, value: Vec2(0.25, 0.5)))
+        path.insertKeyframe(Keyframe(time: 1, value: Vec2(0.75, 0.5)))
+        flare.params["center"] = .point(path)
+        func frame(_ effects: [EffectInstance], _ time: Double = 0) throws -> [UInt8] {
+            card.effects = effects
+            p.layers = [card]
+            return try XCTUnwrap(renderer.renderPixels(project: p, time: time, preserveAlpha: true,
+                                                       mediaURL: { URL(fileURLWithPath: $0) })).rgba
+        }
+        let base = try frame([])
+        let left = (72 * 240 + 80) * 4, right = (72 * 240 + 160) * 4
+        var previous: [UInt8] = []
+        for index in 0...2 {
+            flare.params["lens"] = .choice(index)
+            let a = try frame([flare]), b = try frame([flare], 1)
+            XCTAssertGreaterThan(a[left], 210)
+            XCTAssertGreaterThan(b[right], 210)
+            XCTAssertLessThan(a[right], 100)
+            XCTAssertLessThan(b[left], 100)
+            XCTAssertTrue(a != previous)
+            XCTAssertTrue(stride(from: 3, to: a.count, by: 4).allSatisfy { a[$0] == base[$0] })
+            previous = a
+        }
+        flare.params["blend"] = .number(Animated(100))
+        XCTAssertTrue(try frame([flare]) == base)
+        flare.params["blend"] = .number(Animated(0))
+        flare.params["brightness"] = .number(Animated(0))
+        XCTAssertTrue(try frame([flare]) == base)
+    }
+
+    func testSourceLumetriRetainsAlphaTimingAndVignetteCenter() throws {
+        let renderer = try XCTUnwrap(Renderer.shared)
+        var p = Project.new(name: "SDR", width: 128, height: 96, fps: 60, duration: 2, background: RGBA(0,0,0,0))
+        var art = p.makeLayer(name: "Test card", content: .solid, size: Vec2(96, 64))
+        art.fill = Animated(RGBA(0.4, 0.4, 0.4, 0.65))
+        var report = ImportReport()
+        var grade = AEPImporter.importEffect(AEProp(matchName: "ADBE Lumetri", kind: .group([])),
+            timebase: 24576, layerStart: 0, layer: "Test card", report: &report)
+        func frame(_ effects: [EffectInstance], _ time: Double = 0) throws -> [UInt8] {
+            art.effects = effects
+            p.layers = [art]
+            return try XCTUnwrap(renderer.renderPixels(project: p, time: time, preserveAlpha: true,
+                                                       mediaURL: { URL(fileURLWithPath: $0) })).rgba
+        }
+        let base = try frame([])
+        XCTAssertTrue(try frame([grade]) == base)
+        var temp = Animated(0.0)
+        temp.insertKeyframe(Keyframe(time: 0, value: -50))
+        temp.insertKeyframe(Keyframe(time: 1, value: 50))
+        grade.params["temperature"] = .number(temp)
+        let cool = try frame([grade])
+        let warm = try frame([grade], 1)
+        let center = (48 * 128 + 64) * 4
+        XCTAssertGreaterThan(cool[center + 2], cool[center])
+        XCTAssertGreaterThan(warm[center], warm[center + 2])
+        XCTAssertTrue(try frame([grade]) == cool)
+        grade.params["basic"] = .toggle(false)
+        XCTAssertTrue(try frame([grade]) == base)
+        grade.params["vAmount"] = .number(Animated(-1.5))
+        let shaded = try frame([grade])
+        let edge = (20 * 128 + 20) * 4
+        XCTAssertLessThan(shaded[edge], base[edge])
+        XCTAssertEqual(shaded[center], base[center])
+        XCTAssertTrue(stride(from: 3, to: base.count, by: 4).allSatisfy { shaded[$0] == base[$0] && warm[$0] == base[$0] })
     }
 
     func testAEWarpPreservesNeutralPixelsAndScrubsBothWays() throws {
