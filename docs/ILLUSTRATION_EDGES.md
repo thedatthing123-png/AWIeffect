@@ -186,3 +186,41 @@ python scripts/check_correction_safety.py
 python scripts/train_prompt_ranker.py MODEL_DIR --remote --guarded scripts/reference/prompt-ranking.json --recovery --output recovery.json
 python scripts/train_prompt_ranker.py MODEL_DIR --remote --guarded scripts/reference/prompt-ranking.json --rescue recovery.json
 ```
+
+## Corrective clicks and local repair
+
+The first selection uses the fixed EfficientSAM-Ti and first-click ranking weights described above. The [FocalClick paper](https://arxiv.org/abs/2204.02574) motivated retrying uncertain clicks on a crop around the correction. The experiment reuses the same encoder on that crop. It does not run the authors' network.
+
+The selector fit used frames 0, 7 and 14 from 66 DAVIS videos and 274 cases with multiple competing actions. It ranks a connected local change, no change, alternative masks and, for large or ignored changes, a crop refinement. The training list includes the earlier experiment's BLIND group. The 23 REFINEMENT videos stayed out of this fit. They have been used for earlier comparisons, so further model selection needs a fresh set.
+
+For each of 138 independent frames (10 through 35 in steps of five), simulate an interior tap on the target and up to two corrections at the largest errors. These clicks use the labels. Results measure interaction with ideal taps, not hand-drawn prompts or temporal tracking. Severe means a step loses more than 0.10 intersection over union (IoU).
+
+| Decision rule | Initial IoU | First correction | Second correction | Frames with severe loss |
+| --- | ---: | ---: | ---: | ---: |
+| Prior guard | .70532 | .78442 | .80363 | 9 |
+| Crop retry | .70532 | .77404 | .81193 | 4 |
+| Fitted selector | .70532 | .80011 | .81863 | 5 |
+
+Compared with the guard, the fitted selector gained over .05 on 11 final masks and lost over .05 on four. Drift-turn frame 30 improved from .437 to .920. Breakdance-flare frame 15 declined from .937 to .834. Five final masks remained below .50. Keep the selector weights in scripts/reference only. The Apple Vision path does not expose the same candidate logits. Verify independent artwork, hand-drawn prompts and selected-part performance before replacing it.
+
+### Repair modes in Art Studio
+
+Repair Ink connects linework through a small selection. Across two sets of 3,888 generated gaps, the paper check reduced false painted pixels by 411 at a cost of 30 additional misses. F1 moved from .973112 to .973796 and .959442 to .959815. Both comparisons use the same generated strokes before and after the change.
+
+Repair Texture uses a local search inspired by [exemplar-based inpainting](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/criminisi_tip2004.pdf). It compares a 9 × 9 neighborhood, propagates donor offsets and copies at most 5 × 5 pixels per patch. The donor must be opaque and outside the selection. The output is a separate layer with the original selection coverage. Test patterns reconstructed 227,029 selected pixels exactly across 220 gaps. This measures repeated motifs only.
+
+On 69 crops from frame 4 of the 23 videos, average RGB byte error for the ink / texture methods was 11.90 / 13.28 at 9 px, 15.71 / 17.52 at 21 px and 17.45 / 18.59 at 33 px. Texture won 26, 20 and 25 of the comparisons respectively. Keep it an explicit option for repeated detail. Neither method can infer original art hidden behind a foreground object.
+
+### Reproduce
+
+Use the model directory and dependencies from the prompt model section. Remote mode reads just the requested samples from the DAVIS archive. Replace `--remote` with `--archive PATH` for a local copy.
+
+```sh
+python scripts/check_focus_corrections.py MODEL_DIR --remote
+python scripts/train_correction_selector.py MODEL_DIR --remote --output candidate.json
+python scripts/check_ink_repair.py
+python scripts/check_ink_repair.py --alternate
+python scripts/check_texture_repair.py
+python scripts/check_texture_photos.py --remote
+python scripts/check_paper_matte.py
+```
