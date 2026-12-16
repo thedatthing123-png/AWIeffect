@@ -162,57 +162,64 @@ extension Layer {
     }
 
     private mutating func traverseText(_ visit: inout AnimationTraversal) {
-        if text != nil {
-            visit.apply(&text!.fill)
-            visit.apply(&text!.tracking)
-            if var axes = text!.fontAxes {
+        // Unwrap the title once. Editing each field through the snapshot
+        // wrapper used to copy the whole animator array on each edit.
+        if var title = text {
+            visit.apply(&title.fill)
+            visit.apply(&title.tracking)
+            if var axes = title.fontAxes {
                 for id in axes.keys.sorted() { visit.apply(&axes[id]!) }
-                text!.fontAxes = axes
+                title.fontAxes = axes
             }
-            visit.apply(&text!.lineSpacing)
-            visit.apply(&text!.pathOffset); visit.apply(&text!.pathLift); visit.apply(&text!.pathTurn)
-            text!.letterRepeat?.traverse(&visit)
-            if text!.counter != nil { visit.apply(&text!.counter!.value) }
-            visit.apply(&text!.baselineShift)
-            if var cues = text!.fontCues {
+            visit.apply(&title.lineSpacing)
+            visit.apply(&title.pathOffset); visit.apply(&title.pathLift); visit.apply(&title.pathTurn)
+            title.letterRepeat?.traverse(&visit)
+            if title.counter != nil { visit.apply(&title.counter!.value) }
+            visit.apply(&title.baselineShift)
+            if var cues = title.fontCues {
                 for i in cues.indices { visit.apply(&cues[i].slot) }
-                text!.fontCues = cues
+                title.fontCues = cues
             }
-            if text!.style != nil { text!.style!.traverse(&visit) }
+            if title.style != nil { title.style!.traverse(&visit) }
             // Real 3D text: depth, bevel, materials and environment keyframes show on the timeline too.
-            if var options = text!.text3D {
+            if var options = title.text3D {
                 options.traverse(&visit)
-                text!.text3D = options
+                title.text3D = options
             }
             switch visit.operation {
             case .shift, .scaleTime, .reverse:
-                if var backups = text!.text3DPremadeBackups {
+                if var backups = title.text3DPremadeBackups {
                     for i in backups.indices { backups[i].previous?.traverse(&visit) }
-                    text!.text3DPremadeBackups = backups
+                    title.text3DPremadeBackups = backups
                 }
             default: break
             }
-            for i in text!.animators.indices {
-                if let start = text!.animators[i].importedStart {
+            for i in title.animators.indices {
+                if let start = title.animators[i].importedStart {
                     switch visit.operation {
-                    case .shift(let delta): text!.animators[i].importedStart = start + delta
-                    case .scaleTime(let origin, let scale): text!.animators[i].importedStart = origin + (start - origin) * scale
-                    case .reverse(let sum): text!.animators[i].importedStart = sum - start
+                    case .shift(let delta): title.animators[i].importedStart = start + delta
+                    case .scaleTime(let origin, let scale): title.animators[i].importedStart = origin + (start - origin) * scale
+                    case .reverse(let sum): title.animators[i].importedStart = sum - start
                     default: break
                     }
                 }
-                var sels = text!.animators[i].allSelectors
+                var sels = title.animators[i].allSelectors
                 for k in sels.indices { sels[k].traverse(&visit) }
-                text!.animators[i].allSelectors = sels
-                if var motion = text!.animators[i].cascade {
+                title.animators[i].allSelectors = sels
+                if var motion = title.animators[i].cascade {
                     visit.apply(&motion.progress)
-                    text!.animators[i].cascade = motion
+                    title.animators[i].cascade = motion
                 }
-                text!.animators[i].properties.traverse(&visit)
-                if var fx = text!.animators[i].letterEffects {
+                title.animators[i].properties.traverse(&visit)
+                if var fx = title.animators[i].letterEffects {
                     for k in fx.indices { fx[k].traverseParams(&visit) }
-                    text!.animators[i].letterEffects = fx
+                    title.animators[i].letterEffects = fx
                 }
+            }
+            // Timeline inventory is read-only. Keep the shared snapshot.
+            switch visit.operation {
+            case .inspect: break
+            default: text = title
             }
         }
         if shapeOps != nil {

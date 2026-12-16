@@ -263,6 +263,36 @@ final class TextStudioEngineTests: XCTestCase {
         XCTAssertEqual(Renderer.text3DGlyphs(layer, time: 3, beats: []).count, 4)
     }
 
+    func testCascadeReuseMovesAllTimingWithoutChangingSourceTitle() throws {
+        var project = Project.new(name: "Lyrics", width: 1080, height: 1350, fps: 60)
+        var layer = project.makeLayer(name: "Phrase", content: .text, size: Vec2(900,300))
+        var title = TextData(string: "AFTER IMAGE", fontSize: 130)
+        title.ensureCharIDs()
+        var entry = TextCascade.make(start: 0.125, end: 1)
+        entry.properties.rotation = Animated(0.0)
+        entry.cascade?.unit = .words
+        entry.cascade?.bounce = 0
+        entry.cascade?.spread = 0
+        var exit = TextCascade.make(start: 2, end: 2.75)
+        exit.cascade?.exit = true
+        title.animators = [entry, exit]
+        layer.text = title
+        layer.outPoint = 3
+        var reused = layer
+        reused.shiftTiming(by: 4, duration: 10)
+        reused.text?.setString("IN THE MORNING")
+        let copied = try XCTUnwrap(reused.text)
+        XCTAssertEqual(copied.animators.first?.cascade?.unit, .words)
+        XCTAssertEqual(copied.animators.first?.cascade?.bounce, 0)
+        XCTAssertEqual(copied.animators.first?.properties.rotation?.value(at: 4.5), 0)
+        XCTAssertEqual(copied.animators.first?.cascade?.progress.keyframeTimes, [4.125, 5])
+        XCTAssertEqual(copied.animators.last?.cascade?.progress.keyframeTimes, [6, 6.75])
+        XCTAssertEqual(reused.keyframeTimes, [4.125, 5, 6, 6.75])
+        XCTAssertEqual(layer.keyframeTimes, [0.125, 1, 2, 2.75])
+        XCTAssertEqual(layer.text, title)
+        XCTAssertEqual(try JSONDecoder().decode(Layer.self, from: JSONEncoder().encode(reused)), reused)
+    }
+
     func testCascadeByWordAndSelectedLetters() throws {
         var text = TextData(string: "GO UP", fontSize: 60)
         text.ensureCharIDs()
