@@ -66,6 +66,21 @@ kernel void fxClear(texture2d<half, access::write> dst [[texture(0)]],
     dst.write(half4(0.0h), gid);
 }
 
+// Exact one-dimensional footprint with linear pairs prepared by AMBoxFootprint.
+kernel void fxAMBoxPairs(texture2d<float, access::sample> input [[texture(0)]],
+                         texture2d<half, access::write> output [[texture(1)]],
+                         constant EffectParams& p [[buffer(0)]],
+                         constant float4* taps [[buffer(1)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= output.get_width() || gid.y >= output.get_height()) return;
+    float2 pixel = float2(gid) + 0.5f;
+    float4 sum = 0;
+    for (uint i = 0; i < p.i.x; ++i) {
+        sum += input.sample(sZero, pixel + p.a.xy * taps[i].x) * taps[i].y;
+    }
+    if (!all(isfinite(sum)) || sum.a <= 0) sum = float4(0);
+    output.write(half4(clamp(sum, float4(-65504,-65504,-65504,0), float4(65504,65504,65504,1))),gid);
+}
+
 // ---------- Blurs ----------
 
 // Separable Gaussian. a.xy = direction, a.z = sigma (px), a.w = radius (px); i.x = repeat edges.

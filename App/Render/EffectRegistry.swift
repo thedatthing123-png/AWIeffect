@@ -223,7 +223,7 @@ final class EffectGPU {
                                                           valueOptions: .strongMemory)
 
     static let kernels: Set<String> = [
-        "fxCopy", "fxClear", "fxLandmarkMorph", "fxGaussian", "fxDirectional", "fxRadial",
+        "fxAMBoxPairs", "fxCopy", "fxClear", "fxLandmarkMorph", "fxGaussian", "fxDirectional", "fxRadial",
         "fxColor", "fxGlowThreshold", "fxGlowCombine", "fxFractalNoise", "fxChromaKey", "fxRGBSplit",
         "fxAdjustMix", "fxBackdropMix", "fxBackdropMask", "fxBackdropTransform", "fxWarp", "fxStylize",
         "fxGlitch", "fxColor2", "fxSaberCore", "fxShine", "fxParticles", "fxPixelSort",

@@ -15,7 +15,7 @@ final class ReferenceTransitionTests: XCTestCase {
         harness=result;return result
     }
     private func render(_ definition: EffectDefinition, _ effect: EffectInstance, width: Int = 128, height: Int = 96,
-                        empty: Bool = false, time: Double = 0.4) throws -> [Float16] {
+                        empty: Bool = false, time: Double = 0.4, directBox: Bool = false) throws -> [Float16] {
         let (device,queue,gpu)=try resources()
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false)
         descriptor.storageMode = .shared; descriptor.usage = [.shaderRead, .shaderWrite, .renderTarget]
@@ -35,7 +35,13 @@ final class ReferenceTransitionTests: XCTestCase {
         let context = EffectContext(gpu: gpu, cb: buffer, input: input, effect: effect, time: time, unit: 1, pool: pool,
                                     layerPixels: SIMD2(Double(width),Double(height)))
         guard case .pixels(let encode) = definition.stage else { throw RenderError.pipeline("Expected pixel transition") }
-        let output = encode(context)
+        let output: MTLTexture
+        if directBox {
+            let box = try XCTUnwrap(ReferenceFragmentCatalog.bySourceID["com.alightcreative.effects.boxblur2"])
+            output = gpu.referenceFragments.render(box, context, allowPairs: false)
+        } else {
+            output = encode(context)
+        }
         let readback = try XCTUnwrap(device.makeBuffer(length: pixels.count*2, options: .storageModeShared))
         let blit = try XCTUnwrap(buffer.makeBlitCommandEncoder())
         blit.copy(from: output, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
@@ -44,6 +50,24 @@ final class ReferenceTransitionTests: XCTestCase {
         blit.endEncoding(); buffer.commit(); buffer.waitUntilCompleted()
         XCTAssertEqual(buffer.status, .completed, buffer.error?.localizedDescription ?? definition.name)
         return Array(UnsafeBufferPointer(start: readback.contents().assumingMemoryBound(to: Float16.self), count: pixels.count))
+    }
+
+    func testLinearTapPairsMatchDirectSourcePasses() throws {
+        let box = try XCTUnwrap(ReferenceFragmentCatalog.bySourceID["com.alightcreative.effects.boxblur2"])
+        let def = box.definition
+        for (width,height) in [(127,93), (172,257), (491,137)] {
+            try autoreleasepool {
+                var fx = def.makeInstance()
+                fx.params["strength"] = .number(Animated(0.93))
+                fx.params["iter"] = .number(Animated(width == 172 ? 2.0 : 1.0))
+                let original = try render(def, fx, width: width, height: height, directBox: true)
+                let paired = try render(def, fx, width: width, height: height)
+                XCTAssertEqual(original.count, paired.count)
+                var maximum: Float = 0
+                for i in original.indices { maximum = max(maximum, abs(Float(original[i])-Float(paired[i]))) }
+                XCTAssertLessThan(maximum, 1.0 / 255.0)
+            }
+        }
     }
 
     func testCompletionEndpointsAndEmptyArtworkAtDifferentAspectRatios() throws {

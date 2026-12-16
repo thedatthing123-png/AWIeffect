@@ -178,11 +178,11 @@ final class ReferenceFragmentGPU {
         } catch { failure(name, error.localizedDescription); return nil }
     }
 
-    func render(_ effect: ReferenceFragmentDefinition, _ context: EffectContext) -> MTLTexture {
-        render(effect,context,depth:0)
+    func render(_ effect: ReferenceFragmentDefinition, _ context: EffectContext, allowPairs: Bool = true) -> MTLTexture {
+        render(effect,context,depth:0, allowPairs: allowPairs)
     }
 
-    private func render(_ effect: ReferenceFragmentDefinition, _ context: EffectContext, depth:Int) -> MTLTexture {
+    private func render(_ effect: ReferenceFragmentDefinition, _ context: EffectContext, depth:Int, allowPairs: Bool = true) -> MTLTexture {
         guard depth<8 else { failure(effect.id,"Recursive reference pass graph");return context.input }
         // The reference Gaussian normally downsamples twice, even after the
         // radius animates to zero. Preserve the exact source pixels at rest.
@@ -206,6 +206,33 @@ final class ReferenceFragmentGPU {
             let strength = context.effect.params["strength"]?.number(at: context.time) ?? 0.15
             if strength >= 0 && abs(strength) * Double(max(context.width, context.height)) < 7.999 * requested {
                 return context.input
+            }
+        }
+        if allowPairs && effect.sourceID == "com.alightcreative.effects.boxblur2",
+           context.input.pixelFormat == .rgba16Float {
+            let uniforms = effect.uniforms(context)
+            let radius = (uniforms[11].x / 4) / uniforms[12].x
+            let width = radius * Float(context.width), height = radius * Float(context.height)
+            if max(width,height) >= 8,
+               let x = AMBoxFootprint.taps(span: width, direction: -1),
+               let y = AMBoxFootprint.taps(span: height, direction: 1),
+               Float(x.count + y.count) < 0.85 * (min(width,100) + min(height,100)) {
+                let start = context.pool.beginEncodingScope()
+                var input = context.input
+                for _ in 0..<iterations {
+                    for axis in 0...1 {
+                        let taps = axis == 0 ? x : y
+                        var params = EffectParams()
+                        params.a[axis] = 1
+                        params.i.x = UInt32(taps.count)
+                        let out = context.pool.acquire(width: context.width, height: context.height)
+                        context.gpu.run("fxAMBoxPairs", context.cb, textures: [input, out],
+                                        params: params, extra: taps, grid: out)
+                        input = out
+                        context.pool.recycleScratch(since: start) { $0 === out }
+                    }
+                }
+                return input
             }
         }
         let iterationStart = context.pool.beginEncodingScope()
