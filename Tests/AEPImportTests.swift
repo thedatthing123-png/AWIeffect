@@ -151,6 +151,30 @@ final class AEPImportTests: XCTestCase {
         XCTAssertNil(AETextDocument.read([40,254,255,92]))
     }
 
+    func testRealWarpEffectsRetainStyleKeysAndSourceIdentity() throws {
+        let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
+        let match = "ADBE WRPMESH"
+        var warps: [EffectInstance] = []
+        var report = ImportReport()
+        func visit(_ chunk: RIFXChunk) {
+            if chunk.key == "tdgp", chunk.children("tdmn").contains(where: { $0.string == match }) {
+                for prop in AEPImporter.walkGroup(chunk) where prop.matchName == match {
+                    warps.append(AEPImporter.importEffect(prop, timebase: 24576, layerStart: 0, layer: "Warp", report: &report))
+                }
+            }
+            for child in chunk.children { visit(child) }
+        }
+        visit(root)
+        XCTAssertEqual(warps.count, 26)
+        let saved = try JSONDecoder().decode([EffectInstance].self, from: JSONEncoder().encode(warps))
+        XCTAssertEqual(saved, warps)
+        XCTAssertTrue(saved.allSatisfy { $0.typeID == "source.ae.v2.ADBE WRPMESH" && $0.imported?.support == .approximation })
+        XCTAssertTrue(saved.contains { effect in
+            guard effect.choice("style") == 11, case .number(let amount)? = effect.params["bend"] else { return false }
+            return amount.keyframes.count >= 2 && amount.keyframes.first?.value == -100
+        })
+    }
+
     func testCurvesReadActualSamplesAndKeepEditsSeparate() throws {
         let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
         var curves: [EffectInstance] = []

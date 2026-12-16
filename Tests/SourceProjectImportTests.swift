@@ -164,6 +164,11 @@ final class SourceProjectImportTests: XCTestCase {
             XCTAssertEqual(EffectRegistry.definition(instance.typeID)?.id, instance.typeID)
             return try JSONDecoder().decode(EffectInstance.self, from: JSONEncoder().encode(instance))
         }
+        XCTAssertEqual(try read("ADBE WRPMESH", 1, 12).choice("style"), 11)
+        XCTAssertEqual(try read("ADBE WRPMESH", 2, 2).choice("axis"), 1)
+        XCTAssertEqual(try read("ADBE WRPMESH", 3, -100).number("bend", 0), -100)
+        XCTAssertEqual(try read("ADBE WRPMESH", 4, -70).number("horizontal", 0), -70)
+        XCTAssertEqual(try read("ADBE WRPMESH", 5, 25).number("vertical", 0), 25)
         XCTAssertEqual(try read("ADBE Bevel Alpha", 2, -60).number("angle", 0), -60)
         XCTAssertEqual(try read("ADBE Bevel Alpha", 4, 0.4).number("intensity", 0), 0.4, accuracy: 0.001)
         XCTAssertEqual(try read("ADBE Color Balance (HLS)", 2, -3).number("lightness", 0), -3)
@@ -261,6 +266,39 @@ final class SourceProjectImportTests: XCTestCase {
         let neutral = try frame(0)
         XCTAssertTrue(neutral != initial)
         XCTAssertGreaterThan(neutral[(48 * 96 + 20) * 4 + 3], 245)
+    }
+
+    func testAEWarpPreservesNeutralPixelsAndScrubsBothWays() throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
+        var p = Project.new(name: "Warp", width: 192, height: 128, fps: 60, duration: 2, background: RGBA(0, 0, 0, 0))
+        var ink = p.makeLayer(name: "Source", content: .shape(.star), size: Vec2(128, 96))
+        ink.fill = Animated(.white)
+        func frame(_ effects: [EffectInstance]) throws -> [UInt8] {
+            ink.effects = effects
+            p.layers = [ink]
+            return try XCTUnwrap(renderer.renderPixels(project: p, time: 0, preserveAlpha: true,
+                mediaURL: { URL(fileURLWithPath: $0) })).rgba
+        }
+        let base = try frame([])
+        var report = ImportReport()
+        var warp = AEPImporter.importEffect(AEProp(matchName: "ADBE WRPMESH", kind: .group([])),
+            timebase: 24576, layerStart: 0, layer: "Source", report: &report)
+        warp.params["bend"] = .number(Animated(0))
+        XCTAssertEqual(try frame([warp]), base)
+        for style in 0..<15 {
+            warp.params["style"] = .choice(style)
+            warp.params["bend"] = .number(Animated(-100))
+            let inward = try frame([warp])
+            warp.params["bend"] = .number(Animated(100))
+            let outward = try frame([warp])
+            XCTAssertNotEqual(inward, outward)
+            XCTAssertEqual(inward[3], 0)
+            XCTAssertEqual(outward[3], 0)
+            XCTAssertTrue(inward.contains { $0 > 140 })
+            XCTAssertTrue(outward.contains { $0 > 140 })
+            warp.params["bend"] = .number(Animated(-100))
+            XCTAssertEqual(try frame([warp]), inward)
+        }
     }
 
     func testAETileAndFillUseSourceBoundsAndAlpha() throws {

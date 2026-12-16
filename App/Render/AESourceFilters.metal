@@ -199,6 +199,65 @@ static float4 sourceCubicWeights(float t) {
                   .5f*t + 2.f*t2 - 1.5f*t3, -.5f*t2 + .5f*t3);
 }
 
+// Inverse layer-plane warp. Work in signed layer coordinates so padding and
+// render scale cannot move the center. Radial maps stay monotone at +/-100%.
+static float2 sourceWarpPoint(float2 xy, constant EffectParams& p) {
+    float2 size = max(p.c.zw, float2(1.0f));
+    float2 uv = (xy - p.c.xy) * 2.0f / size - 1.0f;
+    float2 q = uv / max(float2(0.08f), 1.0f + 0.85f * p.a.zy * clamp(uv.yx, -1.0f, 1.0f));
+    bool vertical = p.b.x > 0.5f;
+    if (vertical) q = q.yx;
+    float b = p.a.x;
+    float x = q.x, y = q.y;
+    float arch = saturate(1.0f - x*x);
+    float side = saturate(1.0f - y*y);
+    int style = int(p.a.w);
+    switch (style) {
+        case 0: {
+            // Invert a circular baseline instead of just translating each column.
+            float k = b * 1.45f;
+            if (abs(k) > 0.0001f) {
+                float v = y + 0.5f * b;
+                float2 r = float2(k*x, 1.0f - k*v);
+                q.x = atan2(r.x, r.y) / k;
+                q.y = (2.0f*v - k*(x*x + v*v)) / (1.0f + length(r));
+            }
+            break;
+        }
+        case 1: q.y = (y + 1.0f) / (1.0f + 0.75f*b*arch) - 1.0f; break;
+        case 2: q.y = 1.0f - (1.0f - y) / (1.0f + 0.75f*b*arch); break;
+        case 3: q.y += b*arch; break;
+        case 4: q.y /= 1.0f + 0.8f*b*arch; break;
+        case 5:
+        case 6: {
+            float signY = style == 5 ? 1.0f : -1.0f;
+            float t = saturate(0.5f + 0.5f*y*signY);
+            q.x /= 1.0f + 0.56f*b*t;
+            q.y -= signY*b*t*arch;
+            break;
+        }
+        case 7: q.y += b * sin(M_PI_F*x); break;
+        case 8: q.y += b * sin(2.0f*M_PI_F*x); break;
+        case 9: q.y /= max(0.12f, 1.0f + 0.7f*b*x); q.x += b*0.25f*side; break;
+        case 10: q.y += b * sin(0.5f*M_PI_F*x); break;
+        case 11: {
+            float r = length(q);
+            float f = exp2(-2.0f * b);
+            if (r < 1.0f) q *= f / (1.0f + (f-1.0f)*r);
+            break;
+        }
+        case 12: q *= exp2(-0.85f*b*arch*side); break;
+        case 13: {
+            float a = -b*M_PI_F*smoothstep(0.0f, 1.0f, 1.0f - length(q));
+            float cs = cos(a), sn = sin(a);
+            q = float2(x*cs - y*sn, x*sn + y*cs);
+            break;
+        }
+        case 14: q *= exp2(0.85f*b*float2(side, arch)); break;
+    }
+    return p.c.xy + ((vertical ? q.yx : q) + 1.0f) * size * 0.5f;
+}
+
 kernel void fxSourceAE(texture2d<half,access::sample> src [[texture(0)]],
                        texture2d<half,access::write> dst [[texture(1)]],
                        texture2d<half,access::sample> aux [[texture(2)]],
@@ -206,6 +265,24 @@ kernel void fxSourceAE(texture2d<half,access::sample> src [[texture(0)]],
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
     constexpr sampler s(coord::pixel, address::clamp_to_zero, filter::linear);
     float2 xy = float2(gid) + 0.5f;
+    if (p.i.x == 15u) {
+        float2 q = sourceWarpPoint(xy, p);
+        float2 dx = sourceWarpPoint(xy + float2(0.5f, 0), p) - q;
+        float2 dy = sourceWarpPoint(xy + float2(0, 0.5f), p) - q;
+        if (!all(isfinite(q)) || !all(isfinite(dx)) || !all(isfinite(dy))) {
+            dst.write(half4(0), gid);
+            return;
+        }
+        if (max(dot(dx,dx), dot(dy,dy)) <= 0.36f) {
+            dst.write(src.sample(s, q), gid);
+        } else {
+            // Integrate a compressed footprint in premultiplied space.
+            float2 a = (dx + dy) * 0.5f, b = (dx - dy) * 0.5f;
+            half4 c = src.sample(s, q-a) + src.sample(s, q+a) + src.sample(s, q-b) + src.sample(s, q+b);
+            dst.write(c * 0.25h, gid);
+        }
+        return;
+    }
     if (p.i.x == 12u) {
         float2 delta = xy - p.c.xy - p.a.zw * p.c.zw;
         float2 q = p.c.xy + p.a.xy * p.c.zw + float2(dot(p.b.xy, delta), dot(p.b.zw, delta));

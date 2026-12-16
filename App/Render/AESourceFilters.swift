@@ -16,7 +16,7 @@ extension ImportedEffectRenderers {
         p.a = a
         p.b = b
         p.c = EffectRegistry.layerRect(ctx)
-        if (operation == 5 || operation == 10), let origin = ctx.layerPixelOrigin {
+        if (operation == 5 || operation == 10 || operation == 15), let origin = ctx.layerPixelOrigin {
             p.c.x = Float(origin.x)
             p.c.y = Float(origin.y)
         }
@@ -35,6 +35,31 @@ extension ImportedEffectRenderers {
         params: [.number("speed", "Wiggle Speed", 1, 0, 1000, unit: "Hz", ae: 1),
                  .number("amount", "Wiggle Amount", 0, 0, 100000, unit: "px", ae: 2)],
         stage: .pixels { $0.input })
+
+    // The AEP pard/pdnm descriptors enumerate these menus in source order.
+    // Keep the original popups and signed percentages on the imported instance.
+    static let aeWarp = EffectDefinition(
+        id: afterEffectsTypeID("ADBE WRPMESH"), name: "Warp", category: .distort, aeMatchNames: [],
+        summary: "Bend the layer along one axis and adjust perspective independently on each side.",
+        params: [
+            .choice("style", "Warp Style", ["Arc", "Arc Lower", "Arc Upper", "Arch", "Bulge",
+                "Shell Lower", "Shell Upper", "Flag", "Wave", "Fish", "Rise", "FishEye", "Inflate",
+                "Twist", "Squeeze"], 0, ae: 1),
+            .choice("axis", "Warp Axis", ["Horizontal", "Vertical"], 0, ae: 2),
+            .number("bend", "Bend", 50, -100, 100, unit: "%", ae: 3),
+            .number("horizontal", "Horizontal Distortion", 0, -100, 100, unit: "%", ae: 4),
+            .number("vertical", "Vertical Distortion", 0, -100, 100, unit: "%", ae: 5)
+        ], stage: .pixels { ctx in
+            func unit(_ key: String) -> Float {
+                let v = ctx.num(key)
+                return v.isFinite ? Float(max(-100, min(100, v)) / 100) : 0
+            }
+            let bend = unit("bend"), x = unit("horizontal"), y = unit("vertical")
+            guard bend != 0 || x != 0 || y != 0 else { return ctx.input }
+            let style = Float(min(14, max(0, ctx.effect.choice("style"))))
+            let axis: Float = ctx.effect.choice("axis") == 1 ? 1 : 0
+            return sourcePass(ctx, 15, SIMD4(bend, x, y, style), SIMD4(axis, 0, 0, 0))
+        })
 
     static let aeBalanceHLS = EffectDefinition(
         id: afterEffectsTypeID("ADBE Color Balance (HLS)"), name: "Color Balance (HLS)", category: .color, aeMatchNames: [],
