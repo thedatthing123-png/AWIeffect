@@ -128,13 +128,26 @@ struct TextGlowLayer: Codable, Equatable {
     var group: String? = nil
 }
 
+/// A single backing for the run, drawn beneath all glyphs in layer coordinates.
+/// Optional on the stack so older documents keep their existing appearance.
+struct TextFrameStyle: Codable, Equatable {
+    var isEnabled = true
+    var followsLetters = false
+    var color = Animated(RGBA(hex: 0x181722))
+    var opacity = Animated(95.0)
+    var horizontal = Animated(24.0)
+    var vertical = Animated(12.0)
+    var radius = Animated(14.0)
+}
+
 struct TextStyleStack: Codable, Equatable {
     var fills: [TextFillLayer] = []
     var strokes: [TextStrokeLayer] = []
     var shadows: [TextShadowLayer] = []
+    var frame: TextFrameStyle? = nil
     var glow: TextGlowLayer? = nil
 
-    var isEmpty: Bool { fills.isEmpty && strokes.isEmpty && shadows.isEmpty && glow == nil }
+    var isEmpty: Bool { fills.isEmpty && strokes.isEmpty && shadows.isEmpty && glow == nil && frame == nil }
 
     /// How far (layer px) the stack draws beyond the glyph outlines at `t` (for buffer bounds).
     func margin(at t: Double) -> Double {

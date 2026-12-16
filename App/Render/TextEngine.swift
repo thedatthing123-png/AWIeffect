@@ -647,6 +647,37 @@ final class TextEngine {
         return m.isFinite ? min(m, 4000) : 0
     }
 
+    /// Use actual projected glyph corners for kinetic labels. The advance box
+    /// stays constant for subtitles so punctuation and descenders don't cause jumps.
+    static func frameRect(_ frame: TextFrameStyle, layout: TextLayout, states: [Renderer.GlyphState],
+                          copies: [RepeatInstance], track: PathTrack?, time: Double) -> CGRect? {
+        guard frame.isEnabled, frame.opacity.value(at: time) > 0, !layout.glyphs.isEmpty else { return nil }
+        var rect = layout.bounds
+        if frame.followsLetters {
+            rect = .null
+            func include(_ i: Int, _ state: Renderer.GlyphState) {
+                let g = layout.glyphs[i]
+                guard !g.isSpace, state.opacity > 0.001,
+                      let h = placement(g, state, layout: layout, track: track) else { return }
+                for x in [-g.halfSize.x, g.halfSize.x] {
+                    for y in [-g.halfSize.y, g.halfSize.y] {
+                        let p = h * SIMD3(x, y, 1.0)
+                        guard p.z > 0.05 else { continue }
+                        let a = p.x / p.z, b = p.y / p.z
+                        guard abs(a) < 1e6, abs(b) < 1e6 else { continue }
+                        rect = rect.union(CGRect(x: a, y: b, width: 0, height: 0))
+                    }
+                }
+            }
+            for i in layout.glyphs.indices { include(i, states[i]) }
+            for copy in copies { include(copy.source, copy.state) }
+        }
+        guard !rect.isNull, !rect.isEmpty else { return nil }
+        let x = min(2048, max(0, frame.horizontal.value(at: time)))
+        let y = min(2048, max(0, frame.vertical.value(at: time)))
+        return rect.insetBy(dx: -x, dy: -y)
+    }
+
     /// Bounds of the animated letters (layer-local px) including every margin, unioned with the layout bounds.
     /// The render buffer and motion-blur checks use this so animated letters never clip.
     static func animatedBounds(_ text: TextData, layout: TextLayout, time: Double, beats: [Double] = [],
@@ -685,6 +716,11 @@ final class TextEngine {
                 minX = min(minX, x - reach); maxX = max(maxX, x + reach)
                 minY = min(minY, y - reach); maxY = max(maxY, y + reach)
             } }
+        }
+        if let frame = text.style?.frame, text.text3D == nil,
+           let rect = frameRect(frame, layout: layout, states: states, copies: copies, track: track, time: time) {
+            minX = min(minX, Double(rect.minX)); minY = min(minY, Double(rect.minY))
+            maxX = max(maxX, Double(rect.maxX)); maxY = max(maxY, Double(rect.maxY))
         }
         let lim = 1e6
         minX = max(-lim, minX); minY = max(-lim, minY); maxX = min(lim, maxX); maxY = min(lim, maxY)
@@ -980,6 +1016,20 @@ extension Renderer {
         let frameStep = Int((time * 20).rounded(.down))
 
         let copies = TextEngine.repeats(text, layout: lay, states: states, time: time)
+        if let frame = style?.frame, text.text3D == nil,
+           let rect = TextEngine.frameRect(frame, layout: lay, states: states, copies: copies, track: pathTrack, time: time) {
+            var backing = layer
+            backing.content = .shape(.rectangle)
+            backing.fill = frame.color
+            let round = min(Double(min(rect.width, rect.height)) * 0.5, max(0, frame.radius.value(at: time)))
+            backing.cornerRadius = Animated(Double(round))
+            var placement = M
+            placement[2] = M * SIMD3(Double(rect.midX), Double(rect.midY), 1)
+            drawQuad(cb: cb, target: target, matrix: placement,
+                     halfSize: Vec2(Double(rect.width) / 2, Double(rect.height) / 2), aa: 1 / max(density, 0.0001),
+                     opacity: opacity * min(1, max(0, frame.opacity.value(at: time) / 100)),
+                     layer: backing, time: time, source: .shape, premultipliedImage: false, blendOverride: blend)
+        }
         for drawIndex in 0..<(copies.count + lay.glyphs.count) {
             let gi = drawIndex < copies.count ? copies[drawIndex].source : drawIndex - copies.count
             let g0 = lay.glyphs[gi]

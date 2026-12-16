@@ -1286,6 +1286,33 @@ extension EffectTests {
         }
     }
 
+    func testTextFrameOpacityAndResponsiveWidth() throws {
+        let gpu = try renderer()
+        var p = Project.new(name: "Labels", width: 640, height: 240, fps: 60, duration: 2, background: RGBA(0,0,0,0))
+        var l = p.makeLayer(name: "Route", content: .text, size: Vec2(100, 90))
+        l.transform.position = Animated(Vec2(320, 120))
+        var td = TextData(string: "I", fontSize: 64)
+        td.fill = Animated(.white)
+        var frame = TextFrameStyle()
+        frame.opacity = Animated(100.0)
+        frame.color = Animated(RGBA(hex: 0x105024))
+        td.style = TextStyleStack(frame: frame)
+        l.text = td
+        l.transform.opacity = Animated(50.0)
+        p.layers = [l]
+        func coverage() throws -> Int {
+            let pixels = try XCTUnwrap(gpu.renderPixels(project: p, time: 0, preserveAlpha: true,
+                                                        mediaURL: { URL(fileURLWithPath: $0) })).rgba
+            let alpha = stride(from: 3, to: pixels.count, by: 4).map { pixels[$0] }
+            XCTAssertLessThanOrEqual(alpha.max() ?? 0, 130, "Glyph and plate must fade as one")
+            return alpha.filter { $0 > 120 }.count
+        }
+        let short = try coverage()
+        XCTAssertGreaterThan(short, 1200)
+        p.layers[0].text?.string = "MIDNIGHT"
+        XCTAssertGreaterThan(try coverage(), short * 2)
+    }
+
     func testNightRailInterfaceSurvivesReopenAndRetiming() throws {
         let gpu = try renderer()
         let out = URL(fileURLWithPath: "/tmp/awi-authoring/night-rail", isDirectory: true)

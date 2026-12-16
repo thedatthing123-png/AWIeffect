@@ -5,6 +5,41 @@ import simd
 
 /// Text Studio Part 1: ids, migration, selectors, animated bounds, style stack, real per-letter 3D.
 final class TextStudioEngineTests: XCTestCase {
+    func testTextFrameFollowsVisibleLettersAndRetimes() throws {
+        let text = TextData(string: "AB", fontSize: 96)
+        let layout = TextEngine.shared.layout(text, time: 0)
+        var states = TextEngine.glyphStates(text, layout: layout, time: 0, beats: [])
+        XCTAssertEqual(states.count, 2)
+        guard states.count == 2 else { return }
+        var frame = TextFrameStyle()
+        func rect() -> CGRect? {
+            TextEngine.frameRect(frame, layout: layout, states: states, copies: [], track: nil, time: 0)
+        }
+        let full = try XCTUnwrap(rect())
+        XCTAssertEqual(full.width, layout.bounds.width + 48, accuracy: 0.01)
+        states[0].opacity = 0
+        states[1].opacity = 0
+        XCTAssertEqual(full, rect())
+        frame.followsLetters = true
+        XCTAssertNil(rect())
+        states[0].opacity = 1
+        let one = try XCTUnwrap(rect())
+        states[1].opacity = 1
+        states[1].offset = Vec2(160, -97)
+        let both = try XCTUnwrap(rect())
+        XCTAssertEqual(one.minX, both.minX, accuracy: 0.01)
+        XCTAssertGreaterThan(both.maxX, one.maxX + 150)
+        XCTAssertLessThan(both.minY, one.minY - 75)
+        frame.horizontal.keyframes = [Keyframe(time: 0.25, value: 20), Keyframe(time: 0.75, value: 35)]
+        var style = TextStyleStack(frame: frame)
+        var traversal = AnimationTraversal(operation: .shift(1))
+        style.traverse(&traversal)
+        XCTAssertEqual(style.frame?.horizontal.keyframeTimes, [1.25, 1.75])
+        XCTAssertEqual(try JSONDecoder().decode(TextStyleStack.self, from: JSONEncoder().encode(style)), style)
+        let old = Data(#"{"fills":[],"strokes":[],"shadows":[]}"#.utf8)
+        XCTAssertTrue(try JSONDecoder().decode(TextStyleStack.self, from: old).isEmpty)
+    }
+
     @MainActor
     func testRepeatGripResolvesLayerAxisAndRetainsNegativeSpacing() throws {
         var p = Project.new(name: "Aim", width: 960, height: 540, fps: 60, duration: 2)

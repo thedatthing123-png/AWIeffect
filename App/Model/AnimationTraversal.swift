@@ -296,6 +296,14 @@ extension TextAnimatorProperties {
 
 extension TextStyleStack {
     mutating func traverse(_ visit: inout AnimationTraversal) {
+        if var value = frame {
+            visit.apply(&value.color)
+            visit.apply(&value.opacity)
+            visit.apply(&value.horizontal)
+            visit.apply(&value.vertical)
+            visit.apply(&value.radius)
+            frame = value
+        }
         for i in fills.indices {
             for k in fills[i].colors.indices { visit.apply(&fills[i].colors[k]) }
             visit.apply(&fills[i].angle)

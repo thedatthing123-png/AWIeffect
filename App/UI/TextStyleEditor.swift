@@ -54,6 +54,9 @@ import CoreText
     static func shadow(_ td: inout TextData, _ id: UUID, _ change: (inout TextShadowLayer) -> Void) {
         withStyle(&td) { s in if let i = s.shadows.firstIndex(where: { $0.id == id }) { change(&s.shadows[i]) } }
     }
+    static func frame(_ td: inout TextData, _ change: (inout TextFrameStyle) -> Void) {
+        withStyle(&td) { s in if var v = s.frame { change(&v); s.frame = v } }
+    }
     static func glow(_ td: inout TextData, _ change: (inout TextGlowLayer) -> Void) {
         withStyle(&td) { s in if var g = s.glow { change(&g); s.glow = g } }
     }
@@ -257,6 +260,9 @@ struct TextStyleTab: View {
                 Button("Solid Fill") { addFill(text, .solid) }
                 Button("Linear Gradient Fill") { addFill(text, .linear) }
                 Button("Radial Gradient Fill") { addFill(text, .radial) }
+                Button("Text Frame") {
+                    state.editText("Add Text Frame") { td in TextStyleOps.withStyle(&td) { $0.frame = TextFrameStyle() } }
+                }.disabled(style.frame != nil || text.text3D != nil)
                 Button("Stroke") { addStroke(text) }
                 Button("Drop Shadow") { addShadow(.drop) }
                 Button("Inner Shadow") { addShadow(.inner) }
@@ -277,6 +283,11 @@ struct TextStyleTab: View {
         ForEach(Array(style.fills.enumerated()), id: \.element.id) { k, f in fillCard(f, k, count: style.fills.count) }
         ForEach(Array(style.strokes.enumerated()), id: \.element.id) { k, s in strokeCard(s, k, count: style.strokes.count) }
         ForEach(Array(style.shadows.enumerated()), id: \.element.id) { k, s in shadowCard(s, k) }
+        if let frame = style.frame {
+            if text.text3D != nil {
+                Text("Text Frame resumes when you return to flat text.").font(.caption).foregroundStyle(Theme.textDim)
+            } else { frameCard(frame) }
+        }
         if let g = style.glow { glowCard(g) }
     }
 
@@ -439,6 +450,26 @@ struct TextStyleTab: View {
             rows.number("Angle", s.angle, -180...360, unit: "°", beyond: true) { td, w in TextStyleOps.shadow(&td, id) { w(&$0.angle) } }
             rows.number("Distance", s.distance, 0...200, unit: "px", beyond: true) { td, w in TextStyleOps.shadow(&td, id) { w(&$0.distance) } }
             rows.number("Blur", s.blur, 0...100, unit: "px") { td, w in TextStyleOps.shadow(&td, id) { w(&$0.blur) } }
+        }
+    }
+
+    private func frameCard(_ frame: TextFrameStyle) -> some View {
+        TSCard(title: "Text Frame", subtitle: "Background for flat text") {
+            TSIconButton(icon: frame.isEnabled ? "eye" : "eye.slash", label: "Show Text Frame", active: frame.isEnabled) {
+                state.editText("Toggle Text Frame") { $0.style?.frame?.isEnabled.toggle() }
+            }
+            TSIconButton(icon: "trash", label: "Remove Text Frame", tint: Theme.danger) {
+                state.editText("Remove Text Frame") { td in TextStyleOps.withStyle(&td) { $0.frame = nil } }
+            }
+        } content: {
+            TSToggleRow(title: "Follow visible letters", detail: "Off keeps the full line framed during reveals.", isOn: frame.followsLetters) { b in
+                state.editText("Frame Bounds") { $0.style?.frame?.followsLetters = b }
+            }
+            rows.color("Background", frame.color) { td, w in TextStyleOps.frame(&td) { w(&$0.color) } }
+            rows.number("Opacity", frame.opacity, 0...100, unit: "%") { td, w in TextStyleOps.frame(&td) { w(&$0.opacity) } }
+            rows.number("Sides", frame.horizontal, 0...240, unit: "px") { td, w in TextStyleOps.frame(&td) { w(&$0.horizontal) } }
+            rows.number("Top & bottom", frame.vertical, 0...160, unit: "px") { td, w in TextStyleOps.frame(&td) { w(&$0.vertical) } }
+            rows.number("Corners", frame.radius, 0...240, unit: "px") { td, w in TextStyleOps.frame(&td) { w(&$0.radius) } }
         }
     }
 

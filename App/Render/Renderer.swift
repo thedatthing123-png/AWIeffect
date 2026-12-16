@@ -1046,7 +1046,8 @@ final class Renderer {
             let layerLights = useRelight ? Self.relightLights(for: layer, scene: lights, time: time) : lights
             let lit = (useRelight || layer.receivesLight) && !layerLights.isEmpty && layer.content != .model && layer.text?.text3D == nil
             let inspectRelight = layer.activeRelight?.preview != nil
-            let needsLocal = inspectRelight || layer.boneMesh != nil || !pixelFX.isEmpty || !masks.isEmpty || layer.cutout != nil || dof > 0.5 || extrude > 0.5 || !blurMatrices.isEmpty || lit
+            let compositeFrame = layer.text?.style?.frame?.isEnabled == true && (opacity < 1 || layer.blendMode != .normal)
+            let needsLocal = inspectRelight || compositeFrame || layer.boneMesh != nil || !pixelFX.isEmpty || !masks.isEmpty || layer.cutout != nil || dof > 0.5 || extrude > 0.5 || !blurMatrices.isEmpty || lit
             if !needsLocal, let path = Self.shapePath(layer, time: time) {
                 drawShapePath(cb: cb, target: comp, matrix: M, layer: layer, path: path, time: time,
                               opacity: opacity, blend: layer.blendMode, aa: 1 / pxPerLocal)
