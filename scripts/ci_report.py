@@ -9,7 +9,8 @@ import io
 import json
 import subprocess
 import sys
-from zipfile import ZipFile
+from collections import Counter
+from zipfile import BadZipFile, ZipFile
 
 LIMIT = 8 * 1024 * 1024
 
@@ -18,7 +19,7 @@ def api(url):
     return subprocess.check_output(["gh", "api", url])
 
 
-def read_member(artifact, filename):
+def read_member(artifact, filename, crashes=False):
     """Bound both the archive and the selected member, ignoring all other files."""
     if artifact["expired"] or artifact["size_in_bytes"] > LIMIT:
         raise ValueError(f"{artifact['name']} expired or exceeds the 8 MiB report limit")
@@ -26,6 +27,31 @@ def read_member(artifact, filename):
         candidates = [m for m in z.infolist() if m.filename.split("/")[-1] == filename]
         if len(candidates) != 1 or candidates[0].file_size > LIMIT:
             raise ValueError(f"Expected one small {filename} in {artifact['name']}")
+        if crashes:
+            signatures = Counter()
+            for entry in z.infolist():
+                if not entry.filename.endswith(".ips") or entry.file_size > LIMIT:
+                    continue
+                try:
+                    raw = z.read(entry).decode()
+                    _, offset = json.JSONDecoder().raw_decode(raw)
+                    info = json.loads(raw[offset:].strip() or raw)
+                    thread = info["threads"][info["faultingThread"]]
+                    queue = str(thread.get("queue", "thread"))[:70]
+                    code = info.get("exception", {}).get("type", "unknown")
+                    if "--->  Stack Guard" in info.get("vmRegionInfo", ""):
+                        code = "stack overflow"
+                    images = info.get("usedImages", [])
+                    symbols = []
+                    for frame in thread.get("frames", []):
+                        idx = frame.get("imageIndex", -1)
+                        if 0 <= idx < len(images) and images[idx].get("name", "").startswith("AWIeffect"):
+                            symbols.append(frame.get("symbol", "unsymbolicated").split("(")[0][:60])
+                    signatures[(code, queue, " -> ".join(symbols[:3]))] += 1
+                except (ValueError, KeyError, TypeError, IndexError):
+                    print("   Unreadable simulator diagnostic", file=sys.stderr)
+            for (code, queue, location), total in signatures.most_common(5):
+                print(f"    {total}x {code} on {queue} {location}")
         return z.read(candidates[0])
 
 
@@ -44,7 +70,7 @@ def report(run, shard=None, metrics=False):
         if shard and name != shard:
             continue
         try:
-            summary = json.loads(read_member(artifact, "test-summary.json"))
+            summary = json.loads(read_member(artifact, "test-summary.json", crashes=True))
             values = [summary[k] for k in ("passedTests", "failedTests", "skippedTests")]
             print(f"  {name:<16} {values[0]} passed, {values[1]} failed, {values[2]} skipped")
             totals = [a + b for a, b in zip(totals, values)]
@@ -54,9 +80,9 @@ def report(run, shard=None, metrics=False):
             log = artifacts.get("test-log-" + name)
             if metrics and log:
                 for line in read_member(log, "test.log").decode(errors="replace").splitlines():
-                    if any(x in line for x in ("SKIP-INFO PREVIEW", "SKIP-INFO RENDER-SPEED", "SKIP-INFO POOL")):
+                    if any(x in line for x in ("SKIP-INFO PREVIEW", "SKIP-INFO RENDER-SPEED", "SKIP-INFO POOL", "SKIP-INFO TEXT-SIZES")):
                         print("   ", line[:300])
-        except (ValueError, KeyError) as exc:
+        except (ValueError, KeyError, BadZipFile) as exc:
             print("  ", name, "unavailable", str(exc), file=sys.stderr)
     print(f"Reported only ({count} shards) · {totals[0]} passed, {totals[1]} failed, {totals[2]} skipped")
     if meta["conclusion"] != "success":
