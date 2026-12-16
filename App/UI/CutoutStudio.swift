@@ -4,7 +4,38 @@ import Metal
 import CoreImage
 import CoreVideo
 
-/// Frame-by-frame background removal: brush a selection, choose Keep or Cut, go to the next frame.
+/// One decoder per open studio. Scrubbing can supersede a request while
+/// Vision is running, but cannot start another full decode in parallel.
+private actor CutoutFrameReader {
+    private let context = CIContext(options: [.cacheIntermediates: false])
+
+    func read(url: URL, video: Bool, frame f: Int, rate: Double, saved: URL,
+              existing: Layer?, renderer: Renderer?) -> (CGImage?, MatteFrame?) {
+        guard !Task.isCancelled else { return (nil, nil) }
+        let folder = saved.deletingLastPathComponent()
+        let media: (String) -> URL = { folder.appendingPathComponent($0) }
+        return autoreleasepool {
+            let cg: CGImage?
+            if video { cg = VideoSources.shared.cgImage(url: url, time: (Double(f) + 0.5) / rate, maxSize: 1024) }
+            else { cg = CIImage(contentsOf: url).flatMap { ci in
+                let k = min(1, 1024 / max(ci.extent.width, ci.extent.height))
+                let scaled = ci.transformed(by: CGAffineTransform(scaleX: k, y: k))
+                return context.createCGImage(scaled, from: scaled.extent)
+            } }
+            guard !Task.isCancelled else { return (nil, nil) }
+            var stored = CutoutBake.load(saved)
+            if !Task.isCancelled, stored == nil, let existing, existing.cutout != nil, let renderer,
+               let tex = CutoutEngine.shared.matte(for: existing, sourceTime: Double(f) / rate, mediaURL: media, device: renderer.device) {
+                var bytes = [UInt8](repeating: 0, count: tex.width * tex.height)
+                tex.getBytes(&bytes, bytesPerRow: tex.width, from: MTLRegionMake2D(0, 0, tex.width, tex.height), mipmapLevel: 0)
+                stored = MatteFrame(width: tex.width, height: tex.height, bytes: bytes)
+            }
+            return (cg, stored)
+        }
+    }
+}
+
+/// Frame-by-frame background removal: choose Keep or Cut and paint directly on the current frame.
 /// Auto: draw a box and it follows the subject through the clip. A bad frame gets fixed alone; no other frame changes.
 @MainActor
 final class CutoutStudioModel: ObservableObject, Identifiable {
@@ -23,32 +54,26 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
     private var pictureCG: CGImage?
     @Published var matteImage: UIImage?
     @Published var dimImage: UIImage?
-    @Published var selectionImage: UIImage?
     @Published var tool = Tool.none
     @Published var show = Show.cut
     @Published var brushSize = 40.0
     @Published var snapEdges = true
-    @Published var subtractStroke = false
     @Published var keepBrush = true
     @Published var autoProgress: Double?
     @Published var bakedFrames: Set<Int> = []
-    @Published var hasUndo = false
     private var matte: MatteFrame?
-    private var selection: [UInt8]?
-    private var undo: [(frame: Int, matte: MatteFrame?)] = []
     private var autoTask: Task<Void, Never>?
     private var autoGeneration = 0
-    private var loadID = 0
+    private let reader = CutoutFrameReader()
+    private var loadTask: Task<Void, Never>?
     private var loadedFrame: Int?
     @Published private(set) var frameLoading = false
     private var closed = false
-    private let previewID = UUID().uuidString
     private var previewRevision = 0
     private var previewTime: TimeInterval = 0
     private let projectID: UUID
     private var committedSettings: CutoutSettings?
 
-    var hasSelection: Bool { selection != nil }
     var manualFrames: Set<Int> { Set(settings.manualFrames) }
     var bakeID: String { settings.bakeID ?? "" }
 
@@ -87,7 +112,14 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         let target = min(lastFrame, MatteTiming.index(layer.sourceTime(at: state.currentTime), fps: rate))
         // The normal video renderer already decodes playback. Do not launch a second detached image/matte decode
         // for every playhead tick merely to keep the refinement panel open.
-        if state.isPlaying || tool == .none { frame = target; return }
+        if state.isPlaying || tool == .none {
+            if target != frame && frameLoading {
+                loadTask?.cancel()
+                frameLoading = false
+            }
+            frame = target
+            return
+        }
         if target != frame { go(to: target) }
         else if loadedFrame != frame && !frameLoading { load() }
         if autoProgress != nil { state.cutoutPreview = (layer.id, settings) }
@@ -102,6 +134,8 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         if value.bakeID == nil { value.bakeID = UUID().uuidString }
         value.bakeRate = value.bakeRate ?? rate
         let matteChanged = (previous == nil) != (committedSettings == nil) || previous?.bakeID != committedSettings?.bakeID || previous?.bakeOverrides != committedSettings?.bakeOverrides || previous?.bakeRevision != committedSettings?.bakeRevision || previous?.manualOnly != committedSettings?.manualOnly || previous?.mode != committedSettings?.mode
+            || previous?.pick != committedSettings?.pick || previous?.strokesStore != committedSettings?.strokesStore
+            || previous?.refineIllustrationEdges != committedSettings?.refineIllustrationEdges
         settings = value
         if matteChanged { scanBaked(); load() }
     }
@@ -149,38 +183,25 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         let target = min(max(0, f), lastFrame)
         guard target != frame else { return }
         frame = target
-        selection = nil; selectionImage = nil
         load()
     }
 
     private func load() {
-        loadID += 1; frameLoading = true; matte = nil; pictureCG = nil
-        let id = loadID, f = frame, url = url, video = isVideo, rate = rate
+        guard !closed else { return }
+        loadTask?.cancel()
+        frameLoading = true; loadedFrame = nil; matte = nil; pictureCG = nil
+        let f = frame, url = url, video = isVideo, rate = rate
         let saved = path(f), existing = state.project.layers.first(where: { $0.id == layer.id }), renderer = Renderer.shared
-        let media: (String) -> URL = { [state] in state.mediaURL($0) }
-        Task.detached(priority: .userInitiated) {
-            let cg: CGImage?
-            if video { cg = VideoSources.shared.cgImage(url: url, time: (Double(f) + 0.5) / rate, maxSize: 1024) }
-            else { cg = CIImage(contentsOf: url).flatMap { ci in
-                let k = min(1, 1024 / max(ci.extent.width, ci.extent.height))
-                let scaled = ci.transformed(by: CGAffineTransform(scaleX: k, y: k))
-                return CIContext().createCGImage(scaled, from: scaled.extent)
-            } }
-            var stored = CutoutBake.load(saved)
-            if stored == nil, let existing, existing.cutout != nil, let renderer,
-               let tex = CutoutEngine.shared.matte(for: existing, sourceTime: Double(f) / rate, mediaURL: media, device: renderer.device) {
-                var bytes = [UInt8](repeating: 0, count: tex.width * tex.height)
-                tex.getBytes(&bytes, bytesPerRow: tex.width, from: MTLRegionMake2D(0, 0, tex.width, tex.height), mipmapLevel: 0)
-                stored = MatteFrame(width: tex.width, height: tex.height, bytes: bytes)
-            }
-            await MainActor.run {
-                guard id == self.loadID, !self.closed else { return }
-                self.frameLoading = false; self.loadedFrame = f
-                self.pictureCG = cg
-                self.picture = cg.map { UIImage(cgImage: $0) }
-                if let cg { self.matte = stored ?? MatteFrame.filled(cg.width, cg.height, 255) }
-                self.refreshMatte()
-            }
+        loadTask = Task(priority: .userInitiated) { [weak self, reader] in
+            let (cg, stored) = await reader.read(url: url, video: video, frame: f, rate: rate,
+                                                 saved: saved, existing: existing, renderer: renderer)
+            guard !Task.isCancelled, let self, !self.closed, self.frame == f else { return }
+            self.loadedFrame = f
+            self.pictureCG = cg
+            self.picture = cg.map { UIImage(cgImage: $0) }
+            if let cg { self.matte = stored ?? MatteFrame.filled(cg.width, cg.height, 255) }
+            self.refreshMatte()
+            self.frameLoading = false
         }
     }
 
@@ -192,64 +213,38 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         dimImage = outside.image(color: (230, 40, 70))
     }
 
-    /// A finished stroke (points in 0-1 picture coordinates) adds to or removes from the selection.
-    func addStroke(_ points: [CGPoint], radius: CGFloat) {
-        guard let matte, let cg = pictureCG, !points.isEmpty else { return }
-        let w = matte.width, h = matte.height
-        var sel = selection ?? [UInt8](repeating: 0, count: w * h)
-        let r = max(1.5, Double(radius) * Double(max(w, h)))
-        let pixelsPoints = points.map { (Double($0.x) * Double(w), Double($0.y) * Double(h)) }
-        var region = [UInt8](repeating: 0, count: w * h)
-        if snapEdges {
-            var seeds: [(Int, Int)] = []
-            for (a, b) in zip(pixelsPoints, pixelsPoints.dropFirst() + [pixelsPoints.last!]) {
-                let n = max(1, Int(hypot(b.0 - a.0, b.1 - a.1) / 3))
-                for k in 0..<n {
-                    let t = Double(k) / Double(n)
-                    seeds.append((Int(a.0 + (b.0 - a.0) * t), Int(a.1 + (b.1 - a.1) * t)))
-                }
-            }
-            DrawEngine.floodRegion(CutoutBake.pixels(of: cg, width: w, height: h), w, h, seeds: seeds, tolerance: 0.1, reach: Int(r * 2.5)) { region[$0] = 255 }
-            DrawEngine.soften(&region, w, h)
+    /// During a drag, rasterize only the brush. On lift, the same correction
+    /// engine used for live mattes may extend it within the local stroke band.
+    private func paintedFrame(_ points: [CGPoint], radius: CGFloat, snap: Bool) -> MatteFrame? {
+        guard active, !frameLoading, loadedFrame == frame, autoProgress == nil,
+              let cg = pictureCG, var m = matte, !points.isEmpty, radius.isFinite, radius > 0 else { return nil }
+        if keepBrush, !bakedFrames.contains(frame), state.selectedLayer?.cutout == nil {
+            m = .filled(m.width, m.height, 0)
         }
-        // Explicit brush coverage is authoritative even over high-contrast ink outlines.
-        let stroke = CutoutStroke(points: points.map { Vec2(Double($0.x), Double($0.y)) }, radius: Double(radius), subtract: false)
-        var painted = [UInt8](repeating: 0, count: w * h)
-        CutoutEngine.paint([stroke], into: &painted, w: w, h: h)
-        for i in region.indices { region[i] = max(region[i], painted[i]) }
-        for i in sel.indices { sel[i] = subtractStroke ? min(sel[i], 255 - region[i]) : max(sel[i], region[i]) }
-        selection = sel.contains { $0 > 0 } ? sel : nil
-        selectionImage = selection.map { MatteFrame(width: w, height: h, bytes: $0) }?.image(color: (155, 92, 255))
+        let stroke = CutoutStroke(points: points.map { Vec2(Double($0.x), Double($0.y)) },
+                                  radius: Double(radius), subtract: !keepBrush, smart: snap, localReach: true)
+        let source = snap ? CutoutBake.pixels(of: cg, width: m.width, height: m.height) : nil
+        CutoutEngine.applyCorrections([stroke], source: source, into: &m.bytes, w: m.width, h: m.height)
+        return m
     }
 
-    /// A temporary plain-brush matte follows the finger; the finished stroke uses Smart Edges and commits once.
     func previewStroke(_ points: [CGPoint], radius: CGFloat) {
         let now = Date.timeIntervalSinceReferenceDate
-        guard active, now - previewTime > 0.05, var m = matte else { return }
+        guard now - previewTime > 0.05, let m = paintedFrame(points, radius: radius, snap: false) else { return }
         previewTime = now
-        var sel = [UInt8](repeating: 0, count: m.width * m.height)
-        let stroke = CutoutStroke(points: points.map { Vec2(Double($0.x), Double($0.y)) }, radius: Double(radius), subtract: false)
-        CutoutEngine.paint([stroke], into: &sel, w: m.width, h: m.height)
-        if keepBrush, !bakedFrames.contains(frame), state.selectedLayer?.cutout == nil { m = .filled(m.width, m.height, 0) }
-        m.apply(selection: sel, keep: keepBrush)
-        guard (try? CutoutBake.save(m, to: state.mediaURL(CutoutBake.fileName(previewID, frame: frame)))) != nil else { return }
         var s = settings
-        if s.bakeOverrides == nil { s.bakeOverrides = [:] }
-        s.bakeOverrides?[String(frame)] = previewID
-        previewRevision += 1; s.bakeRevision = (s.bakeRevision ?? 0) + previewRevision
+        s.draft = CutoutDraft(frame: frame, matte: m)
+        previewRevision += 1
+        s.bakeRevision = (s.bakeRevision ?? 0) + previewRevision
         state.cutoutPreview = (layer.id, s)
     }
+
     func endStroke(_ points: [CGPoint], radius: CGFloat) {
-        addStroke(points, radius: radius); commit(keep: keepBrush)
-        state.cutoutPreview = nil
-    }
-
-    func clearSelection() { selection = nil; selectionImage = nil }
-
-    private func remember() {
-        undo.append((frame, CutoutBake.load(path(frame))))
-        if undo.count > 30 { undo.removeFirst() }
-        hasUndo = true
+        defer {
+            if state.cutoutPreview?.layer == layer.id { state.cutoutPreview = nil }
+        }
+        guard let m = paintedFrame(points, radius: radius, snap: snapEdges) else { return }
+        store(m, label: keepBrush ? "Keep Brush" : "Cut Brush")
     }
 
     private func store(_ m: MatteFrame, label: String = "Edit Cutout") {
@@ -263,16 +258,8 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         bakedFrames.insert(frame)
         if !settings.manualFrames.contains(frame) { settings.manualFrames.append(frame) }
         settings.bakeRevision = (settings.bakeRevision ?? 0) + 1
+        committedSettings = settings
         refreshMatte(); publish(label)
-    }
-
-    /// Keep or Cut: only this frame changes.
-    func commit(keep: Bool) {
-        guard var m = matte, let sel = selection else { return }
-        if keep, !bakedFrames.contains(frame), state.selectedLayer?.cutout == nil { m = .filled(m.width, m.height, 0) }
-        m.apply(selection: sel, keep: keep)
-        store(m, label: keep ? "Keep Brush" : "Cut Brush")
-        clearSelection()
     }
 
     func undoLast() {
@@ -370,7 +357,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
 
     /// Leaving the tool never applies draft settings, nor commits a late-running automatic operation.
     func finish() {
-        closed = true; loadID += 1; autoTask?.cancel()
+        closed = true; loadTask?.cancel(); autoTask?.cancel()
         if state.cutoutPreview?.layer == layer.id { state.cutoutPreview = nil }
         if state.cutoutPeekOriginal == layer.id { state.cutoutPeekOriginal = nil }
     }

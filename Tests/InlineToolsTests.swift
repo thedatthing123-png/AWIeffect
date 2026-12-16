@@ -1,6 +1,7 @@
 import XCTest
 import Metal
 import Combine
+import UIKit
 @testable import AWIeffect
 
 @MainActor final class InlineToolsTests: XCTestCase {
@@ -40,6 +41,43 @@ import Combine
         model.sync(s.selectedLayer?.cutout)
         XCTAssertFalse(model.frameLoading, "An edge slider must not decode the source and reload its matte again")
         model.finish()
+    }
+
+    func testCutBrushPreviewsInMemoryAndCommitsOnlyTheBentStroke() async throws {
+        let s = editor(), url = s.mediaURL("missing.png"), folder = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        try UIGraphicsImageRenderer(size: CGSize(width: 100, height: 100), format: format).pngData { c in
+            UIColor.white.setFill()
+            c.fill(CGRect(x: 0, y: 0, width: 100, height: 100))
+        }.write(to: url)
+        let model = CutoutStudioModel(state: s, layer: s.project.layers[0], url: url)
+        defer { model.finish() }
+        let ready = expectation(description: "Brush source ready")
+        let subscription = model.$frameLoading.filter { !$0 }.first().sink { _ in ready.fulfill() }
+        await fulfillment(of: [ready], timeout: 10)
+        withExtendedLifetime(subscription) {}
+        model.tool = .brush; model.keepBrush = false; model.snapEdges = true
+        let points = [CGPoint(x: 0.2, y: 0.2), CGPoint(x: 0.8, y: 0.2), CGPoint(x: 0.8, y: 0.8)]
+        func fileCount() throws -> Int {
+            try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".awimatte") }.count
+        }
+        model.previewStroke(points, radius: 0.04)
+        XCTAssertEqual(s.cutoutPreview?.settings.draft?.matte.bytes[2050], 0)
+        XCTAssertNil(s.selectedLayer?.cutout)
+        XCTAssertEqual(try fileCount(), 0)
+        model.endStroke(points, radius: 0.04)
+        XCTAssertNil(s.cutoutPreview)
+        XCTAssertEqual(try fileCount(), 1)
+        let id = try XCTUnwrap(s.selectedLayer?.cutout?.bakeOverrides?["0"])
+        let saved = try XCTUnwrap(CutoutBake.load(s.mediaURL(CutoutBake.fileName(id, frame: 0))))
+        XCTAssertEqual(saved.bytes[2050], 0)
+        XCTAssertEqual(saved.bytes[5080], 0)
+        XCTAssertEqual(saved.bytes[4050], 255)
+        model.undoLast()
+        XCTAssertNil(s.selectedLayer?.cutout)
     }
 
     func testClosedRowsDoNotBuildPropertyLanes() {

@@ -36,6 +36,11 @@ struct CutoutStroke: Codable, Equatable, Hashable {
 }
 
 struct CutoutSettings: Codable, Equatable {
+    var draft: CutoutDraft? = nil
+    private enum CodingKeys: String, CodingKey {
+        case mode, refineIllustrationEdges, choke, feather, invert, stabilityStore, edgeContrastStore
+        case strokesStore, pick, bakeID, bakeOverrides, manualOnly, bakeRate, bakeRevision, manualFramesStore
+    }
     var mode: CutoutMode = .realistic
     var refineIllustrationEdges: Bool? = nil
     /// Grows (+) or shrinks (−) the matte edge, px.
@@ -178,9 +183,12 @@ final class CutoutEngine {
 
     /// A Cutout Studio frame, when this frame has one.
     private func bakedMatte(_ s: CutoutSettings, layer: Layer, sourceTime: Double, mediaURL: (String) -> URL, device: MTLDevice) -> MTLTexture? {
-        guard let id = s.bakeID else { return nil }
         var frame = 0
         if case .video = layer.content { frame = MatteTiming.index(sourceTime, fps: s.bakeRate ?? 30) }
+        if let draft = s.draft, draft.frame == frame {
+            return Self.uploadMatte(draft.matte, device: device)
+        }
+        guard let id = s.bakeID else { return nil }
         let namespace = s.bakeOverrides?[String(frame)] ?? id
         guard !namespace.isEmpty else { return nil }
         let url = mediaURL(CutoutBake.fileName(namespace, frame: frame))
@@ -188,14 +196,20 @@ final class CutoutEngine {
         lock.lock()
         if let t = cache.lookup(key) { lock.unlock(); return t }
         lock.unlock()
-        guard let m = CutoutBake.load(url) else { return nil }
+        guard let m = CutoutBake.load(url), let tex = Self.uploadMatte(m, device: device) else { return nil }
+        lock.lock()
+        cache.store(tex, key: key, cost: max(tex.allocatedSize, tex.width * tex.height))
+        lock.unlock()
+        return tex
+    }
+
+    private static func uploadMatte(_ m: MatteFrame, device: MTLDevice) -> MTLTexture? {
+        guard m.width > 0, m.height > 0, m.width <= 16384, m.height <= 16384,
+              m.bytes.count == m.width * m.height else { return nil }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: m.width, height: m.height, mipmapped: false)
         d.usage = [.shaderRead]
         guard let tex = device.makeTexture(descriptor: d) else { return nil }
         tex.replace(region: MTLRegionMake2D(0, 0, m.width, m.height), mipmapLevel: 0, withBytes: m.bytes, bytesPerRow: m.width)
-        lock.lock()
-        cache.store(tex, key: key, cost: max(tex.allocatedSize, tex.width * tex.height))
-        lock.unlock()
         return tex
     }
 

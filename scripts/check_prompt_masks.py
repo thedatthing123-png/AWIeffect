@@ -19,7 +19,6 @@ import zipfile
 
 import cv2
 import numpy as np
-import onnxruntime as ort
 from PIL import Image
 
 cv2.setNumThreads(1)
@@ -34,6 +33,7 @@ CHECKSUMS = {
 
 
 def session(root, part):
+    import onnxruntime as ort
     path = root / f"efficientsam_ti_{part}.onnx"
     if hashlib.sha256(path.read_bytes()).hexdigest() != CHECKSUMS[part]:
         raise ValueError(f"Unexpected model file {path}")

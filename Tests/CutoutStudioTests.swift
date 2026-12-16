@@ -188,12 +188,52 @@ final class CutoutStudioTests: XCTestCase {
         XCTAssertFalse(CutoutBake.isHeldFrame(a, [UInt8](repeating: 130, count: 64 * 64)))
     }
 
+    func testInvalidMatteDimensionsCannotReplaceASavedFrame() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try CutoutBake.save(.filled(8, 8, 201), to: url)
+        XCTAssertThrowsError(try CutoutBake.save(MatteFrame(width: -1, height: 8, bytes: []), to: url))
+        XCTAssertEqual(CutoutBake.load(url)?.bytes.first, 201)
+        var data = try Data(contentsOf: url)
+        data.replaceSubrange(0..<8, with: [UInt8](repeating: 255, count: 8))
+        try data.write(to: url)
+        XCTAssertNil(CutoutBake.load(url))
+    }
+
+    func testBrushSnapshotsSurviveQueuedDrawsButNeverEnterProjectData() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal") }
+        var p = Project.new(name: "draft", width: 64, height: 64, fps: 30, duration: 1, background: .black)
+        var l = p.makeLayer(name: "v", content: .video(fileName: "none.mov", pixelWidth: 64, pixelHeight: 64, hasAudio: false), size: Vec2(64, 64))
+        var s = CutoutSettings(mode: .drawn)
+        s.manualOnly = true; s.bakeRate = 30; s.manualFrames = [1, 3]; s.bakeOverrides = ["1": "prior"]
+        let saved = s
+        s.draft = CutoutDraft(frame: 3, matte: .filled(8, 8, 37))
+        l.cutout = s
+        let first = l
+        l.cutout?.draft = CutoutDraft(frame: 3, matte: .filled(8, 8, 201))
+        let encoded = try JSONEncoder().encode(try XCTUnwrap(l.cutout))
+        XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("draft"))
+        XCTAssertEqual(try JSONDecoder().decode(CutoutSettings.self, from: encoded), saved)
+        func resolve(_ file: String) -> URL {
+            XCTFail("Draft resolution requested disk access")
+            return FileManager.default.temporaryDirectory.appendingPathComponent(file)
+        }
+        for (layer, value) in [(l, UInt8(201)), (first, UInt8(37))] {
+            let tex = try XCTUnwrap(CutoutEngine.shared.matte(for: layer, sourceTime: 3.5 / 30, mediaURL: resolve, device: device))
+            var pixels = [UInt8](repeating: 0, count: 64)
+            tex.getBytes(&pixels, bytesPerRow: 8, from: MTLRegionMake2D(0, 0, 8, 8), mipmapLevel: 0)
+            XCTAssertTrue(pixels.allSatisfy { $0 == value })
+            XCTAssertNil(CutoutEngine.shared.matte(for: layer, sourceTime: 4.5 / 30, mediaURL: resolve, device: device))
+        }
+    }
+
     func testBakedFrameReplacesTheAIAndOtherFramesStayIndependent() throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal") }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var p = Project.new(name: "c", width: 64, height: 64, fps: 30, duration: 1, background: .black)
         var l = p.makeLayer(name: "v", content: .video(fileName: "none.mov", pixelWidth: 64, pixelHeight: 64, hasAudio: false), size: Vec2(64, 64))
+        defer { try? FileManager.default.removeItem(at: folder) }
         var s = CutoutSettings(mode: .drawn)
         s.bakeID = "test"; s.bakeRate = 30; s.bakeRevision = 1
         l.cutout = s

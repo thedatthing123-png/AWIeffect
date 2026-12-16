@@ -36,11 +36,30 @@ struct MatteFrame: Equatable {
     }
 }
 
+/// One immutable brush sample travels with the preview project. Queued
+/// frames keep their own pixels until encoding finishes, without temp files.
+final class CutoutDraft: Equatable {
+    let frame: Int
+    let matte: MatteFrame
+
+    init(frame: Int, matte: MatteFrame) { self.frame = frame; self.matte = matte }
+    static func == (lhs: CutoutDraft, rhs: CutoutDraft) -> Bool { lhs === rhs }
+}
+
 enum CutoutBake {
     static func fileName(_ id: String, frame: Int) -> String { "matte-\(id)-\(frame).awimatte" }
 
+    // Validate dimensions before conversion, decompression, or multiplying
+    // untrusted project header fields. Allow up to a 4K square paint mask.
+    private static func valid(_ w: Int, _ h: Int) -> Bool {
+        (1...16384).contains(w) && (1...16384).contains(h) && w * h <= 4096 * 4096
+    }
+
     /// Header (width, height as UInt32) + zlib-compressed bytes. Mattes compress to a few KB.
     static func save(_ m: MatteFrame, to url: URL) throws {
+        guard valid(m.width, m.height), m.bytes.count == m.width * m.height else {
+            throw CocoaError(.fileWriteUnknown)
+        }
         var header = [UInt32(m.width), UInt32(m.height)]
         var data = Data(bytes: &header, count: 8)
         data.append(try (Data(m.bytes) as NSData).compressed(using: .zlib) as Data)
@@ -48,10 +67,10 @@ enum CutoutBake {
     }
 
     static func load(_ url: URL) -> MatteFrame? {
-        guard let data = try? Data(contentsOf: url), data.count > 8 else { return nil }
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count > 8, data.count <= 17 * 1024 * 1024 else { return nil }
         let w = data.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset: 0, as: UInt32.self)) }
         let h = data.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset: 4, as: UInt32.self)) }
-        guard let raw = try? (data.dropFirst(8) as NSData).decompressed(using: .zlib) as Data, raw.count == w * h else { return nil }
+        guard valid(w, h), let raw = try? (data.dropFirst(8) as NSData).decompressed(using: .zlib) as Data, raw.count == w * h else { return nil }
         return MatteFrame(width: w, height: h, bytes: [UInt8](raw))
     }
 
