@@ -128,6 +128,50 @@ final class AEPImportTests: XCTestCase {
         }
     }
 
+    func testVectorGroupsKeepTheirLocalOriginsPaintSwitchesAndSizeKeys() throws {
+        func vectors(_ file: String) throws -> [(String, [ShapeContent])] {
+            let root = try RIFXParser.parse(Data(contentsOf: fixture(file)))
+            var output: [(String, [ShapeContent])] = []
+            var pending = [root]
+            while let chunk = pending.popLast() {
+                if chunk.key == "Layr" {
+                    guard let group = chunk.child("tdgp"),
+                          group.children("tdmn").contains(where: { $0.string == "ADBE Root Vectors Group" }) else { continue }
+                    let contents = AEPImporter.vectorContents(AEPImporter.walkGroup(group), timebase: 30720, start: 0)
+                    output.append((chunk.child("Utf8")?.string ?? "", contents))
+                } else { pending.append(contentsOf: chunk.children) }
+            }
+            return output
+        }
+        let shapes = try vectors("shape_source_rect")
+        func contents(_ name: String) throws -> [ShapeContent] {
+            try XCTUnwrap(shapes.first { $0.0 == name }?.1)
+        }
+        let pair = try contents("two_groups")
+        XCTAssertEqual(pair.count, 2)
+        let ellipse = try XCTUnwrap(pair.last?.component)
+        XCTAssertEqual(ellipse.kind, .ellipse)
+        XCTAssertEqual(ellipse.matrix(at: 0).columns.2.x, 200, accuracy: 0.001)
+        XCTAssertEqual(ellipse.matrix(at: 0).columns.2.y, 100, accuracy: 0.001)
+        XCTAssertEqual(try contents("disabled_group").map(\.visible), [true, false])
+        let nested = try XCTUnwrap(try contents("nested").first?.component)
+        let matrix = nested.matrix(at: 0)
+        XCTAssertEqual(matrix.columns.0.x, 1.5 * cos(Double.pi / 6), accuracy: 0.00001)
+        XCTAssertEqual(matrix.columns.0.y, 0.5, accuracy: 0.00001)
+        XCTAssertEqual(matrix.columns.2.x, 20, accuracy: 0.00001)
+        let rect = try XCTUnwrap(try contents("animated_rect").first?.component)
+        XCTAssertEqual(rect.size.keyframes.map(\.value), [Vec2(100, 50), Vec2(200, 150)])
+        let persisted = try JSONDecoder().decode(ShapeComponent.self, from: JSONEncoder().encode(nested))
+        XCTAssertEqual(persisted, nested)
+        let edit = try vectors("yuta_edit").flatMap { $0.1 }.compactMap(\.component)
+        let eye = try XCTUnwrap(edit.first { $0.kind == .ellipse && $0.position.staticValue == Vec2(-269, -18) })
+        XCTAssertFalse(eye.fillOn)
+        XCTAssertTrue(eye.stroke.enabled)
+        XCTAssertEqual(eye.stroke.width.staticValue, 3)
+        XCTAssertEqual(eye.size.staticValue, Vec2(46, 46))
+        XCTAssertTrue(edit.contains { $0.kind == .path && !$0.path.staticValue.vertices.isEmpty })
+    }
+
     func testIndependentShakeClocksSurviveSavingAndReverseInTheRealEdit() throws {
         let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
         var pairs = 0, samples = 0, worst = 0.0

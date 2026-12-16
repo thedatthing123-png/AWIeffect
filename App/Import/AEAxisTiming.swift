@@ -88,9 +88,15 @@ extension AEPImporter {
     /// Scale curves encode velocity in signed fractions per second. Compute
     /// the handles before conversion to percent, separately on each axis.
     static func scaleTrack(_ source: AEValue) -> Animated<Vec2> {
+        vectorTrack(source, multiplier: 100, fallback: Vec2(100, 100))
+    }
+
+    /// Vector-group scale already uses percent, and shape sizes use pixels.
+    static func vectorTrack(_ source: AEValue, multiplier: Double = 1, fallback: Vec2) -> Animated<Vec2> {
         func axis(_ index: Int) -> Animated<Double> {
             var scalar = source
-            scalar.staticValue = [source.staticValue.indices.contains(index) ? source.staticValue[index] : 1]
+            let defaultValue = index == 0 ? fallback.x : fallback.y
+            scalar.staticValue = [source.staticValue.indices.contains(index) ? source.staticValue[index] : defaultValue / multiplier]
             scalar.keys = source.keys.compactMap { original in
                 guard original.value.indices.contains(index) else { return nil }
                 var key = original
@@ -100,7 +106,7 @@ extension AEPImporter {
                 }
                 return key
             }
-            return animated(scalar, fallback: 100.0) { [$0[0] * 100] }
+            return animated(scalar, fallback: defaultValue) { [$0[0] * multiplier] }
         }
         var result = combinedAxes(axis(0), axis(1))
         result.expression = source.expression

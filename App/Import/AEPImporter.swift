@@ -180,7 +180,7 @@ enum AEPImporter {
             // AE stores a child relative to its parent's layer origin. The editor stores it
             // relative to the parent's anchor. 3D cameras/lights have no layer-sized origin.
             guard parent.content != .camera, parent.content != .light else { continue }
-            let size = parent.size.staticValue * 0.5
+            let size = parent.shapeContents == nil ? parent.size.staticValue * 0.5 : Vec2.zero
             let anchor = parent.transform.anchor
             func relativeToAnchor(_ source: Animated<Vec2>) -> Animated<Vec2> {
                 let origin = anchor.staticValue + size
@@ -295,7 +295,7 @@ enum AEPImporter {
             // Masks put an `mkif` info chunk between the match name and the mask's property group: step over it.
             if c.id == "mkif" { continue }
             switch c.key {
-            case "tdgp": out.append(AEProp(matchName: name, kind: .group(walkGroup(c))))
+            case "tdgp": out.append(AEProp(matchName: name, kind: .group(walkGroup(c)), sourceChunk: name.hasPrefix("ADBE Vector") ? c : nil))
             case "tdbs": out.append(AEProp(matchName: name, kind: .value(c)))
             case "sspc":
                 // Effect instance: params live in the nested tdgp.
@@ -476,8 +476,7 @@ enum AEPImporter {
         var textString: String?
         var textFont: String?
         var textDocument: AETextDocument?
-        var importedPath: BezierPath?
-        var importedStroke: (RGBA, Double)?
+        var vectors: [ShapeContent]?
         var precompStart: Double?
         var missingFootage: ImportedFootage?
 
@@ -490,23 +489,18 @@ enum AEPImporter {
             textDocument = extracted.document
             report.add(name, "Text layer", .approximate, "Text, font reference and supported animator tracks retained. Source document styling is partial.")
         case 4:
-            if let shape = importShape(tree) {
-                content = .shape(shape.kind)
-                size = shape.size
-                fill = shape.fill
-                importedPath = shape.path.map { p in
-                    // AE shape coordinates are relative to the layer origin; AWIeffect paths are relative to the layer center.
-                    var q = p
-                    for i in q.vertices.indices { q.vertices[i].point = q.vertices[i].point - Vec2(Double(comp.width) / 2, Double(comp.height) / 2) }
-                    return q
-                }
-                importedStroke = shape.stroke
-                if shape.path != nil { content = .shape(.path) }
-                report.add(name, "Shape layer", shape.path != nil ? .native : .approximate,
-                           shape.path != nil ? "Bezier path, fill and stroke imported." : "First \(shape.kind.title.lowercased()) with its fill imported.")
+            let items = vectorContents(tree, timebase: comp.timebase, start: start)
+            if let first = items.first?.component {
+                vectors = items
+                content = .shape(first.kind)
+                size = first.size.staticValue
+                fill = first.fillOn ? first.fill.staticValue : RGBA(0, 0, 0, 0)
+                report.add(name, "Shape layer", .approximate,
+                           "\(items.count) editable paths with group transforms. Complex paint stacks and operators may differ.")
             } else {
                 content = .shape(.rectangle)
-                report.add(name, "Shape layer", .missing, "Custom paths are not supported yet; placeholder shape created.")
+                fill = RGBA(0, 0, 0, 0)
+                report.add(name, "Shape layer", .missing, "No supported paths. The layer remains transparent.")
             }
         case 1:
             guard ldta.u8(0x8B) <= 3 else {
@@ -570,13 +564,7 @@ enum AEPImporter {
         layer.inPoint = max(0, inPoint)
         layer.importedFootage = missingFootage
         if let ps = precompStart { layer.sourceStart = layer.inPoint - ps }   // nested time = comp time - layer start
-        if let p = importedPath { layer.path = Animated(p) }
-        if let st = importedStroke {
-            layer.stroke.enabled = true
-            layer.stroke.color = Animated(st.0)
-            layer.stroke.width = Animated(st.1)
-        }
-        if importedPath != nil, importedStroke != nil, fill.a == 0 { layer.fill = Animated(RGBA(0, 0, 0, 0)) }
+        layer.shapeContents = vectors
         layer.isVisible = visible
         layer.isNull = isNull
         layer.is3D = flags1 & 0x04 != 0 || content == .camera || content == .light
@@ -639,7 +627,7 @@ enum AEPImporter {
                 if case .value(let c)? = tr.find(m)?.kind { return readValue(c, timebase: tb, layerStart: start) }
                 return nil
             }
-            let half = Vec2(size.x / 2, size.y / 2)
+            let half = vectors == nil ? Vec2(size.x / 2, size.y / 2) : Vec2.zero
             if let v = val("ADBE Anchor Point"), content != .camera, content != .light {
                 layer.transform.anchor = animated(v, fallback: .zero) { c in [c[safe: 0].map { $0 - half.x } ?? 0, c[safe: 1].map { $0 - half.y } ?? 0] }
             } else if let v = val("ADBE Anchor Point"), content == .camera, flags1 & 0x40 != 0,
@@ -688,7 +676,7 @@ enum AEPImporter {
         }
         // Masks (AE "ADBE Mask Parade"): path, mode, inverted, feather, opacity, expansion.
         if let parade = tree.first(where: { $0.matchName == "ADBE Mask Parade" }) {
-            let half = Vec2(size.x / 2, size.y / 2)
+            let half = vectors == nil ? Vec2(size.x / 2, size.y / 2) : Vec2.zero
             let infos = lc.allMkif   // one per mask, in order
             for (mi, atom) in parade.children.filter({ $0.matchName == "ADBE Mask Atom" }).enumerated() {
                 guard case .other(let shapeChunk)? = atom.find("ADBE Mask Shape")?.kind,
@@ -921,56 +909,6 @@ enum AEPImporter {
 
     static func firstUTF16String(_ data: Data) -> String? { utf16Strings(data).first }
 
-    private static func importShape(_ tree: [AEProp]) -> (kind: ShapeKind, size: Vec2, fill: RGBA, path: BezierPath?, stroke: (RGBA, Double)?)? {
-        guard let root = tree.first(where: { $0.matchName == "ADBE Root Vectors Group" }) else { return nil }
-        var kind: ShapeKind?
-        var size = Vec2(200, 200)
-        var fill = RGBA(0, 0, 0, 0)
-        var hasFill = false
-        var path: BezierPath?
-        var stroke: (RGBA, Double)?
-        func color(_ p: AEProp, _ m: String) -> RGBA? {
-            if case .value(let c)? = p.find(m)?.kind {
-                let v = readValue(c, timebase: 24576, layerStart: 0)
-                if v.staticValue.count >= 3 { return RGBA(v.staticValue[0], v.staticValue[1], v.staticValue[2], 1) }
-            }
-            return nil
-        }
-        func visit(_ props: [AEProp]) {
-            for p in props {
-                switch p.matchName {
-                case "ADBE Vector Shape - Rect": kind = kind ?? .rectangle; sizeFrom(p, "ADBE Vector Rect Size")
-                case "ADBE Vector Shape - Ellipse": kind = kind ?? .ellipse; sizeFrom(p, "ADBE Vector Ellipse Size")
-                case "ADBE Vector Shape - Star": kind = kind ?? .star
-                case "ADBE Vector Shape - Group":
-                    if path == nil, case .other(let c)? = p.find("ADBE Vector Shape")?.kind { path = parseShapePath(c) }
-                case "ADBE Vector Graphic - Fill":
-                    if let c = color(p, "ADBE Vector Fill Color") { fill = c; hasFill = true }
-                case "ADBE Vector Graphic - Stroke":
-                    if stroke == nil, let c = color(p, "ADBE Vector Stroke Color") {
-                        var w = 4.0
-                        if case .value(let ch)? = p.find("ADBE Vector Stroke Width")?.kind {
-                            w = readValue(ch, timebase: 24576, layerStart: 0).staticValue.first ?? 4
-                        }
-                        stroke = (c, w)
-                    }
-                default: break
-                }
-                visit(p.children)
-            }
-        }
-        func sizeFrom(_ p: AEProp, _ m: String) {
-            if case .value(let c)? = p.find(m)?.kind {
-                let v = readValue(c, timebase: 24576, layerStart: 0)
-                if v.staticValue.count >= 2 { size = Vec2(v.staticValue[0], v.staticValue[1]) }
-            }
-        }
-        visit(root.children)
-        if !hasFill && path == nil { fill = RGBA(1, 1, 1) }
-        guard kind != nil || path != nil else { return nil }
-        return (kind ?? .path, size, fill, path, stroke)
-    }
-
     /// Decodes a static AE bezier path (`om-s` > `omks` > `shap`): `shph` holds the closed flag and a float32 bounding box;
     /// the point list stores float32 (x, y) triplets of vertex, out-tangent, in-tangent, normalized to that box and absolute.
     /// `scale`: masks store their box normalized to the layer size, so pass the layer size for masks.
@@ -988,7 +926,7 @@ enum AEPImporter {
         guard w.isFinite, h.isFinite else { return nil }
         let floats = ldat.data.count / 4
         let n = floats / 6
-        guard n >= 2 else { return nil }
+        guard n >= 2, n <= 65536 else { return nil }
         let sx = scale?.x ?? 1, sy = scale?.y ?? 1
         func pt(_ i: Int) -> Vec2 {
             let j = (i + n * 3) % (n * 3)
@@ -999,6 +937,7 @@ enum AEPImporter {
         var verts: [PathVertex] = []
         for k in 0..<n {
             let v = pt(k * 3), outT = pt(k * 3 + 1), inT = pt(k * 3 - 1)
+            guard [v, inT, outT].allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { return nil }
             verts.append(PathVertex(point: v, inTangent: inT - v, outTangent: outT - v))
         }
         return BezierPath(vertices: verts, closed: !open)

@@ -24,8 +24,47 @@ struct ShapeGradient: Codable, Equatable {
     }
 }
 
-/// A complete editable path, not a second layer. Primitive properties remain animated after migration.
+/// Extra source spaces in inside-out order. The innermost group's editable
+/// TRS lives on ShapeComponent. Never collapse a nonuniform parent scale and
+/// child rotation into one angle, which would discard the resulting shear.
+struct VectorSpace: Codable, Equatable {
+    var anchor = Animated(Vec2.zero)
+    var position = Animated(Vec2.zero)
+    var scale = Animated(Vec2(100, 100))
+    var rotation = Animated(0.0)
+    var skew = Animated(0.0)
+    var axis = Animated(0.0)
+    var opacity = Animated(100.0)
+    var pathOffset = Animated(Vec2.zero)
+    var pathRotation = Animated(0.0)
+
+    mutating func traverse(_ v: inout AnimationTraversal) {
+        v.apply(&anchor); v.apply(&position); v.apply(&scale); v.apply(&rotation)
+        v.apply(&skew); v.apply(&axis); v.apply(&opacity); v.apply(&pathOffset); v.apply(&pathRotation)
+    }
+
+    static func affine(_ position: Vec2, _ scale: Vec2, _ degrees: Double) -> simd_double3x3 {
+        let a = degrees * .pi / 180, s = scale * 0.01
+        return simd_double3x3(columns: (SIMD3(cos(a) * s.x, sin(a) * s.x, 0),
+                                        SIMD3(-sin(a) * s.y, cos(a) * s.y, 0), SIMD3(position.x, position.y, 1)))
+    }
+
+    func matrix(at t: Double, position p: Vec2, scale s: Vec2, rotation r: Double) -> simd_double3x3 {
+        let unit = Vec2(100, 100)
+        let local = Self.affine(pathOffset.value(at: t) - anchor.value(at: t), unit, pathRotation.value(at: t))
+        let angle = skew.value(at: t)
+        if angle == 0 { return Self.affine(p, s, r) * local }
+        let direction = axis.value(at: t)
+        var shear = matrix_identity_double3x3
+        shear.columns.1.x = -tan(max(-89.99, min(89.99, angle)) * .pi / 180)
+        let before = Self.affine(.zero, s, -direction) * local
+        return Self.affine(p, unit, r + direction) * (shear * before)
+    }
+}
+
+/// A complete editable path. Primitive properties remain animated after migration.
 struct ShapeComponent: Codable, Equatable {
+    var vectorSpaces: [VectorSpace]? = nil
     var kind: ShapeKind = .path
     var path = Animated(BezierPath(vertices: []))
     var size = Animated(Vec2(200, 200))
@@ -45,21 +84,40 @@ struct ShapeComponent: Codable, Equatable {
     var ops: ShapeOps? = nil
 
     func base(at t: Double) -> BezierPath {
+        func sideCount() -> Int {
+            let value = sides.value(at: t)
+            return value.isFinite ? Int(min(4096, max(3, value.rounded()))) : 3
+        }
         switch kind {
         case .path: return path.value(at: t)
         case .ellipse: return .ellipse(size: size.value(at: t))
         case .rectangle:
             return ShapeOpsMath.roundCorners(.rectangle(size: size.value(at: t)), radius: roundness.value(at: t))
-        case .polygon: return .polygon(size: size.value(at: t), sides: Int(sides.value(at: t).rounded()), inner: nil)
-        case .star: return .polygon(size: size.value(at: t), sides: Int(sides.value(at: t).rounded()), inner: innerRatio.value(at: t))
+        case .polygon: return .polygon(size: size.value(at: t), sides: sideCount(), inner: nil)
+        case .star: return .polygon(size: size.value(at: t), sides: sideCount(), inner: innerRatio.value(at: t))
         }
     }
     func matrix(at t: Double) -> simd_double3x3 {
-        let a = rotation.value(at: t) * .pi / 180, s = scale.value(at: t) * 0.01, p = position.value(at: t)
-        return simd_double3x3(columns: (SIMD3(cos(a) * s.x, sin(a) * s.x, 0),
-                                        SIMD3(-sin(a) * s.y, cos(a) * s.y, 0), SIMD3(p.x, p.y, 1)))
+        let p = position.value(at: t), s = scale.value(at: t), r = rotation.value(at: t)
+        guard let spaces = vectorSpaces, let inner = spaces.first else {
+            return VectorSpace.affine(p, s, r)
+        }
+        var m = inner.matrix(at: t, position: p, scale: s, rotation: r)
+        for parent in spaces.dropFirst() {
+            m = parent.matrix(at: t, position: parent.position.value(at: t), scale: parent.scale.value(at: t),
+                              rotation: parent.rotation.value(at: t)) * m
+        }
+        return m
+    }
+    func effectiveOpacity(at t: Double) -> Double {
+        var value = opacity.value(at: t) / 100
+        if let spaces = vectorSpaces {
+            for parent in spaces.dropFirst() { value *= parent.opacity.value(at: t) / 100 }
+        }
+        return value
     }
     mutating func traverse(_ v: inout AnimationTraversal) {
+        if vectorSpaces != nil { for i in vectorSpaces!.indices { vectorSpaces![i].traverse(&v) } }
         v.apply(&path); v.apply(&size); v.apply(&roundness); v.apply(&sides); v.apply(&innerRatio)
         v.apply(&position); v.apply(&scale); v.apply(&rotation); v.apply(&opacity); v.apply(&fill)
         stroke.traverse(&v); fillGradient?.traverse(&v); strokeGradient?.traverse(&v); ops?.traverse(&v)
@@ -198,7 +256,7 @@ enum ShapeContentsRenderer {
                 let base = c.ops.map { ShapeOpsMath.apply($0, to: c.base(at: t), time: t) } ?? c.base(at: t)
                 let copies = c.ops?.repeater.map { ShapeOpsMath.copies($0, time: t) } ?? [(matrix_identity_double3x3, 1.0)]
                 for (m, o) in copies.reversed() {
-                    out.append(ShapeDraw(paths: [base], style: c, matrix: c.matrix(at: t) * m, opacity: o * c.opacity.value(at: t) / 100))
+                    out.append(ShapeDraw(paths: [base], style: c, matrix: c.matrix(at: t) * m, opacity: o * c.effectiveOpacity(at: t)))
                 }
             } else if let mode = item.merge, let last = out.last {
                 let groups = out.map { draw in draw.paths.map { $0.mapped(draw.matrix) } }
