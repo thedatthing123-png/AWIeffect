@@ -3,6 +3,56 @@ import simd
 @testable import AWIeffect
 
 final class DrawStudioTests: XCTestCase {
+    func testPiecesKeepDiagonalInkAndRejectOversizedSplits() throws {
+        var src = [UInt8](repeating: 0, count: 64)
+        var mask = [UInt8](repeating: 0, count: 16)
+        for i in [0,5,12,15] {
+            src[i*4] = 17
+            src[i*4+3] = i == 5 ? 17 : 255
+            mask[i] = i == 12 ? 0 : src[i*4+3]
+        }
+        XCTAssertThrowsError(try SelectionPieces.plan(src, mask: mask, width: 4, height: 4, maxPieces: 2))
+        let plan = try SelectionPieces.plan(src, mask: mask, width: 4, height: 4, maxPieces: 3)
+        XCTAssertEqual(plan.count, 3)
+        XCTAssertEqual(plan.labels[0], plan.labels[5])
+        XCTAssertEqual(plan.labels[12], 0)
+        XCTAssertEqual(plan.pixels(for: 1, source: src)[23], 17)
+        XCTAssertEqual(plan.pixels(for: 0, source: src)[51], 255)
+    }
+
+    @MainActor func testSeparatePiecesUndoRedoAndCancel() async throws {
+        let e = try engine(64,64)
+        let l = try XCTUnwrap(e.activeLayer)
+        var bytes = [UInt8](repeating: 0, count: 64*64*4)
+        for i in [65,130,3000] {
+            bytes[i*4+1] = 19
+            bytes[i*4+3] = i == 130 ? 19 : 255
+        }
+        e.setBytes(bytes, of: l)
+        e.selectOpaque()
+        let mask = e.selectionBytes()
+        e.separateSelectedPieces()
+        e.cancelSubjectSelection()
+        await Task.yield()
+        XCTAssertEqual(e.layers.count, 1)
+        XCTAssertEqual(e.bytes(of: l), bytes)
+        e.separateSelectedPieces()
+        for _ in 0..<200 where e.isSelectingSubject { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertFalse(e.isSelectingSubject)
+        XCTAssertEqual(e.layers.count, 2)
+        XCTAssertFalse(e.hasSelection)
+        XCTAssertEqual(e.bytes(of: l)[130*4+3], 19)
+        XCTAssertEqual(e.bytes(of: l)[3000*4+3], 0)
+        XCTAssertEqual(e.partPNGs().count, 2)
+        e.undo()
+        XCTAssertEqual(e.layers.count, 1)
+        XCTAssertEqual(e.bytes(of: l), bytes)
+        XCTAssertEqual(e.selectionBytes(), mask)
+        e.redo()
+        XCTAssertEqual(e.layers.count, 2)
+        XCTAssertEqual(e.bytes(of: try XCTUnwrap(e.activeLayer))[3000*4+3], 255)
+    }
+
     func testTextureRepairCopiesUnselectedMaterialAndPreservesFeather() throws {
         let w = 71
         var original = [UInt8](repeating: 255, count: w*w*4)

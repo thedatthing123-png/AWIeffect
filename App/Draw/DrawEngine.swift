@@ -1551,6 +1551,86 @@ final class DrawEngine: ObservableObject {
     /// Vision runs off the drawing/UI thread. Results are applied only to the unchanged selection/layer.
     func selectSubjectAsync(refineEdges: Bool = false) { beginSubjectSelection(brush: false, refineEdges: refineEdges) }
 
+    /// Move disconnected selected islands into aligned, editable layers. All
+    /// outputs must be ready before changing the source or recording history.
+    func separateSelectedPieces() {
+        guard let layer = activeLayer, hasSelection, !isFloating, !isSelectingSubject else { return }
+        guard layer.visible, layer.id != referenceLayerID, !animating, !layer.clipping,
+              !(layers.indices.contains(activeIndex + 1) && layers[activeIndex + 1].clipping) else {
+            selectionMessage = "Use a visible artwork layer outside clipping groups and frame animation."
+            return
+        }
+        let w = width, h = height, pixels = w * h
+        // Leave room for source readback, labels, selection, flood stack and one
+        // upload. Never allocate the full layer stack on both CPU and GPU.
+        let limit = min(32, (128 * 1024 * 1024 / max(pixels, 1) - 10) / 4)
+        guard limit >= 2, pixels <= 12_000_000, max(w,h) <= 8192 else {
+            selectionMessage = "This canvas is too large to separate safely."
+            return
+        }
+        cancelSubjectSelection()
+        let source = bytes(of: layer), mask = selectionBytes(), id = layer.id
+        let generation = selectionGeneration, expected = revision, gpu = device
+        selectionMessage = nil
+        isSelectingSubject = true
+        selectionTask = Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                let plan = try SelectionPieces.plan(source, mask: mask, width: w, height: h, maxPieces: limit)
+                var outputs: [DrawLayer] = []
+                for i in 1..<plan.count {
+                    guard !Task.isCancelled else { return }
+                    guard let texture = Self.makeTexture(gpu, w, h, .rgba8Unorm) else {
+                        throw SelectionPieces.Problem.size
+                    }
+                    let bytes = plan.pixels(for: i, source: source)
+                    texture.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0,
+                                    withBytes: bytes, bytesPerRow: w * 4)
+                    outputs.append(DrawLayer(name: "Piece \(i)", texture: texture))
+                }
+                let base = plan.pixels(for: 0, source: source)
+                guard !Task.isCancelled else { return }
+                await MainActor.run { [weak self, outputs] in
+                    guard let self, self.selectionGeneration == generation else { return }
+                    self.isSelectingSubject = false
+                    guard self.revision == expected, let original = self.activeLayer, original.id == id,
+                          original.visible, !original.clipping, !self.animating, self.referenceLayerID != id,
+                          !(self.layers.indices.contains(self.activeIndex + 1) && self.layers[self.activeIndex + 1].clipping),
+                          !self.isFloating, self.hasSelection, self.selectionBytes() == mask else { return }
+                    for piece in outputs {
+                        piece.name = original.name + " · " + piece.name
+                        piece.opacity = original.opacity
+                        piece.blend = original.blend
+                        piece.alphaLock = original.alphaLock
+                    }
+                    self.record(UndoState(layer: id, bytes: source, selection: mask,
+                                          structure: self.layers, activeIndex: self.activeIndex))
+                    self.setBytes(base, of: original)
+                    let index = self.activeIndex
+                    self.layers.insert(contentsOf: outputs, at: index + 1)
+                    self.activeIndex = index + outputs.count
+                    self.clearSelection()
+                    self.selectionMessage = "\(plan.count) aligned layers. Rename them in Layers."
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                let message: String
+                switch error {
+                case SelectionPieces.Problem.noSplit:
+                    message = "Select part of the artwork or leave a gap between pieces."
+                case SelectionPieces.Problem.tooMany:
+                    message = "Too many islands. Select a smaller group of parts."
+                default:
+                    message = "Couldn’t separate this selection. Artwork unchanged."
+                }
+                await MainActor.run { [weak self] in
+                    guard let self, self.selectionGeneration == generation else { return }
+                    self.isSelectingSubject = false
+                    self.selectionMessage = message
+                }
+            }
+        }
+    }
+
     func repairInkSelection() { repairSelection(texture: false) }
     func repairTextureSelection() { repairSelection(texture: true) }
 

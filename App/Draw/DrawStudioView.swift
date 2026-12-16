@@ -1133,6 +1133,8 @@ struct DrawStudioView: View {
             }
             chip("Select Layer", "square.dashed") { engine.selectOpaque() }
             if engine.hasSelection && !engine.isSelectingSubject {
+                chip("Separate Pieces", "square.stack.3d.up") { engine.separateSelectedPieces() }
+                    .accessibilityHint("Move disconnected parts to aligned layers. Unselected pixels stay on this layer.")
                 chip("Repair Ink", "bandage") { engine.repairInkSelection() }
                 chip("Repair Texture", "square.grid.3x3.fill") { engine.repairTextureSelection() }
                     .accessibilityHint("Fill a small selection from nearby patterns on a new layer")
