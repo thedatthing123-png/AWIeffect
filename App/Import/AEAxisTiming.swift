@@ -2,22 +2,28 @@ import Foundation
 
 extension AEPImporter {
     /// AE can serialize a combined fallback beside authored X/Y channels.
-    /// Inactive split defaults also exist on ordinary spatial paths. Prefer
-    /// keyed split axes only when the fallback agrees at its authored keys.
+    /// Bit 11 of the leader's tdsb selects the active channels. Older
+    /// streams without that flag record fall back to agreement at the keys.
     static func separatedPosition(_ group: AEProp, combined: AEValue?, timebase: Double,
                                   layerStart: Double) -> Animated<Vec2>? {
         func axis(_ name: String) -> AEValue? {
             guard case .value(let chunk)? = group.find(name)?.kind else { return nil }
             return readValue(chunk, timebase: timebase, layerStart: layerStart)
         }
+        var declared = false
+        if case .value(let leader)? = group.find("ADBE Position")?.kind,
+           let flags = leader.child("tdsb"), flags.data.count >= 4 {
+            guard flags.u32(0) & 0x800 != 0 else { return nil }
+            declared = true
+        }
         guard let x = axis("ADBE Position_0"), let y = axis("ADBE Position_1") else { return nil }
-        if let combined {
+        if let combined, !declared {
             guard !x.keys.isEmpty || !y.keys.isEmpty,
                   !combined.expressionEnabled || (combined.expression ?? "").isEmpty else { return nil }
         }
         let ax: Animated<Double> = animated(x, fallback: 0)
         let ay: Animated<Double> = animated(y, fallback: 0)
-        if let combined {
+        if let combined, !declared {
             for key in combined.keys {
                 guard key.value.count >= 2,
                       abs(ax.value(at: key.time) - key.value[0]) < 0.01,

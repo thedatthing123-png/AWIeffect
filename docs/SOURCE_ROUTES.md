@@ -52,7 +52,8 @@ For the intended controls see Adobe's [Generate effects](https://helpx.adobe.com
 
 ## Transform checks
 
-- In the existing Yuta fixture, 13 transforms contain independent X and Y keys and a combined fallback. The importer checks the fallback at its keys before choosing the split clocks. Combined spatial paths keep their original tangents. Scale uses signed per-axis velocities in the original fractional units. The split-clock test compares each channel and the reversed editable curve at 241 times per transform. This checks timing against the stored tracks. It still needs a rendered After Effects reference to prove the final composite.
+- The [py-aep stream flag reference](https://forticheprod.github.io/py-aep/file_format/) describes the per-effect switch and separated dimension bits. In the Yuta fixture, 51 of 917 effects have a disabled group switch. Import preserves those entries with rendering turned off.
+- In the existing Yuta fixture, 13 transforms contain independent X and Y keys and a combined fallback. The importer reads the dimension switch. For an older file without a flag record it checks the fallback at its keys before choosing the split clocks. Combined spatial paths keep their original tangents. Scale uses signed per-axis velocities in the original fractional units. The split-clock test compares each channel and the reversed editable curve at 241 times per transform. This checks timing against the stored tracks. It still needs a rendered After Effects reference to prove the final composite.
 - XML rectangles, round rectangles and circles with omitted sizes start with 100-unit half-extents before the layer transform. The local reference definitions supply the defaults. The 124-layer project contains 61 such rectangles. Import a fresh copy to see corrected bounds. Existing saved layer transforms are left alone.
 
 ## Frame comparison

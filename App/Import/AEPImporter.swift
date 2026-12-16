@@ -650,7 +650,7 @@ enum AEPImporter {
             let combined = val("ADBE Position")
             if let split = separatedPosition(tr, combined: combined, timebase: tb, layerStart: start) {
                 layer.transform.position = split
-                if layer.is3D, let z = val("ADBE Position_2"), combined == nil || !z.keys.isEmpty {
+                if layer.is3D, let z = val("ADBE Position_2") {
                     layer.transform.positionZ = animated(z, fallback: layer.transform.positionZ.staticValue)
                 } else if layer.is3D, let combined {
                     layer.transform.positionZ = animated(combined, fallback: layer.transform.positionZ.staticValue) { Array($0.dropFirst(2).prefix(1)) }
@@ -682,7 +682,7 @@ enum AEPImporter {
                     data["ae.positionSeed"] = String(UInt64(ldta.u32(0)) * 101 + UInt64(layer.effects.count))
                     instance.text = data
                 }
-                instance.isEnabled = flags2 & 0x04 != 0
+                instance.isEnabled = instance.isEnabled && (flags2 & 0x04 != 0)
                 layer.effects.append(instance)
             }
         }
@@ -742,6 +742,11 @@ enum AEPImporter {
            let n = readValue(chunk, timebase: timebase, layerStart: layerStart).staticValue.first,
            let slot = Int(exactly: n), slot > 0 {
             instance.text = ["ae.layerSlot": String(slot)]
+        }
+        // The individual FX switch lives on the parameter group. Even a
+        // disabled effect keeps its source controls for re-enabling and FFX.
+        if let switches = effect.sourceChunk?.child("tdgp")?.child("tdsb"), switches.data.count >= 4 {
+            instance.isEnabled = switches.u32(0) & 1 != 0
         }
         if let ranges { instance.params.merge(ranges) { _, source in source } }
         instance.typeID = ImportedEffectRenderers.afterEffectsTypeID(match)

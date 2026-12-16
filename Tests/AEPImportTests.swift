@@ -244,6 +244,32 @@ final class AEPImportTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode([EffectInstance].self, from: JSONEncoder().encode(sounds)), sounds)
     }
 
+    func testDisabledEffectsKeepTheirIndividualSwitchAndSourceData() throws {
+        let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
+        var off: [EffectInstance] = []
+        var count = 0
+        var report = ImportReport()
+        func visit(_ chunk: RIFXChunk) {
+            if chunk.key == "tdgp", chunk.child("sspc") != nil {
+                for prop in AEPImporter.walkGroup(chunk) where prop.sourceChunk?.key == "sspc" {
+                    count += 1
+                    let effect = AEPImporter.importEffect(prop, timebase: 30720, layerStart: 0, layer: "FX", report: &report)
+                    if !effect.isEnabled { off.append(effect) }
+                }
+            }
+            for child in chunk.children { visit(child) }
+        }
+        visit(root)
+        XCTAssertEqual(count, 917)
+        XCTAssertEqual(off.count, 51)
+        XCTAssertEqual(off.filter { $0.imported?.matchName == "ADBE Brightness & Contrast 2" }.count, 26)
+        let tile = try XCTUnwrap(off.first { $0.imported?.matchName == "ADBE Tile" })
+        let saved = try JSONDecoder().decode(EffectInstance.self, from: JSONEncoder().encode(tile))
+        XCTAssertFalse(saved.isEnabled)
+        XCTAssertEqual(saved.imported, tile.imported)
+        XCTAssertFalse(saved.params.isEmpty)
+    }
+
     func testLumetriReadsSparseSourceFieldsAndPreservesTheArchive() throws {
         let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
         let match = "ADBE Lumetri"
