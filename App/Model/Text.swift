@@ -412,6 +412,7 @@ struct TextAnimator: Codable, Equatable, Identifiable {
     var selector = TextSelector()
     var properties = TextAnimatorProperties()
     var stagger: TextStagger? = nil
+    var cascade: TextCascade? = nil
     /// Additional selectors stacked under `selector` (each combines by its `mode`).
     var selectors: [TextSelector]? = nil
     /// Pixel effects applied only to the letters this animator selects (selection amount = mix).

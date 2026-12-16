@@ -20,6 +20,22 @@ import XCTest
         return (s, a.id)
     }
 
+    func testCascadeStepsAndUndoOnlyAffectProgress() throws {
+        let (s, id) = editor()
+        s.editText("Add motion") { $0.animators[0].cascade = TextCascade.make(start: 0, end: 1).cascade }
+        var steps = EaseCurve(.steps)
+        steps.a = 4
+        s.setTextEase(id, .cascade, segment: 0, interpolation: .bezier, out: .linearOut, into: .linearIn, curve: steps)
+        let a = try XCTUnwrap(s.selectedLayer?.text?.animators.first)
+        let progress = try XCTUnwrap(a.cascade?.progress)
+        XCTAssertEqual(progress.value(at: 0.45), 25)
+        XCTAssertEqual(progress.value(at: 1), 100)
+        XCTAssertEqual(a.properties.position?.value(at: 0.5).y, 40)
+        s.undo()
+        let restored = try XCTUnwrap(s.selectedLayer?.text?.animators.first?.cascade)
+        XCTAssertEqual(restored.progress.value(at: 0.45), 45, accuracy: 0.001)
+    }
+
     func testPropertyEasingIsEditable() throws {
         let (s, id) = editor()
         XCTAssertEqual(s.textEaseSegments(id, .property(.position)).count, 1)

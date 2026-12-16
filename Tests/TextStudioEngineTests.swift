@@ -5,6 +5,61 @@ import simd
 
 /// Text Studio Part 1: ids, migration, selectors, animated bounds, style stack, real per-letter 3D.
 final class TextStudioEngineTests: XCTestCase {
+    func testCascadePosesAt60HzAnd3DReopen() throws {
+        var text = TextData(string: "FREE", fontSize: 60)
+        text.ensureCharIDs()
+        text.animators = [TextCascade.make(start: 0, end: 1)]
+        let layout = TextEngine.shared.layout(text, time: 0)
+        let frames = (0...60).map { frame in
+            TextEngine.glyphStates(text, layout: layout, time: Double(frame) / 60)
+        }
+        XCTAssertEqual(frames[0].count, 4)
+        let first = try XCTUnwrap(frames[0].first)
+        XCTAssertEqual(first.offset, Vec2(500, 500))
+        XCTAssertEqual(first.rotation, 180)
+        XCTAssertEqual(first.scale, .zero)
+        XCTAssertGreaterThan(try XCTUnwrap(frames[15].first?.scale.x), 1.2)
+        XCTAssertEqual(frames[30].first?.offset, Vec2.zero)
+        XCTAssertEqual(frames[30].last?.rotation, 180)
+        XCTAssertTrue(frames[60].allSatisfy { $0.scale == Vec2(1, 1) && $0.offset == .zero && $0.rotation == 0 })
+        for i in (0...60).reversed() {
+            let back = TextEngine.glyphStates(text, layout: layout, time: Double(i) / 60)
+            XCTAssertEqual(back.map(\.scale), frames[i].map(\.scale))
+            XCTAssertEqual(back.map(\.offset), frames[i].map(\.offset))
+        }
+        var project = Project.new(name: "Cascade", width: 720, height: 720, fps: 60, duration: 4)
+        var l = project.makeLayer(name: "title", content: .text, size: Vec2(300, 120))
+        l.text = text
+        var visit = AnimationTraversal(operation: .shift(2))
+        l.traverseAnimations(&visit)
+        let layer = try JSONDecoder().decode(Layer.self, from: JSONEncoder().encode(l))
+        XCTAssertEqual(layer.text?.animators.first?.cascade?.progress.keyframes.map(\.time), [2, 3])
+        XCTAssertTrue(Renderer.text3DGlyphs(layer, time: 2, beats: []).isEmpty)
+        XCTAssertEqual(Renderer.text3DGlyphs(layer, time: 2.5, beats: []).count, 3)
+        XCTAssertEqual(Renderer.text3DGlyphs(layer, time: 3, beats: []).count, 4)
+    }
+
+    func testCascadeByWordAndSelectedLetters() throws {
+        var text = TextData(string: "GO UP", fontSize: 60)
+        text.ensureCharIDs()
+        var a = TextCascade.make(start: 0, end: 1)
+        a.cascade?.unit = .words
+        a.cascade?.order = .reverse
+        text.animators = [a]
+        let layout = TextEngine.shared.layout(text, time: 0)
+        let states = TextEngine.glyphStates(text, layout: layout, time: 0.5)
+        let turns = zip(layout.glyphs, states).compactMap { g, s in g.isSpace ? nil : s.rotation }
+        XCTAssertEqual(turns, [180, 180, 0, 0])
+        a.selector.targetIDs = [text.resolvedCharIDs[1]]
+        a.cascade?.exit = true
+        a.cascade?.bounce = 0
+        text.animators = [a]
+        let mid = TextEngine.glyphStates(text, layout: layout, time: 0.5)
+        XCTAssertEqual(mid.filter { $0.rotation != 0 }.map(\.rotation), [90])
+        let end = TextEngine.glyphStates(text, layout: layout, time: 1)
+        XCTAssertEqual(end.filter { $0.scale == .zero }.count, 1)
+    }
+
     private let green = RGBA(0, 1, 0)
 
     func testFontAxisTimingCachesAndReopen() throws {

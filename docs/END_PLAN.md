@@ -242,3 +242,11 @@ These are planned features. Finish the export repair first. Keep animation edita
 - [x] Evaluate EfficientSAM-Ti separately on a Windows CPU. A loose box beat a single tap on average, and corrections occasionally lost the whole subject. Keep the production path on Vision while testing alternative models.
 - [x] Compare video frames for both study previews before and after audio muxing. All 108 frames matched. Reuse the displayed Art Studio filter result when committing an unchanged preview.
 - [ ] Verify unfamiliar Curves records and animated controller depth in an actual AE render. Verify one-frame subject loss, Smart brush correction, parented text and tracking recovery in a real phone export. Continue the remaining release checks above.
+
+### Cascade text animator and playback qualification
+
+Reference clip ending in 8959962163643155717.mp4, 39 seconds. In the opening, letters roll up from the lower right. At 10–23 s the author sets position to 500,500, scale to zero and rotation to 180 degrees. Three expression selectors share a 0–100 Progress slider. The reveal at 36–39 s has a growing, turning leading edge, a small overshoot and a settled line behind it. The recording shows only the first few lines of the expressions.
+
+- Build this as a native editable animator in Text Studio. Make the entry vector, scale, spin, spacing of starts, rebound and order independent. A single Progress track must scrub and reverse deterministically, including on selected glyphs, words and lines. Use the same pose for ordinary type, text effects and 3D type. Preserve entered text, fonts and the other animators.
+- Test a continuous graph at 60 samples per second and a Steps graph with held poses. Only the selected animator should hold. Keep the preview, transport, timeline and unrelated motion running at their normal rate. Check export, retype, paste, undo and reopen separately. Compare device frame pacing with the playback meter.
+- Keep the compact inspector below the canvas. The main control and graph must be easy to reach with the other motion controls available inline. See [Adobe’s text animation examples](https://helpx.adobe.com/after-effects/desktop/animating-text/text-animation-examples/examples-resources-text-animation.html).

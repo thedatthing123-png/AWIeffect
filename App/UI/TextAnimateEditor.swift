@@ -107,6 +107,8 @@ struct TextAnimateTab: View {
         HStack(spacing: 8) {
             TSSection(title: "Animators")
             Menu {
+                Button { addCascade() } label: { Label("Cascade", systemImage: "textformat.abc") }
+                Divider()
                 ForEach(Array(templates.enumerated()), id: \.offset) { _, tpl in
                     Button { add(tpl.0, tpl.1) } label: { Label(tpl.0, systemImage: tpl.2) }
                 }
@@ -128,6 +130,29 @@ struct TextAnimateTab: View {
          ("Spacing", .tracking, "arrow.left.and.right"), ("Skew", .skew, "skew"), ("Blur", .blur, "drop.halffull"),
          ("Glow", .glow, "sun.max"), ("Scramble", .scramble, "textformat.abc"), ("Flip X", .rotationX, "rotate.3d"),
          ("Turn Y", .rotationY, "arrow.triangle.2.circlepath"), ("Depth Z", .positionZ, "square.3.layers.3d.down.right")]
+    }
+
+    private func addCascade() {
+        guard let layer = state.selectedLayer else { return }
+        let duration = min(1.6, layer.outPoint - layer.inPoint)
+        guard duration > 0 else { return }
+        let frame = 1 / max(1, state.project.fps)
+        let latest = layer.outPoint - min(duration, max(2 * frame, 0.35))
+        let start = min(max(layer.inPoint, state.currentTime), latest)
+        let end = max(start + min(frame, duration), min(start + duration, layer.outPoint - frame))
+        let ids = session.selectedIDs
+        var made: UUID?
+        state.editText("Add Cascade") { t in
+            let selected = Set(ids)
+            let targets = zip(t.resolvedCharIDs, t.string).compactMap { id, ch in
+                selected.contains(id) && !ch.isWhitespace ? id : nil
+            }
+            let a = TextCascade.make(start: start, end: min(end, layer.outPoint),
+                                     targets: targets.isEmpty ? nil : targets)
+            t.animators.append(a)
+            made = a.id
+        }
+        openID = made
     }
 
     private func add(_ title: String, _ key: TextPropKey?) {
@@ -263,6 +288,9 @@ struct AnimatorEditor: View {
         if let text, let a = animator {
             VStack(alignment: .leading, spacing: 8) {
                 nameRow(a)
+                if let motion = a.cascade {
+                    CascadeControls(state: state, animatorID: animatorID, motion: motion, timing: false)
+                }
                 timingActions(a)
                 TSSegmented(options: Pane.allCases.map { ($0, $0.rawValue) }, selection: pane, label: "Animator") { pane = $0 }
                 switch pane {
@@ -286,6 +314,9 @@ struct AnimatorEditor: View {
     }
 
     @ViewBuilder private func selectorSection(_ animator: TextAnimator, text: TextData) -> some View {
+        if let motion = animator.cascade {
+            CascadeControls(state: state, animatorID: animatorID, motion: motion, timing: true)
+        }
         staggerControls(animator)
         TSSection(title: "Selectors")
         ForEach(Array(animator.allSelectors.enumerated()), id: \.offset) { index, selector in

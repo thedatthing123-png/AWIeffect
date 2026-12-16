@@ -2,6 +2,7 @@ import SwiftUI
 
 /// What the text graph edits: an animator property, or one of a selector's timing values.
 enum TextEaseTarget: Hashable {
+    case cascade
     case property(TextPropKey)
     case selector(Int, SelectorValue)
 
@@ -14,6 +15,7 @@ enum TextEaseTarget: Hashable {
 
     var title: String {
         switch self {
+        case .cascade: return "Progress"
         case .property(let k): return k.title
         case .selector(_, let v): return v.rawValue
         }
@@ -42,6 +44,11 @@ extension EditorState {
         let change: (inout TextData) -> Void = { td in
             guard let i = td.animators.firstIndex(where: { $0.id == animatorID }) else { return }
             switch target {
+            case .cascade:
+                if var motion = td.animators[i].cascade {
+                    apply(&motion.progress)
+                    td.animators[i].cascade = motion
+                }
             case .property(let key):
                 switch key.access {
                 case .scalar(let kp): if var a = td.animators[i].properties[keyPath: kp] { apply(&a); td.animators[i].properties[keyPath: kp] = a }
@@ -70,6 +77,7 @@ extension EditorState {
             }
         }
         switch target {
+        case .cascade: return segs(an.cascade?.progress)
         case .property(let key):
             switch key.access {
             case .scalar(let kp): return segs(an.properties[keyPath: kp])

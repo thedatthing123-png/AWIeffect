@@ -204,6 +204,10 @@ extension Layer {
                 var sels = text!.animators[i].allSelectors
                 for k in sels.indices { sels[k].traverse(&visit) }
                 text!.animators[i].allSelectors = sels
+                if var motion = text!.animators[i].cascade {
+                    visit.apply(&motion.progress)
+                    text!.animators[i].cascade = motion
+                }
                 text!.animators[i].properties.traverse(&visit)
                 if var fx = text!.animators[i].letterEffects {
                     for k in fx.indices { fx[k].traverseParams(&visit) }

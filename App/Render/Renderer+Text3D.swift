@@ -27,7 +27,7 @@ extension Renderer {
             if g.isSpace { continue }
             let st = drawIndex < copies.count ? copies[drawIndex].state :
                 (gi < states.count ? states[gi] : Renderer.GlyphState())
-            guard st.opacity > 0.001 else { continue }
+            guard st.opacity > 0.001, max(abs(st.scale.x), abs(st.scale.y)) > 1e-8 else { continue }
             let pathPose = track?.pose(for: g, state: st, bounds: lay.bounds)
             let m = letterMatrix(g, st, pathPose: pathPose)
             let full = toModel * m * glyphFlip

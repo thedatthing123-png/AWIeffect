@@ -522,9 +522,15 @@ final class TextEngine {
                 staggerRanks = stagger.ranks(for: units)
             }
             let lastRank = staggerRanks.values.max() ?? 0
+            let cascade = a.cascade?.poses(a, layout: layout, time: sampleTime)
             for (gi, g) in layout.glyphs.enumerated() {
-                let amt = selection(a, glyph: g, layout: layout, time: sampleTime, beats: beats)
-                if amt == 0 || !amt.isFinite { continue }
+                let pose = cascade?[gi] ?? .entry
+                if pose.travel == 0 && pose.turn == 0 && pose.size == 0 { continue }
+                let weight = selection(a, glyph: g, layout: layout, time: sampleTime, beats: beats)
+                if weight == 0 || !weight.isFinite { continue }
+                let amt = weight * pose.travel
+                let turnAmount = weight * pose.turn
+                let scaleAmount = weight * pose.size
                 var values = initial
                 if let stagger, let rank = staggerRanks[unitIndex(g, stagger.unit)], rank > 0 {
                     if let cached = samples[rank] { values = cached }
@@ -536,8 +542,8 @@ final class TextEngine {
                 let (pos, sc, rot, op, col, tr, sk, bl, co, rx, ry, pz, ol, anc, fop, sw, scol, bs, glw, hue, db, dba, scr, ls) = values
                 let c01 = min(1, max(0, amt))
                 if let pos { states[gi].offset = states[gi].offset + pos * amt }
-                if let sc { states[gi].scale = Vec2(states[gi].scale.x * (1 + (sc.x / 100 - 1) * amt), states[gi].scale.y * (1 + (sc.y / 100 - 1) * amt)) }
-                if let rot { states[gi].rotation += rot * amt }
+                if let sc { states[gi].scale = Vec2(states[gi].scale.x * (1 + (sc.x / 100 - 1) * scaleAmount), states[gi].scale.y * (1 + (sc.y / 100 - 1) * scaleAmount)) }
+                if let rot { states[gi].rotation += rot * turnAmount }
                 if let sk { states[gi].skew += sk * amt }
                 if let op { states[gi].opacity *= max(0, 1 + (op / 100 - 1) * amt) }
                 if let col {
@@ -547,8 +553,8 @@ final class TextEngine {
                 if let tr { states[gi].tracking += tr * amt }
                 if let bl { states[gi].blur += max(0, bl * amt) }
                 if let co { states[gi].charOffset += co * amt }
-                if let rx { states[gi].rotX += rx * amt }
-                if let ry { states[gi].rotY += ry * amt }
+                if let rx { states[gi].rotX += rx * turnAmount }
+                if let ry { states[gi].rotY += ry * turnAmount }
                 if let pz { states[gi].z += pz * amt }
                 // Outline blends toward the animator's width (0 = back to solid).
                 if let ol { states[gi].outline += (ol - states[gi].outline) * c01 }
@@ -955,7 +961,12 @@ extension Renderer {
         // Letter effects: per animator, how much each glyph belongs to its effected copy.
         let fxAnimators = text.animators.filter { a in a.isEnabled && (a.letterEffects ?? []).contains { $0.isEnabled } }
         let fxWeights: [[Double]] = fxAnimators.map { a in
-            lay.glyphs.map { g in min(1, max(0, TextEngine.selection(a, glyph: g, layout: lay, time: time, beats: beats))) }
+            let sampleTime = a.importedStart.map { $0 + (time - $0) * (text.importedAnimationSpeed ?? 1) } ?? time
+            let poses = a.cascade?.poses(a, layout: lay, time: sampleTime)
+            return lay.glyphs.enumerated().map { index, glyph in
+                let weight = TextEngine.selection(a, glyph: glyph, layout: lay, time: sampleTime, beats: beats)
+                return min(1, max(0, weight * (poses?[index].travel ?? 1)))
+            }
         }
         var baseDraws: [GlyphDrawTxt1] = []
         var fxDraws: [[GlyphDrawTxt1]] = Array(repeating: [], count: fxAnimators.count)

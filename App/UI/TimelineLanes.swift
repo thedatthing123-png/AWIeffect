@@ -255,6 +255,10 @@ extension Layer {
                     var sels = a.allSelectors
                     for k in sels.indices { sels[k].traverse(&v) }
                     a.allSelectors = sels
+                    if var motion = a.cascade {
+                        v.apply(&motion.progress)
+                        a.cascade = motion
+                    }
                     a.properties.traverse(&v)
                     if var fx = a.letterEffects {
                         for k in fx.indices { fx[k].traverseParams(&v) }
