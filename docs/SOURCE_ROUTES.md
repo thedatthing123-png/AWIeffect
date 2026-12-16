@@ -8,24 +8,31 @@ Run `python scripts/audit_source_routes.py` at the repository root. Add `--json`
 
 | Files | Route | Instances |
 | --- | --- | ---: |
-| 24 AEP | AE effect or controller implementation | 431 |
-| | No implementation for an ADBE ID | 77 |
+| 24 AEP | AE effect or controller implementation | 492 |
+| | No implementation for an ADBE ID | 16 |
 | | Other unresolved IDs | 428 |
 | 3 XML | Bundled fragment | 346 |
 | | Host or layer control path | 204 |
-| | Custom Black Bars | 2 |
+| | Custom Black Bars, approximate | 2 |
 
-One project accounts for 917 of the 936 AE entries. The sample cannot predict general compatibility. There are 29 registered AE match names and 28 appear in these files. Some unresolved ADBE entries are audio effects and controller properties. Treat these separately from image effects. Third-party entries include Twitch, BCC, Keylight and Deep Glow. Preserve the source data when a renderer is missing.
+One project accounts for 917 of the 936 AE entries. The sample cannot predict general compatibility. There are 33 registered AE match names and 32 appear in these files. Count audio and controllers separately from image effects. Third-party entries include Twitch, BCC, Keylight and Deep Glow. Preserve the source data when a renderer is missing.
 
 ## What the counts cover
 
-The 431 include 32 controls. A control contributes its keyed value to another property and has no visible output of its own. AEP records describe an effect and its parameters. They do not normally contain a copy of its renderer. XML can address a shader in the bundled reference catalog or a host operation. Appearance still requires matching coordinates, timing, color and sampling.
+The 492 include 32 controls and 32 audio effects. A control contributes its keyed value to another property and has no visible output of its own. AEP records describe an effect and its parameters. They do not normally contain a copy of its renderer. XML can address a shader in the bundled reference catalog or a host operation. Appearance still requires matching coordinates, timing, color and sampling.
 
 - [Expression controls](https://helpx.adobe.com/after-effects/desktop/work-with-expressions/expression-controls/expression-controls.html) support Slider, Checkbox, Color, Point, 3D Point and Angle. Reference a control by its saved instance name, source ID or stack index. Read the value on this layer or a named controller layer at the current time. Duplicate names resolve to the first supported match. The snapshot precedes expression evaluation. 3D Point exposes the layer-relative point and a separate Z track scaled to the layer height. Verify nondefault depth against a reference export. Chained expressions and Layer Control remain open.
 - [Transform and Turbulent Displace](https://helpx.adobe.com/after-effects/desktop/apply-effects-and-animation-presets/list-of-effects/distort-effects.html) use the source fields, including scale linking, anchor, skew axis, sampling, pinning and evolution. The built-in wiggle controller supplies frequency and pixel amplitude. This uses deterministic local noise. Noise, displacement fields, sampling, motion blur and trajectories still need visual comparisons.
 - [Bevel Alpha](https://helpx.adobe.com/after-effects/using/perspective-effects.html) uses the alpha contour and a directional derivative. Check the cutouts in an O against the outside edges. [Color Balance (HLS)](https://helpx.adobe.com/after-effects/using/color-correction-effects.html) has separate Hue, Lightness and Saturation values. Check hue wrap, grays, alpha and the zero adjustment.
 - Curves reads five 256-entry tables from the live 1644-byte v1 record. The factory table is different. Draw and restore channels separately. Compare the order of channel and composite operations, intermediate precision and alpha against exported frames. Unknown formats and multiple records stay unavailable.
-- The 77 unmatched ADBE occurrences include 32 audio effects, 26 Warp, 13 Lumetri, three Upscale, and one each of FreePin3, Lens Flare and Layer Control. Other vendor IDs account for another 428 entries.
+- The remaining 16 ADBE occurrences are 13 Lumetri instances and one each of FreePin3, Lens Flare and Layer Control. Other vendor IDs account for another 428 entries.
+
+### Source-specific additions
+
+- Warp reads 15 menu choices in source order, including FishEye at source index 12, both axes, signed bend and the two distortion amounts. Compare the inward and outward edges against original AE exports. The inverse fields are analytical approximations.
+- [Detail-preserving Upscale](https://helpx.adobe.com/after-effects/desktop/apply-effects-and-animation-presets/list-of-effects/detail-preserving-upscale-effect.html) uses the descriptor slots for Scale, Reduce Noise, Detail and Alpha. The app uses bounded cubic reconstruction, edge-aware smoothing and a separate alpha choice. The Fit to Comp buttons in the source are commands rather than saved tracks. Compare small typography, saturated edges and transparent artwork at non-integer scale factors.
+- [Bass & Treble and Reverb](https://helpx.adobe.com/after-effects/using/audio-effects.html) use signed tone controls and six room controls from the AEP descriptors. The shared audio timeline decodes relinked clips to stereo, applies the enabled source effects in order, then processes the layer mix. Each room has its own [feedback delay network](https://www.dsprelated.com/freebooks/pasp/Feedback_Delay_Networks_FDN.html). Compare an impulse, a voice and music against the source. The tone response, room model and retimed delay lengths need listening comparisons. Only clips with sound entering the audio timeline can be processed.
+- Both custom Black Bars slots in the XML fixture use the same three size keys between Tile and Chroma Key. The source supplies no renderer. Interpret Size as a percentage of layer height at each edge and preserve alpha. Compare to an original export before relying on these units. The app keeps this route marked approximate.
 - Hue/Saturation stores 45 signed values in an aRbp record beside the parameter list. The fixture yuta_edit.aep has six instances at root level and five in subfolders. Check signed values, multi-turn hue, the red interval across zero, selective edits and switching channels. Multiple or unrecognized packed records stay unavailable. Dispatch counts cannot detect unsupported record layouts.
 - A previous version of the scanner skipped Sfdr folders and reported 845 slots. The importer already traversed them. The figures here include 91 more instances from those folders.
 
