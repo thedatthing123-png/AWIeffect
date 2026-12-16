@@ -28,7 +28,7 @@ final class ShapeContentsTests: XCTestCase {
 
     func testTaperOnOpenPathRendersAfterReopenAndCopiesKeys() throws {
         let renderer = try XCTUnwrap(Renderer.shared)
-        var p = Project.new(name: "Nib", width: 256, height: 128, fps: 60)
+        var p = Project.new(name: "Nib", width: 256, height: 128, fps: 60, background: RGBA(0, 0, 0, 0))
         var l = p.makeLayer(name: "Outline", content: .shape(.path), size: Vec2(200, 64))
         l.path = Animated(BezierPath(vertices: [PathVertex(point: Vec2(-100, 0)), PathVertex(point: Vec2(100, 0))], closed: false))
         l.fill = Animated(RGBA(0, 0, 0, 0))

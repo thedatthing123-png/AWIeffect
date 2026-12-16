@@ -1437,8 +1437,11 @@ extension EffectTests {
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         try data.write(to: out.appendingPathComponent("Orbit.awi"))
         func pixels(_ p: Project, _ t: Double) throws -> [UInt8] {
-            try XCTUnwrap(gpu.renderPixels(project: p, time: t, preserveAlpha: true,
-                                            mediaURL: { URL(fileURLWithPath: $0) })).rgba
+            // Match the transparent PNG export. The saved project keeps its dark backing.
+            var transparent = p
+            transparent.background.a = 0
+            return try XCTUnwrap(gpu.renderPixels(project: transparent, time: t, preserveAlpha: true,
+                                                   mediaURL: { URL(fileURLWithPath: $0) })).rgba
         }
         let still = try pixels(edit, 2)
         XCTAssertEqual(still[(270*960 + 282)*4+3],0, "Counter must remain open")
