@@ -154,7 +154,7 @@ struct NavStrip: View {
     private var addItems: [Item] {
         [Item(id: "Add", icon: "plus.circle.fill", panel: .add),
          Item(id: "Text", icon: "textformat") { state.addText() },
-         Item(id: "Shapes", icon: "star.fill", panel: .add),
+         Item(id: "Shapes", icon: "star.fill", panel: .addShapes),
          Item(id: "Media", icon: "photo.on.rectangle") { showPhotoPicker = true },
          Item(id: "Draw", icon: "paintbrush.pointed.fill") { drawLauncher.open(nil) },
          Item(id: "Music", icon: "music.note") { mediaLauncher.pickAudio = true },

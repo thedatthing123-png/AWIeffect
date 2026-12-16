@@ -377,7 +377,7 @@ struct EditorView: View {
     @GestureState private var resizingTimeline = false
 
     private var canFocusTimeline: Bool {
-        state.panel != .none && state.panel != .add && state.selectedLayerID != nil && !state.isMultiSelecting
+        state.panel != .none && state.panel != .add && state.panel != .addShapes && state.selectedLayerID != nil && !state.isMultiSelecting
     }
 
     private var timelineHeight: CGFloat {

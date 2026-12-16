@@ -157,7 +157,19 @@ final class AWIeffectUITests: XCTestCase {
             return XCTFail("Editor never became ready after project creation")
         }
         tap("Add")
-        tap("Star", timeout: 10)
+        guard app.buttons["Star"].firstMatch.waitForExistence(timeout: 10) else {
+            snap("new-add-missing-star")
+            return XCTFail("The Add panel did not expose its shape grid")
+        }
+        tap("Shapes")
+        let star = app.buttons["Star"].firstMatch
+        guard app.buttons["Shapes"].firstMatch.isSelected, !app.buttons["Add"].firstMatch.isSelected,
+              star.waitForExistence(timeout: 5), star.isHittable else {
+            snap("new-shapes-missing-star")
+            return XCTFail("Shapes needs a separate selected tool and a reachable Star")
+        }
+        snap("new-shapes")
+        star.tap()
 
         // Puppet: open, drop two pins on the canvas.
         tap("Puppet")

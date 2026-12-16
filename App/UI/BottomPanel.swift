@@ -30,7 +30,7 @@ struct BottomPanel: View {
     @ViewBuilder private var panelContent: some View {
             Group {
                 switch state.panel {
-                case .add: AddPanel(state: state, showPhotoPicker: $showPhotoPicker, startPen: startPen)
+                case .add, .addShapes: AddPanel(state: state, showPhotoPicker: $showPhotoPicker, startPen: startPen)
                 case .transform: TransformPanel(state: state)
                 case .motionPath: MotionPathPanel(state: state)
                 case .fill: FillPanel(state: state)
@@ -165,28 +165,30 @@ struct AddPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PanelHeader(state: state, title: "Add", showKeyNav: false)
+            PanelHeader(state: state, title: state.panel == .addShapes ? "Shapes" : "Add", showKeyNav: false)
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
-                        Label(state.project.name, systemImage: "square.stack.3d.up")
-                            .lineLimit(1).truncationMode(.middle)
-                        Spacer(minLength: 0)
-                        if layerClipboard.payload != nil {
-                            Button { state.pasteLayer() } label: {
-                                Label(layerClipboard.busy ? "Pasting\u{2026}" : "Paste Layer", systemImage: "doc.on.clipboard")
-                                    .frame(minHeight: 44)
-                            }.disabled(layerClipboard.busy)
+                    if state.panel != .addShapes {
+                        HStack(spacing: 6) {
+                            Label(state.project.name, systemImage: "square.stack.3d.up")
+                                .lineLimit(1).truncationMode(.middle)
+                            Spacer(minLength: 0)
+                            if layerClipboard.payload != nil {
+                                Button { state.pasteLayer() } label: {
+                                    Label(layerClipboard.busy ? "Pasting\u{2026}" : "Paste Layer", systemImage: "doc.on.clipboard")
+                                        .frame(minHeight: 44)
+                                }.disabled(layerClipboard.busy)
+                            }
+                        }.font(.caption.weight(.semibold)).foregroundStyle(Theme.textDim)
+                        LazyVGrid(columns: columns, spacing: 4) {
+                            ToolTile(icon: "photo.on.rectangle", title: "Media") { showPhotoPicker = true }
+                            ToolTile(icon: "music.note", title: "Audio") { mediaLauncher.pickAudio = true }
+                            ToolTile(icon: "sun.haze", title: "Overlays") { state.panel = .overlays }
+                            ToolTile(icon: "paintbrush.pointed.fill", title: "Draw Studio") { drawLauncher.open(nil) }
                         }
-                    }.font(.caption.weight(.semibold)).foregroundStyle(Theme.textDim)
-                    LazyVGrid(columns: columns, spacing: 4) {
-                        ToolTile(icon: "photo.on.rectangle", title: "Media") { showPhotoPicker = true }
-                        ToolTile(icon: "music.note", title: "Audio") { mediaLauncher.pickAudio = true }
-                        ToolTile(icon: "sun.haze", title: "Overlays") { state.panel = .overlays }
-                        ToolTile(icon: "paintbrush.pointed.fill", title: "Draw Studio") { drawLauncher.open(nil) }
+                        .padding(.vertical, 3)
+                        .background(Theme.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 12))
                     }
-                    .padding(.vertical, 3)
-                    .background(Theme.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 12))
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.up.to.line").foregroundStyle(Theme.textDim)
                         Text("Add on top").font(.caption.weight(.semibold)).foregroundStyle(Theme.textDim)
@@ -225,29 +227,35 @@ struct AddPanel: View {
     private var layerGrid: some View {
         VStack(spacing: 7) {
             LazyVGrid(columns: columns, spacing: 5) {
-                ToolTile(icon: "textformat", title: "Text") { state.addText(startingAt: start) }
-                ToolTile(icon: "slider.horizontal.below.rectangle", title: "Adjustment") { state.addAdjustmentLayer(startingAt: start) }
-                ToolTile(icon: "video", title: "Camera") { state.addCamera(startingAt: start) }
-                ToolTile(icon: "lightbulb.fill", title: "Light") { state.addLight(startingAt: start) }
+                if state.panel != .addShapes {
+                    ToolTile(icon: "textformat", title: "Text") { state.addText(startingAt: start) }
+                    ToolTile(icon: "slider.horizontal.below.rectangle", title: "Adjustment") { state.addAdjustmentLayer(startingAt: start) }
+                    ToolTile(icon: "video", title: "Camera") { state.addCamera(startingAt: start) }
+                    ToolTile(icon: "lightbulb.fill", title: "Light") { state.addLight(startingAt: start) }
+                }
                 ForEach(ShapeKind.allCases.filter { $0 != .path }) { k in
                     ToolTile(icon: k.symbol, title: k.title) { state.addShape(k, startingAt: start) }
                 }
-                ToolTile(icon: "circle.dashed", title: "Null") { state.addNull(startingAt: start) }
+                if state.panel != .addShapes {
+                    ToolTile(icon: "circle.dashed", title: "Null") { state.addNull(startingAt: start) }
+                }
                 ToolTile(icon: "rectangle.fill", title: "Solid") { state.addSolid(startingAt: start) }
                 ToolTile(icon: "pencil.tip", title: "Vector Shape") { startPen(.newShape(startingAt: start), .points) }
                 ToolTile(icon: "scribble", title: "Draw Path") { startPen(.newShape(startingAt: start), .freehand) }
             }
             .background(Theme.raised.opacity(0.48), in: RoundedRectangle(cornerRadius: 12))
-            LazyVGrid(columns: columns, spacing: 5) {
-                ToolTile(icon: "video.badge.plus", title: "3D Camera") { state.addCamera(spatial: true, startingAt: start) }
-                ToolTile(icon: "cube.transparent", title: "3D Text") { state.addModelLayer(text: "AWI", fileURL: nil, startingAt: start) }
-                ToolTile(icon: "shippingbox", title: "3D Model") {
-                    mediaLauncher.modelInsertion = (state.project.id, start)
-                    mediaLauncher.pickModel = true
+            if state.panel != .addShapes {
+                LazyVGrid(columns: columns, spacing: 5) {
+                    ToolTile(icon: "video.badge.plus", title: "3D Camera") { state.addCamera(spatial: true, startingAt: start) }
+                    ToolTile(icon: "cube.transparent", title: "3D Text") { state.addModelLayer(text: "AWI", fileURL: nil, startingAt: start) }
+                    ToolTile(icon: "shippingbox", title: "3D Model") {
+                        mediaLauncher.modelInsertion = (state.project.id, start)
+                        mediaLauncher.pickModel = true
+                    }
+                    ToolTile(icon: "sparkles", title: "Particles") { state.addParticleLayer(startingAt: start) }
                 }
-                ToolTile(icon: "sparkles", title: "Particles") { state.addParticleLayer(startingAt: start) }
+                .background(Theme.raised.opacity(0.48), in: RoundedRectangle(cornerRadius: 12))
             }
-            .background(Theme.raised.opacity(0.48), in: RoundedRectangle(cornerRadius: 12))
         }
     }
 }

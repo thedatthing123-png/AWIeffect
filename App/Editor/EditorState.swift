@@ -25,7 +25,7 @@ enum PropertyKey: String, CaseIterable, Identifiable {
 
 enum ToolPanel: Equatable {
     case none
-    case add
+    case add, addShapes
     case transform
     case motionPath
     case fill
@@ -437,7 +437,7 @@ final class EditorState: ObservableObject {
     func select(_ id: UUID?) {
         if linkPicking { endLinkPick(parent: id); return }
         selectedLayerID = id
-        if id == nil { panel = .none } else if panel == .none || panel == .add { panel = .transform }
+        if id == nil { panel = .none } else if panel == .none || panel == .add || panel == .addShapes { panel = .transform }
     }
 
     /// Tap on a clip or its row: select it and show its menu (the tile grid of everything that layer has).
