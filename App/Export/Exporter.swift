@@ -186,6 +186,18 @@ final class Exporter {
         return (w, h)
     }
 
+    /// PNG and JPEG have no even-size requirement. Match renderPixels rounding.
+    /// Bound the complete working frame, including pixels outside a later crop.
+    static func stillSize(_ project: Project, scale: Double) -> (width: Int, height: Int)? {
+        guard project.width > 0, project.height > 0, scale.isFinite, scale > 0 else { return nil }
+        let w = max(1, (Double(project.width) * scale).rounded())
+        let h = max(1, (Double(project.height) * scale).rounded())
+        guard max(w, h) <= Double(TexturePool.maxSide), w * h <= 4096 * 4096 else { return nil }
+        return (Int(w), Int(h))
+    }
+
+    static let stillSizeError = "Lower the resolution. The full frame must fit within 8192 px per side and 16.8 megapixels."
+
     /// GIF output limits (applied in `exportGIF`, shown in the export sheet).
     static let gifMaxDimension = 480.0
     static let gifMaxFPS = 25.0
@@ -585,12 +597,12 @@ final class Exporter {
         let zip = try ZipArchive.Writer(url: url)
         var finished = false
         defer { if !finished { try? FileManager.default.removeItem(at: url) } }
-        let (w, h) = Self.outputSize(project, scale: settings.scale)
+        guard Self.stillSize(project, scale: settings.scale) != nil else { throw ExportError.writer(Self.stillSizeError) }
         let digits = max(4, String(frames).count)
         for i in 0..<frames {
             if cancelled { throw ExportError.cancelled }
             let png: Data? = autoreleasepool {
-                r.renderImage(project: project, time: start + Double(i) / fps, maxDimension: Double(max(w, h)), mediaURL: mediaURL)?.pngData()
+                r.renderImage(project: project, time: start + Double(i) / fps, renderScale: settings.scale, mediaURL: mediaURL)?.pngData()
             }
             guard let png else { throw ExportError.writer("frame \(i)") }
             let number = String(repeating: "0", count: max(0, digits - String(i).count)) + String(i)
@@ -611,8 +623,8 @@ final class Exporter {
         guard let r = Renderer.shared else { throw ExportError.noRenderer }
         var p = project
         p.background.a = format == .pngAlpha ? 0 : 1
-        let (w, h) = outputSize(p, scale: scale)
-        guard let frame = r.renderImage(project: p, time: time, maxDimension: Double(max(w, h)), mediaURL: mediaURL) else {
+        guard stillSize(p, scale: scale) != nil else { throw ExportError.writer(stillSizeError) }
+        guard let frame = r.renderImage(project: p, time: time, renderScale: scale, mediaURL: mediaURL) else {
             throw ExportError.writer("Couldn't render the frame.")
         }
         let img: UIImage

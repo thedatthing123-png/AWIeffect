@@ -75,7 +75,7 @@ struct AWIColorWell: View {
     }
 }
 
-private struct CheckerBoard: View {
+struct CheckerBoard: View {
     var body: some View {
         Canvas { ctx, size in
             let s: CGFloat = 5

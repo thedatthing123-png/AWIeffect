@@ -7,6 +7,16 @@ import Metal
 
 /// Full export pipeline (render → H.264 → audio mix → mux) must finish, with both tracks present.
 final class ExportTests: XCTestCase {
+    func testStillOutputMatchesRasterScaleBeforeCropping() throws {
+        let project = Project.new(name: "Small", width: 321, height: 181, fps: 30,
+                                  duration: 1, background: .black)
+        XCTAssertEqual(try XCTUnwrap(Exporter.stillSize(project, scale: 1)).width, 321)
+        XCTAssertEqual(try XCTUnwrap(Exporter.stillSize(project, scale: 1.5)).height, 272)
+        for s in [Double.nan, .infinity, -1, 0, 25, 1000] {
+            XCTAssertNil(Exporter.stillSize(project, scale: s))
+        }
+    }
+
     func testStillVariantCropPreservesBoundsAndAlignment() {
         for crop in FrameCrop.allCases {
             for (w,h) in [(1920,1080), (1080,1920), (101,101), (1,23)] {

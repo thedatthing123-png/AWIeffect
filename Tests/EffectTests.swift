@@ -1313,6 +1313,74 @@ extension EffectTests {
         XCTAssertGreaterThan(try coverage(), short * 2)
     }
 
+    func testNightRailCoverVariantsAndTransparentWordmark() throws {
+        _ = try renderer()
+        let out = URL(fileURLWithPath: "/tmp/awi-authoring/rail-covers", isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let store = ProjectStore(root: temp)
+        let source = NightRailStudy.make()
+        try store.save(source)
+        let live = try store.load(source.id)
+        func write(_ project: Project, _ crop: FrameCrop, _ format: FrameFormat, _ scale: Double,
+                   _ width: Int, _ height: Int) throws -> CGImage {
+            let url = try Exporter.renderFrame(project: project, time: 2.35, scale: scale,
+                                               format: format, crop: crop, alignment: 0.25,
+                                               mediaURL: { URL(fileURLWithPath: $0) })
+            defer { try? FileManager.default.removeItem(at: url) }
+            let data = try Data(contentsOf: url)
+            let image = try XCTUnwrap(UIImage(data: data)?.cgImage)
+            XCTAssertEqual(image.width, width)
+            XCTAssertEqual(image.height, height)
+            let ext = format == .jpg ? ".jpg" : ".png"
+            try data.write(to: out.appendingPathComponent(project.name + ext))
+            return image
+        }
+        for crop in [FrameCrop.landscape, .square, .vertical] {
+            try autoreleasepool {
+                let w = crop == .landscape ? 1280 : 720
+                let h = crop == .vertical ? 1280 : 720
+                let name = crop == .landscape ? "Express" : crop == .square ? "Station" : "Departure"
+                let variant = try NightRailStudy.poster(live, name: name, width: w, height: h)
+                try store.save(variant)
+                var reopened = try store.load(variant.id)
+                if crop == .square {
+                    reopened.layers[0].text?.string = "LAST RAIL"
+                    try store.save(reopened)
+                    reopened = try store.load(reopened.id)
+                    XCTAssertEqual(reopened.layers[0].text?.string, "LAST RAIL")
+                }
+                let archive = try ProjectPackage.export(reopened, store: store)
+                defer { try? FileManager.default.removeItem(at: archive) }
+                try Data(contentsOf: archive).write(to: out.appendingPathComponent(name + ".awi"))
+                _ = try write(reopened, crop, crop == .landscape ? .jpg : .png, 1, w, h)
+            }
+        }
+        let untouched = try store.load(source.id)
+        let title = try XCTUnwrap(untouched.layers.first { $0.name == "NIGHT RAIL" })
+        XCTAssertEqual(title.text?.string, "NIGHT RAIL")
+        var plate = live
+        plate.name = "Wordmark"
+        plate.layers = [title]
+        plate.width = 540
+        plate.height = 128
+        plate.layers[0].transform.position = Animated(Vec2(270,64))
+        plate.layers[0].transform.scale = Animated(Vec2(50,50))
+        let alpha = try write(plate, .original, .pngAlpha, 2, 1080, 256)
+        var pixels = [UInt8](repeating: 0, count: 4 * alpha.width * alpha.height)
+        try pixels.withUnsafeMutableBytes { (buf: UnsafeMutableRawBufferPointer) in
+            let ctx = try XCTUnwrap(CGContext(data: buf.baseAddress, width: alpha.width, height: alpha.height,
+                bitsPerComponent: 8, bytesPerRow: 4 * alpha.width, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.draw(alpha, in: CGRect(x: 0, y: 0, width: 1080, height: 256))
+        }
+        let mask = stride(from: 3, to: pixels.count, by: 4).map { pixels[$0] }
+        XCTAssertEqual(mask.first, 0)
+        XCTAssertTrue(mask.contains(255))
+        XCTAssertTrue(mask.contains { $0 > 0 && $0 < 255 })
+    }
+
     func testNightRailInterfaceSurvivesReopenAndRetiming() throws {
         let gpu = try renderer()
         let out = URL(fileURLWithPath: "/tmp/awi-authoring/night-rail", isDirectory: true)

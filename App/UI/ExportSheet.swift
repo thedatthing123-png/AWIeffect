@@ -168,13 +168,22 @@ struct ExportSheet: View {
                             frameFormat = format
                             if framePreview != nil { prepareStill(preview: true) }
                         }
+                        .disabled(stillBusy || exporting)
                         chips(FrameCrop.allCases, selected: crop, title: { $0.rawValue }) { chosen in
                             crop = chosen
                             cropAlignment = 0.5
                             if framePreview == nil { prepareStill(preview: true) }
                         }
+                        .disabled(stillBusy || exporting)
+                        if let size = Exporter.stillSize(root, scale: settings.scale) {
+                            let area = crop.rect(width: size.width, height: size.height, alignment: cropAlignment)
+                            Text("\(Int(area.width)) × \(Int(area.height)) px")
+                                .font(.caption.monospacedDigit()).foregroundStyle(Theme.textDim)
+                        } else {
+                            Text(Exporter.stillSizeError).font(.caption).foregroundStyle(Theme.warning)
+                        }
                         if let source = framePreview?.cgImage {
-                            StillCropPreview(source: source, crop: crop, alignment: $cropAlignment)
+                            StillCropPreview(source: source, crop: crop, transparent: frameFormat == .pngAlpha, alignment: $cropAlignment)
                         } else if !stillBusy {
                             Button("Preview Frame") { prepareStill(preview: true) }
                                 .frame(minHeight: 44)
@@ -183,6 +192,7 @@ struct ExportSheet: View {
                         Button("Save Current Frame as \(frameFormat == .jpg ? "JPG" : "PNG")") { prepareStill(preview: false) }
                             .frame(maxWidth: .infinity, minHeight: 44).glass(radius: 12)
                             .foregroundStyle(Theme.text)
+                            .disabled(stillBusy || exporting || Exporter.stillSize(root, scale: settings.scale) == nil)
                     }
                     if let resultURL {
                         HStack(spacing: 10) {
@@ -310,6 +320,9 @@ struct ExportSheet: View {
     }
 
     private func outputDims(_ root: Project) -> (Int, Int) {
+        if settings.format == .pngSequence, let size = Exporter.stillSize(root, scale: settings.scale) {
+            return (size.width, size.height)
+        }
         if settings.format == .gif { let g = Exporter.gifOutput(root, settings: settings); return (g.width, g.height) }
         return Exporter.outputSize(root, scale: settings.scale)
     }
@@ -452,7 +465,9 @@ struct ExportSheet: View {
 private struct StillCropPreview: View {
     let source: CGImage
     let crop: FrameCrop
+    let transparent: Bool
     @Binding var alignment: Double
+    @State private var guides = false
 
     var body: some View {
         let rect = crop.rect(width: source.width, height: source.height, alignment: alignment)
@@ -460,8 +475,24 @@ private struct StillCropPreview: View {
         VStack(spacing: 6) {
             if let image = source.cropping(to: rect) {
                 Image(decorative: image, scale: 1)
-                    .resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 186)
-                    .background(Theme.background).clipShape(RoundedRectangle(cornerRadius: 8))
+                    .resizable().scaledToFit()
+                    .background { if transparent { CheckerBoard() } else { Theme.background } }
+                    .overlay {
+                        if guides {
+                            Canvas { ctx, size in
+                                var grid = Path()
+                                for f: CGFloat in [1.0 / 3, 2.0 / 3] {
+                                    grid.move(to: CGPoint(x: f * size.width, y: 0))
+                                    grid.addLine(to: CGPoint(x: f * size.width, y: size.height))
+                                    grid.move(to: CGPoint(x: 0, y: f * size.height))
+                                    grid.addLine(to: CGPoint(x: size.width, y: f * size.height))
+                                }
+                                ctx.stroke(grid, with: .color(.black.opacity(0.45)), lineWidth: 1.5)
+                                ctx.stroke(grid, with: .color(.white.opacity(0.85)), lineWidth: 0.65)
+                            }.allowsHitTesting(false)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: 186)
             }
             if horizontal || rect.height < CGFloat(source.height) {
                 HStack {
@@ -470,8 +501,14 @@ private struct StillCropPreview: View {
                     Button("Center") { alignment = 0.5 }.frame(minHeight: 44)
                 }
             }
-            Text("Still export only. Your project keeps its original framing.")
-                .font(.caption).foregroundStyle(Theme.textDim)
+            HStack {
+                Text("Crop applies to this still only.").font(.caption).foregroundStyle(Theme.textDim)
+                Spacer()
+                Button { guides.toggle() } label: {
+                    Label("Thirds", systemImage: "grid").font(.footnote).frame(minHeight: 44)
+                }.foregroundStyle(guides ? Theme.accent : Theme.textDim)
+                    .accessibilityValue(guides ? "On" : "Off")
+            }
         }
     }
 }

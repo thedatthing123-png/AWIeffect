@@ -1726,6 +1726,7 @@ final class Renderer {
         encodeToBGRA(comp: comp, out: out, commandBuffer: cb, preserveAlpha: preserveAlpha)
         cb.commit()
         cb.waitUntilCompleted()
+        guard cb.status == .completed else { return nil }
         var bytes = [UInt8](repeating: 0, count: w * h * 4)
         out.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
         return (w, h, bytes)
@@ -1741,6 +1742,12 @@ final class Renderer {
 
     func renderImage(project: Project, time: Double, maxDimension: Double, mediaURL: @escaping (String) -> URL) -> UIImage? {
         let scale = min(1, maxDimension / Double(max(project.width, project.height)))
+        return renderImage(project: project, time: time, renderScale: scale, mediaURL: mediaURL)
+    }
+
+    /// Stills and sequences rerasterize vector art and type at the requested density.
+    /// Thumbnails continue to use the downscale-only maxDimension overload.
+    func renderImage(project: Project, time: Double, renderScale scale: Double, mediaURL: @escaping (String) -> URL) -> UIImage? {
         guard let px = renderPixels(project: project, time: time, renderScale: scale, preserveAlpha: true, mediaURL: mediaURL) else { return nil }
         guard let provider = CGDataProvider(data: Data(px.rgba) as CFData),
               let cg = CGImage(width: px.width, height: px.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: px.width * 4,

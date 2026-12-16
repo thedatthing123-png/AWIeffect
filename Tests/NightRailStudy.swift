@@ -4,6 +4,48 @@ import Foundation
 /// A live route-search title made from the same text, paths, transforms and
 /// hold keys as the editor. All units are layer pixels and composition seconds.
 enum NightRailStudy {
+    /// A companion poster built from the ticket at the end of the motion study.
+    /// The artwork bleeds beyond the 25%-aligned output crop, keeping type live.
+    static func poster(_ source: Project, name: String, width: Int, height: Int) throws -> Project {
+        let w = Double(width), h = Double(height)
+        let bleedX = width < height ? 20.0 : 0.0
+        let bleedY = width < height ? 0.0 : 20.0
+        var p = Project.new(name: name, width: width + Int(bleedX * 4),
+                            height: height + Int(bleedY * 4), fps: 60, duration: 2.5,
+                            background: RGBA(hex: 0xF8F1D9))
+        let ink = RGBA(hex: 0x102A2D)
+        let accent = RGBA(hex: width == height ? 0xE65340 : 0xF65329)
+        func place(_ name: String, _ x: Double, _ y: Double, _ factor: Double) throws -> Layer {
+            guard var l = source.layers.first(where: { $0.name == name }) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            l.inPoint = 0
+            l.transform.position = Animated(Vec2(bleedX + w*x, bleedY + h*y))
+            l.transform.scale = Animated(Vec2(factor * 100, factor * 100))
+            return l
+        }
+        var title = try place("NIGHT RAIL", 0.5, 0.21, w / 1030)
+        title.text?.fill = Animated(ink)
+        var route = try place("TRACK  16     /     SEAT  12A", 0.5, 0.061, min(1.3, w / 720))
+        route.text?.string = "01   /   KYOTO EXPRESS"
+        route.text?.fill = Animated(accent)
+        let size = w / 690
+        let horizon = h * 0.805
+        let cap = try place("Snow line", 0.5, (horizon - 55 * size) / h, size)
+        let ridge = try place("Ridge", 0.5, horizon / h, size)
+        var sun = try place("Sun", 0.716, 0.61, min(w * 0.36, h * 0.43) / 238)
+        sun.fill = Animated(accent)
+        var foot = try place("Ticket", 0.5, 1.1, 1)
+        foot.cornerRadius = Animated(0)
+        foot.size = Animated(Vec2(w+200, 0.6*h))
+        foot.fill = Animated(ink)
+        var schedule = try place("TYO   /   21:06", 0.5, 0.913, min(w / 750, 1.18))
+        schedule.text?.string = "TYO  21:06    —    KYO  23:15"
+        schedule.text?.fill = Animated(RGBA(hex: 0xF8F1D9))
+        p.layers = [title, route, schedule, cap, ridge, foot, sun]
+        return p
+    }
+
     static func make(action hit: Double = 1.18) -> Project {
         let ink = RGBA(hex: 0x102A2D), paper = RGBA(hex: 0xF8F1D9)
         let citrus = RGBA(hex: 0xFF6038), mint = RGBA(hex: 0xA1DDCE)
