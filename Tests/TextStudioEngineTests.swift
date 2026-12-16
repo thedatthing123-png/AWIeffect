@@ -263,6 +263,59 @@ final class TextStudioEngineTests: XCTestCase {
         XCTAssertEqual(Renderer.text3DGlyphs(layer, time: 3, beats: []).count, 4)
     }
 
+    func testMotionShelfRetimeAndLetterTargetsAcrossProjects() throws {
+        var project = Project.new(name: "Lyrics", width: 1080, height: 1350, fps: 60)
+        var layer = project.makeLayer(name: "Phrase", content: .text, size: Vec2(900,300))
+        layer.inPoint = 2
+        layer.outPoint = 6
+        var title = TextData(string: "A👋🏽BC", fontSize: 130)
+        title.charIDs = [12, 55, 33, 28]
+        var entry = TextCascade.make(start: 2, end: 3, targets: [55, 28])
+        entry.cascade?.unit = .words
+        entry.cascade?.bounce = 0
+        entry.properties.rotation = Animated(0.0)
+        var leave = TextCascade.make(start: 5, end: 6)
+        leave.cascade?.exit = true
+        leave.stagger = TextStagger(delay: 0.4, span: 1)
+        title.animators = [entry, leave]
+        layer.text = title
+        XCTAssertNil(TextMotionTemplate(name: "  ", layer: layer))
+        let item = try XCTUnwrap(TextMotionTemplate(name: " Float / exit ", layer: layer))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let shelf = TextMotionLibrary(folder: dir)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try shelf.save(item)
+        let motion = try XCTUnwrap(shelf.load().first)
+        XCTAssertEqual(motion.name, "Float / exit")
+        XCTAssertEqual(motion.animators.first?.selector.targetIDs, [1, 3])
+        var target = TextData(string: "GO", fontSize: 80)
+        target.charIDs = [7, 44]
+        let original = TextAnimator(name: "Existing")
+        target.animators = [original]
+        let first = try XCTUnwrap(motion.apply(to: &target, start: 7, duration: 2, fit: true))
+        XCTAssertEqual(target.animators.count, 3)
+        XCTAssertEqual(target.animators.first, original)
+        XCTAssertEqual(target.animators[1].selector.targetIDs, [44])
+        XCTAssertEqual(target.animators[1].cascade?.progress.keyframeTimes, [7, 7.5])
+        XCTAssertEqual(target.animators[2].cascade?.progress.keyframeTimes, [8.5, 9])
+        XCTAssertEqual(target.animators[2].stagger?.delay, 0.2)
+        XCTAssertEqual(target.animators[2].stagger?.span, 0.5)
+        XCTAssertEqual(target.animators[1].cascade?.bounce, 0)
+        let firstKey = try XCTUnwrap(target.animators[1].cascade?.progress.keyframes.first?.id)
+        let second = try XCTUnwrap(motion.apply(to: &target, start: 7, duration: 2, fit: false, wholeTitle: true))
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(target.animators.count, 3)
+        XCTAssertNotEqual(firstKey, target.animators[1].cascade?.progress.keyframes.first?.id)
+        XCTAssertNil(target.animators[1].selector.targetIDs)
+        XCTAssertEqual(target.animators[2].cascade?.progress.keyframeTimes, [10, 11])
+        XCTAssertEqual(target.string, "GO")
+        XCTAssertEqual(target.fontSize, 80)
+        XCTAssertEqual(layer.text, title)
+        try shelf.delete(motion)
+        XCTAssertTrue(try shelf.load().isEmpty)
+        XCTAssertEqual(target.animators[2].cascade?.exit, true)
+    }
+
     func testCascadeReuseMovesAllTimingWithoutChangingSourceTitle() throws {
         var project = Project.new(name: "Lyrics", width: 1080, height: 1350, fps: 60)
         var layer = project.makeLayer(name: "Phrase", content: .text, size: Vec2(900,300))

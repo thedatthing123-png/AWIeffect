@@ -11,7 +11,9 @@ struct AnimationTraversal {
     /// Set by `.moveTimes` when a moved key would land on an unmoved key of the same property. Nothing is removed;
     /// the caller rejects the whole move (moving keys never destroys another key).
     var collided = false
+    var renewKeyIDs = false
     mutating func apply<V: Interpolatable>(_ value: inout Animated<V>) {
+        if renewKeyIDs { for i in value.keyframes.indices { value.keyframes[i].id = UUID() } }
         switch operation {
         case .reverse(let sum): value.reverseKeys(around: sum)
         case .inspect:
@@ -195,26 +197,7 @@ extension Layer {
             default: break
             }
             for i in title.animators.indices {
-                if let start = title.animators[i].importedStart {
-                    switch visit.operation {
-                    case .shift(let delta): title.animators[i].importedStart = start + delta
-                    case .scaleTime(let origin, let scale): title.animators[i].importedStart = origin + (start - origin) * scale
-                    case .reverse(let sum): title.animators[i].importedStart = sum - start
-                    default: break
-                    }
-                }
-                var sels = title.animators[i].allSelectors
-                for k in sels.indices { sels[k].traverse(&visit) }
-                title.animators[i].allSelectors = sels
-                if var motion = title.animators[i].cascade {
-                    visit.apply(&motion.progress)
-                    title.animators[i].cascade = motion
-                }
-                title.animators[i].properties.traverse(&visit)
-                if var fx = title.animators[i].letterEffects {
-                    for k in fx.indices { fx[k].traverseParams(&visit) }
-                    title.animators[i].letterEffects = fx
-                }
+                title.animators[i].traverse(&visit)
             }
             // Timeline inventory is read-only. Keep the shared snapshot.
             switch visit.operation {
@@ -253,6 +236,31 @@ extension Layer {
 
 
 // MARK: - Text Studio fields (every Animated value, so keyframe tools see them)
+
+extension TextAnimator {
+    mutating func traverse(_ visit: inout AnimationTraversal) {
+        if let start = importedStart {
+            switch visit.operation {
+            case .shift(let delta): importedStart = start + delta
+            case .scaleTime(let origin, let scale): importedStart = origin + (start - origin) * scale
+            case .reverse(let sum): importedStart = sum - start
+            default: break
+            }
+        }
+        var sels = allSelectors
+        for k in sels.indices { sels[k].traverse(&visit) }
+        allSelectors = sels
+        if var motion = cascade {
+            visit.apply(&motion.progress)
+            cascade = motion
+        }
+        properties.traverse(&visit)
+        if var fx = letterEffects {
+            for k in fx.indices { fx[k].traverseParams(&visit) }
+            letterEffects = fx
+        }
+    }
+}
 
 extension TextSelector {
     mutating func traverse(_ visit: inout AnimationTraversal) {

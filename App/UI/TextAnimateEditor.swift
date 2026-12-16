@@ -8,6 +8,7 @@ struct TextAnimateTab: View {
     var focusAnimator: (UUID) -> Void
     @State private var openID: UUID?
     @State private var splitUnit: TextUnit = .words
+    @State private var showMotionLibrary = false
     @State private var showCounter = false
 
     var body: some View {
@@ -34,6 +35,9 @@ struct TextAnimateTab: View {
                 }
                 .tint(Theme.accentGlow)
                 .padding(.vertical, 6)
+            }
+            .sheet(isPresented: $showMotionLibrary) {
+                TextMotionShelf(state: state) { openID = $0 }
             }
             .onChange(of: openID) { _, id in
                 if let id { focusAnimator(id) }
@@ -107,6 +111,7 @@ struct TextAnimateTab: View {
         HStack(spacing: 8) {
             TSSection(title: "Animators")
             Menu {
+                Button { showMotionLibrary = true } label: { Label("My Motion…", systemImage: "bookmark") }
                 Button { addCascade() } label: { Label("Cascade", systemImage: "textformat.abc") }
                 Divider()
                 ForEach(Array(templates.enumerated()), id: \.offset) { _, tpl in
