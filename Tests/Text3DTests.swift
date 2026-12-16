@@ -95,6 +95,12 @@ final class Text3DTests: XCTestCase {
         guard let r = Renderer.shared, let t3 = Text3DRenderer.shared else { throw XCTSkip("SKIP-GPU") }
         let glyphs = Text3DGlyph.line(text, fontName: "Helvetica-Bold", fontSize: 100, unitsPerPoint: 1.0 / 45)
         XCTAssertFalse(glyphs.isEmpty)
+        let first = try XCTUnwrap(glyphs.first)
+        let mesh = try XCTUnwrap(Text3DMesh.mesh(glyph: first.glyph, fontName: first.fontName,
+                                                 fontSize: first.fontSize, extrusion: options.extrusion.value(at: 0),
+                                                 bevelSize: options.bevelSize.value(at: 0),
+                                                 bevelSegments: options.bevelSegments, profile: options.bevelProfile))
+        XCTAssertFalse(mesh.front.isEmpty)
         var placement = Text3DRenderer.defaultPlacement()
         // Turn the letter so the bevel and sides catch the light.
         let turn = simd_float4x4(simd_quatf(angle: 0.45, axis: SIMD3(0, 1, 0)) * simd_quatf(angle: 0.25, axis: SIMD3(1, 0, 0)))
@@ -107,8 +113,12 @@ final class Text3DTests: XCTestCase {
         let blit = try XCTUnwrap(cb.makeBlitCommandEncoder())
         blit.copy(from: tex, to: read); blit.endEncoding()
         cb.commit(); cb.waitUntilCompleted()
+        XCTAssertEqual(cb.status, .completed, cb.error?.localizedDescription ?? "3D readback failed")
         var bytes = [UInt8](repeating: 0, count: 96 * 96 * 4)
         read.getBytes(&bytes, bytesPerRow: 96 * 4, from: MTLRegionMake2D(0, 0, 96, 96), mipmapLevel: 0)
+        let coverage = stride(from: 3, to: bytes.count, by: 4).filter { bytes[$0] != 0 }.count
+        XCTAssertGreaterThan(coverage, 100, "Missing letter silhouette")
+        XCTAssertLessThan(coverage, 96 * 96, "Expected transparent canvas around the 3D letter")
         return bytes
     }
 

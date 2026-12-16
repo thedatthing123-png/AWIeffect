@@ -297,7 +297,8 @@ final class ModelRenderer {
         pass.colorAttachments[0].storeAction = .store
         pass.depthAttachment.texture = depth
         pass.depthAttachment.loadAction = .clear
-        pass.depthAttachment.clearDepth = 1
+        // Clear to the far plane for SceneKit's active depth comparison.
+        pass.depthAttachment.clearDepth = renderer.usesReverseZ ? 0 : 1
         pass.depthAttachment.storeAction = .dontCare
         renderer.render(atTime: time, viewport: CGRect(x: 0, y: 0, width: width, height: height), commandBuffer: modelBuffer, passDescriptor: pass)
         // The color/depth targets are reused per size; copy into the caller's own texture (pool texture when given)
