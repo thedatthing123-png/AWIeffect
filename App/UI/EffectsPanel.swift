@@ -224,6 +224,10 @@ final class EffectThumbnails {
             morph.params["pairs"] = .choice(3)
             morph.params["bend"] = .number(Animated(-28))
             morph.params["influence"] = .number(Animated(145))
+            // Only the source adjustment contains the composition background.
+            // Use a matching black backing and extend the empty frame edges.
+            p.background = .black
+            morph.params["extend"] = .choice(1)
             morph.params["pinEdges"] = .number(Animated(0))
             morph.params["fit"] = .number(Animated(100))
             let features = [Vec2(-53,-83), Vec2(53,-67), Vec2(-53,83), Vec2(53,83)]

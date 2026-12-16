@@ -699,13 +699,22 @@ final class Renderer {
 
     private func compositeScene(_ source: MTLTexture, layer: Layer, camera: CameraState, time: Double,
                                 renderScale: Double, opacity: Double, comp: MTLTexture, pool: TexturePool,
-                                cb: MTLCommandBuffer) {
+                                cb: MTLCommandBuffer, project: Project, mediaURL: (String) -> URL) {
         var picture = source
         let unit = renderScale * Double(source.height) / Double(comp.height)
         for e in layer.effects where e.isEnabled {
             guard let d = EffectRegistry.definition(e.typeID), !d.isTransformEffect, case .pixels(let run) = d.stage else { continue }
-            picture = run(EffectContext(gpu: fx, cb: cb, input: picture, effect: e, time: time, unit: unit,
-                                        pool: pool, backgroundFollowsArtwork: true))
+            var context = EffectContext(gpu: fx, cb: cb, input: picture, effect: e, time: time, unit: unit,
+                                        pool: pool, backgroundFollowsArtwork: true)
+            if e.typeID == LandmarkMorph.id {
+                guard currentDepth < 8, context.num("progress") > 0,
+                      let destination = LandmarkMorph.destination(e, source: layer, project: project, time: time) else { continue }
+                // The scene has already been projected. Both endpoints must use the same
+                // camera, resolution and screen coordinates, even for a hidden flat layer.
+                context.reference = fullLayer(destination, project: project, time: time, renderScale: unit,
+                                              comp: source, cb: cb, pool: pool, mediaURL: mediaURL)
+            }
+            picture = run(context)
         }
         // Masks cut the surface like any layer: they live in the layer's own plane.
         let modelMasks = layer.masks.filter { $0.mode != .none && !$0.effectsOnly }
@@ -934,7 +943,7 @@ final class Renderer {
                 if let picture = blurred ?? ModelRenderer.shared?.render(options, time: time, width: mw, height: mh, cb: cb,
                                                               pool: pool, placement: placement, mediaURL: mediaURL) {
                     compositeScene(picture, layer: layer, camera: camera, time: time, renderScale: renderScale,
-                                   opacity: opacity, comp: comp, pool: pool, cb: cb)
+                                   opacity: opacity, comp: comp, pool: pool, cb: cb, project: project, mediaURL: mediaURL)
                 }
                 continue
             }
@@ -968,7 +977,7 @@ final class Renderer {
                 if let picture = blurred ?? text3D.render(glyphs: Self.text3DGlyphs(layer, time: time, beats: textBeats), options: options3D,
                                                          time: time, placement: placement, size: shotSize, pool: pool) {
                     compositeScene(picture, layer: layer, camera: camera, time: time, renderScale: renderScale,
-                                   opacity: opacity, comp: comp, pool: pool, cb: cb)
+                                   opacity: opacity, comp: comp, pool: pool, cb: cb, project: project, mediaURL: mediaURL)
                 }
                 continue
             }

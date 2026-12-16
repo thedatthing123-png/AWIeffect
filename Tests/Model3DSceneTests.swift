@@ -30,7 +30,25 @@ final class Model3DSceneTests: XCTestCase {
         return (columns, px)
     }
 
-    /// A flat picture turned 90° is a line. A real object shows its side, which is deep here.
+    func testProjectedModelMorphUsesHiddenArtworkAndKeepsTheSourceIfDeleted() throws {
+        var p = scene()
+        let initial = try litColumns(p)
+        var target = p.makeLayer(name: "Mark", content: .shape(.ellipse), size: Vec2(22, 22))
+        target.fill = Animated(.white)
+        target.transform.position = Animated(Vec2(42, 54))
+        target.isVisible = false
+        var effect = LandmarkMorph.definition.makeInstance()
+        effect.text = ["layer": target.id.uuidString]
+        effect.params["progress"] = .number(Animated(100))
+        p.layers[0].effects = [effect]
+        p.layers.append(target)
+        let pixels = try litColumns(p).pixels
+        XCTAssertGreaterThan(pixels[(54 * 240 + 42) * 4], 220)
+        XCTAssertLessThan(pixels[(120 * 240 + 120) * 4], 10)
+        p.layers.removeLast()
+        XCTAssertEqual(try litColumns(p).count, initial.count)
+    }
+
     func testSceneTargetPreservesCameraAspectAt4K() {
         for (w, h) in [(3840, 2160), (2160, 3840), (1080, 1920), (3072, 3072), (3503, 1181)] {
             let (x, y) = Renderer.sceneTarget(width: w, height: h)
@@ -39,6 +57,7 @@ final class Model3DSceneTests: XCTestCase {
         }
     }
 
+    /// A flat picture turned 90° is a line. A real object shows its side, which is deep here.
     func testTurningAModelShowsItsSideInsteadOfALine() throws {
         let front = try litColumns(scene()).count
         XCTAssertGreaterThan(front, 0, "the model must render")
