@@ -50,7 +50,7 @@ extension AEPImporter {
             guard a.value != b.value, b.time > a.time else { return nil }
             switch a.interpolation {
             case .linear: return .linear
-            case .hold: return .hold
+            case .hold: return a.reversedSegment == true ? .incomingHold : .hold
             case .bezier:
                 let p = a.easeOut, q = b.easeIn
                 if start == a.time && end == b.time { return .cubic(p, q) }
@@ -73,7 +73,9 @@ extension AEPImporter {
             }
             switch sx ?? sy ?? .linear {
             case .linear: break
-            case .hold: track.keyframes[i].interpolation = .hold
+            case .hold, .incomingHold:
+                track.keyframes[i].interpolation = .hold
+                if (sx ?? sy) == .incomingHold { track.keyframes[i].reversedSegment = true }
             case .cubic(let p, let q):
                 track.keyframes[i].interpolation = .bezier
                 track.keyframes[i].easeOut = p

@@ -60,7 +60,7 @@ struct EaseHandle: Codable, Equatable {
 /// segments that actually need two clocks carry this immutable payload.
 final class AxisTiming: Codable, Equatable {
     enum Span: Codable, Equatable {
-        case linear, hold
+        case linear, hold, incomingHold
         case cubic(EaseHandle, EaseHandle)
         case window(EaseHandle, EaseHandle, Double, Double, Double, Double, Double)
 
@@ -70,6 +70,7 @@ final class AxisTiming: Codable, Equatable {
             switch self {
             case .linear: return Double.lerp(a, b, t)
             case .hold: return a
+            case .incomingHold: return b
             case .cubic(let p, let q):
                 return Double.lerp(a, b, BezierTiming.progress(x: t, p1: p, p2: q))
             case let .window(p, q, left, right, low, high, extent):
@@ -409,7 +410,7 @@ struct Animated<Value: Interpolatable>: Codable, Equatable {
         guard span > 0 else { return b.value }
         let x = (time - a.time) / span
         switch a.interpolation {
-        case .hold: return a.reversedSegment == true ? b.value : a.value
+        case .hold: return a.reversedSegment == true && time > a.time ? b.value : a.value
         case .linear:
             guard sceneSmoothing > 0, x > 0, a.reversedSegment != true,
                   a.spatialOut == nil, b.spatialIn == nil, a.axisTiming == nil else { return Self.blend(a, b, x) }

@@ -406,8 +406,11 @@ enum AEPImporter {
         }
         for i in 0..<max(0, a.keyframes.count - 1) {
             let k0 = sourceKeys[i], k1 = sourceKeys[i + 1]
-            if k0.interpolationOut == 3 {
+            if k0.interpolationOut == 3 || k1.interpolationIn == 3 {
+                // An incoming-only hold jumps just after the preceding key.
+                // An outgoing hold keeps the preceding value until the next key.
                 a.keyframes[i].interpolation = .hold
+                if k0.interpolationOut != 3 { a.keyframes[i].reversedSegment = true }
                 continue
             }
             guard k0.interpolationOut == 2 || k1.interpolationIn == 2 else { continue }

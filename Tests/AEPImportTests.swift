@@ -110,6 +110,51 @@ final class AEPImportTests: XCTestCase {
         XCTAssertLessThan(abs(early - k0.value), abs(linearEarly - k0.value))
     }
 
+    func testSourceTimingAcrossWholeCompositions() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "aeTiming24", withExtension: "json"))
+        let values = try JSONDecoder().decode([String: [[Double]]].self, from: Data(contentsOf: url))
+        XCTAssertEqual(values.count, 5)
+        for name in values.keys.sorted() {
+            let frames = try XCTUnwrap(values[name])
+            XCTAssertEqual(frames.count, 240)
+            let tr = try XCTUnwrap(load(name).project.layers.first).transform
+            var peak = 0.0, at = 0
+            for (i, expected) in frames.enumerated() {
+                let t = Double(i) / 24
+                let difference: Double
+                if expected.count == 1 {
+                    difference = abs(tr.opacity.value(at: t) - expected[0])
+                } else {
+                    let p = tr.position.value(at: t)
+                    difference = max(abs(p.x - expected[0]), abs(p.y - expected[1]))
+                }
+                XCTAssertTrue(difference.isFinite)
+                if difference > peak { peak = difference; at = i }
+            }
+            let tolerance = name == "keyframe_HOLD" ? 0.0 : (frames.first?.count == 1 ? 0.01 : 0.15)
+            XCTAssertLessThanOrEqual(peak, tolerance, "\(name) worst frame \(at)")
+        }
+    }
+
+    func testIncomingHoldSurvivesSplitAxesSaveAndReverse() throws {
+        let x = try XCTUnwrap(load("keyframe_HOLD").project.layers.first).transform.opacity
+        var y = Animated(0.0)
+        y.keyframes = [Keyframe(time: 0, value: 0), Keyframe(time: 1, value: 20),
+                       Keyframe(time: 4, value: 80)]
+        let joined = AEPImporter.combinedAxes(x, y)
+        let data = try JSONEncoder().encode(joined)
+        var reversed = try JSONDecoder().decode(Animated<Vec2>.self, from: data)
+        reversed.reverseKeys(around: 4)
+        for frame in 0...96 {
+            let t = Double(frame) / 24
+            let expected = frame == 0 || frame == 96 ? 100.0 : 0.0
+            for p in [joined.value(at: t), reversed.value(at: 4 - t)] {
+                XCTAssertEqual(p.x, expected)
+                XCTAssertEqual(p.y, y.value(at: t), accuracy: 1e-8)
+            }
+        }
+    }
+
     func testImportedSpatialArcMatchesAfterEffectsFrameSamples() throws {
         let position = try load("keyframe_spatial_bezier_arc").project.layers[0].transform.position
         XCTAssertEqual(position.keyframeTimes, [0, 5])
