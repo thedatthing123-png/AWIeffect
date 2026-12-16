@@ -523,10 +523,12 @@ final class TextEngine {
             }
             let lastRank = staggerRanks.values.max() ?? 0
             let cascade = a.cascade?.poses(a, layout: layout, time: sampleTime)
+            if let cascade, cascade.allSatisfy({ $0.travel == 0 && $0.turn == 0 && $0.size == 0 }) { continue }
+            let weights = selectionWeights(a, layout: layout, time: sampleTime, beats: beats)
             for (gi, g) in layout.glyphs.enumerated() {
                 let pose = cascade?[gi] ?? .entry
                 if pose.travel == 0 && pose.turn == 0 && pose.size == 0 { continue }
-                let weight = selection(a, glyph: g, layout: layout, time: sampleTime, beats: beats)
+                let weight = weights[gi]
                 if weight == 0 || !weight.isFinite { continue }
                 let amt = weight * pose.travel
                 let turnAmount = weight * pose.turn
@@ -963,8 +965,8 @@ extension Renderer {
         let fxWeights: [[Double]] = fxAnimators.map { a in
             let sampleTime = a.importedStart.map { $0 + (time - $0) * (text.importedAnimationSpeed ?? 1) } ?? time
             let poses = a.cascade?.poses(a, layout: lay, time: sampleTime)
-            return lay.glyphs.enumerated().map { index, glyph in
-                let weight = TextEngine.selection(a, glyph: glyph, layout: lay, time: sampleTime, beats: beats)
+            let weights = TextEngine.selectionWeights(a, layout: lay, time: sampleTime, beats: beats)
+            return weights.enumerated().map { index, weight in
                 return min(1, max(0, weight * (poses?[index].travel ?? 1)))
             }
         }

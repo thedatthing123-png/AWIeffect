@@ -5,6 +5,104 @@ import simd
 
 /// Text Studio Part 1: ids, migration, selectors, animated bounds, style stack, real per-letter 3D.
 final class TextStudioEngineTests: XCTestCase {
+    func testCascadeEditableTitleRoundTripAndMovie() async throws {
+        guard Renderer.shared != nil else { throw XCTSkip("SKIP-GPU: no Metal device") }
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let store = ProjectStore(root: root)
+        let review = URL(fileURLWithPath: "/tmp/awi-authoring/cascade", isDirectory: true)
+        try fm.createDirectory(at: review, withIntermediateDirectories: true)
+        let ivory = RGBA(1, 0.976, 0.863)
+        let lime = RGBA(0.82, 1, 0.21)
+        var p = Project.new(name: "Afterimage", width: 1080, height: 1352, fps: 60,
+                            duration: 3.6, background: RGBA(0.107, 0.122, 0.71))
+        for (row, word) in ["AFTER", "IMAGE"].enumerated() {
+            let sign = row == 0 ? 1.0 : -1.0
+            let start = row == 0 ? 0.10 : 0.45
+            var l = p.makeLayer(name: word, content: .text, size: Vec2(940, 380))
+            l.transform.position = Animated(Vec2(540, 676 - sign * 129))
+            var t = TextData(string: word, fontName: "HelveticaNeue-CondensedBlack", fontSize: 332)
+            t.tracking = Animated(-8)
+            t.fill = Animated(row == 0 ? ivory : lime)
+            var enter = TextCascade.make(start: start, end: start + 1.20)
+            enter.name = "Counterturn"
+            enter.properties.position = Animated(Vec2(272 * sign, 305 * sign))
+            enter.properties.rotation = Animated(108 * sign)
+            enter.properties.rotationY = Animated(56 * sign)
+            enter.cascade?.order = row == 0 ? .forward : .reverse
+            enter.cascade?.spread = 56
+            enter.cascade?.bounce = row == 0 ? 18 : 28
+            var leave = TextCascade.make(start: 2.35 + start, end: 3.55)
+            leave.name = "Split away"
+            leave.cascade?.exit = true
+            leave.cascade?.bounce = 0
+            leave.cascade?.order = .centerOut
+            leave.properties.rotation = Animated(-18 * sign)
+            leave.properties.position = Animated(Vec2(36 * sign, -612 * sign))
+            t.ensureCharIDs()
+            t.animators = [enter, leave]
+            l.text = t
+            p.layers.append(l)
+        }
+        for (i, credit) in ["01   /   PERSISTENCE OF VISION", "A F T E R I M A G E     +     60 HZ"].enumerated() {
+            var l = p.makeLayer(name: credit, content: .text, size: Vec2(950, 70))
+            let y = i == 0 ? 118.0 : 1234.0
+            let x = i == 0 ? 438.0 : 642.0
+            var pos = Animated(Vec2(x, y))
+            pos.insertKeyframe(Keyframe(time: 0, value: Vec2(x, y)))
+            pos.insertKeyframe(Keyframe(time: 3.6, value: Vec2(1080 - x, y)))
+            l.transform.position = pos
+            var t = TextData(string: credit, fontName: "Menlo-Bold", fontSize: 23)
+            t.tracking = Animated(2)
+            t.fill = Animated(ivory)
+            l.text = t
+            p.layers.append(l)
+        }
+        let package = try ProjectPackage.export(p, store: store)
+        defer { try? fm.removeItem(at: package) }
+        let bytes = try Data(contentsOf: package)
+        let opened = try ProjectPackage.importPackage(bytes, store: store)
+        XCTAssertEqual(opened.layers.first?.text?.animators, p.layers.first?.text?.animators)
+        try bytes.write(to: review.appendingPathComponent("Afterimage.awi"), options: .atomic)
+        let settings = ExportSettings(scale: 0.5, format: .mp4, bitrateMbps: 10)
+        let movie = try await Exporter().export(project: opened, settings: settings,
+                                                 mediaURL: { URL(fileURLWithPath: $0) }) { _ in }
+        defer { try? fm.removeItem(at: movie) }
+        let output = try Data(contentsOf: movie)
+        XCTAssertGreaterThan(output.count, 9000)
+        try output.write(to: review.appendingPathComponent("Afterimage.mp4"), options: .atomic)
+    }
+
+    func testBatchedSelectionMatchesIndividualGlyphs() {
+        var text = TextData(string: "GO NORTH\nONE TWO THREE", fontSize: 54)
+        text.ensureCharIDs()
+        let layout = TextEngine.shared.layout(text, time: 0)
+        let beats = [0.3, 0.6]
+        for unit in TextUnit.allCases {
+            for kind in SelectorKind.allCases {
+                var a = TextAnimator(name: "Study")
+                a.selector.basedOn = unit
+                a.selector.randomize = true
+                a.selector.start = Animated(12.0)
+                a.selector.end = Animated(68.0)
+                a.selector.seed = -14
+                var s = TextSelector()
+                s.basedOn = unit
+                s.kind = kind
+                s.mode = .intersect
+                var exact = TextSelector()
+                exact.targetIDs = Array(text.resolvedCharIDs.prefix(3))
+                exact.amount = Animated(60.0)
+                exact.mode = .subtract
+                a.selectors = [s, exact]
+                let fast = TextEngine.selectionWeights(a, layout: layout, time: 0.32, beats: beats)
+                let individually = layout.glyphs.map { TextEngine.selection(a, glyph: $0, layout: layout, time: 0.32, beats: beats) }
+                XCTAssertEqual(fast, individually)
+            }
+        }
+    }
+
     func testCascadePosesAt60HzAnd3DReopen() throws {
         var text = TextData(string: "FREE", fontSize: 60)
         text.ensureCharIDs()

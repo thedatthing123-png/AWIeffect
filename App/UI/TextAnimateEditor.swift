@@ -337,7 +337,7 @@ struct AnimatorEditor: View {
         let graphKeys = keys.filter { $0.isAnimated(animator.properties) }
         if !keys.isEmpty {
             HStack(spacing: 6) {
-                TSButton(title: "Key All", icon: "diamond.fill") {
+                TSButton(title: animator.cascade == nil ? "Key All" : "Key Pose", icon: "diamond.fill") {
                     let time = state.currentTime
                     state.editText("Key Animator Properties") { text in
                         guard let index = TextStudioLogic.index(text, animatorID) else { return }
@@ -345,7 +345,7 @@ struct AnimatorEditor: View {
                     }
                 }
                 .accessibilityIdentifier("text-animator-key-all")
-                TSButton(title: "Animator Graph", icon: "point.topleft.down.curvedto.point.bottomright.up") {
+                TSButton(title: animator.cascade == nil ? "Animator Graph" : "Pose Graph", icon: "point.topleft.down.curvedto.point.bottomright.up") {
                     state.openInspectorGraph(.text(animatorID, graphKeys.map { .property($0) }))
                 }
                 .disabled(graphKeys.isEmpty)
