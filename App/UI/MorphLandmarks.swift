@@ -79,6 +79,7 @@ private struct MorphPairEditor: View {
                 Button("Done") { dismiss() }.frame(minHeight: 44)
             }
             if let e = state.selectedLayer?.effects.first(where: { $0.id == effectID }) {
+                let active = EffectStackR4.resolved(e, at: state.currentTime) ?? e
                 Picker("Frame", selection: $target) {
                     Text("From").tag(false)
                     Text("To").tag(true)
@@ -92,7 +93,7 @@ private struct MorphPairEditor: View {
                         ZStack(alignment: .topLeading) {
                             Image(uiImage: stills[target ? 1 : 0]).resizable()
                                 .frame(width: sz.width, height: sz.height)
-                            ForEach(0..<LandmarkMorph.count(e), id: \.self) { i in
+                            ForEach(0..<LandmarkMorph.count(active), id: \.self) { i in
                                 marker(e, i, Double(scale))
                             }
                         }
@@ -107,9 +108,9 @@ private struct MorphPairEditor: View {
                     Text("Preview unavailable. You can still set each pair by percentage in Effects.")
                 } else { ProgressView().frame(maxHeight: .infinity) }
                 Text(target ? "Place the same feature on the destination. Select another number for the next pair." :
-                        "Tap or drag to mark a feature. Switch to To and mark where it lands.")
+                        "Mark a feature here. Tap To, then mark where it lands.")
                     .font(.subheadline).foregroundStyle(Theme.textDim)
-                MorphPairBar(count: LandmarkMorph.count(e), selected: $selected)
+                MorphPairBar(count: LandmarkMorph.count(active), selected: $selected)
             }
         }
         .padding().preferredColorScheme(.dark)

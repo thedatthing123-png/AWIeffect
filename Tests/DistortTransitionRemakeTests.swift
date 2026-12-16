@@ -190,6 +190,31 @@ final class DistortTransitionRemakeTests: XCTestCase {
         XCTAssertEqual(try render(r, p, t: 0.5), a)
     }
 
+    func testMorphPreviewUsesLiveLandmarksAndSurvivesReopen() throws {
+        let r = try renderer()
+        let def = try XCTUnwrap(EffectRegistry.definition(LandmarkMorph.id))
+        var project = EffectThumbnails.previewProject(effect: EffectThumbnails.showcase(def))
+        EffectThumbnails.animateReveal(&project, definition: def)
+        let reopened = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(project))
+        let start = try render(r, reopened, t: 0.1)
+        let mid = try render(r, reopened, t: 0.64)
+        let end = try render(r, reopened, t: 1.2)
+        XCTAssertGreaterThan(diff(start, mid), 2)
+        XCTAssertGreaterThan(diff(mid, end), 2)
+        var loose = reopened
+        num(&loose.layers[0].effects[0], "fit", 0)
+        XCTAssertGreaterThan(diff(mid, try render(r, loose, t: 0.64)), 0.4)
+        XCTAssertEqual(mid, try render(r, reopened, t: 0.64))
+        let folder = URL(fileURLWithPath: "/tmp/awi-authoring/morph", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for frame in 0...6 {
+            let time = 0.1 + Double(frame) * 13 / 72
+            let image = try XCTUnwrap(r.renderImage(project: reopened, time: time, maxDimension: 360,
+                                                    mediaURL: { URL(fileURLWithPath: $0) }))
+            try XCTUnwrap(image.pngData()).write(to: folder.appendingPathComponent("turn-\(frame).png"))
+        }
+    }
+
     func testMorphDestinationGuardsAndLocalLayerBounds() throws {
         let r = try renderer()
         var p = Project.new(name: "Local", width: 160, height: 100, fps: 60, duration: 2, background: .black)

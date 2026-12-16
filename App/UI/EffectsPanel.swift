@@ -200,6 +200,45 @@ final class EffectThumbnails {
         var p = Project.new(name: "thumb", width: 360, height: 360, fps: 30, duration: 2, background: RGBA(0.05, 0.04, 0.08))
         var l = p.makeLayer(name: "img", content: .image(fileName: "preview", pixelWidth: 720, pixelHeight: 720), size: Vec2(720, 720))
         l.transform.scale = Animated(Vec2(50, 50))
+        if var morph = effect, morph.typeID == LandmarkMorph.id {
+            // Two real title layers demonstrate curved travel and local rotation.
+            // Link the hidden endpoint only in the disposable preview project.
+            let turn = 24.0
+            let radians = turn * Double.pi / 180
+            let offset = Vec2(45, -32)
+            var source = p.makeLayer(name: "Ink", content: .text, size: Vec2(260, 300))
+            source.transform.position = Animated(p.center - offset)
+            source.transform.rotation = Animated(-turn)
+            var face = TextData(string: "R", fontName: "HelveticaNeue-CondensedBlack", fontSize: 304)
+            face.fill = Animated(RGBA(1, 0.44, 0.24))
+            source.text = face
+            var target = source
+            target.id = UUID()
+            target.name = "Print"
+            target.isVisible = false
+            target.transform.position = Animated(p.center + offset)
+            target.transform.rotation = Animated(turn)
+            face.fill = Animated(RGBA(0.29, 0.89, 0.98))
+            target.text = face
+            morph.text = ["layer": target.id.uuidString]
+            morph.params["pairs"] = .choice(3)
+            morph.params["bend"] = .number(Animated(-28))
+            morph.params["influence"] = .number(Animated(145))
+            morph.params["pinEdges"] = .number(Animated(0))
+            morph.params["fit"] = .number(Animated(100))
+            let features = [Vec2(-53,-83), Vec2(53,-67), Vec2(-53,83), Vec2(53,83)]
+            for (i, q) in features.enumerated() {
+                for (prefix, sign) in [("from", -1.0), ("to", 1.0)] {
+                    let x = q.x * cos(radians) - sign * q.y * sin(radians) + sign * offset.x
+                    let y = q.y * cos(radians) + sign * q.x * sin(radians) + sign * offset.y
+                    morph.params[prefix + String(i)] = .point(Animated(Vec2(0.5 + x / 360, 0.5 + y / 360)))
+                }
+            }
+            var composite = p.makeLayer(name: "Morph", content: .adjustment, size: Vec2(360, 360))
+            composite.effects = [morph]
+            p.layers = [composite, source, target]
+            return p
+        }
         if effect?.typeID == "awi.edgeCurrent" || effect?.typeID == "awi.volumetricBacklight" {
             let current = effect?.typeID == "awi.edgeCurrent"
             l.content = .text
@@ -568,7 +607,7 @@ struct EffectsPanel: View {
                     if version == 0 { return ["size", "angle", "color", "version"].contains(pd.id) }
                     return pd.id != (version == 2 ? "size" : "amount")
                 }) { pd in ParamRow(state: state, effect: e, def: pd) }
-                if def.id == LandmarkMorph.id { MorphLandmarks(state: state, effect: e).id(e.id) }
+                if def.id == LandmarkMorph.id { MorphLandmarks(state: state, effect: shown).id(e.id) }
                 if def.id != EffectRegistry.grade.id && (e.imported == nil || e.params[EffectStackR4.mixKey] != nil) { mixRow(e) }
             }
         }

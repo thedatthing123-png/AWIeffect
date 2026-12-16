@@ -8,7 +8,7 @@ enum LandmarkMorph {
         Vec2(0.25, 0.55), Vec2(0.75, 0.55), Vec2(0.36, 0.79), Vec2(0.64, 0.79)
     ]
 
-    static func count(_ e: EffectInstance) -> Int { min(initial.count, max(1, e.choice("pairs") + 1)) }
+    static func count(_ e: EffectInstance) -> Int { 1 + min(initial.count - 1, max(0, e.choice("pairs"))) }
 
     static func destination(_ e: EffectInstance, source: Layer, project: Project, time: Double) -> Layer? {
         guard let raw = e.text?["layer"], let id = UUID(uuidString: raw), id != source.id,
@@ -38,6 +38,7 @@ enum LandmarkMorph {
             .choice("pairs", "Landmarks", (1...initial.count).map { String($0) }, 2),
             .number("bend", "Arc", 0, -100, 100, unit: "%"),
             .number("influence", "Reach", 38, 2, 150, unit: "%"),
+            .number("fit", "Follow Turn & Scale", 90, 0, 100, unit: "%"),
             .number("pinEdges", "Hold Edges", 65, 0, 100, unit: "%"),
             .number("blend", "Blend Span", 80, 1, 100, unit: "%"),
             .number("bias", "Blend Center", 50, 1, 99, unit: "%"),
@@ -79,6 +80,7 @@ enum LandmarkMorph {
             p.a = SIMD4(Float(t), Float(v * v * (3 - 2 * v)), Float(ctx.num("bend") * 0.01), Float(ctx.num("pinEdges") * 0.01))
             p.b = SIMD4(Float(origin.x), Float(origin.y), Float(size.x), Float(size.y))
             p.c.x = Float(max(1, min(size.x, size.y) * ctx.num("influence") * 0.01))
+            p.c.y = Float(ctx.num("fit") * 0.01)
             p.i.x = UInt32(n)
             p.i.y = ctx.effect.choice("extend") == 1 ? 1 : 0
             let out = ctx.temp()

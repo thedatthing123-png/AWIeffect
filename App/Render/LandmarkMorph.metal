@@ -21,19 +21,38 @@ kernel void fxLandmarkMorph(texture2d<float, access::sample> source [[texture(0)
     float edge = max(0.f, min(inset.x, inset.y));
     float fringe = reach / max(1.f, edge);
     float weight = 1.f + p.a.w * fringe * fringe * fringe * fringe;
-    float4 offsets = 0.f;
+    float sum = 0.f, variance = 0.f;
+    float2 mean = 0.f;
+    float4 offset = 0.f, covariance = 0.f;
     for (uint i = 0; i < min(p.i.x, 8u); ++i) {
         float4 ab = pairs[i];
         float2 d = ab.zw - ab.xy;
         float2 mid = mix(ab.xy, ab.zw, p.a.x) +
                      float2(-d.y, d.x) * (p.a.z * 2.f * p.a.x * (1.f - p.a.x));
-        float2 r = xy - mid;
-        float w = reach * reach / (dot(r, r) + 0.0625f);
+        float2 relative = mid - xy;
+        float w = reach * reach / (dot(relative, relative) + 0.0625f);
         w *= w;
-        weight += w;
-        offsets += (ab - mid.xyxy) * w;
+        // Weighted online covariance. Subtracting large sums of squares is
+        // unstable within a fraction of a pixel of a pin, especially at 4K.
+        float2 delta = relative - mean;
+        float4 shift = ab - mid.xyxy - offset;
+        float ratio = w / (sum + w);
+        float crossWeight = sum * ratio;
+        variance += crossWeight * dot(delta, delta);
+        float2 perp = float2(-delta.y, delta.x);
+        covariance += crossWeight * float4(dot(delta, shift.xy), dot(perp, shift.xy),
+                                           dot(delta, shift.zw), dot(perp, shift.zw));
+        mean += ratio * delta;
+        offset += ratio * shift;
+        sum += w;
     }
-    float4 coords = xy.xyxy + offsets / weight;
+    // Fit a local turn and scale around the centroid of matching features.
+    // Degenerate pairs revert to translation. Limit extreme stretch at folds.
+    float4 c = covariance / max(variance, 1e-6f);
+    c.xy *= min(1.f, 3.f / max(length(c.xy), 1e-6f));
+    c.zw *= min(1.f, 3.f / max(length(c.zw), 1e-6f));
+    float4 correction = c.xxzz * mean.xyxy + c.yyww * float4(-mean.y,mean.x,-mean.y,mean.x);
+    float4 coords = xy.xyxy + (offset - p.c.y * correction) * (sum / (sum + weight));
     float4 a, b;
     if (p.i.y) {
         float2 lo = p.b.xy + 0.5f, hi = max(lo, p.b.xy + p.b.zw - 0.5f);
