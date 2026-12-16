@@ -529,6 +529,37 @@ final class AEPImportTests: XCTestCase {
         XCTAssertEqual(missing.imported?.support, .unavailable)
     }
 
+    func testTextCoordinatesAndFontReferencesSurviveReopening() throws {
+        let layers = try load("text_ink").project.layers
+        func document(_ name: String) throws -> TextData {
+            let t = try XCTUnwrap(layers.first { $0.name == name }?.text, name)
+            let copy = try JSONDecoder().decode(TextData.self, from: JSONEncoder().encode(t))
+            XCTAssertEqual(copy.importedFontReference, t.importedFontReference)
+            XCTAssertEqual(copy.importedBaseline, Vec2.zero)
+            return copy
+        }
+        let left = try document("Hello_36")
+        XCTAssertEqual(left.alignment, .left)
+        XCTAssertEqual(try document("Hello_36_center").alignment, .center)
+        XCTAssertEqual(try document("Hello_36_right").alignment, .right)
+        XCTAssertEqual(try document("Hello_36_track100").tracking.staticValue, 3.6, accuracy: 0.0001)
+        let layout = TextEngine.shared.layout(left, time: 0)
+        XCTAssertEqual(try XCTUnwrap(layout.glyphs.first).origin.y, 0, accuracy: 0.001)
+        var native = left
+        native.importedBaseline = nil
+        let centered = TextEngine.shared.layout(native, time: 0)
+        XCTAssertGreaterThan(try XCTUnwrap(centered.glyphs.first).origin.y, 0)
+        for (name, line) in [("two_lines_36", 43.2), ("two_lines_lead50", 50.0)] {
+            let layout = TextEngine.shared.layout(try document(name), time: 0)
+            let next = try XCTUnwrap(layout.glyphs.first { $0.lineIndex == 1 })
+            XCTAssertEqual(next.origin.y, line, accuracy: 0.001)
+        }
+        let main = try AEPImporter.load(url: fixture("text_ink"), compName: "PROBE_MAIN").project
+        let box = try XCTUnwrap(main.layers.first { $0.name == "text_box" }?.text)
+        XCTAssertEqual(box.boxWidth, 220)
+        XCTAssertEqual(try XCTUnwrap(box.importedBaseline).y, -44.44031, accuracy: 0.001)
+    }
+
     func testTextImportsStringNotFontName() throws {
         let layers = try load("text_ink").project.layers
         let hello = try XCTUnwrap(layers.first { $0.name == "ArialMT_Hello" })

@@ -85,6 +85,9 @@ struct TextData: Codable, Equatable {
     var animators: [TextAnimator] = []
     var importedAnimationSpeed: Double? = nil
     var importedFontReference: String? = nil
+    /// AE point text uses the first baseline, paragraph text its box offset.
+    /// A nil value leaves native text and existing projects center-pivoted.
+    var importedBaseline: Vec2? = nil
     /// Offset slides letters along the selected guide. Older projects default to their first mask.
     var onPath: Bool? = nil
     var pathMaskID: UUID? = nil
@@ -124,7 +127,7 @@ struct TextData: Codable, Equatable {
     var text3DPremadeBackups: [Text3DPremadeBackup]? = nil
 
     enum CodingKeys: String, CodingKey {
-        case string, fontName, fontCues, fontAxes, fontSize, fill, tracking, lineSpacing, alignment, colorSpans, animators, onPath, pathMaskID, pathOffset, pathReversed, pathAlignment, pathUpright, pathLoop, pathLift, pathTurn, letterRepeat, importedAnimationSpeed, importedFontReference
+        case string, fontName, fontCues, fontAxes, fontSize, fill, tracking, lineSpacing, alignment, colorSpans, animators, onPath, pathMaskID, pathOffset, pathReversed, pathAlignment, pathUpright, pathLoop, pathLift, pathTurn, letterRepeat, importedAnimationSpeed, importedFontReference, importedBaseline
         case counter, outline, spacingAnchor, style, charIDs, nextCharID, charStyles, boxWidth, autoFit, vertical, baselineShift, text3D, text3DGroup, text3DPremadeBackups
     }
 
@@ -170,6 +173,8 @@ extension TextData {
         colorSpans = try c.decodeIfPresent([TextColorSpan].self, forKey: .colorSpans) ?? []
         animators = try c.decodeIfPresent([TextAnimator].self, forKey: .animators) ?? []
         importedAnimationSpeed = try c.decodeIfPresent(Double.self, forKey: .importedAnimationSpeed)
+        importedFontReference = try c.decodeIfPresent(String.self, forKey: .importedFontReference)
+        importedBaseline = try c.decodeIfPresent(Vec2.self, forKey: .importedBaseline)
         onPath = try c.decodeIfPresent(Bool.self, forKey: .onPath)
         pathMaskID = try c.decodeIfPresent(UUID.self, forKey: .pathMaskID)
         pathOffset = try c.decodeIfPresent(Animated<Double>.self, forKey: .pathOffset)

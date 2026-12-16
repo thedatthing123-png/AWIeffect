@@ -156,6 +156,7 @@ final class TextEngine {
         let spacing = t.lineSpacing.value(at: time)
         var key = "\(t.string)|\(t.fontName)|\(t.fontSize)|\(tracking)|\(spacing)|\(t.alignment.rawValue)|\(t.spacingAnchor ?? -1)"
         key += "|\(t.boxWidth ?? -1)|\(t.autoFit == true)|\(t.vertical == true)"
+        if let origin = t.importedBaseline { key += "|ae-origin=\(origin.x),\(origin.y)" }
         if !coordinates.isEmpty { key += "|axes=" + EditableFontAxis.key(coordinates) }
         let ids = t.resolvedCharIDs
         if let cs = t.charStyles, !cs.isEmpty {
@@ -237,7 +238,7 @@ final class TextEngine {
             wordIdx[i] = max(0, word)
         }
         let ascent = Double(CTFontGetAscent(font)), descent = Double(CTFontGetDescent(font))
-        let lineHeight = (ascent + descent) * spacing
+        let lineHeight = (t.importedBaseline == nil ? (ascent + descent) : t.fontSize * sizeScale) * spacing
 
         if t.vertical == true {
             return verticalLayout(t, chars: chars, styleAt: styleAt, fontFor: fontFor, font: font, size: size,
@@ -308,6 +309,7 @@ final class TextEngine {
                         x0 = -w0 * al - (width - w0) * Double(anchor) / 2
                     }
                 }
+                x0 += t.importedBaseline?.x ?? 0
                 lineX0.append(x0)
                 let baseline = Double(lineIndex) * lineHeight
                 for run in (CTLineGetGlyphRuns(line) as? [CTRun]) ?? [] {
@@ -349,7 +351,7 @@ final class TextEngine {
         // Visual center: halfway between the first line's cap height and the last baseline, so the letters sit
         // on the pivot (the ascent/descent box put them noticeably above it).
         let capHeight = Double(CTFontGetCapHeight(font))
-        let shiftY = -(-capHeight + totalH) / 2
+        let shiftY = t.importedBaseline?.y ?? ((capHeight - totalH) / 2)
         for i in glyphs.indices {
             glyphs[i].center.y += shiftY
             glyphs[i].origin.y += shiftY
@@ -357,8 +359,9 @@ final class TextEngine {
         let maxW = lineWidths.max() ?? 0
         let bounds: CGRect
         if hasBox {
-            let lo = min(-box / 2, zip(lineX0, lineWidths).map { $0.0 }.min() ?? 0)
-            let hi = max(box / 2, zip(lineX0, lineWidths).map { $0.0 + $0.1 }.max() ?? 0)
+            let boxCenter = t.importedBaseline?.x ?? 0
+            let lo = min(boxCenter - box / 2, zip(lineX0, lineWidths).map { $0.0 }.min() ?? 0)
+            let hi = max(boxCenter + box / 2, zip(lineX0, lineWidths).map { $0.0 + $0.1 }.max() ?? 0)
             bounds = CGRect(x: lo, y: top + shiftY, width: max(1, hi - lo), height: max(1, bottom - top))
         } else {
             let bx: Double = t.alignment == .left ? 0 : (t.alignment == .center ? -maxW / 2 : -maxW)

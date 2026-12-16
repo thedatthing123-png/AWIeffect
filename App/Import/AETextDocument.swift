@@ -8,6 +8,11 @@ struct AETextDocument {
     var fill: RGBA?
     var stroke: RGBA?
     var strokeWidth: Double?
+    var alignment: TextAlignment?
+    var tracking: Double?
+    var leading: Double?
+    var boxWidth: Double?
+    var baseline: Vec2?
 
     static func read(_ bytes: [UInt8]) -> AETextDocument? {
         guard !bytes.isEmpty, bytes.count <= 4_194_304 else { return nil }
@@ -62,6 +67,45 @@ struct AETextDocument {
               style + 2 < tokens.count, tokens[style+1] == "/1" else { return document }
         if let font = Int(tokens[style]), fonts.indices.contains(font) { document.font = fonts[font] }
         if let size = Double(tokens[style+2]), (0.1...4096).contains(size) { document.size = size }
+        // Match only the first active paragraph and character run. Defaults
+        // and unused style sheets can contain identical numbered keys.
+        func numeric(_ index: Int) -> Double? {
+            guard tokens.indices.contains(index), let v = Double(tokens[index]), v.isFinite else { return nil }
+            return v
+        }
+        if let paragraph = match(["/0","[","<<","/0","<<","/0","<<","/0","()","/5","<<","/0"],
+                                 from: start, before: style), paragraph < style {
+            switch tokens[paragraph] {
+            case "0": document.alignment = .left
+            case "1": document.alignment = .right
+            case "2": document.alignment = .center
+            default: break
+            }
+            if let auto = match(["/7"], from: paragraph, before: min(style, paragraph + 18)),
+               let amount = numeric(auto), (0.1...10).contains(amount), let size = document.size {
+                document.leading = amount * size
+            }
+        }
+        let runEnd = min(style + 24, tokens.count)
+        if let at = match(["/4","false","/5"], from: style, before: runEnd),
+           let value = numeric(at), (0.1...8192).contains(value) { document.leading = value }
+        if let at = match(["/8"], from: style, before: runEnd),
+           let value = numeric(at), abs(value) <= 10000, let size = document.size {
+            document.tracking = value * size / 1000
+        }
+        if let frame = match(["/99","/F","/10","0"], from: style, before: tokens.count) {
+            if let box = match(["/0","<<","/0","["], from: frame, before: min(frame + 4, tokens.count)),
+               let x = numeric(box), let y = numeric(box + 1),
+               let rect = match(["]",">>","/1","["], from: box + 2, before: min(box + 6, tokens.count)),
+               let left = numeric(rect), let right = numeric(rect + 2), (1...32768).contains(right - left),
+               let line = match(["/99","/L","/10"], from: rect, before: min(rect + 96, tokens.count)),
+               let offset = numeric(line), abs(x) < 1e6, abs(y) < 1e6, abs(offset) < 1e6 {
+                document.boxWidth = right - left
+                document.baseline = Vec2(x + (left + right) * 0.5, y + offset)
+            } else if frame < tokens.count, tokens[frame] == "/5" {
+                document.baseline = .zero
+            }
+        }
         let end = match([">>",">>",">>","/1"], from: style, before: tokens.count) ?? min(tokens.count,style+400)
         func color(_ key: String) -> RGBA? {
             guard let paint = match([key,"<<","/99","/SimplePaint","/0","<<","/0","1","/1","["], from: style, before: end),

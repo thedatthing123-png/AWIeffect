@@ -56,6 +56,12 @@ For the intended controls see Adobe's [Generate effects](https://helpx.adobe.com
 - In the existing Yuta fixture, 13 transforms contain independent X and Y keys and a combined fallback. The importer reads the dimension switch. For an older file without a flag record it checks the fallback at its keys before choosing the split clocks. Combined spatial paths keep their original tangents. Scale uses signed per-axis velocities in the original fractional units. The split-clock test compares each channel and the reversed editable curve at 241 times per transform. This checks timing against the stored tracks. It still needs a rendered After Effects reference to prove the final composite.
 - XML rectangles, round rectangles and circles with omitted sizes start with 100-unit half-extents before the layer transform. The local reference definitions supply the defaults. The 124-layer project contains 61 such rectangles. Import a fresh copy to see corrected bounds. Existing saved layer transforms are left alone.
 
+## Text position and spacing
+
+On a fresh AEP import, supported point text is laid out from the first line's baseline. Paragraph text uses the saved box width, origin and first-line offset. Tracking converts from thousandths of the font size to pixels. Leading uses either the saved distance or the paragraph multiplier. The font reference survives saving even if the system substitutes the font. An imported animation's speed pivot follows the layer in-point after stretch. Native and previously centered layers retain their layout.
+
+The standalone reader check used 35 first documents from the local AEP fixtures. In `text_ink.aep`, compare `Hello_36`, `Hello_36_center` and `Hello_36_right` at position (200, 300). Check 3.6 px tracking, 43.2 and 50 px baseline spacing, then the 220 px box in PROBE_MAIN. This covers the first paragraph style and character run. Mixed formatting, vertical text, overset text, font substitution and line-break parity need separate inspection.
+
 ## Frame comparison
 
 Run `python scripts/compare_exports.py source.mov app.mov --report comparison.json` for matching SDR renders. Use a fresh output path. Provide straight-alpha content, matching color settings, the same display orientation and raster, and identical start times. For lossy proxies, state the chosen tolerance in code levels with `--tolerance N`. For lossless reference frames keep the default zero.

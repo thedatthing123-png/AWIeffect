@@ -180,7 +180,8 @@ enum AEPImporter {
             // AE stores a child relative to its parent's layer origin. The editor stores it
             // relative to the parent's anchor. 3D cameras/lights have no layer-sized origin.
             guard parent.content != .camera, parent.content != .light else { continue }
-            let size = parent.shapeContents == nil ? parent.size.staticValue * 0.5 : Vec2.zero
+            let usesSourceOrigin = parent.shapeContents != nil || parent.text?.importedBaseline != nil
+            let size = usesSourceOrigin ? Vec2.zero : parent.size.staticValue * 0.5
             let anchor = parent.transform.anchor
             func relativeToAnchor(_ source: Animated<Vec2>) -> Animated<Vec2> {
                 let origin = anchor.staticValue + size
@@ -599,6 +600,13 @@ enum AEPImporter {
                 t.importedFontReference = f
                 t.fontName = UIFont(name: f, size: 12)?.fontName ?? "Helvetica"
             }
+            if let document = textDocument, let baseline = document.baseline {
+                t.importedBaseline = baseline
+                t.alignment = document.alignment ?? .left
+                t.boxWidth = document.boxWidth
+                t.tracking = Animated(document.tracking ?? 0)
+                t.lineSpacing = Animated(document.leading.map { $0 / t.fontSize } ?? 1.2)
+            }
             t.fill = Animated(textDocument?.fill ?? .white)
             if let document = textDocument, let width = document.strokeWidth, let paint = document.stroke {
                 if document.fill == nil {
@@ -616,7 +624,8 @@ enum AEPImporter {
             }
             t.animators = TextAnimatorImport.animators(in: tree, timebase: comp.timebase, layerStart: start).map {
                 var animator = $0
-                animator.importedStart = layer.inPoint
+                // The traversal later maps this from layer to comp time.
+                animator.importedStart = start + (layer.inPoint - start) / clock.stretch
                 return animator
             }
             layer.text = t
@@ -629,7 +638,8 @@ enum AEPImporter {
                 if case .value(let c)? = tr.find(m)?.kind { return readValue(c, timebase: tb, layerStart: start) }
                 return nil
             }
-            let half = vectors == nil ? Vec2(size.x / 2, size.y / 2) : Vec2.zero
+            let usesSourceOrigin = vectors != nil || layer.text?.importedBaseline != nil
+            let half = usesSourceOrigin ? Vec2.zero : Vec2(size.x / 2, size.y / 2)
             if let v = val("ADBE Anchor Point"), content != .camera, content != .light {
                 layer.transform.anchor = animated(v, fallback: .zero) { c in [c[safe: 0].map { $0 - half.x } ?? 0, c[safe: 1].map { $0 - half.y } ?? 0] }
             } else if let v = val("ADBE Anchor Point"), content == .camera, flags1 & 0x40 != 0,
