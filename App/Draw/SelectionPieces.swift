@@ -28,6 +28,19 @@ enum SelectionPieces {
         guard width > 0, height > 0, width <= 8192, height <= 8192,
               width * height <= 12_000_000, mask.count == width * height,
               source.count == mask.count * 4 else { throw Problem.size }
+        do {
+            return try partition(source, mask, width, height, maxPieces, groupNoise: false)
+        } catch Problem.tooMany {
+            return try partition(source, mask, width, height, maxPieces, groupNoise: true)
+        } catch Problem.noSplit where mask.count > 256 {
+            // A thin, nearly transparent bridge can join otherwise separate pieces.
+            return try partition(source, mask, width, height, maxPieces, groupNoise: true)
+        }
+    }
+
+    private static func partition(_ source: [UInt8], _ mask: [UInt8], _ width: Int, _ height: Int,
+                                  _ maxPieces: Int, groupNoise: Bool) throws -> Plan {
+        let weak: UInt8 = 254, seed: UInt8 = 255, pendingID: UInt8 = 253
         var labels = [UInt8](repeating: 0, count: mask.count)
         var remainder = false
         for i in mask.indices {
@@ -35,33 +48,58 @@ enum SelectionPieces {
             let alpha = source[i * 4 + 3]
             if alpha == 0 { continue }
             // Select Layer writes coverage, including faint antialiased pixels.
-            if mask[i] >= min(alpha, 128) { labels[i] = 255 }
+            if mask[i] >= min(alpha, 128) { labels[i] = groupNoise && alpha < 64 ? weak : seed }
             else { remainder = true }
         }
         var count = remainder ? 1 : 0
         var pending: [Int32] = []
-        for start in labels.indices where labels[start] == 255 {
-            guard count < min(255, maxPieces) else { throw Problem.tooMany }
-            let id = UInt8(count)
-            count += 1
-            labels[start] = id
-            pending.append(Int32(start))
-            var visited = 0
-            while let raw = pending.popLast() {
-                if visited % 16384 == 0 && Task.isCancelled { throw Problem.cancelled }
-                visited += 1
-                let i = Int(raw), x = i % width, y = i / width
+        func flood(_ target: UInt8) throws {
+            var head = 0
+            while head < pending.count {
+                if head % 16384 == 0 && Task.isCancelled { throw Problem.cancelled }
+                let i = Int(pending[head]), x = i % width, y = i / width
+                let id = labels[i]
+                head += 1
                 let left = max(0, x - 1), right = min(width - 1, x + 1)
                 for row in max(0,y-1)...min(height-1,y+1) {
                     let base = row * width
-                    for n in (base+left)...(base+right) where labels[n] == 255 {
+                    for n in (base+left)...(base+right) where labels[n] == target {
                         labels[n] = id
                         pending.append(Int32(n))
                     }
                 }
             }
         }
+        for start in labels.indices where labels[start] == seed {
+            pending.removeAll(keepingCapacity: true)
+            labels[start] = pendingID
+            pending.append(Int32(start))
+            try flood(seed)
+            if groupNoise && pending.count < 16 {
+                for index in pending { labels[Int(index)] = weak }
+                continue
+            }
+            guard count < min(Int(pendingID) - 1, maxPieces) else { throw Problem.tooMany }
+            // Use a nonzero label even for the first island until soft pixels
+            // have been distributed, so the untouched background cannot grow.
+            let label = UInt8(count + 1)
+            for index in pending { labels[Int(index)] = label }
+            count += 1
+        }
         guard count > 1 else { throw Problem.noSplit }
+        if groupNoise {
+            pending.removeAll(keepingCapacity: true)
+            for i in labels.indices where labels[i] > 0 && labels[i] < pendingID {
+                pending.append(Int32(i))
+            }
+            // Simultaneous growth assigns a feather to its nearest connected
+            // core. Stray pixels stay on the original layer without deletion.
+            try flood(weak)
+        }
+        for i in labels.indices {
+            let value = labels[i]
+            labels[i] = value > 0 && value < pendingID ? value - 1 : 0
+        }
         return Plan(labels: labels, count: count)
     }
 }

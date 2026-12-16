@@ -20,6 +20,30 @@ final class DrawStudioTests: XCTestCase {
         XCTAssertEqual(plan.pixels(for: 0, source: src)[51], 255)
     }
 
+    func testIslandNoiseFallbackKeepsFringesAndDisconnectedDust() throws {
+        let w = 48, h = 30
+        var source = [UInt8](repeating: 0, count: w*h*4)
+        var mask = [UInt8](repeating: 0, count: w*h)
+        func paint(_ x: Int, _ y: Int, _ alpha: UInt8) {
+            let i = y*w+x
+            source[i*4+3] = alpha
+            source[i*4+1] = alpha/2
+            mask[i] = alpha
+        }
+        for y in 7...12 {
+            for x in 2...8 { paint(x,y,255); paint(x+22,y,212) }
+        }
+        for x in 9...23 { paint(x,9,7) }
+        for x in stride(from: 0, to: w, by: 3) { paint(x,20,3) }
+        let result = try SelectionPieces.plan(source, mask: mask, width: w, height: h, maxPieces: 3)
+        XCTAssertEqual(result.count, 2)
+        XCTAssertEqual(result.labels[9*w+9], 0)
+        XCTAssertEqual(result.labels[9*w+23], 1)
+        let left = result.pixels(for: 0, source: source)
+        let right = result.pixels(for: 1, source: source)
+        XCTAssertTrue(source.indices.allSatisfy { Int(left[$0]) + Int(right[$0]) == Int(source[$0]) })
+    }
+
     @MainActor func testSeparatePiecesUndoRedoAndCancel() async throws {
         let e = try engine(64,64)
         let l = try XCTUnwrap(e.activeLayer)

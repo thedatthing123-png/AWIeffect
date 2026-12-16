@@ -224,3 +224,9 @@ python scripts/check_texture_repair.py
 python scripts/check_texture_photos.py --remote
 python scripts/check_paper_matte.py
 ```
+
+## Separate Pieces
+
+The Art Studio command uses the selected pixels on one layer. It keeps disconnected ink, transparency and all other unselected paint intact. If faint bridges join the whole drawing or dust would exhaust the layer budget, it retries using connected cores of at least 16 pixels at alpha 64 or higher. Connected fringes follow the nearest core. Isolated flecks stay on the original layer. This command cannot identify body parts inside one opaque shape.
+
+Run `python -B scripts/check_selection_pieces.py` to check all 65,536 four-by-four binary selections against an independent component count and an exact pixel reconstruction. An optional directory argument reads an existing illustration manifest. On the 207 held-out illustration alpha masks at a maximum edge of 720 pixels, 132 exceeded a 12-layer cap before retry. With retry, 77 split, 130 remained single, and zero exceeded the cap. The illustration measurement covers layer count only. It does not measure part identification or matte quality.
