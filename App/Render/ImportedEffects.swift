@@ -101,6 +101,7 @@ enum ImportedEffectRenderers {
         "ADBE Color Control": control("ADBE Color Control", "Color Control", .color("value", "Color", RGBA(1,0,0,1), ae: 1)),
         "ADBE Aud BT": sourceTone,
         "ADBE Aud Reverb": sourceRoom,
+        "ADBE Upscale": aeUpscale,
         "ADBE WRPMESH": aeWarp,
         "ADBE 4ColorGradient": aeFourColor,
         "ADBE Minimax": aeMinimax,

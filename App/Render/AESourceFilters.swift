@@ -16,7 +16,7 @@ extension ImportedEffectRenderers {
         p.a = a
         p.b = b
         p.c = EffectRegistry.layerRect(ctx)
-        if (operation == 5 || operation == 10 || operation == 15), let origin = ctx.layerPixelOrigin {
+        if (operation == 5 || operation == 10 || operation == 15 || operation == 16), let origin = ctx.layerPixelOrigin {
             p.c.x = Float(origin.x)
             p.c.y = Float(origin.y)
         }
@@ -35,6 +35,25 @@ extension ImportedEffectRenderers {
         params: [.number("speed", "Wiggle Speed", 1, 0, 1000, unit: "Hz", ae: 1),
                  .number("amount", "Wiggle Amount", 0, 0, 100000, unit: "px", ae: 2)],
         stage: .pixels { $0.input })
+
+    static let aeUpscale = EffectDefinition(
+        id: afterEffectsTypeID("ADBE Upscale"), name: "Detail-preserving Upscale", category: .distort, aeMatchNames: [],
+        summary: "Enlarge around the layer center. Smooth noise and restore contrast while keeping a separate alpha filter.",
+        params: [.number("scale", "Scale", 100, 100, 500, step: 0.1, unit: "%", ae: 1),
+                 .number("noise", "Reduce Noise", 0, 0, 100, step: 0.1, unit: "%", ae: 2),
+                 .number("detail", "Detail", 50, 0, 100, step: 0.1, unit: "%", ae: 7),
+                 .choice("alpha", "Alpha", ["Detail-preserving", "Bicubic"], 1, ae: 5)],
+        expandedMargin: { e, t, size in
+            guard e.imported?.support != .unavailable else { return 0 }
+            return 0.5 * max(size.x, size.y) * (min(500, max(100, e.number("scale", t))) / 100 - 1)
+        }, stage: .pixels { ctx in
+            let scale = Float(min(500, max(100, ctx.num("scale"))) / 100)
+            let noise = Float(min(100, max(0, ctx.num("noise"))) / 100)
+            guard scale > 1 || noise > 0 else { return ctx.input }
+            let detail = Float(min(100, max(0, ctx.num("detail"))) / 100)
+            let alpha: Float = ctx.effect.choice("alpha") == 0 ? 0 : 1
+            return sourcePass(ctx, 16, SIMD4(scale, noise, detail, alpha))
+        })
 
     // The AEP pard/pdnm descriptors enumerate these menus in source order.
     // Keep the original popups and signed percentages on the imported instance.

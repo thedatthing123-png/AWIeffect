@@ -268,6 +268,35 @@ final class SourceProjectImportTests: XCTestCase {
         XCTAssertGreaterThan(neutral[(48 * 96 + 20) * 4 + 3], 245)
     }
 
+    func testAEUpscalePreservesPlacementAndCleanAlpha() throws {
+        let renderer = try XCTUnwrap(Renderer.shared)
+        var p = Project.new(name: "Scale", width: 192, height: 128, fps: 60, duration: 2, background: RGBA(0,0,0,0))
+        var layer = p.makeLayer(name: "Disc", content: .shape(.ellipse), size: Vec2(42, 42))
+        layer.transform.position = Animated(Vec2(87,58))
+        layer.fill = Animated(RGBA(0.8, 0.2, 0.4, 0.7))
+        var up = ImportedEffectRenderers.aeUpscale.makeInstance()
+        func render(_ scale: Double, alpha: Int) throws -> [UInt8] {
+            up.params["scale"] = .number(Animated(scale))
+            up.params["alpha"] = .choice(alpha)
+            layer.effects = [up]
+            p.layers = [layer]
+            return try XCTUnwrap(renderer.renderPixels(project: p, time: 0, preserveAlpha: true,
+                                                       mediaURL: { URL(fileURLWithPath: $0) })).rgba
+        }
+        let base = try render(100, alpha: 1)
+        let far = (58*192+119)*4+3
+        XCTAssertEqual(base[far], 0)
+        up.params["noise"] = .number(Animated(100))
+        up.params["detail"] = .number(Animated(100))
+        for mode in 0...1 {
+            let image = try render(200, alpha: mode)
+            XCTAssertEqual(Int(image[far]), 179, accuracy: 3)
+            XCTAssertEqual(Int(image[(58*192+55)*4+3]), 179, accuracy: 3)
+            XCTAssertEqual(image[(58*192+139)*4+3], 0)
+            XCTAssertEqual(image[3], 0)
+        }
+    }
+
     func testAEWarpPreservesNeutralPixelsAndScrubsBothWays() throws {
         guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
         var p = Project.new(name: "Warp", width: 192, height: 128, fps: 60, duration: 2, background: RGBA(0, 0, 0, 0))

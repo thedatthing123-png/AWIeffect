@@ -258,6 +258,56 @@ static float2 sourceWarpPoint(float2 xy, constant EffectParams& p) {
     return p.c.xy + ((vertical ? q.yx : q) + 1.0f) * size * 0.5f;
 }
 
+// Catmull-Rom reconstruction with a bounded local envelope. Derive the
+// noise estimate from the same 4x4 footprint, in premultiplied color.
+static float4 sourceAEWeights(float t) {
+    float t2 = t*t, t3 = t2*t;
+    return float4(-0.5f*t + t2 - 0.5f*t3, 1.0f - 2.5f*t2 + 1.5f*t3,
+                  0.5f*t + 2.0f*t2 - 1.5f*t3, 0.5f*(t3-t2));
+}
+
+static float4 sourceAEUpscale(texture2d<half,access::sample> src, float2 xy, constant EffectParams& p) {
+    constexpr sampler readPixel(coord::pixel, address::clamp_to_zero, filter::nearest);
+    float2 center = p.c.xy + p.c.zw * 0.5f;
+    float2 q = center + (xy-center) / p.a.x;
+    float2 origin = floor(q - 0.5f) + 0.5f;
+    float2 f = q-origin;
+    float4 wx = sourceAEWeights(f.x), wy = sourceAEWeights(f.y);
+    float4 low = float4(65504), high = float4(-65504);
+    float4 value = 0, neighborhood = 0;
+    float mass = 0;
+    constexpr sampler filtered(coord::pixel, address::clamp_to_zero, filter::linear);
+    float4 guide = float4(src.sample(filtered, q));
+    float tolerance = .012f + p.a.y * .14f;
+    for (int j=0; j<4; ++j) {
+        for (int i=0; i<4; ++i) {
+            float2 delta = float2(i-1,j-1);
+            float4 pixel = float4(src.sample(readPixel, origin+delta));
+            if (i>=1 && i<=2 && j>=1 && j<=2) {
+                low = min(low, pixel);
+                high = max(high, pixel);
+            }
+            value += pixel * (wx[i]*wy[j]);
+            float4 diff = pixel-guide;
+            float relative = dot(diff,diff) / (tolerance*tolerance);
+            float2 d = delta-f;
+            float weight = 1.0f / ((1.0f+relative)*(1.0f+dot(d,d)*2.0f));
+            neighborhood += pixel * weight;
+            mass += weight;
+        }
+    }
+    value = clamp(value,low,high);
+    float4 clean = mix(value,neighborhood/max(.00001f,mass),p.a.y * .85f);
+    float4 contrast = clean - 0.5f*(low+high);
+    float4 range = high-low;
+    float4 sharp = clean + contrast * smoothstep(float4(.02f),float4(.35f),range) * p.a.z;
+    float4 result = clamp(sharp, min(low,clean), max(high,clean));
+    float alpha = saturate(p.a.w < 0.5f ? result.a : value.a);
+    if (alpha < 1e-5f || result.a < 1e-5f) return float4(0);
+    // Avoid colored fringes when alpha and RGB use different reconstructions.
+    return float4(max(float3(0), result.rgb) * (alpha / result.a), alpha);
+}
+
 kernel void fxSourceAE(texture2d<half,access::sample> src [[texture(0)]],
                        texture2d<half,access::write> dst [[texture(1)]],
                        texture2d<half,access::sample> aux [[texture(2)]],
@@ -265,6 +315,10 @@ kernel void fxSourceAE(texture2d<half,access::sample> src [[texture(0)]],
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
     constexpr sampler s(coord::pixel, address::clamp_to_zero, filter::linear);
     float2 xy = float2(gid) + 0.5f;
+    if (p.i.x == 16u) {
+        dst.write(half4(sourceAEUpscale(src,xy,p)),gid);
+        return;
+    }
     if (p.i.x == 15u) {
         float2 q = sourceWarpPoint(xy, p);
         float2 dx = sourceWarpPoint(xy + float2(0.5f, 0), p) - q;
