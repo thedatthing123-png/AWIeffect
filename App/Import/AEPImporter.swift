@@ -459,9 +459,10 @@ enum AEPImporter {
         let rawName = lc.children.first { $0.id == "Utf8" }?.string ?? ""
         let sourceName = footage[ldta.u32(40)]?.name ?? comps[ldta.u32(40)]?.name ?? ""
         let name = !rawName.isEmpty ? rawName : (!sourceName.isEmpty ? sourceName : "Layer")
-        let start = ldta.ratio(12)
-        let inPoint = ldta.ratio(20) + start
-        let outPoint = ldta.ratio(28) + start
+        let clock = AELayerClock(ldta)
+        let start = clock.origin
+        let inPoint = clock.first
+        let outPoint = clock.last
         let flags1 = ldta.u8(38), flags2 = ldta.u8(39)
         let isAdjustment = (flags1 >> 1) & 1 == 1
         let isNull = (flags1 >> 7) & 1 == 1
@@ -477,7 +478,6 @@ enum AEPImporter {
         var textFont: String?
         var textDocument: AETextDocument?
         var vectors: [ShapeContent]?
-        var precompStart: Double?
         var missingFootage: ImportedFootage?
 
         switch layerType {
@@ -549,7 +549,6 @@ enum AEPImporter {
                         nested = np
                     }
                     content = .precomp(id: nested.id)
-                    precompStart = start
                     report.add(name, "Pre-comp “\(c.name)”", .native, "\(nested.layers.count) layers imported as a nested comp.")
                 } else {
                     fill = RGBA(0, 0, 0, 0)
@@ -563,7 +562,6 @@ enum AEPImporter {
                           size: Animated(size))
         layer.inPoint = max(0, inPoint)
         layer.importedFootage = missingFootage
-        if let ps = precompStart { layer.sourceStart = layer.inPoint - ps }   // nested time = comp time - layer start
         layer.shapeContents = vectors
         layer.isVisible = visible
         layer.isNull = isNull
@@ -701,6 +699,10 @@ enum AEPImporter {
                 layer.masks.append(m)
                 report.add(name, m.name, .native, "\(path.vertices.count)-point mask, \(m.mode.title)")
             }
+        }
+        clock.apply(to: &layer, tree: tree, timebase: comp.timebase)
+        if layer.timeRemap != nil {
+            report.add(name, "Time Remap", .native, "Editable source seconds on the composition timeline.")
         }
         return layer
     }

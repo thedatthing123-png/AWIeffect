@@ -128,6 +128,57 @@ final class AEPImportTests: XCTestCase {
         }
     }
 
+    func testRealLayerStretchAndRemapUseCompSecondsAndPreserveSourceValues() throws {
+        let timing = try load("layer_timing").project
+        XCTAssertEqual(timing.layers[1].outPoint, 120, accuracy: 0.00001)
+        let text = try AEPImporter.load(url: fixture("text_ink"), compName: "PROBE_MAIN").project
+        let nested = try XCTUnwrap(text.layers.first { $0.name == "precomp_layer" })
+        XCTAssertEqual(nested.timeRemap?.keyframeTimes, [0,4])
+        XCTAssertEqual(nested.sourceTime(at: 2), 2, accuracy: 0.0001)
+
+        var pending = [try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))]
+        var remaps = 0, reversed = 0, held = 0, stretched = 0
+        while let chunk = pending.popLast() {
+            guard chunk.key == "Layr", let ld = chunk.child("ldta"), let tdgp = chunk.child("tdgp") else {
+                pending.append(contentsOf: chunk.children)
+                continue
+            }
+            let clock = AELayerClock(ld)
+            let tree = AEPImporter.walkGroup(tdgp)
+            var layer = Layer(name: "Source", content: .precomp(id: UUID()), outPoint: clock.last,
+                              transform: LayerTransform(position: Animated(.zero)), size: Animated(Vec2(100,100)))
+            layer.inPoint = max(0, clock.first)
+            clock.apply(to: &layer, tree: tree, timebase: 30720)
+            let rate = Double(ld.s32(8)) / Double(ld.u32(0x6C))
+            if rate != 1 { stretched += 1 }
+            guard case .value(let stream)? = tree.first(where: { $0.matchName == "ADBE Time Remapping" })?.kind,
+                  let list = stream.child("list"), let data = list.child("ldat"), let header = list.child("lhd3") else {
+                XCTAssertNil(layer.timeRemap)
+                XCTAssertEqual(layer.sourceTime(at: clock.origin + rate * 0.5), 0.5, accuracy: 0.0001)
+                continue
+            }
+            let keys = Int(header.u32(8))
+            XCTAssertEqual(layer.timeRemap?.keyframes.count, keys)
+            let base = Double(try XCTUnwrap(stream.child("tdb4")).u32(12))
+            let zero = ld.ratio(12) + min(0, rate) / 3000
+            for index in 0..<keys {
+                let offset = index * Int(header.u32(16))
+                let t = zero + rate * Double(data.s32(offset)) / base
+                XCTAssertEqual(layer.sourceTime(at: t), data.f64(offset+8), accuracy: 0.0001)
+            }
+            remaps += 1
+            if rate < 0 { reversed += 1 }
+            if keys == 1 {
+                held += 1
+                XCTAssertEqual(layer.sourceTime(at: clock.first), layer.sourceTime(at: clock.last))
+            }
+        }
+        XCTAssertEqual(remaps, 36)
+        XCTAssertEqual(held, 23)
+        XCTAssertEqual(reversed, 3)
+        XCTAssertEqual(stretched, 179)
+    }
+
     func testVectorGroupsKeepTheirLocalOriginsPaintSwitchesAndSizeKeys() throws {
         func vectors(_ file: String) throws -> [(String, [ShapeContent])] {
             let root = try RIFXParser.parse(Data(contentsOf: fixture(file)))
