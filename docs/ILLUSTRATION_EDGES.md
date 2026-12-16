@@ -123,3 +123,41 @@ For each sequence, follow the largest labeled subject at frame zero through fram
 | Loose box alone | 0.855 | 0.882 | 33 | 0 |
 
 Six of 72 masks regressed after two corrections. The lab-coat clip selected an unrelated region in two frames. Median encode time on this Windows CPU was 2.11 seconds, with 53 ms for another prompt on a cached embedding. These timings give no iPhone performance guarantee. Keep this candidate out of the production IPA until it can preserve edits, target parts and recover occlusions on independent art and video. No model weights or dataset frames are committed.
+
+## Choosing the first mask and preserving brush edits
+
+We tested a CPU prototype using [EfficientSAM](https://github.com/yformer/EfficientSAM) and the [DAVIS train/validation archive](https://davischallenge.org/davis2017/code.html). We trained a small ranking model on top of frozen segmentation outputs. The experiment leaves the app's Vision detector and its models unchanged.
+
+The model learns which candidate to show. It uses predicted quality, stability when the mask threshold changes, compactness, area, prompt coverage, proximity to the border and agreement with the other candidates. A paired least-squares fit estimates within-prompt quality differences. No image or reference labels enter the scoring function. The simulated editor does use the labeled subject to choose the deepest interior tap and the largest remaining error for each of two corrections. The comparison arms may therefore receive different corrections. Results measure a favorable interaction scenario, not real user taps or continuous tracking.
+
+Each experiment samples frames 0, 3 and 7 independently. The metric is mean intersection over union. The last column counts frames with any loss greater than 0.10 between consecutive attempts. Compare only rows with the same evaluation footage.
+
+| Split | Method | First tap | One edit | Two edits | Large regressions |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 12 held-out clips, 36 frames | Original | .345 | .682 | .803 | 1 |
+| Same clips | Shared ranker, 12 training clips | .723 | .740 | .788 | 8 |
+| 24 fresh clips, 72 frames | Original | .462 | .847 | .880 | 2 |
+| Same clips | Separate first and correction rankers, 42 training clips | .754 | .792 | .831 | 19 |
+| 23 further clips, 69 frames | Original | .400 | .735 | .820 | 8 |
+| Same clips | Frozen first ranker and local corrections | .705 | .801 | .811 | 0 |
+
+The third prototype uses the original decoder's candidate for corrections. It only changes the connected region touched by the current tap, respects earlier labels, limits the spatial extent of large changes and never lets a subtract operation add pixels. The gain is mainly in first-tap selection and stability. On the last set it improved the final mask by more than .05 in seven frames and lost more than .05 in 17. Three final masks stayed below .50. On varanus-cage, the guard often preserved an incomplete mask through both corrections. Keep this experimental. Next compare explicit local and whole-object changes on small subjects, partial character cutouts, occlusions and difficult negative taps. Require a separately measured iPhone memory and latency budget before integration.
+
+Run from the repository root after setting up the two checksum-verified ONNX files described in `scripts/check_prompt_masks.py`. A local DAVIS zip can replace `--remote` via `--archive FILE`. The last command can reuse the saved weights from this evaluation.
+
+```sh
+python scripts/train_prompt_ranker.py MODEL_DIR --remote
+python scripts/train_prompt_ranker.py MODEL_DIR --remote --separate --output separate.json
+python scripts/train_prompt_ranker.py MODEL_DIR --remote --guarded scripts/reference/prompt-ranking.json
+```
+
+## Editable ink repair on paired outlines
+
+Curved brush boundaries cut nearby lines at different positions. Extend the protected paper gap into the tapered ends only after confirming two aligned strokes with paper on both sides. Keep the whole width of each extrapolated line plus its antialiased fringe. Give unlikely diagonal bridges a higher cost when both continuations meet paper.
+
+| Swift replay | Extra ink before → after | Missed ink before → after | F1 before → after |
+| --- | ---: | ---: | ---: |
+| Original 3,888 cases | 4,382 → 4,027 | 6,203 → 6,224 | .97226 → .97311 |
+| Alternate 3,888 cases | 5,982 → 5,436 | 6,189 → 6,191 | .95762 → .95944 |
+
+Run `python scripts/check_ink_repair.py` with and without `--alternate`. The alternate group varies slopes, widths, curvature, spacing and gap sizes. Both suites assert no patch pixels outside the selection. These synthetic strokes measure line continuity and false bridges. They cannot validate semantic reconstruction of missing artwork.

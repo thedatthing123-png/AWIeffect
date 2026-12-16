@@ -36,7 +36,7 @@ enum InkRepair {
                         var cost = UInt16(16 * mismatch + n * (dx != 0 && dy != 0 ? 7 : 5) + ink / 3)
                         // A diagonal across two parallel outlines can look like a
                         // match. Prefer nearby paper when both tangents disagree.
-                        if n >= 4, ink < 330, mismatch < 96 {
+                        if n >= 3, ink < 630, mismatch < 350 {
                             func paperBeyond(_ direction: Int) -> Bool {
                                 let origin = direction < 0 ? -n : 0
                                 for distance in 3...4 {
@@ -48,7 +48,7 @@ enum InkRepair {
                                 }
                                 return true
                             }
-                            if paperBeyond(-1) && paperBeyond(1) { cost += 1500 }
+                            if paperBeyond(-1) && paperBeyond(1) { cost += 2600 }
                         }
                         for offset in 1..<n {
                             let index = left + stride * offset
@@ -262,11 +262,16 @@ private extension InkRepair {
                 return paper >= 2
             }
             guard whiteGap(start,v0,v1), whiteGap(end,w0,w1) else { continue }
-            // Require white paper beyond the entire masked strip. Only erase
-            // diagonal bleed where BOTH fitted strokes have visible endpoints.
-            for u in (max(a.u,c.u)+1)..<min(b.u,d.u) {
-                let top = Int(projected(a,b,u).rounded(.up))
-                let bottom = Int(projected(c,d,u).rounded(.down))
+            // A curved brush cuts the two strokes at different columns. Keep the
+            // paper clear through the tapered ends as well. Outside either
+            // measured span, protect its full projected ink and antialias fringe.
+            let upperGuard = 0.5 * max(a.width, b.width) + 0.5
+            let lowerGuard = 0.5 * max(c.width, d.width) + 0.5
+            for u in (start+1)..<end {
+                let upper = projected(a,b,u) + (u <= a.u || u >= b.u ? upperGuard : 0)
+                let lower = projected(c,d,u) - (u <= c.u || u >= d.u ? lowerGuard : 0)
+                let top = max(0, Int(upper.rounded(.up)))
+                let bottom = min(h-1, Int(lower.rounded(.down)))
                 guard top <= bottom else { continue }
                 for v in top...bottom {
                     let k = index(u,v)

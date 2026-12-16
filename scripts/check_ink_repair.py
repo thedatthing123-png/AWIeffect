@@ -5,22 +5,26 @@ Only the Windows JIT lacks concurrency symbols. These tests never request cancel
 import os
 from pathlib import Path
 import subprocess
-import sys
+import argparse
 
-source = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1] / "App/Draw/InkRepair.swift"
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('source', nargs='?', type=Path)
+parser.add_argument('--alternate', action='store_true', help='Use the second set of widths, slopes, gaps and curvature')
+args = parser.parse_args()
+source = args.source or Path(__file__).resolve().parents[1] / "App/Draw/InkRepair.swift"
 swift = source.read_text(encoding='utf8')
 if os.name == 'nt':
     swift = swift.replace('Task.isCancelled', 'false')
-bench = r"""
+bench = 'let alternate = ' + str(args.alternate).lower() + r"""
 func test(_ slope:Double,_ steep:Bool,_ gap:Int,_ thickness:Double, _ phase:Double, _ paired:Bool, _ shape:Int) -> [Int] {
  let oval=shape==2
- let spacing = oval ? 5.0 : 4.0
+ let spacing = alternate ? (oval ? 6.0 : 3.5) : (oval ? 5.0 : 4.0)
  let w=97,mid=48,count=w*w
  var image=[UInt8](repeating:255,count:count*4), mask=[UInt8](repeating:0,count:count)
  var truth=[UInt8](repeating:255,count:count)
  for y in 0..<w { for x in 0..<w {
   let i=y*w+x, u = (steep ? y : x)-mid, v=(steep ? x : y)-mid
-  let e=Double(v)-slope*Double(u)-phase + (oval ? 0.0009*Double(u*u) : 0)
+  let e=Double(v)-slope*Double(u)-phase + (oval ? (alternate ? -0.0013 : 0.0009)*Double(u*u) : 0)
   let delta=paired ? min(abs(e+spacing),abs(e-spacing)) : abs(e)
   let a=max(0.0,min(1.0,thickness/2+0.5-delta))
   truth[i]=UInt8((255.0*(1-a)).rounded())
@@ -48,12 +52,15 @@ let probes: [(String,[Int],[Double],[Double],[Double])] = [
  ("Tilted ellipse", [8,11,15], [-0.94,-0.81,-0.73,-0.64,-0.32,-0.04,0.15,0.30,0.47,0.57,0.78,0.96], [1.33,1.85,2.65], [0.22,0.57,0.91])
 ]
 for (shape,probe) in probes.enumerated() {
- let (name,gaps,slopes,widths,positions)=probe
+ let (name,baseGaps,slopes,baseWidths,positions)=probe
+ let gaps = alternate ? [[4,6,9], [5,9,13], [7,10,13]][shape] : baseGaps
+ let widths = alternate ? (shape == 2 ? [1.45,1.75,2.1] : [1.2,1.65,2.45]) : baseWidths
  print(name)
  for paired in [false,true] {
   for gap in gaps {
    var hits=0,fp=0,miss=0,n=0
-   for slope in slopes {
+   for original in slopes {
+    let slope = alternate ? original*0.983-0.007 : original
     for thick in widths { for phase in positions { for steep in [false,true] {
      let t=test(slope,steep,gap,thick,phase,paired,shape)
      hits+=t[0];fp+=t[1];miss+=t[2];n+=1
