@@ -65,6 +65,38 @@ final class EssentialRegressionTests: XCTestCase {
         return url
     }
 
+    func testImportedRoomInSharedAudioTimeline() throws {
+        let url = try ramp()
+        defer { try? FileManager.default.removeItem(at: url) }
+        var p = Project.new(name: "Reflections", width: 320, height: 240, fps: 60, duration: 1)
+        var l = p.makeLayer(name: "Input", content: .audio(fileName: "ramp.wav", duration: 1), size: Vec2(1,1))
+        var room = ImportedEffectRenderers.sourceRoom.makeInstance()
+        for (key, value) in ["dry": 0.0, "wet": 100, "diffusion": 0, "brightness": 100, "decay": 0] {
+            room.params[key] = .number(Animated(value))
+        }
+        l.effects = [room]
+        l.sourceStart = 0.1
+        p.layers = [l]
+        let key = AudioPreviewKey(p) { _ in url }
+        let timeline = try XCTUnwrap(AudioPreview.buildComposition(p, mediaURL: { _ in url }))
+        let source = try XCTUnwrap(timeline.sources.last)
+        let file = try AVAudioFile(forReading: source.asset.url)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 14000))
+        try file.read(into: buffer)
+        XCTAssertGreaterThan(buffer.frameLength, 11000)
+        guard buffer.frameLength > 11000 else { return }
+        let samples = try XCTUnwrap(buffer.floatChannelData)[0]
+        XCTAssertEqual(samples[7500], 0, accuracy: 0.001)
+        XCTAssertEqual(samples[10800], 0.2, accuracy: 0.002)
+        p.layers[0].effects[0].params["wet"] = .number(Animated(20.0))
+        XCTAssertNotEqual(key, AudioPreviewKey(p) { _ in url })
+        let changed = try XCTUnwrap(AudioPreview.buildComposition(p, mediaURL: { _ in url }))
+        XCTAssertNotEqual(changed.sources.last?.asset.url, source.asset.url)
+        p.layers[0].effects[0].isEnabled = false
+        let bypass = try XCTUnwrap(AudioPreview.buildComposition(p, mediaURL: { _ in url }))
+        XCTAssertTrue(bypass.sources.isEmpty)
+    }
+
     func testReverseAndFreezeAudioUseTheVisualSourceTimeMap() throws {
         let source = try ramp()
         defer { try? FileManager.default.removeItem(at: source) }

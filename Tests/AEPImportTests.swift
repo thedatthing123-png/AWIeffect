@@ -151,6 +151,29 @@ final class AEPImportTests: XCTestCase {
         XCTAssertNil(AETextDocument.read([40,254,255,92]))
     }
 
+    func testRealAEPSourceSoundHasItsOwnTimingAndDefaults() throws {
+        let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
+        let names = ["ADBE Aud Reverb", "ADBE Aud BT"]
+        var sounds: [EffectInstance] = []
+        var report = ImportReport()
+        func visit(_ chunk: RIFXChunk) {
+            if chunk.key == "tdgp", chunk.children("tdmn").contains(where: { names.contains($0.string) }) {
+                for prop in AEPImporter.walkGroup(chunk) where names.contains(prop.matchName) {
+                    sounds.append(AEPImporter.importEffect(prop, timebase: 24576, layerStart: 0, layer: "Audio", report: &report))
+                }
+            }
+            for child in chunk.children { visit(child) }
+        }
+        visit(root)
+        let rooms = sounds.filter { $0.typeID == "source.ae.v2.ADBE Aud Reverb" }
+        let tones = sounds.filter { $0.typeID == "source.ae.v2.ADBE Aud BT" }
+        XCTAssertEqual(rooms.count, 23)
+        XCTAssertEqual(tones.count, 9)
+        XCTAssertTrue(rooms.contains { $0.number("time",0) == 100 && $0.number("dry",0) == 90 })
+        XCTAssertTrue(tones.contains { $0.number("bass",0) == -36 && $0.number("treble",0) == -62 })
+        XCTAssertEqual(try JSONDecoder().decode([EffectInstance].self, from: JSONEncoder().encode(sounds)), sounds)
+    }
+
     func testRealWarpEffectsRetainStyleKeysAndSourceIdentity() throws {
         let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
         let match = "ADBE WRPMESH"

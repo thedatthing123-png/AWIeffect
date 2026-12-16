@@ -81,7 +81,10 @@ struct EffectDefinition: Identifiable {
     }
 
     var isTransformEffect: Bool { if case .transform = stage { return true }; return false }
-    var isPixelEffect: Bool { if case .pixels = stage { return true }; return false }
+    var isPixelEffect: Bool {
+        if case .pixels = stage { return !id.hasPrefix("source.ae.v2.ADBE Aud ") || !SourceSoundPlan.handles(id) }
+        return false
+    }
 }
 
 /// Reusable textures, recycled per frame (triple-buffered so in-flight frames are never overwritten).

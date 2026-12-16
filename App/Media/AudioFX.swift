@@ -152,14 +152,28 @@ enum AudioFXRender {
     }
 
     /// Returns a processed copy of `asset`'s sound with identical timing.
-    static func process(_ asset: AVURLAsset, fx: LayerAudioFX, isCancelled: () -> Bool = { false }) throws -> RetimedAudio.Source {
+    static func process(_ asset: AVURLAsset, fx: LayerAudioFX, sourceSound: SourceSoundPlan? = nil, isCancelled: () -> Bool = { false }) throws -> RetimedAudio.Source {
         lock.lock(); defer { lock.unlock() }
-        let key = cacheKey(fx: fx, source: asset.url) as NSString
+        if isCancelled() || Task.isCancelled { throw ExportError.cancelled }
+        var identity = cacheKey(fx: fx, source: asset.url)
+        if let sourceSound {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            identity += "|" + String(decoding: try encoder.encode(sourceSound), as: UTF8.self)
+        }
+        let key = identity as NSString
         if let hit = cache.object(forKey: key), FileManager.default.fileExists(atPath: hit.asset.url.path) { return hit }
         let fm = FileManager.default
         let decoded = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString + "-fxsrc.caf")
-        defer { try? fm.removeItem(at: decoded) }
-        try decode(asset, to: decoded, isCancelled: isCancelled)
+        var keepDecoded = false
+        defer { if !keepDecoded { try? fm.removeItem(at: decoded) } }
+        try decode(asset, to: decoded, sourceSound: sourceSound, isCancelled: isCancelled)
+        if !fx.needsProcessing {
+            let source = RetimedAudio.Source(url: decoded)
+            keepDecoded = true
+            cache.setObject(source, forKey: key)
+            return source
+        }
         let output = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString + "-fx.caf")
         var success = false
         defer { if !success { try? fm.removeItem(at: output) } }
@@ -170,7 +184,7 @@ enum AudioFXRender {
         return source
     }
 
-    private static func decode(_ asset: AVURLAsset, to url: URL, isCancelled: () -> Bool) throws {
+    private static func decode(_ asset: AVURLAsset, to url: URL, sourceSound: SourceSoundPlan?, isCancelled: () -> Bool) throws {
         guard let track = asset.tracks(withMediaType: .audio).first else { throw ExportError.writer("Audio source has no sound track.") }
         let reader = try AVAssetReader(asset: asset)
         let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 2, interleaved: true)!
@@ -180,6 +194,7 @@ enum AudioFXRender {
         guard reader.startReading() else { throw ExportError.writer(reader.error?.localizedDescription ?? "Cannot read audio.") }
         defer { if reader.status == .reading { reader.cancelReading() } }
         let file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: true)
+        let processor = sourceSound.map(SourceSoundProcessor.init)
         while let sample = output.copyNextSampleBuffer() {
             if isCancelled() || Task.isCancelled { throw ExportError.cancelled }
             let frames = CMSampleBufferGetNumSamples(sample)
@@ -192,6 +207,7 @@ enum AudioFXRender {
                   CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: size, destination: bytes) == kCMBlockBufferNoErr else {
                 throw ExportError.writer("Cannot copy decoded audio samples.")
             }
+            processor?.process(bytes.assumingMemoryBound(to: Float.self), frames: frames)
             try file.write(from: buffer)
         }
         guard reader.status == .completed else { throw ExportError.writer(reader.error?.localizedDescription ?? "Audio decoding failed.") }

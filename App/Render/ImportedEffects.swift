@@ -99,6 +99,8 @@ enum ImportedEffectRenderers {
         "ADBE Point Control": control("ADBE Point Control", "Point Control", .point("value", "Point", Vec2(0.5, 0.5), ae: 1)),
         "ADBE Checkbox Control": control("ADBE Checkbox Control", "Checkbox Control", .toggle("value", "Checkbox", false, ae: 1)),
         "ADBE Color Control": control("ADBE Color Control", "Color Control", .color("value", "Color", RGBA(1,0,0,1), ae: 1)),
+        "ADBE Aud BT": sourceTone,
+        "ADBE Aud Reverb": sourceRoom,
         "ADBE WRPMESH": aeWarp,
         "ADBE 4ColorGradient": aeFourColor,
         "ADBE Minimax": aeMinimax,

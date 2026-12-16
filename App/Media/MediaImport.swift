@@ -198,6 +198,7 @@ struct AudioPreviewKey: Equatable {
         let remap: Animated<Double>?
         let timeFX: LayerTimeFX?
         let fx: LayerAudioFX?
+        let sourceSound: [EffectInstance]
     }
     private let id: UUID
     private let duration: Double
@@ -211,7 +212,8 @@ struct AudioPreviewKey: Equatable {
             return Track(id: layer.id, url: mediaURL(file), content: layer.content,
                          start: layer.inPoint, end: layer.outPoint, speed: layer.speed,
                          sourceStart: layer.sourceStart, volume: layer.volume,
-                         remap: layer.timeRemap, timeFX: layer.timeFX, fx: layer.audioFX)
+                         remap: layer.timeRemap, timeFX: layer.timeFX, fx: layer.audioFX,
+                         sourceSound: SourceSoundPlan.active(layer))
         }
     }
 }
@@ -244,8 +246,16 @@ final class AudioPreview {
                 asset = source.asset
             } else { asset = AVURLAsset(url: mediaURL(file)) }
             // EQ / compressor / pitch: same timing, processed sound.
-            if let fx = l.audioFX, fx.needsProcessing {
-                let processed = try AudioFXRender.process(asset, fx: fx, isCancelled: isCancelled)
+            let sourceEffects = SourceSoundPlan.active(l)
+            let fx = l.audioFX ?? LayerAudioFX()
+            if fx.needsProcessing || !sourceEffects.isEmpty {
+                let begin = max(0, l.inPoint)
+                let first = retimed ? begin - l.inPoint : l.sourceTime(at: begin)
+                let rate = retimed ? 1 : l.speed
+                guard first.isFinite, rate.isFinite, rate > 0 else { continue }
+                let plan = sourceEffects.isEmpty ? nil : SourceSoundPlan(effects: sourceEffects, clipStart: begin,
+                                                                        sourceStart: first, speed: rate)
+                let processed = try AudioFXRender.process(asset, fx: fx, sourceSound: plan, isCancelled: isCancelled)
                 retainedSources.append(processed)
                 asset = processed.asset
             }
