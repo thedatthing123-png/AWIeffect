@@ -161,3 +161,28 @@ Curved brush boundaries cut nearby lines at different positions. Extend the prot
 | Alternate 3,888 cases | 5,982 → 5,436 | 6,189 → 6,191 | .95762 → .95944 |
 
 Run `python scripts/check_ink_repair.py` with and without `--alternate`. The alternate group varies slopes, widths, curvature, spacing and gap sizes. Both suites assert no patch pixels outside the selection. These synthetic strokes measure line continuity and false bridges. They cannot validate semantic reconstruction of missing artwork.
+
+## Revising the selected region
+
+The correction study compares a change confined to the touched component with a wider selection in the direction of the stroke. For each proposed edit, preserve previous clicks, measure agreement across decoder outputs, and constrain erasure to a third of the previous area. This experiment takes inspiration from [FocalClick's interactive correction work](https://arxiv.org/abs/2204.02574). It uses the existing frozen EfficientSAM encoder and decoder with a fitted linear ranker. The weights are stored outside the application.
+
+Fit on 243 correction examples from 66 DAVIS clips. For each evaluation, test three later frames of the 23 remaining videos. The videos are disjoint from training but the two evaluations use the same subjects. The simulated editor chooses the deepest error pixel after each interaction. These results measure independent prompted frames. They do not measure tracking, drawing reconstruction or freehand strokes.
+
+| Policy | Frame indices | First tap | One edit | Two edits | Frames losing over .10 IoU on an edit |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Decoder | 10,15,20 | .414 | .797 | .797 | 12 |
+| Local | 10,15,20 | .672 | .796 | .816 | 1 |
+| Choose local or wider | 10,15,20 | .672 | .809 | .810 | 5 |
+| Decoder | 25,30,35 | .450 | .747 | .810 | 11 |
+| Local | 25,30,35 | .767 | .797 | .809 | 6 |
+| Retry ignored edits only | 25,30,35 | .767 | .796 | .810 | 7 |
+
+Keep both policies experimental. The wider choice damaged an already good vehicle selection on drift-turn frame 15 (.940 to .499) and still missed the subject behind the cage in varanus-cage frame 15. Retrying only ignored clicks gave a negligible average improvement with one additional severe loss. Next check crop-based refinement and independent hand-drawn prompts before considering deployment.
+
+Reproduce with the dependencies from the previous section. The standalone safety check passed 1,257 erasing and 1,488 additive candidates. These checks cover prompt retention and edit direction, not accuracy.
+
+```sh
+python scripts/check_correction_safety.py
+python scripts/train_prompt_ranker.py MODEL_DIR --remote --guarded scripts/reference/prompt-ranking.json --recovery --output recovery.json
+python scripts/train_prompt_ranker.py MODEL_DIR --remote --guarded scripts/reference/prompt-ranking.json --rescue recovery.json
+```
