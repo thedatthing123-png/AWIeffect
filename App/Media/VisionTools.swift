@@ -35,14 +35,29 @@ struct CutoutStroke: Codable, Equatable, Hashable {
     var localReach: Bool? = nil
 }
 
+enum CutoutEdgeMode: String, Codable, Hashable {
+    case original, soft, ink
+}
+
 struct CutoutSettings: Codable, Equatable {
     var draft: CutoutDraft? = nil
     private enum CodingKeys: String, CodingKey {
-        case mode, refineIllustrationEdges, choke, feather, invert, stabilityStore, edgeContrastStore
+        case mode, refineIllustrationEdges, preserveSoftEdges, choke, feather, invert, stabilityStore, edgeContrastStore
         case strokesStore, pick, bakeID, bakeOverrides, manualOnly, bakeRate, bakeRevision, manualFramesStore
     }
     var mode: CutoutMode = .realistic
     var refineIllustrationEdges: Bool? = nil
+    private(set) var preserveSoftEdges: Bool? = nil
+    var edgeMode: CutoutEdgeMode {
+        get {
+            if preserveSoftEdges == true { return .soft }
+            return refineIllustrationEdges == true ? .ink : .original
+        }
+        set {
+            preserveSoftEdges = newValue == .soft ? true : nil
+            refineIllustrationEdges = newValue == .ink ? true : nil
+        }
+    }
     /// Grows (+) or shrinks (−) the matte edge, px.
     var choke = 0.0
     /// Softens the matte edge, px.
@@ -109,8 +124,8 @@ final class CutoutEngine {
 
     /// One frame's matte as bytes (computed once, cached).
     private func rawMatte(_ layer: Layer, file: String, frame: Int, timing: MatteTiming?, mode: CutoutMode, pick: Vec2? = nil, mediaURL: (String) -> URL) -> (w: Int, h: Int, bytes: [UInt8])? {
-        let refine = layer.cutout?.refineIllustrationEdges == true
-        let key = "\(refine)|\(sourceKey(file, mediaURL: mediaURL))|\(frame)|\(mode.rawValue)|\(pick.map { "\($0.x.bitPattern),\($0.y.bitPattern)" } ?? "-")"
+        let edges = layer.cutout?.edgeMode ?? .original
+        let key = "\(edges.rawValue)|\(sourceKey(file, mediaURL: mediaURL))|\(frame)|\(mode.rawValue)|\(pick.map { "\($0.x.bitPattern),\($0.y.bitPattern)" } ?? "-")"
         lock.lock()
         if let r = raw.lookup(key) { lock.unlock(); return r }
         lock.unlock()
@@ -130,7 +145,7 @@ final class CutoutEngine {
         var bytes = [UInt8](repeating: 0, count: w * h)
         context.render(CIImage(cvPixelBuffer: pb), toBitmap: &bytes, rowBytes: w, bounds: CGRect(x: 0, y: 0, width: w, height: h),
                            format: .L8, colorSpace: CGColorSpaceCreateDeviceGray())
-        if refine { bytes = IllustrationEdgeModel.refine(bytes, image: cg, width: w, height: h) }
+        if edges != .original { bytes = IllustrationEdgeModel.refine(bytes, image: cg, width: w, height: h, preserveSoft: edges == .soft) }
         let r = (w: w, h: h, bytes: bytes)
         lock.lock()
         raw.store(r, key: key, cost: bytes.count)
@@ -147,7 +162,7 @@ final class CutoutEngine {
         let stab = clock == nil ? 0 : min(100, max(0, s.stability)) / 100
         let frameTime = Double(frameKey) / (clock?.fps ?? 1)
         let active = s.strokes.filter { st in st.time.map { abs($0 - frameTime) <= st.span } ?? true }
-        let key = "\(s.refineIllustrationEdges == true)|\(sourceKey(file, mediaURL: mediaURL))|\(frameKey)|\(s.mode.rawValue)|\(stab)|\(s.pick.map { "\($0.x),\($0.y)" } ?? "-")|\(active.hashValue)"
+        let key = "\(s.edgeMode.rawValue)|\(sourceKey(file, mediaURL: mediaURL))|\(frameKey)|\(s.mode.rawValue)|\(stab)|\(s.pick.map { "\($0.x),\($0.y)" } ?? "-")|\(active.hashValue)"
         lock.lock()
         if let t = cache.lookup(key) { lock.unlock(); return t }
         lock.unlock()

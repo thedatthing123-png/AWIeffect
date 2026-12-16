@@ -31,7 +31,7 @@ def score(rgb, truth, factor):
                      np.count_nonzero((base >= .5) != (value >= .5))])
 
 
-def refine(rgb, coarse, *, baseline=False):
+def refine(rgb, coarse, *, baseline=False, preserve_soft=False):
     h, w = coarse.shape
     y, x = np.nonzero((coarse > 6) & (coarse < 249))
     base = coarse[y, x] / 255
@@ -60,7 +60,8 @@ def refine(rgb, coarse, *, baseline=False):
     detail = soft*(1-close) + prediction[3]*close
     prediction = prediction[0] if baseline else prediction[0]*(1-trust) + detail*trust
     gate = ((0.65 - hi + lo) / 0.32).clip(0, 1)
-    value = base + (4 * gate * prediction * base * (1-base)).clip(-0.23, 0.23)
+    support = ((midhi-midlo-.53)/.32).clip(0,1) if preserve_soft else 1.
+    value = base + support * (4 * gate * prediction * base * (1-base)).clip(-0.23, 0.23)
     value = np.where(base >= .5, np.maximum(128/255, value), np.minimum(127/255, value))
     value = np.where(abs(value-base)*255 >= 1, (255*value).round().clip(0, 255)/255, base)
     return y, x, base, value

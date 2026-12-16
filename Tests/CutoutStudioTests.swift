@@ -53,6 +53,23 @@ final class CutoutStudioTests: XCTestCase {
         XCTAssertEqual(alpha[w - 1], 0)
     }
 
+    func testSoftDetailProtectsTranslucencyAndReopensSeparatelyFromInk() throws {
+        var s = CutoutSettings()
+        XCTAssertEqual(s.edgeMode, .original)
+        s.refineIllustrationEdges = true
+        XCTAssertEqual(s.edgeMode, .ink)
+        s.edgeMode = .soft
+        let copy = try JSONDecoder().decode(CutoutSettings.self, from: JSONEncoder().encode(s))
+        XCTAssertEqual(copy.edgeMode, .soft)
+        s.edgeMode = .original
+        XCTAssertEqual(s, CutoutSettings())
+
+        let ramp = (0..<256).map { UInt8($0) }
+        let rgba = [UInt8](repeating: 170, count: 256 * 4)
+        XCTAssertEqual(IllustrationEdgeModel.predict(ramp, rgba: rgba, width: 256,
+                                                      height: 1, preserveSoft: true), ramp)
+    }
+
     func testIllustrationEdgesRespectClassificationAndSharpMasks() {
         let w = 256, h = 5
         let rgba = [UInt8](repeating: 170, count: w*h*4)

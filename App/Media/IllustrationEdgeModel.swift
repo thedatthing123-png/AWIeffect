@@ -18,7 +18,7 @@ enum IllustrationEdgeModel {
     }
     private static let neighbors = [(1,0),(-1,0),(0,1),(0,-1),(1,1),(-1,-1),(1,-1),(-1,1)]
 
-    static func refine(_ bytes: [UInt8], image: CGImage, width: Int, height: Int) -> [UInt8] {
+    static func refine(_ bytes: [UInt8], image: CGImage, width: Int, height: Int, preserveSoft: Bool = false) -> [UInt8] {
         guard width > 0, height > 0, width <= 8192, height <= 8192,
               width * height == bytes.count, !Task.isCancelled else { return bytes }
         // Avoid an extra full-resolution RGBA copy on large Art Studio canvases.
@@ -34,10 +34,10 @@ enum IllustrationEdgeModel {
             return true
         }
         guard ok else { return bytes }
-        return predict(bytes, rgba: rgba, width: width, height: height, divisor: divisor)
+        return predict(bytes, rgba: rgba, width: width, height: height, divisor: divisor, preserveSoft: preserveSoft)
     }
 
-    static func predict(_ bytes: [UInt8], rgba: [UInt8], width: Int, height: Int, divisor: Int = 1) -> [UInt8] {
+    static func predict(_ bytes: [UInt8], rgba: [UInt8], width: Int, height: Int, divisor: Int = 1, preserveSoft: Bool = false) -> [UInt8] {
         guard (1...8192).contains(width), (1...8192).contains(height), (1...4).contains(divisor),
               bytes.count == width * height else { return bytes }
         let row = (width + divisor - 1) / divisor
@@ -88,7 +88,10 @@ enum IllustrationEdgeModel {
                 // A broad, uncertain boundary lacks evidence for a new contour.
                 let trust = min(1, max(0, (high3 - low3 - 0.51) / 0.25))
                 let correction = responses.x + trust * (detail - responses.x)
-                let delta = min(0.23, max(-0.23, correction * gate * 4 * base * (1 - base)))
+                // Without a nearby foreground/background boundary, partial
+                // alpha may be real transmission. Leave that coverage alone.
+                let support: Float = preserveSoft ? min(1, max(0, (high3 - low3 - 0.53) / 0.32)) : 1
+                let delta = support * min(0.23, max(-0.23, correction * gate * 4 * base * (1 - base)))
                 let estimate = (base + delta) * 255
                 let safe = a >= 128 ? max(128, estimate) : min(127, estimate)
                 if abs(safe - Float(a)) >= 1 { out[i] = UInt8(clamping: Int(safe.rounded())) }

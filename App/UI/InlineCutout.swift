@@ -36,10 +36,17 @@ struct InlineCutoutControls: View {
                 model.edge("Cutout Subject") { $0.mode = mode }
             }
             .disabled(model.autoProgress != nil)
-            TSToggleRow(title: "Illustration Edges", detail: "Tighten soft outlines on live masks and new Auto Box passes. Saved frames stay intact.",
-                        isOn: model.settings.refineIllustrationEdges == true) { value in
-                model.edge("Illustration Edges") { $0.refineIllustrationEdges = value ? true : nil }
+            TSSegmented(options: [(CutoutEdgeMode.original, "Original"), (.soft, "Soft Detail"), (.ink, "Ink Edges")],
+                        selection: model.settings.edgeMode, label: "Edges") { mode in
+                model.edge("Cutout Edges") { $0.edgeMode = mode }
             }.disabled(model.autoProgress != nil)
+            Group {
+                switch model.settings.edgeMode {
+                case .original: Text("Keep the original mask. Choose Soft Detail for hair or Ink Edges for drawn outlines.")
+                case .soft: Text("Protect translucent areas while tightening nearby edges. Applies to live masks and new Auto Box passes.")
+                case .ink: Text("Sharpen drawn outlines on live masks and new Auto Box passes. Saved frames stay intact.")
+                }
+            }.font(.caption).foregroundStyle(Theme.textDim).frame(maxWidth: .infinity, alignment: .leading)
             if model.state.selectedLayer?.cutout != nil {
                 Button("Restore Original") { model.restoreOriginal() }.frame(maxWidth: .infinity, minHeight: 44).buttonStyle(.bordered)
             }

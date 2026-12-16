@@ -135,7 +135,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         value.bakeRate = value.bakeRate ?? rate
         let matteChanged = (previous == nil) != (committedSettings == nil) || previous?.bakeID != committedSettings?.bakeID || previous?.bakeOverrides != committedSettings?.bakeOverrides || previous?.bakeRevision != committedSettings?.bakeRevision || previous?.manualOnly != committedSettings?.manualOnly || previous?.mode != committedSettings?.mode
             || previous?.pick != committedSettings?.pick || previous?.strokesStore != committedSettings?.strokesStore
-            || previous?.refineIllustrationEdges != committedSettings?.refineIllustrationEdges
+            || previous?.edgeMode != committedSettings?.edgeMode
         settings = value
         if matteChanged { scanBaked(); load() }
     }
@@ -287,7 +287,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         guard active, autoTask == nil else { return }
         autoGeneration += 1
         let generation = autoGeneration, namespace = UUID().uuidString
-        let refine = settings.refineIllustrationEdges == true
+        let edges = settings.edgeMode
         autoProgress = 0; tool = .brush
         if !isVideo {
             guard let cg = pictureCG else { autoProgress = nil; return }
@@ -303,7 +303,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
                 let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
                 var bytes = [UInt8](repeating: 0, count: w * h)
                 CIContext().render(CIImage(cvPixelBuffer: pb), toBitmap: &bytes, rowBytes: w, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .L8, colorSpace: CGColorSpaceCreateDeviceGray())
-                if refine { bytes = IllustrationEdgeModel.refine(bytes, image: cg, width: w, height: h) }
+                if edges != .original { bytes = IllustrationEdgeModel.refine(bytes, image: cg, width: w, height: h, preserveSoft: edges == .soft) }
                 var matte = MatteFrame(width: w, height: h, bytes: bytes)
                 CutoutBake.isolate(&matte, box: box.insetBy(dx: -box.width * 0.2, dy: -box.height * 0.2), singleInstance: mode != .realistic)
                 guard !Task.isCancelled else { return }
@@ -317,7 +317,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         let mode: CutoutMode = settings.mode
         var job = CutoutBake.AutoJob(url: url, bakeID: namespace, folder: { [state] in state.mediaURL($0) }, box: box,
                                     startFrame: frame, lastFrame: lastFrame, rate: rate, mode: mode, locked: manualFrames)
-        job.refineIllustrationEdges = refine
+        job.edgeMode = edges
         job.didWrite = { [weak self] f in
             Task { @MainActor in
                 guard let self, self.active, self.autoGeneration == generation, self.autoProgress != nil else { return }

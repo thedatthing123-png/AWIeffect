@@ -27,7 +27,7 @@ while let header = readLine() {
     let source = decode(readLine()!)
     let rgba = decode(readLine()!)
     let expected = decode(readLine()!)
-    let result = IllustrationEdgeModel.predict(source, rgba:rgba, width:dims[0], height:dims[1], divisor:dims[2])
+    let result = IllustrationEdgeModel.predict(source, rgba:rgba, width:dims[0], height:dims[1], divisor:dims[2], preserveSoft:dims[3] == 1)
     var changed = 0, nonidentical = 0, largest = 0
     precondition(result.count == expected.count)
     for i in result.indices {
@@ -54,16 +54,16 @@ class SwiftProbe:
         self.rows = []
         self.batch = bytearray()
 
-    def check(self, rgb, coarse, divisor=1):
+    def check(self, rgb, coarse, divisor=1, preserve_soft=False):
         h,w = coarse.shape
         small = rgb[::divisor,::divisor].astype(np.uint8)
         projected = np.repeat(np.repeat(small,divisor,0),divisor,1)[:h,:w]
         rgba = np.pad(small, ((0,0),(0,0),(0,1)), constant_values=255)
-        result = davis.refine(projected.astype(np.float32),coarse.astype(np.float32))
+        result = davis.refine(projected.astype(np.float32),coarse.astype(np.float32),preserve_soft=preserve_soft)
         y,x,_,value = result
         expected = coarse.astype(np.uint8)
         expected[y,x] = np.rint(value*255).astype(np.uint8)
-        self.batch.extend(f'{w} {h} {divisor}\n'.encode())
+        self.batch.extend(f'{w} {h} {divisor} {int(preserve_soft)}\n'.encode())
         for a in (coarse.astype(np.uint8),rgba,expected):
             self.batch.extend(a.tobytes().hex().encode()+b'\n')
         if len(self.batch) >= 24_000_000:
@@ -100,7 +100,8 @@ def synthetic():
         masks[:,::7] = np.resize([0,6,7,127,128,248,249,255],masks[:,::7].shape)
         for d in range(1,5):
             runner.check(colors,masks,d)
-    runner.finish(32)
+            runner.check(colors,masks,d,preserve_soft=True)
+    runner.finish(64)
 
 
 def video(archive):

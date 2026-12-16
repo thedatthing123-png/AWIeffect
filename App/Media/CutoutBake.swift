@@ -235,7 +235,7 @@ enum CutoutBake {
         var mode: CutoutMode
         /// Frames edited by hand are never overwritten.
         var locked: Set<Int>
-        var refineIllustrationEdges = false
+        var edgeMode: CutoutEdgeMode = .original
         var didWrite: ((Int) -> Void)? = nil
     }
 
@@ -288,7 +288,7 @@ enum CutoutBake {
                     var bytes = [UInt8](repeating: 0, count: w * h)
                     context.render(CIImage(cvPixelBuffer: pb), toBitmap: &bytes, rowBytes: w, bounds: CGRect(x: 0, y: 0, width: w, height: h),
                                        format: .L8, colorSpace: CGColorSpaceCreateDeviceGray())
-                    if job.refineIllustrationEdges { bytes = IllustrationEdgeModel.refine(bytes, image: cg, width: w, height: h) }
+                    if job.edgeMode != .original { bytes = IllustrationEdgeModel.refine(bytes, image: cg, width: w, height: h, preserveSoft: job.edgeMode == .soft) }
                     var m = MatteFrame(width: w, height: h, bytes: bytes)
                     isolate(&m, box: box.insetBy(dx: -box.width * 0.2, dy: -box.height * 0.2), singleInstance: job.mode != .realistic)
                     lastThumb = thumb

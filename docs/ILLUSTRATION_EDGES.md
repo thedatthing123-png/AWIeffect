@@ -250,3 +250,18 @@ Run `python -B scripts/train_matte_edges.py PATH_TO_MANIFEST_DIRECTORY --adaptiv
 The video experiment uses three frames per clip and simulated coarse masks at four scales. These comparisons informed tuning. Clean input can still degrade, and the gate keeps the original binary classification. This measures matte refinement, not object detection, tracking accuracy or generative inpainting. Across 1,528,224 pixels the Swift and reference implementations differed by a single byte level on 301 pixels. No classification changed.
 
 Run `python -B scripts/check_repair_windows.py` from the repository root to compare full-image and local repairs at the center and near the boundaries. The 64 cases cover both ink and texture. Only the repair region plus context crosses the CPU boundary for paint. Selection scanning and the undo snapshot still cover the canvas.
+
+## Soft Detail for photographic edges
+
+Original keeps the input mask. Ink Edges is the existing illustration toggle. Soft Detail reduces the learned correction when the three-pixel neighborhood contains little evidence of a foreground/background crossing. This keeps uniform partial coverage and broad gentle transparency ramps intact. The choice affects live masks and new Auto Box passes. Saved mattes and manual edits remain separate.
+
+Run `python -B scripts/check_soft_mattes.py` to evaluate all 27 low-resolution photographs and their continuous alpha labels in memory. The source is Rhemann et al., [A Perceptually Motivated Online Benchmark for Image Matting, CVPR 2009](https://static.alphamatting.com/datasets.html). These are the released training pairs used in personal experiments, separate from the illustration fitting set. This comparison informed the Soft Detail gate. It is not a submission against the hidden benchmark.
+
+| Reduction before interpolation | Original error | Ink Edges | Soft Detail | Ink on partial alpha | Soft on partial alpha |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| None | 0 | .06693 | .01584 | .07364 | .01744 |
+| 2× | .06554 | .08125 | .05597 | .10768 | .06689 |
+| 4× | .10652 | .07936 | .08269 | .12481 | .09386 |
+| 8× | .14333 | .09002 | .13901 | .15263 | .14385 |
+
+Error is mean absolute alpha difference on uncertain input samples. Partial means reference alpha between .05 and .95. Neither correction beats an already correct mask. Prefer Original in that case. Ink Edges performs better overall at 8× degradation. No foreground decision changed. The 64-frame Swift check covered both responses over 3,056,448 pixels with maximum disagreement of one byte level. It excludes image decoding, Vision inference and temporal stability.
