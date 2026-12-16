@@ -220,6 +220,7 @@ python scripts/check_focus_corrections.py MODEL_DIR --remote
 python scripts/train_correction_selector.py MODEL_DIR --remote --output candidate.json
 python scripts/check_ink_repair.py
 python scripts/check_ink_repair.py --alternate
+python scripts/check_ink_repair.py --offsets
 python scripts/check_texture_repair.py
 python scripts/check_texture_photos.py --remote
 python scripts/check_paper_matte.py
@@ -230,3 +231,7 @@ python scripts/check_paper_matte.py
 The Art Studio command uses the selected pixels on one layer. It keeps disconnected ink, transparency and all other unselected paint intact. If faint bridges join the whole drawing or dust would exhaust the layer budget, it retries using connected cores of at least 16 pixels at alpha 64 or higher. Connected fringes follow the nearest core. Isolated flecks stay on the original layer. This command cannot identify body parts inside one opaque shape.
 
 Run `python -B scripts/check_selection_pieces.py` to check all 65,536 four-by-four binary selections against an independent component count and an exact pixel reconstruction. An optional directory argument reads an existing illustration manifest. On the 207 held-out illustration alpha masks at a maximum edge of 720 pixels, 132 exceeded a 12-layer cap before retry. With retry, 77 split, 130 remained single, and zero exceeded the cap. The illustration measurement covers layer count only. It does not measure part identification or matte quality.
+
+### Short gaps across parallel outlines
+
+The offset suite uses a third set of stroke widths, slopes, spacing and curvature. In 216 paired strokes through a 13-pixel slanted ellipse, ink incorrectly drawn on paper fell from 1,046 pixels to 554, and missing ink increased from 269 to 271 pixels. The 9-pixel round cuts remain harder (569 extra, 122 missed). Only the interior of a short unsupported crossing between neutral tips can use sampled light paper. The mask boundary, actual tip pixels, transparency and well-supported lines take precedence. These are synthetic strokes. This measures short-gap repair, not the ability to reconstruct hidden anatomy.

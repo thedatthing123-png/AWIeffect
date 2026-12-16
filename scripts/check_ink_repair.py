@@ -10,21 +10,23 @@ import argparse
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('source', nargs='?', type=Path)
 parser.add_argument('--alternate', action='store_true', help='Use the second set of widths, slopes, gaps and curvature')
+parser.add_argument('--offsets', action='store_true', help='Independent narrow parallel cuts, changed curvature and widths')
 args = parser.parse_args()
 source = args.source or Path(__file__).resolve().parents[1] / "App/Draw/InkRepair.swift"
 swift = source.read_text(encoding='utf8')
 if os.name == 'nt':
     swift = swift.replace('Task.isCancelled', 'false')
-bench = 'let alternate = ' + str(args.alternate).lower() + r"""
+bench = f'let alternate = {str(args.alternate or args.offsets).lower()}\nlet offsets = {str(args.offsets).lower()}' + r"""
 func test(_ slope:Double,_ steep:Bool,_ gap:Int,_ thickness:Double, _ phase:Double, _ paired:Bool, _ shape:Int) -> [Int] {
  let oval=shape==2
- let spacing = alternate ? (oval ? 6.0 : 3.5) : (oval ? 5.0 : 4.0)
+ let spacing = offsets ? (oval ? 4.8 : 4.7) : alternate ? (oval ? 6.0 : 3.5) : (oval ? 5.0 : 4.0)
  let w=97,mid=48,count=w*w
  var image=[UInt8](repeating:255,count:count*4), mask=[UInt8](repeating:0,count:count)
  var truth=[UInt8](repeating:255,count:count)
  for y in 0..<w { for x in 0..<w {
   let i=y*w+x, u = (steep ? y : x)-mid, v=(steep ? x : y)-mid
-  let e=Double(v)-slope*Double(u)-phase + (oval ? (alternate ? -0.0013 : 0.0009)*Double(u*u) : 0)
+  let curvature = offsets ? -0.0017 : alternate ? -0.0013 : 0.0009
+  let e=Double(v)-slope*Double(u)-phase + (oval ? curvature*Double(u*u) : 0)
   let delta=paired ? min(abs(e+spacing),abs(e-spacing)) : abs(e)
   let a=max(0.0,min(1.0,thickness/2+0.5-delta))
   truth[i]=UInt8((255.0*(1-a)).rounded())
@@ -53,20 +55,23 @@ let probes: [(String,[Int],[Double],[Double],[Double])] = [
 ]
 for (shape,probe) in probes.enumerated() {
  let (name,baseGaps,slopes,baseWidths,positions)=probe
- let gaps = alternate ? [[4,6,9], [5,9,13], [7,10,13]][shape] : baseGaps
- let widths = alternate ? (shape == 2 ? [1.45,1.75,2.1] : [1.2,1.65,2.45]) : baseWidths
+ let gaps = offsets ? [[4,6,9], [4,8,12], [6,8,12]][shape] : alternate ? [[4,6,9], [5,9,13], [7,10,13]][shape] : baseGaps
+ let widths = offsets && shape == 2 ? [1.07,1.49,2.38] : alternate ? (shape == 2 ? [1.45,1.75,2.1] : [1.2,1.65,2.45]) : baseWidths
  print(name)
  for paired in [false,true] {
   for gap in gaps {
    var hits=0,fp=0,miss=0,n=0
    for original in slopes {
-    let slope = alternate ? original*0.983-0.007 : original
+    let slope = offsets ? original*0.973+0.012 : alternate ? original*0.983-0.007 : original
     for thick in widths { for phase in positions { for steep in [false,true] {
      let t=test(slope,steep,gap,thick,phase,paired,shape)
      hits+=t[0];fp+=t[1];miss+=t[2];n+=1
     }}}
    }
    let score=Double(2*hits)/Double(2*hits+fp+miss)
+   if offsets && paired && shape == 2 && gap == 6 {
+       precondition(fp < 650 && miss < 310, "A short slanted cut joined independent outlines or erased the ends")
+   }
    print("pairs",paired,"gap",2*gap+1,"cases",n,"hits",hits,"false",fp,"missed",miss,"F1",score)
   }
  }

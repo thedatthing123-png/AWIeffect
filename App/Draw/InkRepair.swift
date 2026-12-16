@@ -36,30 +36,46 @@ enum InkRepair {
                         var cost = UInt16(16 * mismatch + n * (dx != 0 && dy != 0 ? 7 : 5) + ink / 3)
                         // A diagonal across two parallel outlines can look like a
                         // match. Prefer nearby paper when both tangents disagree.
+                        var first = a, last = b
                         if n >= 3, ink < 630, mismatch < 350 {
-                            func paperBeyond(_ direction: Int) -> Bool {
+                            func paperBeyond(_ direction: Int) -> Int? {
                                 let origin = direction < 0 ? -n : 0
                                 // Even one strip of paper can separate close outlines.
                                 // A longer lookahead catches shallow slopes.
                                 for distance in 2...5 {
                                     let step = origin + distance * direction
                                     let px = x + step * dx, py = y + step * dy
-                                    if px < 0 || py < 0 || px >= width || py >= height { return false }
+                                    if px < 0 || py < 0 || px >= width || py >= height { return nil }
                                     let j = i + step * stride
-                                    if mask[j] > 0 || source[j*4+3] != 255 { return false }
-                                    if source[j*4+1] >= 236 { return true }
+                                    if mask[j] > 0 || source[j*4+3] != 255 { return nil }
+                                    if source[j*4+1] >= 236 { return j * 4 }
                                 }
-                                return false
+                                return nil
                             }
-                            if paperBeyond(-1) && paperBeyond(1) { cost += 2600 }
+                            if let p = paperBeyond(-1), let q = paperBeyond(1) {
+                                cost += 2600
+                                // Only infer paper for a narrow, neutral ink crossing.
+                                // Use the actual paper colours and allow better
+                                // supported strokes to redraw across this base.
+                                if (6...16).contains(n), abs(Int(source[a])-Int(source[a+1])) <= 12,
+                                   abs(Int(source[b])-Int(source[b+1])) <= 12,
+                                   abs(Int(source[a+2])-Int(source[a+1])) <= 12,
+                                   abs(Int(source[b+2])-Int(source[b+1])) <= 12,
+                                   min(source[p], source[p+2], source[q], source[q+2]) >= 236 {
+                                    first = p
+                                    last = q
+                                }
+                            }
                         }
                         for offset in 1..<n {
                             let index = left + stride * offset
                             guard cost < best[index] else { continue }
                             best[index] = cost
                             let m = Int(mask[index])
+                            let nearTip = offset == 1 || offset == n - 1
+                            let start = nearTip ? a : first, end = nearTip ? b : last
                             for c in 0..<3 {
-                                let u = Int(source[a+c]) * (n - offset) + Int(source[b+c]) * offset
+                                let u = Int(source[start+c]) * (n - offset) + Int(source[end+c]) * offset
                                 patch[index * 4 + c] = UInt8((u * m + 127 * n) / (255 * n))
                             }
                             patch[index * 4 + 3] = mask[index]
