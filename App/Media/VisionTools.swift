@@ -400,7 +400,9 @@ final class CutoutEngine {
         case .object, .drawn:
             let r = VNGenerateForegroundInstanceMaskRequest()
             try? handler.perform([r])
-            guard let obs = r.results?.first else { return nil }
+            guard let obs = r.results?.first, !obs.allInstances.isEmpty else {
+                return PaperMatte.buffer(image, pick: pick, box: box)
+            }
             var instances = obs.allInstances
             if let box {
                 // A box can have an empty center, or a different subject at its center.
@@ -410,16 +412,20 @@ final class CutoutEngine {
             } else if let pick {
                 // The instance label under the tap; everything if the tap missed a subject.
                 let labels = obs.instanceMask
-                CVPixelBufferLockBaseAddress(labels, .readOnly)
+                guard pick.x.isFinite, pick.y.isFinite,
+                      CVPixelBufferGetPixelFormatType(labels) == kCVPixelFormatType_OneComponent8,
+                      CVPixelBufferLockBaseAddress(labels, .readOnly) == kCVReturnSuccess else { return nil }
                 let lw = CVPixelBufferGetWidth(labels), lh = CVPixelBufferGetHeight(labels), row = CVPixelBufferGetBytesPerRow(labels)
                 if let base = CVPixelBufferGetBaseAddress(labels)?.assumingMemoryBound(to: UInt8.self) {
-                    let x = min(lw - 1, max(0, Int(pick.x * Double(lw)))), y = min(lh - 1, max(0, Int(pick.y * Double(lh))))
+                    let x = min(lw - 1, Int(max(0, min(1, pick.x)) * CGFloat(lw)))
+                    let y = min(lh - 1, Int(max(0, min(1, pick.y)) * CGFloat(lh)))
                     let v = Int(base[y * row + x])
                     if v > 0 { instances = IndexSet(integer: v) }
                 }
                 CVPixelBufferUnlockBaseAddress(labels, .readOnly)
             }
-            return try? obs.generateScaledMaskForImage(forInstances: instances, from: handler)
+            return (try? obs.generateScaledMaskForImage(forInstances: instances, from: handler))
+                ?? PaperMatte.buffer(image, pick: pick, box: box)
         }
     }
 

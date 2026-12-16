@@ -1628,7 +1628,11 @@ final class DrawEngine: ObservableObject {
         guard !Task.isCancelled else { return nil }
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
         let request = VNGenerateForegroundInstanceMaskRequest()
-        guard (try? handler.perform([request])) != nil, let observation = request.results?.first, !Task.isCancelled else { return nil }
+        guard (try? handler.perform([request])) != nil, let observation = request.results?.first,
+              !observation.allInstances.isEmpty, !Task.isCancelled else {
+            guard let buffer = PaperMatte.buffer(image, touched: touched, previous: previous) else { return nil }
+            return rasterSelectionMask(buffer, width: width, height: height)
+        }
         let instances: IndexSet
         if let touched {
             let labels = observation.instanceMask

@@ -44,17 +44,51 @@ final class VisionTests: XCTestCase {
         XCTAssertEqual(Double(samples.last!.1.y), 0.5, accuracy: 0.08)
     }
 
-    func testCutoutProducesMatteOrSkips() throws {
+    func testPaperMattePreservesHollowInkAndRespectsSelection() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 144, height: 120), format: format).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 144, height: 120))
+            UIColor.black.setFill()
+            ctx.fill(CGRect(x: 12, y: 8, width: 45, height: 40))
+            ctx.fill(CGRect(x: 90, y: 70, width: 44, height: 36))
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 14, y: 10, width: 41, height: 36))
+        }
+        let cg = try XCTUnwrap(image.cgImage)
+        let pb = try XCTUnwrap(PaperMatte.buffer(cg, pick: CGPoint(x: 0.22, y: 0.21)))
+        XCTAssertEqual(CVPixelBufferLockBaseAddress(pb, .readOnly), kCVReturnSuccess)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pb)?.assumingMemoryBound(to: UInt8.self))
+        let row = CVPixelBufferGetBytesPerRow(pb)
+        XCTAssertEqual(base[22*row + 32], 255)
+        XCTAssertEqual(base[8*row + 12], 255)
+        XCTAssertEqual(base[80*row + 112], 0)
+        XCTAssertEqual(base[0], 0)
+        XCTAssertNil(PaperMatte.buffer(cg, pick: CGPoint(x: 0.5, y: 0.5)))
+        XCTAssertNil(PaperMatte.extract([UInt8](repeating: 255, count: 1600), width: 20, height: 20))
+        XCTAssertNil(PaperMatte.extract([], width: Int.max, height: 4000))
+        var gradient = [UInt8](repeating: 255, count: 1600)
+        for i in 0..<400 { gradient[4*i] = UInt8(10 * (i % 20)) }
+        XCTAssertNil(PaperMatte.extract(gradient, width: 20, height: 20))
+    }
+
+    func testObjectCutoutProducesMatteWithOrWithoutVision() throws {
         // A bright subject on a flat background (subject lift); people segmentation needs a real person.
         let size = CGSize(width: 256, height: 256)
         let img = UIGraphicsImageRenderer(size: size).image { ctx in
             UIColor(white: 0.9, alpha: 1).setFill(); ctx.fill(CGRect(origin: .zero, size: size))
             UIColor.systemPurple.setFill(); ctx.cgContext.fillEllipse(in: CGRect(x: 70, y: 50, width: 120, height: 160))
         }
-        guard let cg = img.cgImage, let pb = CutoutEngine.mask(cg, mode: .object) else {
-            throw XCTSkip("Vision subject lift unavailable in this simulator")
-        }
-        XCTAssertGreaterThan(CVPixelBufferGetWidth(pb), 0)
+        let cg = try XCTUnwrap(img.cgImage)
+        let pb = try XCTUnwrap(CutoutEngine.mask(cg, mode: .object))
+        let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
+        XCTAssertGreaterThan(w, 0)
+        XCTAssertGreaterThan(h, 0)
+        let mask = DrawEngine.rasterSelectionMask(pb, width: w, height: h)
+        XCTAssertGreaterThan(mask[(h/2)*w+w/2], 128)
+        XCTAssertLessThan(mask[0], 40)
     }
 
     func testCutoutSettingsDecodeOptional() throws {
