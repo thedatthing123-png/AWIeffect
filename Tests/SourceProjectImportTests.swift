@@ -2,6 +2,27 @@ import XCTest
 @testable import AWIeffect
 
 final class SourceProjectImportTests: XCTestCase {
+    func testSourceLayerControlFollowsIdentityAndHandlesDeletedTargets() throws {
+        var p = Project.new(name: "Link", width: 640, height: 360, fps: 60, duration: 2, background: .black)
+        var source = p.makeLayer(name: "Source", content: .solid, size: Vec2(12,12))
+        var target = p.makeLayer(name: "Target", content: .solid, size: Vec2(32,32))
+        target.transform.position = Animated(Vec2(78, 90))
+        var report = ImportReport()
+        var link = AEPImporter.importEffect(AEProp(matchName: "ADBE Layer Control", kind: .group([])),
+            timebase: 24576, layerStart: 0, layer: "Source", report: &report)
+        link.text = ["ae.layerSlot": "3"]
+        source.effects = [link]
+        source.transform.rotation.expression = #"var target = effect(1)("Layer"); target ? target.transform.position[0] : -15"#
+        p.layers = [source, target]
+        AEPImporter.resolveLayerControls(&p.layers, slots: [1: source.id, 3: target.id])
+        XCTAssertEqual(p.layers[0].effects[0].text?["layer"], target.id.uuidString)
+        p.layers.swapAt(0, 1)
+        let copy = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+        XCTAssertEqual(ExpressionResolver.resolve(copy, time: 0).layers[1].transform.rotation.value(at: 0), 78)
+        p.layers.removeFirst()
+        XCTAssertEqual(ExpressionResolver.resolve(p, time: 0).layers[0].transform.rotation.value(at: 0), -15)
+    }
+
     func testSourceExpressionControlsResolveByLayerNameAndStackIndex() throws {
         var p = Project.new(name: "Pick whip", width: 640, height: 360, fps: 60, duration: 2, background: .black)
         var rig = p.makeLayer(name: "Timing", content: .solid, size: Vec2(320, 180))

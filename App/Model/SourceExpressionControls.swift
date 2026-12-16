@@ -1,6 +1,11 @@
 import Foundation
 
 extension ImportedEffectRenderers {
+    static let layerControl = EffectDefinition(
+        id: afterEffectsTypeID("ADBE Layer Control"), name: "Layer Control", category: .distort, aeMatchNames: [],
+        summary: "Choose a layer for expressions. A link follows that layer when it moves in the stack.",
+        params: [], stage: .pixels { $0.input })
+
     static let point3DControl = EffectDefinition(
         id: afterEffectsTypeID("ADBE Point3D Control"), name: "3D Point Control", category: .distort, aeMatchNames: [],
         summary: "Animate a 3D point for expressions. Z is measured relative to layer height.",
@@ -21,7 +26,7 @@ extension ExpressionResolver {
     /// Snapshot values before evaluating expressions. No recursive evaluation
     /// when two controls refer to each other. Source names stay data in the JS
     /// bridge and are never inserted into script text.
-    static func sourceProperties(_ layer: Layer, time: Double) -> [[String: Any]] {
+    static func sourceProperties(_ layer: Layer, time: Double, layers: [Layer] = []) -> [[String: Any]] {
         var rows: [[String: Any]] = []
         for (index, original) in layer.effects.enumerated() {
             guard let record = original.imported, record.format == .afterEffects,
@@ -30,6 +35,13 @@ extension ExpressionResolver {
                   let definition = ImportedEffectRenderers.afterEffects(record.matchName) else { continue }
             let e = EffectStackR4.resolved(original, at: time) ?? original
             var fields: [String: Any] = [:]
+            if record.matchName == "ADBE Layer Control" {
+                let id = original.text?["layer"].flatMap(UUID.init(uuidString:))
+                let slot = layers.firstIndex(where: { $0.id == id }).map { $0 + 1 } ?? 0
+                for key in ["i:1", "n:Layer", "n:ADBE Layer Control-0001"] {
+                    fields[key] = ["layerSlot": slot]
+                }
+            }
             for p in definition.params {
                 guard let field = p.aeIndex else { continue }
                 let value = e.params[p.id] ?? p.defaultValue

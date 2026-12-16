@@ -145,6 +145,9 @@ final class ExpressionEngine {
             var key = (typeof field === "number" ? "i:" : "n:") + field;
             if (!Object.prototype.hasOwnProperty.call(row.fields, key)) throw new Error("No source control " + field);
             var v = row.fields[key];
+            if (row.id === "ADBE Layer Control" && v && typeof v.layerSlot === "number") {
+                return v.layerSlot > 0 ? thisComp.layer(v.layerSlot) : null;
+            }
             if (Array.isArray(v)) {
                 var a = v.slice();
                 Object.defineProperty(a, "value", {get: function() { return this.slice(); }});

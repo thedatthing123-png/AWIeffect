@@ -562,7 +562,7 @@ struct EffectsPanel: View {
                 SourceEffectInfo(source: source)
             }
             if isOpen, let def {
-                if EffectRegistry.layerRefIDs.contains(def.id) || (EffectRegistry.spriteRefIDs.contains(def.id) && e.choice("sprite") == 6) { layerPicker(e) }
+                if def.id == ImportedEffectRenderers.layerControl.id || EffectRegistry.layerRefIDs.contains(def.id) || (EffectRegistry.spriteRefIDs.contains(def.id) && e.choice("sprite") == 6) { layerPicker(e) }
                 if def.id == SourceCurves.definition.id {
                     SourceCurveEditor(state: state, effect: e).id(e.id)
                 }
@@ -629,7 +629,10 @@ struct EffectsPanel: View {
     /// Which layer the effect reads.
     private func layerPicker(_ e: EffectInstance) -> some View {
         let current = e.text?["layer"]
-        let others = state.project.layers.filter { $0.id != state.selectedLayerID && !$0.isAudioOnly && $0.content != .camera && $0.content != .light }
+        let expressionLink = e.typeID == ImportedEffectRenderers.layerControl.id
+        let others = state.project.layers.filter {
+            expressionLink || ($0.id != state.selectedLayerID && !$0.isAudioOnly && $0.content != .camera && $0.content != .light)
+        }
         return HStack {
             Text(e.typeID == LandmarkMorph.id ? "Destination" : e.typeID == "awi.projectedLight" ? "Light Mask" : e.typeID == "awi.fogBank" ? "Depth Map" : "Layer").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text).frame(width: 96, alignment: .leading)
             Menu {

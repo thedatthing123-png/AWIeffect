@@ -36,7 +36,7 @@ extension ExpressionResolver {
             var entry = transform
             entry["transform"] = transform
             if !l.effects.isEmpty {
-                let controls = sourceProperties(l, time: time)
+                let controls = sourceProperties(l, time: time, layers: project.layers)
                 if !controls.isEmpty { entry["__controls"] = controls }
             }
             entry["name"] = l.name

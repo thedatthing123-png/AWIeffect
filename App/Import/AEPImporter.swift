@@ -157,11 +157,13 @@ enum AEPImporter {
         var parentIDs: [UInt32] = []
         var matteIDs: [UInt32?] = []
         var modes: [UInt8] = []
-        for lc in comp.chunk.children("Layr") {
+        var slots: [Int: UUID] = [:]
+        for (slot, lc) in comp.chunk.children("Layr").enumerated() {
             if let data = lc.child("ldta"),
                let l = importLayer(lc, comp: comp, footage: footage, comps: comps, report: &report, cache: &cache, ancestors: ancestors) {
                 let sourceID = data.u32(0)
                 if sourceID != 0 { idMap[sourceID] = layers.count }
+                slots[slot + 1] = l.id
                 parentIDs.append(data.u32(0x84))
                 // Modern ldta records have a matte layer ID. Older records use adjacency.
                 matteIDs.append(data.data.count >= 0xA4 ? data.u32(0xA0) : nil)
@@ -169,6 +171,7 @@ enum AEPImporter {
                 layers.append(l)
             }
         }
+        resolveLayerControls(&layers, slots: slots)
         for (index, sourceParent) in parentIDs.enumerated() {
             guard let parentIndex = idMap[sourceParent], parentIndex != index else { continue }
             let parent = layers[parentIndex]
@@ -732,6 +735,11 @@ enum AEPImporter {
         let displayName = custom ?? source ?? adapter?.name ?? PluginSwap.lookup(match)?.plugin ?? match
         var instance = adapter.map { effectInstance($0, from: effect, timebase: timebase, layerStart: layerStart) }
             ?? EffectInstance(typeID: ImportedEffectRenderers.afterEffectsTypeID(match), params: [:])
+        if match == "ADBE Layer Control", case .value(let chunk)? = effect.find("ADBE Layer Control-0001")?.kind,
+           let n = readValue(chunk, timebase: timebase, layerStart: layerStart).staticValue.first,
+           let slot = Int(exactly: n), slot > 0 {
+            instance.text = ["ae.layerSlot": String(slot)]
+        }
         if let ranges { instance.params.merge(ranges) { _, source in source } }
         instance.typeID = ImportedEffectRenderers.afterEffectsTypeID(match)
         let support: ImportedEffect.Support = adapter == nil ? .unavailable : .approximation
@@ -740,6 +748,19 @@ enum AEPImporter {
         report.add(layer, displayName, adapter == nil ? .missing : .approximate,
                    adapter == nil ? "Source parameters retained. A compatible renderer is unavailable." : "Source controls loaded. Pixel parity is unverified.")
         return instance
+    }
+
+    // Keep the original one-based slot in the captured property tree. Resolve it
+    // once, after forward references and skipped records have been accounted for.
+    static func resolveLayerControls(_ layers: inout [Layer], slots: [Int: UUID]) {
+        for i in layers.indices {
+            for j in layers[i].effects.indices where layers[i].effects[j].imported?.matchName == "ADBE Layer Control" {
+                var text = layers[i].effects[j].text ?? [:]
+                guard let raw = text.removeValue(forKey: "ae.layerSlot") else { continue }
+                if let slot = Int(raw), let id = slots[slot] { text["layer"] = id.uuidString }
+                layers[i].effects[j].text = text.isEmpty ? nil : text
+            }
+        }
     }
 
     private static func capture(_ property: AEProp) -> ImportedProperty {
