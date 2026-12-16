@@ -235,3 +235,18 @@ Run `python -B scripts/check_selection_pieces.py` to check all 65,536 four-by-fo
 ### Short gaps across parallel outlines
 
 The offset suite uses a third set of stroke widths, slopes, spacing and curvature. In 216 paired strokes through a 13-pixel slanted ellipse, ink incorrectly drawn on paper fell from 1,046 pixels to 554, and missing ink increased from 269 to 271 pixels. The 9-pixel round cuts remain harder (569 extra, 122 missed). Only the interior of a short unsupported crossing between neutral tips can use sampled light paper. The mask boundary, actual tip pixels, transparency and well-supported lines take precedence. These are synthetic strokes. This measures short-gap repair, not the ability to reconstruct hidden anatomy.
+
+## Adaptive response and local repair
+
+Run `python -B scripts/train_matte_edges.py PATH_TO_MANIFEST_DIRECTORY --adaptive` to reproduce the three seven-weight responses. They share the baseline's samples. The medium-scale confidence gate falls back toward the original response on diffuse masks. Run `python -B scripts/check_edge_inference.py` for Swift versus NumPy and `python -B scripts/evaluate_davis_edges.py --remote --adaptive` for the footage comparison.
+
+| Evaluation | Earlier response | Adaptive |
+| --- | ---: | ---: |
+| 99,360 uncertain samples from 207 illustrations, mean absolute alpha error | 0.065549 | 0.062553 |
+| Already clean illustration samples | 0.003442 | 0.002453 |
+| 3,496,274 uncertain samples from 69 DAVIS frames | 0.128997 | 0.124515 |
+| Mean absolute frame-to-frame change in signed error at paired screen pixels | 0.198009 | 0.194156 |
+
+The video experiment uses three frames per clip and simulated coarse masks at four scales. These comparisons informed tuning. Clean input can still degrade, and the gate keeps the original binary classification. This measures matte refinement, not object detection, tracking accuracy or generative inpainting. Across 1,528,224 pixels the Swift and reference implementations differed by a single byte level on 301 pixels. No classification changed.
+
+Run `python -B scripts/check_repair_windows.py` from the repository root to compare full-image and local repairs at the center and near the boundaries. The 64 cases cover both ink and texture. Only the repair region plus context crosses the CPU boundary for paint. Selection scanning and the undo snapshot still cover the canvas.

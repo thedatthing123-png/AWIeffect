@@ -280,3 +280,10 @@ The owner accepts simulator qualification for this pass. This supersedes the ear
 - [ ] Qualify deferred shader compilation, live source-rate mattes, PNG sequences and independent cover exports. Confirm the earlier tour failures are resolved. [Metal pipeline compilation guidance](https://developer.apple.com/documentation/metal/using-the-metal-4-compilation-api) informed the cache design. The app continues to use its existing Metal API.
 - [ ] Compare paired blur taps to direct passes on the simulator. Check preview median, 95th percentile, per-frame allocations, playback continuity, and 3D camera stress under the same workload. No guarantee of 60 fps from encoded timestamps.
 - [ ] Complete the seven editable project exercises, source-render comparisons, remaining effect expansion and workflow reviews. Validate video and part cutout with independent prompts and footage. Restore occluded details without changing identity or inventing linework. Keep the model selector out of production until it improves the actual editor workflow.
+
+### Text motion reuse, AEP fidelity and edge cleanup
+
+- [x] Save editable text animators in My Motion. Check Fit Layer, Keep Timing, independent curves and updated wording. The [full validation at c00ad12](https://github.com/thedatthing123-png/AWIeffect/actions/runs/49744770204) passed 1,027 tests without packaging. The large XML preview measured 83.7 ms median and 173.4 ms p95 per frame. Playback performance remains open.
+- [x] Train and compare the [adaptive alpha response and windowed repair](ILLUSTRATION_EDGES.md). Keep correction strokes authoritative. Assess selection, tracking and reconstruction independently.
+- [ ] Check [AEP Contents, layer stretch, reversal and source-time remapping](SOURCE_ROUTES.md) against rendered originals, including nested transforms, masks, text, paint order and relinked footage. Prioritize AEP before additional XML coverage. Preserve unresolved source identifiers and parameters.
+- [ ] Keep packaging off until the open production and validation work is complete.
