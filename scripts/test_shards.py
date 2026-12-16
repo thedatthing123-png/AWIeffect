@@ -43,7 +43,7 @@ SCOPES = {
                     'ResponsivePreviewTests', 'EditorPolishRegressionTests', 'LayerSelectionResponseTests',
                     'ThreeDTests', 'Model3DSceneTests', 'Text3DTests', 'TimelineEditTests', 'RenewColorEffectsTests'],
     'source-import': ['AEPImportTests', 'AMImportTests', 'SourceProjectImportTests', 'EffectsPhaseOneTests',
-                      'PrecompMaskImportTests', 'RenderSpeedTests', 'ExportTests', 'MotionTrailTests'],
+                      'PrecompMaskImportTests', 'RenderSpeedTests', 'ExportTests', 'MotionTrailTests', 'MemoryTests'],
     'reference-controls': ['EffectTests', 'ReviewedReferenceEffectsTests', 'ReferenceFragmentAuditTests'],
     'reference-repairs': ['EffectTests', 'ReviewedReferenceEffectsTests', 'ContainerInteractionTests', 'LayerSelectionResponseTests', 'ContainerInteractionUITests', 'EditorPolishUITests', 'ReviewedReferenceEffectsUITests'],
     'motion-blur': ['EditorPolishUITests', 'MotionBlurTests'],

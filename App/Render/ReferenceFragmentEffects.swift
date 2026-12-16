@@ -184,6 +184,18 @@ final class ReferenceFragmentGPU {
 
     private func render(_ effect: ReferenceFragmentDefinition, _ context: EffectContext, depth:Int) -> MTLTexture {
         guard depth<8 else { failure(effect.id,"Recursive reference pass graph");return context.input }
+        // The reference Gaussian normally downsamples twice, even after the
+        // radius animates to zero. Preserve the exact source pixels at rest.
+        if effect.sourceID == "com.alightcreative.effects.gaussianblur",
+           let strength = context.effect.params["strength"]?.number(at: context.time),
+           strength <= 0 { return context.input }
+        if effect.sourceID == "com.alightcreative.effects.circularripple2" {
+            let parameters = context.effect.params
+            let amount = parameters["strength"]?.number(at: context.time) ?? 0.025
+            let frequency = parameters["frequency"]?.number(at: context.time) ?? 20
+            let phase = parameters["phase"]?.number(at: context.time) ?? 0
+            if amount == 0 || (frequency == 0 && phase == 0) { return context.input }
+        }
         let parameter=effect.iterationParameter.flatMap { key in effect.parameters.first { $0.definition.id == key } }
         let requested=parameter.map { (context.effect.params[$0.definition.id] ?? $0.definition.defaultValue).number(at:context.time) } ?? 1
         let iterations=Int(min(12,max(1,requested)))

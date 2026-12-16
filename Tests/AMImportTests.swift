@@ -164,6 +164,33 @@ final class RenderSpeedTests: XCTestCase {
         return (CACurrentMediaTime() - t0) / Double(frames) * 1000
     }
 
+    func testInactiveXMLBlurPreservesSinglePixelDetail() throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
+        var p = Project.new(name: "Ink", width: 128, height: 96, fps: 60, duration: 2, background: .black)
+        var ink = p.makeLayer(name: "Line", content: .shape(.rectangle), size: Vec2(75, 1))
+        ink.fill = Animated(.white)
+        ink.transform.position = Animated(Vec2(64.5, 48.5))
+        p.layers = [ink]
+        func frame(_ t: Double) throws -> [UInt8] {
+            try XCTUnwrap(renderer.renderPixels(project: p, time: t, mediaURL: { URL(fileURLWithPath: $0) })).rgba
+        }
+        let base = try frame(0)
+        let key = "com.alightcreative.effects.gaussianblur"
+        let def = try XCTUnwrap(ReferenceFragmentCatalog.bySourceID[key])
+        var fx = def.definition.makeInstance()
+        fx.typeID = ImportedEffectRenderers.alightMotionTypeID(key)
+        var strength = Animated(0.0)
+        strength.insertKeyframe(Keyframe(time: 0, value: 0))
+        strength.insertKeyframe(Keyframe(time: 1, value: 0.75))
+        fx.params["strength"] = .number(strength)
+        p.layers[0].effects = [fx]
+        let quiet = try frame(0)
+        let active = try frame(1)
+        XCTAssertTrue(stride(from: 0, to: base.count, by: 4).contains { base[$0] > 127 })
+        XCTAssertTrue(base == quiet)
+        XCTAssertTrue(quiet != active)
+    }
+
     func testHeavyAMEditRendersFast() throws {
         guard let renderer = Renderer.shared,
               let u = Bundle(for: Self.self).url(forResource: "am_effects", withExtension: "xml") else { throw XCTSkip("SKIP-GPU") }
@@ -202,19 +229,22 @@ final class MemoryTests: XCTestCase {
         guard let r = Renderer.shared,
               let u = Bundle(for: Self.self).url(forResource: "am_effects", withExtension: "xml") else { throw XCTSkip("SKIP-GPU") }
         let p = try AMImporter.load(data: Data(contentsOf: u), fallbackName: "mem").project
-        guard let comp = r.makeCompTexture(width: 432, height: 540) else { return }
         let pool = r.makePool()
         var peak = 0
-        Renderer.blurSampleCap = 4
-        defer { Renderer.blurSampleCap = 8 }
         for i in 0..<90 {
             // Simulate adaptive preview resolution changing frame to frame.
             let scale = [0.4, 0.3, 0.2, 0.35, 0.25][i % 5]
-            guard let cb = r.queue.makeCommandBuffer() else { break }
+            // Mirror MetalPreview's playing path. A fixed-size output did not
+            // exercise composition reallocations or the tiled playback budget.
+            let w = Int((Double(p.width) * scale).rounded())
+            let h = Int((Double(p.height) * scale).rounded())
+            let comp = try XCTUnwrap(r.makeCompTexture(width: w, height: h))
+            let cb = try XCTUnwrap(r.queue.makeCommandBuffer())
             pool.recycle()
             r.encode(project: p, time: Double(i) / 30, renderScale: scale, into: comp, commandBuffer: cb, pool: pool,
-                     mediaURL: { URL(fileURLWithPath: $0) })
+                     mediaURL: { URL(fileURLWithPath: $0) }, previewSamples: 4)
             cb.commit(); cb.waitUntilCompleted()
+            XCTAssertEqual(cb.status, .completed, cb.error?.localizedDescription ?? "Playback GPU failure")
             peak = max(peak, pool.spareBytes)
         }
         print(String(format: "SKIP-INFO MEMORY peak spare %.1f MB", Double(peak) / 1_048_576))
