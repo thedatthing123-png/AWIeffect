@@ -5,6 +5,7 @@ extension ImportedEffectRenderers {
     // These sources animate opacity on the host or switch shaders while sampling a color.
     // The selected render route belongs to the XML ID, independent of browser names.
     static let xmlPrograms: [String: EffectDefinition] = [
+        "com.customfx.effects.blackbars": sourceBlackBars,
         "com.alightcreative.effects.blink2": sourceBlink,
         "com.alightcreative.effects.fade": sourceFade,
         "com.alightcreative.effects.chromakey": sourceChroma,
@@ -26,6 +27,22 @@ extension ImportedEffectRenderers {
         params.a.x = Float(max(0,amount))
         return renderXML(ctx, params)
     }
+
+    // The XML stores a single animated size and places this pass before Chroma Key.
+    // Interpret size as percent per side. Keep the adapter marked approximate.
+    static let sourceBlackBars = EffectDefinition(
+        id: alightMotionTypeID("com.customfx.effects.blackbars"), name: "Black Bars", category: .color, aeMatchNames: [],
+        summary: "Black letterbox inside the source alpha. Size measures each edge as a percentage of layer height.",
+        params: [.number("size", "Size", 0, 0, 50, step: 0.01, unit: "%")],
+        stage: .pixels { ctx in
+            let fraction = min(0.5, max(0, ctx.num("size") / 100))
+            guard fraction > 0 else { return ctx.input }
+            var p = EffectParams()
+            p.i.x = 3
+            p.c = EffectRegistry.layerRect(ctx)
+            p.a.x = p.c.w * Float(fraction)
+            return renderXML(ctx, p)
+        })
 
     static let sourceBlink = EffectDefinition(
         id: alightMotionTypeID("com.alightcreative.effects.blink2"), name: "Blink", category: .color, aeMatchNames: [],

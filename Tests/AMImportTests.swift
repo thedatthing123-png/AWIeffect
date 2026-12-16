@@ -100,8 +100,39 @@ final class AMImportTests: XCTestCase {
         XCTAssertEqual(off.dz, 0)
     }
 
+    func testLetterboxKeepsAlphaAndScalesFromLayerHeight() throws {
+        let gpu = try XCTUnwrap(Renderer.shared)
+        var p = Project.new(name: "Black bars", width: 192, height: 144, fps: 60, duration: 2, background: RGBA(0,0,0,0))
+        var layer = p.makeLayer(name: "Matte", content: .shape(.rectangle), size: Vec2(160,100))
+        layer.transform.position = Animated(Vec2(96,72))
+        layer.fill = Animated(.white)
+        var e = ImportedEffectRenderers.sourceBlackBars.makeInstance()
+        e.params["size"] = .number(Animated(12.5))
+        layer.effects = [e]
+        p.layers = [layer]
+        let pixels = try XCTUnwrap(gpu.renderPixels(project: p, time: 0, preserveAlpha: true,
+                                                     mediaURL: { URL(fileURLWithPath: $0) })).rgba
+        func channel(_ y: Int, _ c: Int = 0) -> UInt8 { pixels[(y * 192 + 96) * 4 + c] }
+        XCTAssertEqual(channel(10, 3), 0)
+        for y in [27, 116] {
+            XCTAssertLessThan(channel(y), 8)
+            XCTAssertGreaterThan(channel(y, 3), 245)
+        }
+        for y in [40, 72, 103] { XCTAssertGreaterThan(channel(y), 245) }
+    }
+
     func testBigEffectsEditImportsMostEffects() throws {
         let r = try load("am_effects")
+        let bars = (r.project.layers + r.project.precomps.flatMap(\.layers)).flatMap(\.effects)
+            .filter { $0.imported?.matchName == "com.customfx.effects.blackbars" }
+        XCTAssertEqual(bars.count, 2)
+        for e in bars {
+            XCTAssertEqual(e.typeID, "source.am.v1.com.customfx.effects.blackbars")
+            XCTAssertEqual(e.imported?.support, .approximation)
+            XCTAssertEqual(e.keyframeTimes.count, 3)
+            let peak = try XCTUnwrap(e.keyframeTimes.sorted().dropFirst().first)
+            XCTAssertEqual(e.number("size", peak), 12.7, accuracy: 0.001)
+        }
         XCTAssertGreaterThan(r.project.layers.count, 50)
         let missing = r.report.entries.filter { $0.status == .missing && $0.item != "Media" && $0.item != "Audio" }
         let total = r.report.entries.filter { $0.item != "Media" && $0.item != "Audio" }.count

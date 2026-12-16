@@ -17,6 +17,17 @@ kernel void fxSourceXML(texture2d<half,access::read> src [[texture(0)]],
         dst.write(half4(c * (c.a <= 0 ? 0.0f : p.a.x)),gid);
         return;
     }
+    if (p.mode.x == 3u) {
+        // Integrate overlap at each pixel. This keeps slow subpixel changes smooth
+        // and leaves effect padding and the layer's alpha untouched.
+        float2 q = float2(gid) - p.c.xy;
+        float x = saturate(min(q.x + 1.0f, p.c.z) - max(0.0f, q.x));
+        float top = saturate(min(q.y + 1.0f, p.a.x) - max(0.0f, q.y));
+        float bottom = saturate(min(q.y + 1.0f, p.c.w) - max(p.c.w - p.a.x, q.y));
+        c.rgb *= 1.0f - x * saturate(top + bottom);
+        dst.write(half4(c), gid);
+        return;
+    }
     float3 rgb = c.rgb / max(1e-6f,c.a);
     float3 delta = sourceYUV(rgb - p.a.rgb);
     if (p.mode.x == 1u) {
