@@ -211,24 +211,115 @@ final class TexturePool {
 final class EffectGPU {
     let device: MTLDevice
     let referenceFragments: ReferenceFragmentGPU
+    private let library: MTLLibrary
+    private let clear: MTLComputePipelineState
+    private let condition = NSCondition()
     private var psos: [String: MTLComputePipelineState] = [:]
+    private var compiling = Set<String>()
+    private var errors: [String: String] = [:]
+    // Multiple renders may share this GPU. A failed preview must never poison
+    // another project's export. Weak keys do not retain completed commands.
+    private let failures = NSMapTable<AnyObject, NSString>(keyOptions: [.weakMemory, .objectPointerPersonality],
+                                                          valueOptions: .strongMemory)
+
+    static let kernels: Set<String> = [
+        "fxCopy", "fxClear", "fxLandmarkMorph", "fxGaussian", "fxDirectional", "fxRadial",
+        "fxColor", "fxGlowThreshold", "fxGlowCombine", "fxFractalNoise", "fxChromaKey", "fxRGBSplit",
+        "fxAdjustMix", "fxBackdropMix", "fxBackdropMask", "fxBackdropTransform", "fxWarp", "fxStylize",
+        "fxGlitch", "fxColor2", "fxSaberCore", "fxShine", "fxParticles", "fxPixelSort",
+        "fxGenerate", "fxStylize2", "fxDistort2", "fxTransition", "fxColor3", "fxMatte",
+        "fxGlow4", "fxLook5", "fxResample", "fxDistort6", "fxGen7", "fxStyle8",
+        "fxTrans9", "fxLight10", "fxRepeat11", "fxAbstract12", "fxRetro13", "fxWarp14",
+        "fxBlur15", "fxDraw16", "fx3D17", "fx18", "frameMix", "fxPuppet",
+        "fxPuppetLocal", "fxGrade", "maskMix", "fxLayerRef", "flowEstimate", "flowBlur",
+        "fxAccumulate", "fx19", "fx19GlowKeep", "fx19KeyInvert", "fx19AlphaOf", "fx19ColorSelect",
+        "fx19Bend", "fx20Flip", "fx20AMWave", "fx20AMFractal", "fx21", "fx22",
+        "fx23", "fxGX", "fxInnerGlow24", "fxArt24", "fxLightPrep25", "fxLightSum25",
+        "fxLightComp25", "fxStreak25", "fxLightGen25", "fxBlur26", "fxPrint27", "fxInk27",
+        "fxFilm27", "fxGlitch27", "fxTurbulent28", "fxWaveWarp28", "fxPolar28", "fxRipple28",
+        "fxMagnify28", "fxTrans28", "fxWarp14AA28", "fxDistort6AA28", "fxFractalNoise29", "fxGen29",
+        "fxKey29", "fxColor29", "fxDeepSource", "fxDeepAccumulate", "fxDeepComposite", "fxProxyPremultiply",
+        "fxGradeR4", "fxMixR4", "fxGradientR4", "fxFractalRidgesAM35", "fxPsykoBlobsAM35", "fxSpectralMapAM35",
+        "fxLiquidLensReference", "fxVoronoiPeelReference", "fxGhostOverlay", "fxShapedLightSweep", "fxLightIrisWipe", "fxEdgeCurrent",
+        "fxEdgeEmitter", "fxEdgeSpillX", "fxEdgeFinish", "fxSyncRoll", "fxLineHold", "fxInkOverprint",
+        "fxSortBands", "fxPanelFlash", "fxRelightSource", "fxGenerateRelief", "fxCleanEstimatedRelief", "fxBacklightDensity",
+        "fxBacklightScatter", "fxWaterlineReveal", "fxLeafGustReveal", "fxDeskCRTScene", "fxOpticalProcess", "fxIgnitionHeat",
+        "fxIgnitionPrint", "fxProjectedLight", "fxImpactGlass", "fxInkPull", "fxFogBank", "fxSourceAE",
+        "fxSourceCurves", "fxSourceHueRanges", "fxSourceExtrema", "fxSourceTurbulence", "fxSourceAEGradient", "fxSourceXML",
+        "fxContourRedraw", "fxRisingFilaments"
+    ]
 
     init(device: MTLDevice, library: MTLLibrary) throws {
         self.device = device
+        self.library = library
         self.referenceFragments = try ReferenceFragmentGPU(device: device, library: library)
-        for name in ["fxCopy", "fxClear", "fxLandmarkMorph", "fxGaussian", "fxDirectional", "fxRadial", "fxColor", "fxGlowThreshold",
-                     "fxGlowCombine", "fxFractalNoise", "fxChromaKey", "fxRGBSplit", "fxAdjustMix", "fxBackdropMix", "fxBackdropMask", "fxBackdropTransform",
-                     "fxWarp", "fxStylize", "fxGlitch", "fxColor2", "fxSaberCore", "fxShine", "fxParticles", "fxPixelSort",
-                     "fxGenerate", "fxStylize2", "fxDistort2", "fxTransition", "fxColor3", "fxMatte", "fxGlow4", "fxLook5", "fxResample", "fxDistort6", "fxGen7", "fxStyle8", "fxTrans9", "fxLight10", "fxRepeat11", "fxAbstract12", "fxRetro13", "fxWarp14", "fxBlur15", "fxDraw16", "fx3D17", "fx18", "frameMix", "fxPuppet", "fxPuppetLocal", "fxGrade", "maskMix", "fxLayerRef", "flowEstimate", "flowBlur", "fxAccumulate", "fx19", "fx19GlowKeep", "fx19KeyInvert", "fx19AlphaOf", "fx19ColorSelect", "fx19Bend", "fx20Flip", "fx20AMWave", "fx20AMFractal", "fx21", "fx22", "fx23", "fxGX", "fxInnerGlow24", "fxArt24", "fxLightPrep25", "fxLightSum25", "fxLightComp25", "fxStreak25", "fxLightGen25", "fxBlur26", "fxPrint27", "fxInk27", "fxFilm27", "fxGlitch27", "fxTurbulent28", "fxWaveWarp28", "fxPolar28", "fxRipple28", "fxMagnify28", "fxTrans28", "fxWarp14AA28", "fxDistort6AA28", "fxFractalNoise29", "fxGen29", "fxKey29", "fxColor29", "fxDeepSource", "fxDeepAccumulate", "fxDeepComposite", "fxProxyPremultiply", "fxGradeR4", "fxMixR4", "fxGradientR4", "fxFractalRidgesAM35", "fxPsykoBlobsAM35", "fxSpectralMapAM35", "fxLiquidLensReference", "fxVoronoiPeelReference", "fxGhostOverlay", "fxShapedLightSweep", "fxLightIrisWipe", "fxEdgeCurrent", "fxEdgeEmitter", "fxEdgeSpillX", "fxEdgeFinish", "fxSyncRoll", "fxLineHold", "fxInkOverprint", "fxSortBands", "fxPanelFlash", "fxRelightSource", "fxGenerateRelief", "fxCleanEstimatedRelief", "fxBacklightDensity", "fxBacklightScatter", "fxWaterlineReveal", "fxLeafGustReveal", "fxDeskCRTScene", "fxOpticalProcess",
-                     "fxIgnitionHeat", "fxIgnitionPrint", "fxProjectedLight", "fxImpactGlass", "fxInkPull", "fxFogBank", "fxSourceAE", "fxSourceCurves", "fxSourceHueRanges", "fxSourceExtrema", "fxSourceTurbulence", "fxSourceAEGradient", "fxSourceXML", "fxContourRedraw", "fxRisingFilaments"] {
-            guard let f = library.makeFunction(name: name) else { throw RenderError.pipeline(name) }
-            psos[name] = try device.makeComputePipelineState(function: f)
+        guard let function = library.makeFunction(name: "fxClear") else { throw RenderError.pipeline("fxClear") }
+        clear = try device.makeComputePipelineState(function: function)
+        psos["fxClear"] = clear
+    }
+
+    var compiledCount: Int {
+        condition.lock(); defer { condition.unlock() }
+        return psos.count
+    }
+
+    func failure(for cb: MTLCommandBuffer) -> String? {
+        condition.lock(); defer { condition.unlock() }
+        return failures.object(forKey: cb as AnyObject).map { $0 as String }
+    }
+
+    /// Cold projects need only their own kernels. A simultaneous preview,
+    /// export and thumbnail can share a compile without serializing unrelated
+    /// kernels or holding the cache lock across a driver call.
+    func pipeline(_ name: String) throws -> MTLComputePipelineState {
+        condition.lock()
+        while compiling.contains(name) { condition.wait() }
+        if let cached = psos[name] { condition.unlock(); return cached }
+        if let error = errors[name] { condition.unlock(); throw RenderError.pipeline(error) }
+        compiling.insert(name)
+        condition.unlock()
+        defer {
+            condition.lock()
+            compiling.remove(name)
+            condition.broadcast()
+            condition.unlock()
+        }
+        do {
+            guard Self.kernels.contains(name), let f = library.makeFunction(name: name) else {
+                throw RenderError.pipeline(name)
+            }
+            let result = try device.makeComputePipelineState(function: f)
+            condition.lock(); psos[name] = result; condition.unlock()
+            return result
+        } catch {
+            let message = "\(name) — \(error.localizedDescription)"
+            condition.lock(); errors[name] = message; condition.unlock()
+            NSLog("AWIeffect Metal pipeline failed: %@", message)
+            throw RenderError.pipeline(message)
+        }
+    }
+
+    private func compute(_ name: String, _ cb: MTLCommandBuffer, grid: MTLTexture) -> MTLComputePipelineState? {
+        do { return try pipeline(name) }
+        catch {
+            condition.lock()
+            failures.setObject((errors[name] ?? name) as NSString, forKey: cb as AnyObject)
+            condition.unlock()
+            // Do not present stale private texture memory on the preview.
+            if grid.usage.contains(.shaderWrite), let enc = cb.makeComputeCommandEncoder() {
+                enc.setComputePipelineState(clear)
+                enc.setTexture(grid, index: 0)
+                enc.dispatchThreadgroups(MTLSize(width: (grid.width + 7) / 8, height: (grid.height + 7) / 8, depth: 1),
+                                         threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+                enc.endEncoding()
+            }
+            return nil
         }
     }
 
     /// Runs one kernel: textures bound in order at indices 0..n, params at buffer 0, grid = out size.
     func run(_ name: String, _ cb: MTLCommandBuffer, textures: [MTLTexture], params: EffectParams? = nil, grid: MTLTexture) {
-        guard let pso = psos[name], let enc = cb.makeComputeCommandEncoder() else { return }
+        guard let pso = compute(name, cb, grid: grid), let enc = cb.makeComputeCommandEncoder() else { return }
         enc.setComputePipelineState(pso)
         for (i, t) in textures.enumerated() { enc.setTexture(t, index: i) }
         if var p = params { enc.setBytes(&p, length: MemoryLayout<EffectParams>.stride, index: 0) }
@@ -241,7 +332,7 @@ final class EffectGPU {
 
     /// Like `run`, plus an array of float4 bound at buffer 1 (variable-length data such as puppet pins).
     func run(_ name: String, _ cb: MTLCommandBuffer, textures: [MTLTexture], params: EffectParams, extra: [SIMD4<Float>], grid: MTLTexture) {
-        guard let pso = psos[name], let enc = cb.makeComputeCommandEncoder() else { return }
+        guard let pso = compute(name, cb, grid: grid), let enc = cb.makeComputeCommandEncoder() else { return }
         enc.setComputePipelineState(pso)
         for (i, t) in textures.enumerated() { enc.setTexture(t, index: i) }
         var p = params

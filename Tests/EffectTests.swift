@@ -5,6 +5,30 @@ import Metal
 
 /// Anti-stub tests: every registered effect must visibly change the image, and every control must do something.
 final class EffectTests: XCTestCase {
+    func testBlankProjectDefersKernelsAndAllKernelsStillCompile() throws {
+        let r = try Renderer()
+        XCTAssertEqual(r.fx.compiledCount, 1)
+        let p = Project.new(name: "Blank", width: 64, height: 64, fps: 60, duration: 1, background: .black)
+        XCTAssertNotNil(r.renderPixels(project: p, time: 0, mediaURL: { URL(fileURLWithPath: $0) }))
+        XCTAssertLessThan(r.fx.compiledCount, 5)
+        DispatchQueue.concurrentPerform(iterations: 12) { _ in
+            _ = try? r.fx.pipeline("fxGaussian")
+        }
+        let one = try r.fx.pipeline("fxGaussian")
+        let two = try r.fx.pipeline("fxGaussian")
+        XCTAssertTrue((one as AnyObject) === (two as AnyObject))
+        for name in EffectGPU.kernels.sorted() {
+            try autoreleasepool { _ = try r.fx.pipeline(name) }
+        }
+        XCTAssertEqual(r.fx.compiledCount, EffectGPU.kernels.count)
+        let failed = try XCTUnwrap(r.queue.makeCommandBuffer())
+        let good = try XCTUnwrap(r.queue.makeCommandBuffer())
+        let texture = try XCTUnwrap(r.makeCompTexture(width: 16, height: 16))
+        r.fx.run("missing-test-kernel", failed, textures: [texture], grid: texture)
+        XCTAssertTrue(r.fx.failure(for: failed)?.contains("missing-test-kernel") == true)
+        XCTAssertNil(r.fx.failure(for: good))
+    }
+
     func testAuditionLoopRespectsLayerTrimAndExclusiveEnd() throws {
         let short = try XCTUnwrap(EffectAuditionRange(startTime:0.101,endTime:0.2,playhead:0.18,fps:60))
         XCTAssertEqual(short.start,7)
