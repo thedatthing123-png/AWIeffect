@@ -104,9 +104,11 @@ extension AEPImporter {
                 inner.pathOffset = point(p, "Ellipse Position")
             case "ADBE Vector Shape - Star":
                 c.kind = scalar(p, "Star Type", 1).staticValue == 2 ? .polygon : .star
-                let outer = max(0.01, scalar(p, "Star Outer Radius", 100).staticValue)
-                c.size = Animated(Vec2(outer * 2, outer * 2))
-                c.innerRatio = Animated(scalar(p, "Star Inner Radius", 50).staticValue / outer)
+                // "Roundess" is AE's binary match name, including the typo.
+                c.radial = RadialProfile(outer: scalar(p, "Star Outer Radius", 100),
+                                         inner: scalar(p, "Star Inner Radius", 50),
+                                         innerRoundness: scalar(p, "Star Inner Roundess"))
+                c.roundness = scalar(p, "Star Outer Roundess")
                 c.sides = scalar(p, "Star Points", 5)
                 inner.pathRotation = scalar(p, "Star Rotation")
                 inner.pathOffset = point(p, "Star Position")

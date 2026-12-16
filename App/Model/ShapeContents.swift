@@ -65,6 +65,11 @@ struct VectorSpace: Codable, Equatable {
 /// A complete editable path. Primitive properties remain animated after migration.
 struct ShapeComponent: Codable, Equatable {
     var vectorSpaces: [VectorSpace]? = nil
+    var radial: RadialProfile? = nil
+    var radialValues: RadialProfile {
+        get { radial ?? RadialProfile() }
+        set { radial = newValue }
+    }
     var kind: ShapeKind = .path
     var path = Animated(BezierPath(vertices: []))
     var size = Animated(Vec2(200, 200))
@@ -84,6 +89,10 @@ struct ShapeComponent: Codable, Equatable {
     var ops: ShapeOps? = nil
 
     func base(at t: Double) -> BezierPath {
+        if let radial, kind == .star || kind == .polygon {
+            return radial.path(at: t, points: sides.value(at: t), star: kind == .star,
+                               roundness: roundness.value(at: t))
+        }
         func sideCount() -> Int {
             let value = sides.value(at: t)
             return value.isFinite ? Int(min(4096, max(3, value.rounded()))) : 3
@@ -117,6 +126,7 @@ struct ShapeComponent: Codable, Equatable {
         return value
     }
     mutating func traverse(_ v: inout AnimationTraversal) {
+        radial?.traverse(&v)
         if vectorSpaces != nil { for i in vectorSpaces!.indices { vectorSpaces![i].traverse(&v) } }
         v.apply(&path); v.apply(&size); v.apply(&roundness); v.apply(&sides); v.apply(&innerRatio)
         v.apply(&position); v.apply(&scale); v.apply(&rotation); v.apply(&opacity); v.apply(&fill)

@@ -131,6 +131,9 @@ final class AEPImportTests: XCTestCase {
     func testRealLayerStretchAndRemapUseCompSecondsAndPreserveSourceValues() throws {
         let timing = try load("layer_timing").project
         XCTAssertEqual(timing.layers[1].outPoint, 120, accuracy: 0.00001)
+        let preroll = try XCTUnwrap(timing.layers.first { $0.outPoint <= 0 })
+        XCTAssertLessThan(preroll.inPoint, preroll.outPoint)
+        XCTAssertFalse(preroll.isActive(at: 0))
         let text = try AEPImporter.load(url: fixture("text_ink"), compName: "PROBE_MAIN").project
         let nested = try XCTUnwrap(text.layers.first { $0.name == "precomp_layer" })
         XCTAssertEqual(nested.timeRemap?.keyframeTimes, [0,4])
@@ -198,6 +201,23 @@ final class AEPImportTests: XCTestCase {
         func contents(_ name: String) throws -> [ShapeContent] {
             try XCTUnwrap(shapes.first { $0.0 == name }?.1)
         }
+        var star = try XCTUnwrap(try contents("rot_round_star").first?.component)
+        XCTAssertEqual(star.radial?.outer.staticValue, 50)
+        XCTAssertEqual(star.radial?.inner.staticValue, 20)
+        XCTAssertEqual(star.roundness.staticValue, 70)
+        XCTAssertEqual(star.radial?.innerRoundness.staticValue, 40)
+        let tips = star.base(at: 0).vertices
+        XCTAssertEqual(tips.count, 12)
+        let tip = try XCTUnwrap(tips.first)
+        XCTAssertEqual(tip.point.y, -50, accuracy: 0.0001)
+        XCTAssertEqual(tip.outTangent.x, 50 * 0.70 * 0.47829, accuracy: 0.0001)
+        star.radialValues.outer = Animated(80)
+        star.sides = Animated(5.5)
+        let partial = try XCTUnwrap(star.base(at: 0).vertices.first)
+        XCTAssertEqual(hypot(partial.point.x, partial.point.y), 50, accuracy: 0.0001)
+        let polygon = try XCTUnwrap(try contents("ps_k2_p5.5_r50").first?.component)
+        XCTAssertEqual(polygon.base(at: 0).vertices.count, 5)
+        XCTAssertEqual(try JSONDecoder().decode(ShapeComponent.self, from: JSONEncoder().encode(star)), star)
         let pair = try contents("two_groups")
         XCTAssertEqual(pair.count, 2)
         let ellipse = try XCTUnwrap(pair.last?.component)

@@ -137,7 +137,16 @@ struct ShapeComponentControls: View {
                 scalar("Rotation", component.rotation, \.rotation, -720...720)
                 scalar("Opacity", component.opacity, \.opacity, 0...100)
             }
-            if component.kind != .path {
+            if let profile = component.radial, component.kind == .star || component.kind == .polygon {
+                let star = component.kind == .star
+                scalar("Points", component.sides, \.sides, (star ? 2.0 : 3.0)...50, step: star ? 0.01 : 1)
+                scalar("Outer px", profile.outer, \.radialValues.outer, 0...2000, step: 0.1)
+                scalar("Tip curve %", component.roundness, \.roundness, -200...200, step: 0.1)
+                if star {
+                    scalar("Inner px", profile.inner, \.radialValues.inner, 0...2000, step: 0.1)
+                    scalar("Inset curve %", profile.innerRoundness, \.radialValues.innerRoundness, -200...200, step: 0.1)
+                }
+            } else if component.kind != .path {
                 vector("Size", component.size, \.size, 1...2000)
                 if component.kind == .rectangle { scalar("Roundness", component.roundness, \.roundness, 0...500) }
                 if component.kind == .star || component.kind == .polygon { scalar("Points", component.sides, \.sides, 3...50) }

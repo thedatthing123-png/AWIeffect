@@ -557,10 +557,14 @@ enum AEPImporter {
             }
         }
 
-        var layer = Layer(name: name, content: content, outPoint: max(outPoint, inPoint + 1 / comp.fps),
+        // A reverse-stretched source can end before comp zero. Clipping only
+        // its start to zero creates an inverted range, while forcing it onto
+        // frame zero causes a flash. Keep offscreen layers in their own time.
+        let end = outPoint > inPoint ? outPoint : inPoint + 1 / comp.fps
+        var layer = Layer(name: name, content: content, outPoint: end,
                           transform: LayerTransform(position: Animated(Vec2(Double(comp.width) / 2, Double(comp.height) / 2))),
                           size: Animated(size))
-        layer.inPoint = max(0, inPoint)
+        layer.inPoint = end <= 0 ? inPoint : max(0, inPoint)
         layer.importedFootage = missingFootage
         layer.shapeContents = vectors
         layer.isVisible = visible
