@@ -569,10 +569,14 @@ final class Renderer {
     // per pass. Keep the full sampling domain during playback, budgeting the
     // raster separately from geometry. Settled preview and export stay intact.
     static func playbackDensity(_ density: Double, extent: Vec2, width: Int, height: Int,
-                                previewSamples: Int?, tiles: Bool) -> Double {
-        guard tiles, let previewSamples, previewSamples <= 6,
+                                previewSamples: Int?, tiles: Bool, imported: Bool = false) -> Double {
+        guard tiles || imported, let previewSamples, previewSamples <= 6,
               extent.x > 0, extent.y > 0, width > 0, height > 0 else { return density }
-        let budget = Double(width) * Double(height) * (previewSamples <= 4 ? 1.75 : 3)
+        // A source layer can be scaled 10x behind a small viewport. Allow
+        // more detail than a repeating tile, but bound every intermediate
+        // in its effect chain, regardless of original media resolution.
+        let screens: Double = tiles ? (previewSamples <= 4 ? 1.75 : 3) : (previewSamples <= 4 ? 4 : 6)
+        let budget = Double(width) * Double(height) * screens
         return min(density, sqrt(budget / (4 * extent.x * extent.y)))
     }
 
@@ -1100,12 +1104,13 @@ final class Renderer {
             guard hs.x.isFinite, hs.y.isFinite, pxPerLocal.isFinite else { continue }
             let ext = Vec2(min(max(reach.x, 0.5), 1e6) + margin, min(max(reach.y, 0.5), 1e6) + margin)
             var density = min(1.5, max(0.05, pxPerLocal))
-            if let samples = previewBlurSampleCap, samples <= 6, hasExpandedOutput {
+            if let samples = previewBlurSampleCap, samples <= 6, !pixelFX.isEmpty {
+                let tiles = pixelFX.contains {
+                    $0.imported?.matchName == ImportedEffectRenderers.tilesSourceID ||
+                    $0.typeID == "source.ae.v2.ADBE Tile"
+                }
                 density = Self.playbackDensity(density, extent: ext, width: comp.width, height: comp.height,
-                    previewSamples: samples, tiles: pixelFX.contains {
-                        $0.imported?.matchName == ImportedEffectRenderers.tilesSourceID ||
-                        $0.typeID == "source.ae.v2.ADBE Tile"
-                    })
+                    previewSamples: samples, tiles: tiles, imported: pixelFX.contains { $0.imported != nil })
             }
             let maxSide = max(ext.x, ext.y) * 2 * density
             if maxSide > Double(Self.maxLayerTexture) { density *= Double(Self.maxLayerTexture) / maxSide }

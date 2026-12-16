@@ -185,6 +185,20 @@ final class RenderSpeedTests: XCTestCase {
         XCTAssertEqual(density(4) * density(4) * 2430 * 2700, 1080.0 * 1350 * 1.75, accuracy: 1e-5)
     }
 
+    func testZoomedSourceStacksBoundScratchOnlyWhileInteracting() {
+        func density(_ samples: Int?, _ extent: Vec2, imported: Bool = true) -> Double {
+            Renderer.playbackDensity(1.5, extent: extent, width: 432, height: 540,
+                                     previewSamples: samples, tiles: false, imported: imported)
+        }
+        let huge = Vec2(1280, 960)
+        XCTAssertEqual(density(4, Vec2(160, 180)), 1.5)
+        XCTAssertEqual(density(4, huge, imported: false), 1.5)
+        XCTAssertEqual(density(12, huge), 1.5)
+        XCTAssertEqual(density(nil, huge), 1.5)
+        XCTAssertLessThan(density(4, huge), density(6, huge))
+        XCTAssertEqual(density(4, huge) * density(4, huge) * 2560 * 1920, 432.0 * 540 * 4, accuracy: 1e-5)
+    }
+
     private func msPerFrame(_ p: Project, _ renderer: Renderer) -> Double {
         _ = renderer.renderPixels(project: p, time: 1, renderScale: 0.4, mediaURL: { URL(fileURLWithPath: $0) })
         let t0 = CACurrentMediaTime(), frames = 10

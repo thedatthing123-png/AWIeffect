@@ -105,8 +105,9 @@ enum LayerClipboardFiles {
                 }
                 for i in l.masks.indices {
                     let wasTextGuide = l.text?.pathMaskID == l.masks[i].id
-                    l.masks[i].id = UUID()
-                    if wasTextGuide { l.text?.pathMaskID = l.masks[i].id }
+                    let newMaskID = UUID()
+                    l.masks[i].id = newMaskID
+                    if wasTextGuide { l.text?.pathMaskID = newMaskID }
                 }
                 l.remapRigReferences(layerIDs, keepExternal: false)
                 return l

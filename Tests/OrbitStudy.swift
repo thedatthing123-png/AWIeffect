@@ -74,7 +74,7 @@ enum OrbitStudy {
         line.fill = Animated(paper)
         type.text = line
         type.inPoint = 1.20
-        type.transform.position = drift(520,558,1.20,1.8)
+        type.transform.position = drift(650,558,1.20,1.8)
         type.transform.opacity = axis(0,100,1.20,1.60)
         p.layers = [trace,mark,type]
         return p

@@ -246,6 +246,12 @@ struct MetalPreview: UIViewRepresentable {
             "\(renderRevision)|\(p.id)|\(p.modifiedAt.timeIntervalSinceReferenceDate)|\(p.layers.count)|\(w)x\(h)"
         }
 
+        // Full resolution alone is insufficient. Playback uses a reduced
+        // shutter sample count and smaller intermediate textures.
+        static func isSettledFrame(playing: Bool, quality: Double) -> Bool {
+            !playing && quality >= 0.999
+        }
+
         // Use a sharp cached run only if every frame, including a loop back to zero,
         // is ready. A single missing frame would cause a sharp/soft jump.
         static func canPlayFromCache<T>(duration: Double, fps: Double, keys: Dictionary<Int, T>.Keys) -> Bool {
@@ -332,8 +338,11 @@ struct MetalPreview: UIViewRepresentable {
             prerenderInFlight = true
             let frameIndex = index
             buffer.addCompletedHandler { [weak self] buffer in
+                // A command buffer can succeed even if a source pass had to
+                // fall back or an intermediate texture failed to allocate.
+                let completed = buffer.status == .completed && !pool.allocationFailed &&
+                    renderer.fx.failure(for: buffer) == nil
                 slot.signal()
-                let completed = buffer.status == .completed
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.prerenderInFlight = false
@@ -408,7 +417,7 @@ struct MetalPreview: UIViewRepresentable {
             var renderedFull = false
             var rendered = false
             var cacheCandidate: MTLTexture?
-            var compositePass: (() -> Void)?
+            var compositePass: (() -> String?)?
             if shown == nil {
                 let steps: [Double] = [1, 0.75, 0.5, 0.35, 0.25]
                 // Alight Motion-style playback: one steady, lighter quality for the whole play (a bit soft, never
@@ -418,7 +427,7 @@ struct MetalPreview: UIViewRepresentable {
                 if !playing { playQuality = nil }
                 wasPlaying = playing
                 if playing, let pq = playQuality, quality < pq - 1e-6 { playQuality = quality }
-                let requested = forceFull && ProcessInfo.processInfo.systemUptime >= suppressFullUntil ? 1 : (playQuality ?? (steps.first { $0 <= quality + 1e-6 } ?? 0.25))
+                let requested = !playing && forceFull && ProcessInfo.processInfo.systemUptime >= suppressFullUntil ? 1 : (playQuality ?? (steps.first { $0 <= quality + 1e-6 } ?? 0.25))
                 // Gestures get an immediate lighter frame. On release the unchanged
                 // full-quality settle path restores detail; export is unaffected.
                 let warm = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
@@ -426,7 +435,7 @@ struct MetalPreview: UIViewRepresentable {
                 let scale = fullScale * q
                 let w = max(1, Int((Double(project.width) * scale).rounded()))
                 let h = max(1, Int((Double(project.height) * scale).rounded()))
-                renderedFull = q >= 0.999
+                renderedFull = Self.isSettledFrame(playing: playing, quality: q)
                 preparePools(r)
                 guard pools.count == composites.count else { sem.signal(); return }
                 let slot = frame % pools.count
@@ -449,6 +458,8 @@ struct MetalPreview: UIViewRepresentable {
                     pool.recycle()
                     r.encode(project: project, time: frameTime, renderScale: scale, into: target, commandBuffer: cb,
                              pool: pool, mediaURL: mediaURL, previewSamples: previewSamples)
+                    if pool.allocationFailed { return "Could not allocate preview textures" }
+                    return r.fx.failure(for: cb)
                 }
                 if renderedFull && cacheEnabled { cacheCandidate = target }
                 shown = target
@@ -472,7 +483,7 @@ struct MetalPreview: UIViewRepresentable {
             // The worker owns encoding and submission order. The UI only hands it a bounded snapshot.
             Renderer.submitPreview { [weak self, weak view, compositePass, rendered, cacheCandidate] in
                 let cpuStarted = ProcessInfo.processInfo.systemUptime
-                compositePass?()
+                let encodingFailure = compositePass?()
                 let cpuTime = ProcessInfo.processInfo.systemUptime - cpuStarted
                 let pass = MTLRenderPassDescriptor()
                 pass.colorAttachments[0].texture = drawable.texture
@@ -499,7 +510,7 @@ struct MetalPreview: UIViewRepresentable {
                 encoder.endEncoding()
                 cb.addCompletedHandler { [weak self, weak view, rendered, cacheCandidate] buffer in
                     sem.signal()
-                    let completed = buffer.status == .completed
+                    let completed = buffer.status == .completed && encodingFailure == nil
                     let gpu = buffer.gpuEndTime - buffer.gpuStartTime
                     let frameCost=max(gpu,cpuTime)
                     DispatchQueue.main.async {
@@ -509,7 +520,7 @@ struct MetalPreview: UIViewRepresentable {
                                 CrashReporter.editorFirstFrame(projectID: openingID)
                                 self.startupProjectID = nil
                             } else {
-                                let error = buffer.error.map { String(String(describing: $0).prefix(240)) }
+                                let error = encodingFailure.map { String($0.prefix(240)) } ?? buffer.error.map { String(String(describing: $0).prefix(240)) }
                                 CrashReporter.editorStage("Preview GPU error: \(error ?? "unknown")", projectID: openingID)
                             }
                         }

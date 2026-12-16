@@ -2,6 +2,12 @@ import XCTest
 @testable import AWIeffect
 
 final class ResponsivePreviewTests:XCTestCase {
+    func testPlaybackNeverSeedsSettledCacheEvenWhenASettleTimerFires() {
+        XCTAssertFalse(MetalPreview.Coordinator.isSettledFrame(playing: true, quality: 1))
+        XCTAssertFalse(MetalPreview.Coordinator.isSettledFrame(playing: false, quality: 0.75))
+        XCTAssertTrue(MetalPreview.Coordinator.isSettledFrame(playing: false, quality: 1))
+    }
+
     func testOnlyCompleteFrameRunsCanPlayAtCachedResolution() {
         let all = [0: true, 1: true, 2: true]
         let gap = [0: true, 2: true, 3: true]
