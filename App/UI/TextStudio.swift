@@ -64,9 +64,7 @@ struct TextPresetTile: View {
 
 /// Live-rendered looping previews of text presets on a black background.
 enum TextPresetPreviews {
-    private static var cache: [String: [UIImage]] = [:]
-    private static var order: [String] = []
-    private static let queue = DispatchQueue(label: "awi.textpreviews", qos: .userInitiated)
+    private static let cache = TextPresetLRU<[UIImage]>(capacity: 8)
 
     static func project(for preset: TextPreset) -> Project {
         var p = Project.new(name: "tp", width: 320, height: 120, fps: 12, duration: 1.6, background: .black)
@@ -78,21 +76,16 @@ enum TextPresetPreviews {
     }
 
     static func frames(for preset: TextPreset, completion: @escaping ([UIImage]) -> Void) {
-        if let c = cache[preset.id] { completion(c); return }
-        queue.async {
+        if let c = cache.get(preset.id) { completion(c); return }
+        TextPresetBrowserPreviews.renderStack.submit {
+            if let c = cache.get(preset.id) { DispatchQueue.main.async { completion(c) }; return }
             guard let r = Renderer.shared else { return }
             let p = project(for: preset)
             let imgs = (0..<19).compactMap { i in
                 r.renderImage(project: p, time: Double(i) / 12, maxDimension: 320, mediaURL: { URL(fileURLWithPath: $0) })
             }
-            DispatchQueue.main.async {
-                // Bounded: the oldest previews are dropped first.
-                cache[preset.id] = imgs
-                order.removeAll { $0 == preset.id }
-                order.append(preset.id)
-                while order.count > 60 { cache[order.removeFirst()] = nil }
-                completion(imgs)
-            }
+            if imgs.count == 19 { cache.set(preset.id, imgs) }
+            DispatchQueue.main.async { completion(imgs) }
         }
     }
 }

@@ -232,6 +232,26 @@ final class TextPresetLibraryTests: XCTestCase {
         XCTAssertFalse(p.layers.first?.text?.animators.isEmpty ?? true)
     }
 
+    func testBrowserRendersFromItsActualWorkerAndHonorsCancellation() throws {
+        let preset = try XCTUnwrap(TextPresetLibrary.animation("impactSlam"))
+        let source = TextPresetPreviewSource(layer: nil)
+        let key = UUID().uuidString
+        let ready = expectation(description: "Rendered preset on the production worker")
+        let cancelled = TextPresetBrowserPreviews.frames(for: .animation(preset), source: source, key: key) { _ in
+            XCTFail("A disappearing tile must not update the browser")
+        }
+        _ = TextPresetBrowserPreviews.frames(for: .animation(preset), source: source, key: key) { frames in
+            XCTAssertTrue(Thread.isMainThread)
+            XCTAssertEqual(frames.count, TextPresetBrowserPreviews.frameCount)
+            if frames.count == TextPresetBrowserPreviews.frameCount {
+                XCTAssertTrue(frames[2].pngData() != frames[17].pngData())
+            }
+            ready.fulfill()
+        }
+        cancelled.cancel()
+        wait(for: [ready], timeout: 60)
+    }
+
     func testPreviewRendersAnimatedFrames() throws {
         guard let r = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
         let p = TextPresetBrowserPreviews.project(for: .animation(try XCTUnwrap(TextPresetLibrary.animation("impactSlam"))),

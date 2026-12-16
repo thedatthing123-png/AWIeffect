@@ -363,7 +363,9 @@ enum TextPresetBrowserPreviews {
     static let cache = TextPresetLRU<[UIImage]>(capacity: 48)
     static let frameCount = 20
     static let fps = 12.0
-    private static let queue = DispatchQueue(label: "awi.textpresetbrowser", qos: .userInitiated)
+    // The simulator's 544 KiB dispatch stack overflowed in SmoothScene while
+    // opening text. Serialize all title previews on one full render stack.
+    static let renderStack = RenderStackExecutor(name: "AWIeffect Title Previews")
     private static var waiting: [String: [(TextPresetPreviewRequest,([UIImage]) -> Void)]] = [:]
     private static let waitLock = NSLock()
 
@@ -398,7 +400,7 @@ enum TextPresetBrowserPreviews {
         if waiting[key] != nil { waiting[key]?.append((request,completion)); waitLock.unlock(); return request }
         waiting[key] = [(request,completion)]
         waitLock.unlock()
-        queue.async {
+        renderStack.submit {
             var imgs: [UIImage] = cache.get(key) ?? []
             if imgs.isEmpty, let r = Renderer.shared {
                 let p = project(for: item, source: source)

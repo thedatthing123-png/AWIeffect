@@ -443,7 +443,7 @@ struct ExportSheet: View {
                 if preview {
                     framePreview = await Task.detached(priority: .userInitiated) {
                         autoreleasepool {
-                            Renderer.shared?.renderImage(project: snapshot, time: t, maxDimension: 720,
+                            Renderer.shared?.renderInspectorImage(project: snapshot, time: t, maxDimension: 720,
                                                          mediaURL: { media.appendingPathComponent($0) })
                         }
                     }.value

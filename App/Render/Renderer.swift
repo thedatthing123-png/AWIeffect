@@ -1732,6 +1732,23 @@ final class Renderer {
         return (w, h, bytes)
     }
 
+    func renderInspectorPixels(project: Project, time: Double, renderScale: Double,
+                               mediaURL: @escaping (String) -> URL) -> (width: Int, height: Int, rgba: [UInt8])? {
+        var result: (width: Int, height: Int, rgba: [UInt8])?
+        Self.inspectorStack.run {
+            result = self.renderPixels(project: project, time: time, renderScale: renderScale, mediaURL: mediaURL)
+        }
+        return result
+    }
+
+    func renderInspectorImage(project: Project, time: Double, renderScale: Double, mediaURL: @escaping (String) -> URL) -> UIImage? {
+        var image: UIImage?
+        Self.inspectorStack.run {
+            image = self.renderImage(project: project, time: time, renderScale: renderScale, mediaURL: mediaURL)
+        }
+        return image
+    }
+
     func renderInspectorImage(project: Project, time: Double, maxDimension: Double, mediaURL: @escaping (String) -> URL) -> UIImage? {
         var image: UIImage?
         Self.inspectorStack.run {

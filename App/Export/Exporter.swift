@@ -630,7 +630,7 @@ final class Exporter {
         var p = project
         p.background.a = format == .pngAlpha ? 0 : 1
         guard stillSize(p, scale: scale) != nil else { throw ExportError.writer(stillSizeError) }
-        guard let frame = r.renderImage(project: p, time: time, renderScale: scale, mediaURL: mediaURL) else {
+        guard let frame = r.renderInspectorImage(project: p, time: time, renderScale: scale, mediaURL: mediaURL) else {
             throw ExportError.writer("Couldn't render the frame.")
         }
         let img: UIImage

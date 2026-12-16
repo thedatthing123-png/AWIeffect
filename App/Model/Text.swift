@@ -95,7 +95,7 @@ struct TextData: Codable, Equatable {
     var pathLoop: Bool? = nil
     var pathLift: Animated<Double>? = nil
     var pathTurn: Animated<Double>? = nil
-    var letterRepeat: LetterRepeat? = nil
+    @StudioPayload var letterRepeat: LetterRepeat? = nil
     /// Counter / timer mode: the shown text comes from an animated number (keyframe it, shape it with the graph).
     var counter: TextCounter? = nil
     /// Outline the whole text instead of filling it (stroke width px, 0 = solid).
@@ -103,7 +103,7 @@ struct TextData: Codable, Equatable {
     /// Where spacing grows from: 0 = left, 1 = center, 2 = right (nil = same as the alignment).
     var spacingAnchor: Int? = nil
     /// Style stack (multiple fills, strokes, shadows, glow). nil = legacy single fill.
-    var style: TextStyleStack? = nil
+    @StudioPayload var style: TextStyleStack? = nil
     /// Stable ids parallel to the string's Characters (see DEVELOPER NOTE).
     var charIDs: [UInt32]? = nil
     var nextCharID: UInt32? = nil
@@ -118,7 +118,7 @@ struct TextData: Codable, Equatable {
     /// Whole-text baseline shift, px (+ = up).
     var baselineShift: Animated<Double>? = nil
     /// Real extruded 3D look (Part 4 materials); set by 3D Look presets. nil = flat text.
-    var text3D: Text3DOptions? = nil
+    @StudioPayload var text3D: Text3DOptions? = nil
     /// Preset group (Look id) that set `text3D`; nil = set by the user.
     var text3DGroup: String? = nil
     var text3DPremadeBackups: [Text3DPremadeBackup]? = nil

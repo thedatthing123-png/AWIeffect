@@ -494,7 +494,7 @@ struct CCStudioPanel: View {
         scopeToken = token
         scopeQueue.submit(token: token) {
             guard let r = Renderer.shared,
-                  let px = r.renderPixels(project: p, time: t, renderScale: min(1, 200 / Double(max(p.width, p.height))),
+                  let px = r.renderInspectorPixels(project: p, time: t, renderScale: min(1, 200 / Double(max(p.width, p.height))),
                                           mediaURL: { store.mediaURL($0, projectID: pid) }) else { return nil }
             return GradeScopes.analyze(width: px.width, height: px.height, rgba: px.rgba)
         } apply: { s in scopes = s }

@@ -284,7 +284,7 @@ struct Layer: Codable, Equatable, Identifiable {
     /// Effect stack, applied top to bottom (AE order).
     var effects: [EffectInstance] = []
     /// Text content and animators (text layers only).
-    var text: TextData? = nil
+    @StudioPayload var text: TextData? = nil
     /// AE-style masks (applied before effects).
     var masks: [LayerMask] = []
     /// Bezier path for `.shape(.path)` layers (layer-local px, origin at center).

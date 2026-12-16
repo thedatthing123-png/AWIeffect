@@ -5,6 +5,39 @@ import simd
 
 /// Text Studio Part 1: ids, migration, selectors, animated bounds, style stack, real per-letter 3D.
 final class TextStudioEngineTests: XCTestCase {
+    func testStudioPayloadKeepsLegacyCodingAndIndependentEdits() throws {
+        var p = Project.new(name: "Snapshots", width: 540, height: 960, fps: 60)
+        var layer = p.makeLayer(name: "Letters", content: .text, size: Vec2(480,160))
+        var title = TextData(string: "ORBIT")
+        title.migrateToCharIDs()
+        title.style = TextStyleStack(frame: TextFrameStyle())
+        title.text3D = Text3DOptions()
+        title.letterRepeat = LetterRepeat()
+        layer.text = title
+        p.layers = [layer]
+        var changed = p
+        changed.layers[0].text?.style?.frame?.followsLetters = true
+        changed.layers[0].text?.text3D?.planar = true
+        changed.layers[0].text?.letterRepeat?.enabled = false
+        XCTAssertEqual(p.layers[0].text, title)
+        XCTAssertNotEqual(changed, p)
+        let blob = try JSONEncoder().encode(changed)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: blob) as? [String: Any])
+        let layers = try XCTUnwrap(json["layers"] as? [[String: Any]])
+        let encoded = try XCTUnwrap(layers.first?["text"] as? [String: Any])
+        XCTAssertEqual(encoded["string"] as? String, "ORBIT")
+        XCTAssertNotNil(encoded["style"])
+        XCTAssertNotNil(encoded["text3D"])
+        XCTAssertEqual(try JSONDecoder().decode(Project.self, from: blob), changed)
+        let legacy = try JSONDecoder().decode(TextData.self, from: Data(#"{"string":"Old"}"#.utf8))
+        let flat = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(legacy)) as? [String: Any])
+        XCTAssertNil(flat["style"])
+        XCTAssertNil(flat["text3D"])
+        XCTAssertNil(flat["letterRepeat"])
+        XCTAssertEqual(MemoryLayout<StudioPayload<TextData>>.size, MemoryLayout<Int>.size)
+        print("SKIP-INFO TEXT-SIZES layer=\(MemoryLayout<Layer>.stride) text=\(MemoryLayout<TextData>.stride)")
+    }
+
     func testTextFrameFollowsVisibleLettersAndRetimes() throws {
         let text = TextData(string: "AB", fontSize: 96)
         let layout = TextEngine.shared.layout(text, time: 0)

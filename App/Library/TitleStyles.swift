@@ -157,8 +157,7 @@ struct TitleStyleTile: View {
 }
 
 enum TitleStylePreviews {
-    private static var cache: [String: [UIImage]] = [:]
-    private static let queue = DispatchQueue(label: "awi.titlepreviews", qos: .userInitiated)
+    private static let cache = TextPresetLRU<[UIImage]>(capacity: 8)
 
     static func project(for style: TitleStyle) -> Project {
         var p = Project.new(name: "ts", width: 360, height: 136, fps: 12, duration: 1.6, background: RGBA(0.08, 0.08, 0.1))
@@ -172,14 +171,16 @@ enum TitleStylePreviews {
     }
 
     static func frames(for style: TitleStyle, completion: @escaping ([UIImage]) -> Void) {
-        if let c = cache[style.id] { completion(c); return }
-        queue.async {
+        if let c = cache.get(style.id) { completion(c); return }
+        TextPresetBrowserPreviews.renderStack.submit {
+            if let c = cache.get(style.id) { DispatchQueue.main.async { completion(c) }; return }
             guard let r = Renderer.shared else { return }
             let p = project(for: style)
             let imgs = (0..<19).compactMap { i in
                 r.renderImage(project: p, time: Double(i) / 12, maxDimension: 360, mediaURL: { URL(fileURLWithPath: $0) })
             }
-            DispatchQueue.main.async { cache[style.id] = imgs; completion(imgs) }
+            if imgs.count == 19 { cache.set(style.id, imgs) }
+            DispatchQueue.main.async { completion(imgs) }
         }
     }
 }
