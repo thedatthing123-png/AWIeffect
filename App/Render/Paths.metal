@@ -47,6 +47,31 @@ static float strokeDistance(float2 q, device const float4* segs, uint start, uin
     return d;
 }
 
+// Signed distance to the union of variable-radius capsules. Minimize
+// distance-to-centre minus radius along each segment, including round joins.
+// Width pairs follow the stroke segments in the same device buffer.
+static float taperedDistance(float2 q, device const float4* segs, uint start, uint count, float radius) {
+    float d = 1e20;
+    for (uint i = start; i < start + count; ++i) {
+        float2 e = segs[i].zw - segs[i].xy;
+        float2 w = q - segs[i].xy;
+        float2 radii = segs[i + count].xy * radius;
+        float dr = radii.y - radii.x;
+        float l2 = dot(e, e);
+        float denom = l2 - dr * dr;
+        float t;
+        if (denom <= 1e-10) {
+            // The wider cap encloses the other cap.
+            t = dr > 0.0 ? 1.0 : 0.0;
+        } else {
+            float off = abs(w.x * e.y - w.y * e.x);
+            t = saturate((dot(e, w) + dr * off * rsqrt(denom)) / l2);
+        }
+        d = min(d, length(w - e * t) - mix(radii.x, radii.y, t));
+    }
+    return d;
+}
+
 // ---------- Shape layer: fill + stroke, composited with a blend mode ----------
 
 
@@ -131,8 +156,10 @@ kernel void drawPath(texture2d<half, access::read_write> target [[texture(0)]],
     float fillCov = (fill.a > 0.0) ? clamp((wind != 0 ? 0.5 + d / aa : 0.5 - d / aa), 0.0, 1.0) : 0.0;
     float strokeCov = 0.0;
     if (stroke.a > 0.0 && p.geom.x > 0.0 && p.info.z > 0) {
-        float sd = strokeDistance(q, segs, p.info.y, p.info.z);
-        strokeCov = clamp(0.5 - (sd - p.geom.x * 0.5) / aa, 0.0, 1.0);
+        float sd = p.geom.w > 0.0
+            ? taperedDistance(q, segs, p.info.y, p.info.z, p.geom.x * 0.5)
+            : strokeDistance(q, segs, p.info.y, p.info.z) - p.geom.x * 0.5;
+        strokeCov = clamp(0.5 - sd / aa, 0.0, 1.0);
     }
     // Stroke over fill.
     float fa = fill.a * fillCov, sa = stroke.a * strokeCov;

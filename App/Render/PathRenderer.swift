@@ -64,14 +64,14 @@ final class PathGPU {
     /// Draws a filled/stroked path. `M` maps layer-local px -> target px.
     func drawPath(cb: MTLCommandBuffer, target: MTLTexture, matrix M: simd_double3x3, path: BezierPath,
                   fill: RGBA?, stroke: (color: RGBA, width: Double, trim: (Double, Double, Double))?,
-                  opacity: Double, blend: BlendMode, aa: Double, drawingEffects: [EffectInstance] = [], time: Double = 0) {
+                  opacity: Double, blend: BlendMode, aa: Double, drawingEffects: [EffectInstance] = [], time: Double = 0, taper: StrokeProfile? = nil) {
         drawCompound(cb: cb, target: target, matrix: M, paths: [path], fill: fill, stroke: stroke,
-                     opacity: opacity, blend: blend, aa: aa, drawingEffects: drawingEffects, time: time)
+                     opacity: opacity, blend: blend, aa: aa, drawingEffects: drawingEffects, time: time, taper: taper)
     }
 
     func drawCompound(cb: MTLCommandBuffer, target: MTLTexture, matrix M: simd_double3x3, paths: [BezierPath],
                       fill: RGBA?, stroke: (color: RGBA, width: Double, trim: (Double, Double, Double))?,
-                      opacity: Double, blend: BlendMode, aa: Double, drawingEffects: [EffectInstance] = [], time: Double = 0,
+                      opacity: Double, blend: BlendMode, aa: Double, drawingEffects: [EffectInstance] = [], time: Double = 0, taper: StrokeProfile? = nil,
                       trimMode: ShapeTrimMode = .simultaneous, fillGradient: ShapeGradient? = nil, strokeGradient: ShapeGradient? = nil) {
         let perPath = paths.map { EffectRegistry.drawingSegments($0.segments(), effects: drawingEffects, time: time) }
         var fillSegs: [SIMD4<Float>] = []
@@ -93,14 +93,24 @@ final class PathGPU {
             fillSegs = ShapeBoolean.contours(ShapeBoolean.cgPath(contours).normalized(using: .winding)).flatMap { $0.segments() }
         }
         var strokeSegs: [SIMD4<Float>] = []
+        var widths: [SIMD4<Float>] = []
         if let st = stroke {
+            func appendStroke(_ source: [SIMD4<Float>]) {
+                let visible = Self.trimmed(source, start: st.trim.0, end: st.trim.1, offset: st.trim.2, closed: true)
+                if let taper {
+                    taper.append(visible, to: &strokeSegs, widths: &widths)
+                } else {
+                    strokeSegs.append(contentsOf: visible)
+                }
+            }
             if trimMode == .simultaneous {
-                strokeSegs = perPath.flatMap { Self.trimmed($0, start: st.trim.0, end: st.trim.1, offset: st.trim.2, closed: true) }
+                for path in perPath { appendStroke(path) }
             } else {
-                strokeSegs = Self.trimmed(perPath.flatMap { $0 }, start: st.trim.0, end: st.trim.1, offset: st.trim.2, closed: true)
+                appendStroke(perPath.flatMap { $0 })
             }
         }
-        let all = (fill != nil ? fillSegs : []) + strokeSegs
+        var all = (fill != nil ? fillSegs : []) + strokeSegs
+        if !widths.isEmpty { all.append(contentsOf: widths) }
         guard !all.isEmpty, abs(M.determinant) > 1e-12 else { return }
         let bounds = paths.map(\.bounds)
         let b = (min: Vec2(bounds.map { $0.min.x }.min() ?? 0, bounds.map { $0.min.y }.min() ?? 0),
@@ -128,7 +138,7 @@ final class PathGPU {
             let a = g.start.value(at: time), b = g.end.value(at: time)
             p.strokeLine = SIMD4(Float(a.x), Float(a.y), Float(b.x), Float(b.y)); p.gradients.y = g.radial ? 2 : 1
         }
-        p.geom = SIMD4(Float(stroke?.width ?? 0), Float(opacity), Float(aa), 0)
+        p.geom = SIMD4(Float(stroke?.width ?? 0), Float(opacity), Float(aa), widths.isEmpty ? 0 : 1)
         let fillCount = fill != nil ? fillSegs.count : 0
         p.info = SIMD4(UInt32(fillCount), UInt32(fillCount), UInt32(strokeSegs.count), blend.shaderIndex)
         p.region = SIMD4(UInt32(x0), UInt32(y0), UInt32(x1 - x0), UInt32(y1 - y0))

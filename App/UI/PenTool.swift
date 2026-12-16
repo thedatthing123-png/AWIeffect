@@ -618,6 +618,15 @@ struct StrokeSection: View {
                     row("Start", l.stroke.trimStart, \.stroke.trimStart, 0...100, t)
                     row("End", l.stroke.trimEnd, \.stroke.trimEnd, 0...100, t)
                     row("Offset", l.stroke.trimOffset, \.stroke.trimOffset, -360...360, t)
+                    DisclosureGroup("Taper") {
+                        let profile = l.stroke.taper
+                        row("Start Length", profile.startLength, \.stroke.taper.startLength, 0...100, t)
+                        row("Start Width", profile.startWidth, \.stroke.taper.startWidth, 0...100, t)
+                        row("End Length", profile.endLength, \.stroke.taper.endLength, 0...100, t)
+                        row("End Width", profile.endWidth, \.stroke.taper.endWidth, 0...100, t)
+                        Text("Lengths follow the trimmed stroke. Widths are percentages of the pen width.")
+                            .font(.caption).foregroundStyle(Theme.textDim)
+                    }.tint(Theme.accent).foregroundStyle(Theme.text)
                 }
             }
         }

@@ -15,6 +15,44 @@ final class ShapeContentsTests: XCTestCase {
             sum + p.segments(stepsPerCurve: 32).reduce(0.0) { $0 + Double($1.x * $1.w - $1.z * $1.y) / 2 }
         })
     }
+    func testTaperRespectsTrimAndOverlappingLengths() throws {
+        let line: [SIMD4<Float>] = [SIMD4(0, 0, 200, 0)]
+        let visible = PathGPU.trimmed(line, start: 25, end: 75, offset: 0, closed: false)
+        XCTAssertNil(StrokeProfile(start: 0, end: 0, head: 0, tail: 0))
+        var segments: [SIMD4<Float>] = [], widths: [SIMD4<Float>] = []
+        let profile = try XCTUnwrap(StrokeProfile(start: 75, end: 75, head: 25, tail: 0))
+        profile.append(visible, to: &segments, widths: &widths)
+        XCTAssertEqual(segments, [SIMD4(50, 0, 100, 0), SIMD4(100, 0, 150, 0)])
+        XCTAssertEqual(widths, [SIMD4(0.25, 1, 0, 0), SIMD4(1, 0, 0, 0)])
+    }
+
+    func testTaperOnOpenPathRendersAfterReopenAndCopiesKeys() throws {
+        let renderer = try XCTUnwrap(Renderer.shared)
+        var p = Project.new(name: "Nib", width: 256, height: 128, fps: 60)
+        var l = p.makeLayer(name: "Outline", content: .shape(.path), size: Vec2(200, 64))
+        l.path = Animated(BezierPath(vertices: [PathVertex(point: Vec2(-100, 0)), PathVertex(point: Vec2(100, 0))], closed: false))
+        l.fill = Animated(RGBA(0, 0, 0, 0))
+        l.stroke.enabled = true
+        l.stroke.width = Animated(32.0)
+        l.stroke.taper.startLength = Animated(40.0)
+        l.stroke.taper.startWidth.insertKeyframe(Keyframe(time: 0, value: 0.0))
+        l.stroke.taper.startWidth.insertKeyframe(Keyframe(time: 1, value: 100.0))
+        l.stroke.taper.endLength = Animated(40.0)
+        var copy = ShapeStroke()
+        copy.pasteKeys(l.stroke, delta: 2)
+        XCTAssertEqual(copy.taper.startWidth.value(at: 3), 100)
+        p.layers = [l]
+        let reopened = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+        XCTAssertEqual(reopened, p)
+        for time in [0.0, 1.0] {
+            let frame = try XCTUnwrap(renderer.renderPixels(project: reopened, time: time, preserveAlpha: true, mediaURL: { URL(fileURLWithPath: $0) }))
+            let alpha = { (x: Int) in frame.rgba[(72 * 256 + x) * 4 + 3] }
+            XCTAssertEqual(alpha(40), time == 0 ? 0 : 255)
+            XCTAssertEqual(alpha(128), 255)
+            XCTAssertEqual(alpha(216), 0)
+        }
+    }
+
     func testBooleanAreasAndSubtractionOrder() {
         let a = rect(0), b = rect(50)
         for (mode, expected) in [(MergePathsMode.add, 15000.0), (.subtract, 5000), (.intersect, 5000), (.exclude, 10000)] {

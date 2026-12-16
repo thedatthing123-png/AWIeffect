@@ -26,6 +26,12 @@ extension ShapeStroke {
         color.pasteShapeKeys(s.color, delta: d); width.pasteShapeKeys(s.width, delta: d)
         trimStart.pasteShapeKeys(s.trimStart, delta: d); trimEnd.pasteShapeKeys(s.trimEnd, delta: d)
         trimOffset.pasteShapeKeys(s.trimOffset, delta: d)
+        if let profile = s.taperData {
+            taper.startLength.pasteShapeKeys(profile.startLength, delta: d)
+            taper.endLength.pasteShapeKeys(profile.endLength, delta: d)
+            taper.startWidth.pasteShapeKeys(profile.startWidth, delta: d)
+            taper.endWidth.pasteShapeKeys(profile.endWidth, delta: d)
+        }
     }
 }
 extension ShapeGradient {

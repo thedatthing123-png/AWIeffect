@@ -90,6 +90,11 @@ extension Layer {
 extension ShapeStroke {
     mutating func traverse(_ v: inout AnimationTraversal) {
         v.apply(&color); v.apply(&width); v.apply(&trimStart); v.apply(&trimEnd); v.apply(&trimOffset)
+        if var profile = taperData {
+            v.apply(&profile.startLength); v.apply(&profile.endLength)
+            v.apply(&profile.startWidth); v.apply(&profile.endWidth)
+            taper = profile
+        }
     }
 }
 

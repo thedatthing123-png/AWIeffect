@@ -1326,7 +1326,7 @@ final class Renderer {
                         matrix: matrix * copy * (useGroup ? matrix_identity_double3x3 : draw.matrix), paths: paths,
                         fill: c.fillOn ? c.fill.value(at: time) : nil, stroke: stroke,
                         opacity: opacity * copyOpacity * draw.opacity, blend: blend, aa: aa,
-                        drawingEffects: layer.effects, time: time, trimMode: c.trimMode,
+                        drawingEffects: layer.effects, time: time, taper: st.taperData?.profile(at: time), trimMode: c.trimMode,
                         fillGradient: c.fillOn ? mappedGradient(c.fillGradient, matrix: useGroup ? draw.matrix : matrix_identity_double3x3, time: time) : nil,
                         strokeGradient: mappedGradient(c.strokeGradient, matrix: useGroup ? draw.matrix : matrix_identity_double3x3, time: time))
                 }
@@ -1341,12 +1341,12 @@ final class Renderer {
             // Repeater: last copy drawn first so copy 1 sits on top (AE "Above").
             for (m, o) in ShapeOpsMath.copies(rep, time: time).reversed() where o > 0.001 {
                 PathGPU.shared?.drawPath(cb: cb, target: target, matrix: matrix * m, path: path, fill: fill.a > 0 ? fill : nil,
-                                         stroke: stroke, opacity: opacity * o, blend: blend, aa: aa, drawingEffects: layer.effects, time: time)
+                                         stroke: stroke, opacity: opacity * o, blend: blend, aa: aa, drawingEffects: layer.effects, time: time, taper: st.taperData?.profile(at: time))
             }
             return
         }
         PathGPU.shared?.drawPath(cb: cb, target: target, matrix: matrix, path: path, fill: fill.a > 0 ? fill : nil,
-                                 stroke: stroke, opacity: opacity, blend: blend, aa: aa, drawingEffects: layer.effects, time: time)
+                                 stroke: stroke, opacity: opacity, blend: blend, aa: aa, drawingEffects: layer.effects, time: time, taper: st.taperData?.profile(at: time))
     }
 
     private func sourceTexture(_ layer: Layer, sourceTime: Double, time: Double, density: Double, cb: MTLCommandBuffer,

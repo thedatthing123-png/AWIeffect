@@ -150,4 +150,75 @@ struct ShapeStroke: Codable, Equatable {
     var trimStart = Animated(0.0)
     var trimEnd = Animated(100.0)
     var trimOffset = Animated(0.0)
+    var taperData: StrokeTaper? = nil
+    var taper: StrokeTaper {
+        get { taperData ?? StrokeTaper() }
+        set { taperData = newValue == StrokeTaper() ? nil : newValue }
+    }
+}
+
+/// Taper follows visible arc length after trim and drawing effects. Overlapping
+/// lengths meet proportionally, so the full pen width is reached even on short paths.
+struct StrokeTaper: Codable, Equatable {
+    var startLength = Animated(0.0)
+    var endLength = Animated(0.0)
+    var startWidth = Animated(0.0)
+    var endWidth = Animated(0.0)
+
+    func profile(at time: Double) -> StrokeProfile? {
+        StrokeProfile(start: startLength.value(at: time), end: endLength.value(at: time),
+                      head: startWidth.value(at: time), tail: endWidth.value(at: time))
+    }
+}
+
+struct StrokeProfile {
+    let start, end, head, tail: Float
+    init?(start: Double, end: Double, head: Double, tail: Double) {
+        func unit(_ v: Double) -> Float { v.isFinite ? Float(min(100, max(0, v)) / 100) : 0 }
+        self.head = unit(head)
+        self.tail = unit(tail)
+        let a: Float = self.head == 1 ? 0 : unit(start)
+        let b: Float = self.tail == 1 ? 0 : unit(end)
+        guard a + b > 0 else { return nil }
+        self.start = a / max(1, a + b)
+        self.end = b / max(1, a + b)
+    }
+
+    private func width(_ u: Float) -> Float {
+        if start > 0 && u < start { return head + (1 - head) * max(0, u) / start }
+        if end > 0 && u > 1 - end { return tail + (1 - tail) * max(0, 1 - u) / end }
+        return 1
+    }
+
+    /// Split only where the slope changes. A straight two-point path needs both
+    /// shoulders even though the original curve has no intermediate vertices.
+    func append(_ input: [SIMD4<Float>], to segments: inout [SIMD4<Float>], widths: inout [SIMD4<Float>]) {
+        let lengths = input.map { s in
+            let x = s.z - s.x, y = s.w - s.y
+            return (x * x + y * y).squareRoot()
+        }
+        let total = lengths.reduce(0, +)
+        guard total.isFinite && total > 0 else { return }
+        var distance: Float = 0
+        for (i, s) in input.enumerated() where lengths[i] > 0 {
+            let a = distance / total
+            distance += lengths[i]
+            let b = distance / total
+            guard b > a else { continue }
+            var u = a, x = s.x, y = s.y
+            func emit(_ v: Float) {
+                let f = (v - a) / (b - a)
+                let xx = v == b ? s.z : s.x + (s.z - s.x) * f
+                let yy = v == b ? s.w : s.y + (s.w - s.y) * f
+                segments.append(SIMD4(x, y, xx, yy))
+                widths.append(SIMD4(width(u), width(v), 0, 0))
+                x = xx
+                y = yy
+                u = v
+            }
+            if start > a && start < b { emit(start) }
+            if 1 - end > u + 0.000001 && 1 - end < b { emit(1 - end) }
+            emit(b)
+        }
+    }
 }
