@@ -1726,7 +1726,7 @@ final class Renderer {
         encodeToBGRA(comp: comp, out: out, commandBuffer: cb, preserveAlpha: preserveAlpha)
         cb.commit()
         cb.waitUntilCompleted()
-        guard cb.status == .completed, fx.failure(for: cb) == nil else { return nil }
+        guard cb.status == .completed, !pool.allocationFailed, fx.failure(for: cb) == nil else { return nil }
         var bytes = [UInt8](repeating: 0, count: w * h * 4)
         out.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
         return (w, h, bytes)

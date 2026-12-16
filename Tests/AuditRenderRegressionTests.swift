@@ -57,6 +57,32 @@ final class AuditRenderRegressionTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: store.mediaURL(file, projectID: imported.id)), data)
         XCTAssertEqual(try store.load(p.id).id, p.id)
     }
+    func testPoolForgetsRotatingSizesAndReportsAllocationTraffic() throws {
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        let pool = TexturePool(device: device, spareLimit: 0)
+        for edge in 8...108 {
+            let mark = pool.beginEncodingScope()
+            _ = pool.acquire(width: edge, height: 32)
+            XCTAssertGreaterThan(pool.allocatedThisFrame, 0)
+            pool.endEncodingScope(mark)
+            XCTAssertEqual(pool.spareBytes, 0)
+            XCTAssertEqual(pool.spareSizes, 0)
+            pool.recycle()
+            XCTAssertEqual(pool.allocatedThisFrame, 0)
+        }
+        let reusable = TexturePool(device: device)
+        let first = reusable.acquire(width: 60, height: 60)
+        reusable.recycle()
+        XCTAssertGreaterThan(reusable.spareBytes, 0)
+        let again = reusable.acquire(width: 60, height: 60)
+        XCTAssertTrue(first === again)
+        XCTAssertEqual(reusable.allocatedThisFrame, 0)
+        XCTAssertEqual(reusable.spareBytes, 0)
+        reusable.recycle()
+        reusable.purge()
+        XCTAssertEqual(reusable.spareBytes, 0)
+    }
+
     func testLongStackReusesScratchButNeverAliasesGuides() throws {
         let pool = TexturePool(device: try renderer().device)
         let backing = pool.acquire(width: 64, height: 64)

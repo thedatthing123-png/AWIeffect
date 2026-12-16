@@ -261,8 +261,10 @@ final class MemoryTests: XCTestCase {
               let u = Bundle(for: Self.self).url(forResource: "am_effects", withExtension: "xml") else { throw XCTSkip("SKIP-GPU") }
         let p = try AMImporter.load(data: Data(contentsOf: u), fallbackName: "mem").project
         let pool = r.makePool()
-        var peak = 0
+        var peak = 0, allocationPeak = 0
+        var elapsed: [Double] = []
         for i in 0..<90 {
+            let frameStart = CACurrentMediaTime()
             // Simulate adaptive preview resolution changing frame to frame.
             let scale = [0.4, 0.3, 0.2, 0.35, 0.25][i % 5]
             // Mirror MetalPreview's playing path. A fixed-size output did not
@@ -276,8 +278,15 @@ final class MemoryTests: XCTestCase {
                      mediaURL: { URL(fileURLWithPath: $0) }, previewSamples: 4)
             cb.commit(); cb.waitUntilCompleted()
             XCTAssertEqual(cb.status, .completed, cb.error?.localizedDescription ?? "Playback GPU failure")
+            XCTAssertFalse(pool.allocationFailed)
+            XCTAssertNil(r.fx.failure(for: cb))
             peak = max(peak, pool.spareBytes)
+            allocationPeak = max(allocationPeak, pool.allocatedThisFrame)
+            elapsed.append((CACurrentMediaTime() - frameStart) * 1000)
         }
+        elapsed.sort()
+        print(String(format: "SKIP-INFO PREVIEW XML p50 %.1f ms p95 %.1f ms, peak new scratch %.1f MB",
+                     elapsed[45], elapsed[85], Double(allocationPeak) / 1_048_576))
         print(String(format: "SKIP-INFO MEMORY peak spare %.1f MB", Double(peak) / 1_048_576))
         XCTAssertLessThanOrEqual(peak, TexturePool.budgetBytes + 64 * 1024 * 1024, "texture pool keeps growing")
     }

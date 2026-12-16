@@ -90,10 +90,24 @@ struct EffectDefinition: Identifiable {
 /// Reusable textures, recycled per frame (triple-buffered so in-flight frames are never overwritten).
 final class TexturePool {
     private let device: MTLDevice
-    private var free: [String: [MTLTexture]] = [:]
+    private struct SizeKey: Hashable {
+        let format: UInt
+        let width: Int
+        let height: Int
+    }
+    private final class SpareBin {
+        var textures: [MTLTexture] = []
+        var generation = 0
+        let bytes: Int
+        init(bytes: Int) { self.bytes = bytes }
+        var total: Int { bytes * textures.count }
+    }
+    private var free: [SizeKey: SpareBin] = [:]
     private var used: [MTLTexture] = []
-    /// Recycle count when each size was last handed out (sizes nobody asks for any more are released).
-    private var lastUse: [String: Int] = [:]
+    private(set) var spareBytes = 0
+    private(set) var allocatedThisFrame = 0
+    private(set) var allocationFailed = false
+    var spareSizes: Int { free.count }
     private var generation = 0
     /// Spare-texture budget per pool; beyond it the least recently used sizes are released.
     static var budgetBytes = 96 * 1024 * 1024
@@ -111,10 +125,11 @@ final class TexturePool {
 
     func acquire(width rawW: Int, height rawH: Int, format: MTLPixelFormat = .rgba16Float) -> MTLTexture {
         let width = min(Self.maxSide, max(1, rawW)), height = min(Self.maxSide, max(1, rawH))
-        let key = "\(format.rawValue):\(width)x\(height)"
-        lastUse[key] = generation
-        if var list = free[key], let t = list.popLast() {
-            free[key] = list
+        let key = SizeKey(format: format.rawValue, width: width, height: height)
+        if let bin = free[key], let t = bin.textures.popLast() {
+            spareBytes -= bin.bytes
+            if bin.textures.isEmpty { free.removeValue(forKey: key) }
+            else { bin.generation = generation }
             used.append(t)
             return t
         }
@@ -124,7 +139,12 @@ final class TexturePool {
         guard let t = device.makeTexture(descriptor: d) else {
             // Out of GPU memory: drop every spare and try once more rather than crashing.
             purge()
-            if let t2 = device.makeTexture(descriptor: d) { used.append(t2); return t2 }
+            if let t2 = device.makeTexture(descriptor: d) {
+                allocatedThisFrame += Self.bytes(t2)
+                used.append(t2)
+                return t2
+            }
+            allocationFailed = true
             // Still nothing: a tiny blank texture keeps the frame going (that layer just shows empty).
             if fallbacks[format] == nil {
                 let fd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: 1, height: 1, mipmapped: false)
@@ -137,8 +157,22 @@ final class TexturePool {
             }
             return fallbacks[format]!
         }
+        allocatedThisFrame += Self.bytes(t)
         used.append(t)
         return t
+    }
+
+    private func stash(_ t: MTLTexture) {
+        let key = SizeKey(format: t.pixelFormat.rawValue, width: t.width, height: t.height)
+        let bin: SpareBin
+        if let existing = free[key] { bin = existing }
+        else {
+            bin = SpareBin(bytes: Self.bytes(t))
+            free[key] = bin
+        }
+        bin.generation = generation
+        bin.textures.append(t)
+        spareBytes += bin.bytes
     }
 
     /// Remove a failed render's destination so another queue cannot reuse it in flight.
@@ -168,8 +202,7 @@ final class TexturePool {
                 if write != i { used[write] = texture }
                 write += 1
             } else {
-                let key = "\(texture.pixelFormat.rawValue):\(texture.width)x\(texture.height)"
-                free[key, default: []].append(texture)
+                stash(texture)
             }
         }
         if write < used.count { used.removeSubrange(write...) }
@@ -179,32 +212,38 @@ final class TexturePool {
     /// sizes unused for a few frames are released and the spare total stays under the budget.
     func recycle() {
         generation += 1
-        for t in used { free["\(t.pixelFormat.rawValue):\(t.width)x\(t.height)", default: []].append(t) }
-        used.removeAll()
+        allocatedThisFrame = 0
+        allocationFailed = false
+        for t in used { stash(t) }
+        used.removeAll(keepingCapacity: true)
         trimSpares()
     }
 
     private func trimSpares() {
-        for (k, v) in free {
-            if generation - (lastUse[k] ?? 0) > 3 { free[k] = nil; lastUse[k] = nil; continue }
-            if v.count > 6 { free[k] = Array(v.suffix(6)) }
+        for (key, bin) in free {
+            if generation - bin.generation > 3 {
+                spareBytes -= bin.total
+                free.removeValue(forKey: key)
+            } else if bin.textures.count > 6 {
+                let excess = bin.textures.count - 6
+                spareBytes -= bin.bytes * excess
+                bin.textures.removeFirst(excess)
+            }
         }
-        var total = free.values.reduce(0) { $0 + $1.reduce(0) { $0 + Self.bytes($1) } }
         let limit = spareLimit ?? Self.budgetBytes
-        if total > limit {
-            for k in free.keys.sorted(by: { (lastUse[$0] ?? 0) < (lastUse[$1] ?? 0) }) {
-                total -= free[k]?.reduce(0) { $0 + Self.bytes($1) } ?? 0
-                free[k] = nil
-                if total <= limit { break }
+        if spareBytes > limit {
+            for (key, bin) in free.sorted(by: { $0.value.generation < $1.value.generation }) {
+                spareBytes -= bin.total
+                free.removeValue(forKey: key)
+                if spareBytes <= limit { break }
             }
         }
     }
 
-    /// Bytes held as spares (tests / diagnostics).
-    var spareBytes: Int { free.values.reduce(0) { $0 + $1.reduce(0) { $0 + Self.bytes($1) } } }
-
-    /// Releases every spare texture (memory warning).
-    func purge() { free.removeAll(); lastUse.removeAll() }
+    func purge() {
+        free.removeAll()
+        spareBytes = 0
+    }
 }
 
 /// Compute pipelines for effects.

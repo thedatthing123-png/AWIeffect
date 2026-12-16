@@ -401,6 +401,9 @@ final class Exporter {
                 texPool.recycle()
                 r.encode(project: project, time: t, renderScale: renderScale, into: comp, commandBuffer: cb, pool: texPool, mediaURL: mediaURL)
                 r.encodeToBGRA(comp: comp, out: outTex, commandBuffer: cb, dither: true, preserveAlpha: alpha)
+                if texPool.allocationFailed {
+                    throw ExportError.writer("Insufficient GPU memory for this frame. Lower the output resolution.")
+                }
                 if let problem = r.fx.failure(for: cb) {
                     throw ExportError.writer("Effect unavailable on frame \(i) · \(problem)")
                 }
