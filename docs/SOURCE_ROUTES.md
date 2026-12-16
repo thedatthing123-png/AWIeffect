@@ -50,6 +50,11 @@ The 507 include 33 controls and 32 audio effects. A control contributes its keye
 
 For the intended controls see Adobe's [Generate effects](https://helpx.adobe.com/after-effects/desktop/apply-effects-and-animation-presets/list-of-effects/generate-effects.html), [Keying effects](https://helpx.adobe.com/after-effects/desktop/animate-in-after-effects/work-with-keying-effects/keying-effects.html) and [Channel effects](https://helpx.adobe.com/after-effects/desktop/apply-effects-and-animation-presets/list-of-effects/channel-effects.html).
 
+## Transform checks
+
+- In the existing Yuta fixture, 13 transforms contain independent X and Y keys and a combined fallback. The importer checks the fallback at its keys before choosing the split clocks. Combined spatial paths keep their original tangents. Scale uses signed per-axis velocities in the original fractional units. The split-clock test compares each channel and the reversed editable curve at 241 times per transform. This checks timing against the stored tracks. It still needs a rendered After Effects reference to prove the final composite.
+- XML rectangles, round rectangles and circles with omitted sizes start with 100-unit half-extents before the layer transform. The local reference definitions supply the defaults. The 124-layer project contains 61 such rectangles. Import a fresh copy to see corrected bounds. Existing saved layer transforms are left alone.
+
 ## Frame comparison
 
 Run `python scripts/compare_exports.py source.mov app.mov --report comparison.json` for matching SDR renders. Use a fresh output path. Provide straight-alpha content, matching color settings, the same display orientation and raster, and identical start times. For lossy proxies, state the chosen tolerance in code levels with `--tolerance N`. For lossless reference frames keep the default zero.

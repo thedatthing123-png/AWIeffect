@@ -56,6 +56,43 @@ struct EaseHandle: Codable, Equatable {
     static let linearIn = EaseHandle(x: 2.0 / 3.0, y: 2.0 / 3.0)
 }
 
+/// Split AE position and scale channels can use different clocks. Only
+/// segments that actually need two clocks carry this immutable payload.
+final class AxisTiming: Codable, Equatable {
+    enum Span: Codable, Equatable {
+        case linear, hold
+        case cubic(EaseHandle, EaseHandle)
+        case window(EaseHandle, EaseHandle, Double, Double, Double, Double, Double)
+
+        func sample(_ t: Double, from a: Double, to b: Double) -> Double {
+            if t == 0 { return a }
+            if t == 1 { return b }
+            switch self {
+            case .linear: return Double.lerp(a, b, t)
+            case .hold: return a
+            case .cubic(let p, let q):
+                return Double.lerp(a, b, BezierTiming.progress(x: t, p1: p, p2: q))
+            case let .window(p, q, left, right, low, high, extent):
+                let u = BezierTiming.progress(x: Double.lerp(left, right, t), p1: p, p2: q)
+                // A loop can return to the same coordinate inside an overshoot.
+                if abs(high - low) < 1e-8 {
+                    return Double.lerp(a, b, t) + extent * (u - Double.lerp(low, high, t))
+                }
+                return Double.lerp(a, b, (u - low) / (high - low))
+            }
+        }
+    }
+
+    let x: Span, y: Span
+    init(_ x: Span, _ y: Span) { self.x = x; self.y = y }
+    static func == (lhs: AxisTiming, rhs: AxisTiming) -> Bool {
+        lhs === rhs || (lhs.x == rhs.x && lhs.y == rhs.y)
+    }
+    func sample(_ t: Double, from a: Vec2, to b: Vec2) -> Vec2 {
+        Vec2(x.sample(t, from: a.x, to: b.x), y.sample(t, from: a.y, to: b.y))
+    }
+}
+
 struct Keyframe<Value: Interpolatable>: Codable, Equatable, Identifiable {
     var id = UUID()
     var time: Double
@@ -75,6 +112,7 @@ struct Keyframe<Value: Interpolatable>: Codable, Equatable, Identifiable {
     var spatialOut: Vec2? = nil
     /// Imported AE position keys pace spatial motion by distance along the curve.
     var spatialDistancePacing: Bool? = nil
+    var axisTiming: AxisTiming? = nil
 }
 
 /// Easing curves that a single bezier can't draw (Flow-style): real bounces, elastic wobbles, Penner families.
@@ -374,7 +412,7 @@ struct Animated<Value: Interpolatable>: Codable, Equatable {
         case .hold: return a.reversedSegment == true ? b.value : a.value
         case .linear:
             guard sceneSmoothing > 0, x > 0, a.reversedSegment != true,
-                  a.spatialOut == nil, b.spatialIn == nil else { return Self.blend(a, b, x) }
+                  a.spatialOut == nil, b.spatialIn == nil, a.axisTiming == nil else { return Self.blend(a, b, x) }
             let ease = sceneSmoothProgress(index: lo, fraction: x)
             return Self.blend(a, b, Double.lerp(x, ease, sceneSmoothing))
         case .bezier:
@@ -444,6 +482,12 @@ struct Animated<Value: Interpolatable>: Codable, Equatable {
             }
             if let v = point(t) as? Value { return v }
         }
+        if let timing = a.axisTiming, let pa = a.value as? Vec2, let pb = b.value as? Vec2 {
+            let point = a.reversedSegment == true
+                ? timing.sample(1 - f, from: pb, to: pa)
+                : timing.sample(f, from: pa, to: pb)
+            if let v = point as? Value { return v }
+        }
         return Value.lerp(a.value, b.value, f)
     }
 
@@ -506,6 +550,9 @@ extension Animated {
             key.easeIn = mirrored(original[i].easeOut)
             key.interpolation = segment.interpolation
             key.curve = segment.curve
+            key.axisTiming = segment.axisTiming
+            key.spatialIn = original[i].spatialOut
+            key.spatialOut = original[i].spatialIn
             key.reversedSegment = segment.reversedSegment == true ? nil : true
             return key
         }

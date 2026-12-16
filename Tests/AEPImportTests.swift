@@ -116,11 +116,81 @@ final class AEPImportTests: XCTestCase {
         XCTAssertNotNil(position.keyframes.first?.spatialOut)
         let samples = [(0.25, 7.5133, 90.5215), (1.0, 33.3771, 65.1496), (2.5, 100.0002, 40.0),
                        (4.0, 166.6239, 65.1505), (4.75, 192.4862, 90.5208)]
+        var reverse = position
+        reverse.reverseKeys(around: 5)
         for (time, x, y) in samples {
             let p = position.value(at: time)
+            let q = reverse.value(at: 5 - time)
+            XCTAssertEqual(p.x, q.x, accuracy: 0.001)
+            XCTAssertEqual(p.y, q.y, accuracy: 0.001)
             XCTAssertEqual(p.x, x, accuracy: 0.15, "X at \(time)s")
             XCTAssertEqual(p.y, y, accuracy: 0.15, "Y at \(time)s")
         }
+    }
+
+    func testIndependentShakeClocksSurviveSavingAndReverseInTheRealEdit() throws {
+        let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
+        var pairs = 0, samples = 0, worst = 0.0
+        func visit(_ chunk: RIFXChunk) throws {
+            if chunk.key == "tdgp", chunk.children("tdmn").contains(where: { $0.string == "ADBE Position_0" }) {
+                let group = AEPImporter.walkGroup(chunk)
+                func axis(_ id: String) -> Animated<Double>? {
+                    guard case .value(let c)? = group.first(where: { $0.matchName == id })?.kind else { return nil }
+                    let value = AEPImporter.readValue(c, timebase: 30720, layerStart: 0)
+                    return AEPImporter.animated(value, fallback: 0.0)
+                }
+                if let x = axis("ADBE Position_0"), let y = axis("ADBE Position_1"), x.isAnimated && y.isAnimated {
+                    pairs += 1
+                    let tr = AEProp(matchName: "ADBE Transform Group", kind: .group(group))
+                    guard case .value(let fallback)? = tr.find("ADBE Position")?.kind else {
+                        XCTFail("Missing combined position fallback")
+                        return
+                    }
+                    let combined = AEPImporter.readValue(fallback, timebase: 30720, layerStart: 0)
+                    let xy = try XCTUnwrap(AEPImporter.separatedPosition(tr, combined: combined, timebase: 30720, layerStart: 0))
+                    let saved = try JSONEncoder().encode(xy)
+                    var reversed = try JSONDecoder().decode(Animated<Vec2>.self, from: saved)
+                    XCTAssertEqual(reversed, xy)
+                    let first = try XCTUnwrap(xy.keyframes.first).time
+                    let last = try XCTUnwrap(xy.keyframes.last).time
+                    let sum = first + last
+                    reversed.reverseKeys(around: sum)
+                    XCTAssertEqual(xy.keyframes.count, Set(x.keyframeTimes + y.keyframeTimes).count)
+                    for i in 0...240 {
+                        let t = first + (last - first) * Double(i) / 240
+                        for point in [xy.value(at: t), reversed.value(at: sum - t)] {
+                            let dx = point.x - x.value(at: t), dy = point.y - y.value(at: t)
+                            worst = max(worst, hypot(dx, dy))
+                            samples += 1
+                        }
+                    }
+                }
+            }
+            for child in chunk.children { try visit(child) }
+        }
+        try visit(root)
+        XCTAssertEqual(pairs, 13)
+        XCTAssertEqual(samples, 6266)
+        XCTAssertLessThan(worst, 0.0001)
+    }
+
+    func testSignedScaleVelocityAndOppositeAxisHold() {
+        var first = AEValue.Key(time: 0, value: [2, 1, 1], interpolationOut: 2,
+                                inSpeed: 0, inInfluence: 0.25, outSpeed: -2, outInfluence: 0.25)
+        first.yEase = (0, 0.25, 0, 0.25)
+        var last = AEValue.Key(time: 1, value: [1, 3, 1], interpolationOut: 1,
+                               inSpeed: 0, inInfluence: 0.25, outSpeed: 0, outInfluence: 0.25, interpolationIn: 2)
+        last.yEase = (4, 0.25, 0, 0.25)
+        let scale = AEPImporter.scaleTrack(AEValue(staticValue: [2,1,1], keys: [first, last], expression: nil, isColor: false))
+        XCTAssertEqual(scale.value(at: 0.5).x, 131.25, accuracy: 0.001)
+        XCTAssertEqual(scale.value(at: 0.5).y, 162.5, accuracy: 0.001)
+        var x = Animated(0.0)
+        x.keyframes = [Keyframe(time: 0, value: 3, interpolation: .hold), Keyframe(time: 1, value: 9)]
+        var y = Animated(0.0)
+        y.keyframes = [Keyframe(time: 0, value: 10), Keyframe(time: 1, value: 20)]
+        let motion = AEPImporter.combinedAxes(x, y)
+        XCTAssertEqual(motion.value(at: 0.5), Vec2(3, 15))
+        XCTAssertEqual(motion.value(at: 1), Vec2(9, 20))
     }
 
     func testExpressionImports() throws {
@@ -199,8 +269,14 @@ final class AEPImportTests: XCTestCase {
         XCTAssertEqual(warm.number("shadows", 0), -18)
         XCTAssertEqual(warm.number("whites", 0), -13)
         XCTAssertEqual(warm.number("saturation", 0), 100)
-        XCTAssertEqual(warm.number("creativeSat", 0), 99)
-        XCTAssertEqual(warm.number("sharpen", 0), 100)
+        // These creative adjustments belong to two other grades. The warm
+        // grade omits those fields and must not inherit its neighbour's values.
+        XCTAssertEqual(warm.number("creativeSat", 0), 100)
+        XCTAssertEqual(warm.number("sharpen", 0), 0)
+        let sharpened = reopened.filter { $0.number("sharpen", 0) == 100 }
+        XCTAssertEqual(sharpened.count, 2)
+        XCTAssertEqual(reopened.filter { $0.number("creativeSat", 0) == 99 }.count, 2)
+        XCTAssertTrue(sharpened.allSatisfy { $0.number("creativeSat", 0) == 99 && $0.number("temperature", 0) == 0 })
     }
 
     func testRealWarpEffectsRetainStyleKeysAndSourceIdentity() throws {

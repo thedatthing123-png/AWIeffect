@@ -30,6 +30,7 @@ struct AEValue {
         var tangentIn: [Double]? = nil
         var tangentOut: [Double]? = nil
         var arcLength: Double? = nil
+        var yEase: (Double, Double, Double, Double)? = nil
     }
     var staticValue: [Double]
     var keys: [Key]
@@ -335,6 +336,7 @@ enum AEPImporter {
                     let p = o + 8
                     var value: [Double] = [], speeds = (0.0, 0.0, 0.0, 0.0)
                     var tangentIn: [Double]?, tangentOut: [Double]?
+                    var yEase: (Double, Double, Double, Double)?
                     switch size {
                     case 152: // color: ease block (after 16 bytes) + ARGB 0-255
                         speeds = (ldat.f64(p + 16), ldat.f64(p + 24), ldat.f64(p + 32), ldat.f64(p + 40))
@@ -349,7 +351,11 @@ enum AEPImporter {
                     case 48, 88, 128:
                         let n = size == 48 ? 1 : (size == 88 ? 2 : 3)
                         value = (0..<n).map { ldat.f64(p + $0 * 8) }
-                        // Temporal ease from the first dimension.
+                        // Non-spatial streams store a signed speed and influence per dimension.
+                        if n >= 2 {
+                            yEase = (ldat.f64(p + n * 8 + 8), ldat.f64(p + 2 * n * 8 + 8),
+                                     ldat.f64(p + 3 * n * 8 + 8), ldat.f64(p + 4 * n * 8 + 8))
+                        }
                         speeds = (ldat.f64(p + n * 8), ldat.f64(p + 2 * n * 8), ldat.f64(p + 3 * n * 8), ldat.f64(p + 4 * n * 8))
                     default:
                         continue
@@ -359,7 +365,7 @@ enum AEPImporter {
                     keys.append(AEValue.Key(time: time, value: value, interpolationOut: interp,
                                             inSpeed: speeds.0, inInfluence: speeds.1, outSpeed: speeds.2, outInfluence: speeds.3,
                                             interpolationIn: Int(ldat.u8(o + 4)), tangentIn: tangentIn, tangentOut: tangentOut,
-                                            arcLength: tangentOut == nil ? nil : ldat.f64(o + 16)))
+                                            arcLength: tangentOut == nil ? nil : ldat.f64(o + 16), yEase: yEase))
                 }
             }
         }
@@ -641,25 +647,22 @@ enum AEPImporter {
                 layer.camera?.pointOfInterest = animated(v, fallback: Vec2(Double(comp.width) / 2, Double(comp.height) / 2))
                 layer.camera?.pointOfInterestZ = animated(v, fallback: 0) { Array($0.dropFirst(2).prefix(1)) }
             }
-            if let v = val("ADBE Position") {
+            let combined = val("ADBE Position")
+            if let split = separatedPosition(tr, combined: combined, timebase: tb, layerStart: start) {
+                layer.transform.position = split
+                if layer.is3D, let z = val("ADBE Position_2"), combined == nil || !z.keys.isEmpty {
+                    layer.transform.positionZ = animated(z, fallback: layer.transform.positionZ.staticValue)
+                } else if layer.is3D, let combined {
+                    layer.transform.positionZ = animated(combined, fallback: layer.transform.positionZ.staticValue) { Array($0.dropFirst(2).prefix(1)) }
+                }
+            } else if let v = combined {
                 layer.transform.position = animated(v, fallback: Vec2(Double(comp.width) / 2, Double(comp.height) / 2)) { Array($0.prefix(2)) }
                 if layer.is3D {
                     layer.transform.positionZ = animated(v, fallback: layer.transform.positionZ.staticValue) { Array($0.dropFirst(2).prefix(1)) }
                 }
-            } else if let x = val("ADBE Position_0"), let y = val("ADBE Position_1") {
-                // Separated dimensions: combine static values (keyframes from X/Y merged by time).
-                var a = Animated(Vec2(x.staticValue.first ?? 0, y.staticValue.first ?? 0))
-                let ax: Animated<Double> = animated(x, fallback: 0), ay: Animated<Double> = animated(y, fallback: 0)
-                for t in Set(ax.keyframeTimes + ay.keyframeTimes).sorted() {
-                    a.insertKeyframe(Keyframe(time: t, value: Vec2(ax.value(at: t), ay.value(at: t)), interpolation: .bezier))
-                }
-                layer.transform.position = a
-                if layer.is3D, let z = val("ADBE Position_2") {
-                    layer.transform.positionZ = animated(z, fallback: layer.transform.positionZ.staticValue)
-                }
             }
             // Scale and opacity are stored as 0-1 fractions (py-aep `_PERCENT_MATCH_NAMES`).
-            if let v = val("ADBE Scale") { layer.transform.scale = animated(v, fallback: Vec2(100, 100)) { $0.prefix(2).map { $0 * 100 } } }
+            if let v = val("ADBE Scale") { layer.transform.scale = scaleTrack(v) }
             if let v = val("ADBE Rotate X") { layer.transform.rotationX = animated(v, fallback: 0) }
             if let v = val("ADBE Rotate Y") { layer.transform.rotationY = animated(v, fallback: 0) }
             if let v = val("ADBE Rotate Z") { layer.transform.rotation = animated(v, fallback: 0) }
