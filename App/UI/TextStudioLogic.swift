@@ -506,6 +506,7 @@ enum TextStudioLogic {
     /// Caret / selection in Character indices of the typing field (nil = not typing).
     @Published var caret: Range<Int>?
     @Published var expanded = false
+    @Published var repeatDirectionLayer: UUID?
     /// Canvas drag on a selected letter moves its offset (true) or its anchor (false).
     @Published var dragMovesAnchor = false
 
@@ -516,6 +517,7 @@ enum TextStudioLogic {
     func follow(_ id: UUID?) {
         guard id != layerID else { return }
         layerID = id
+        repeatDirectionLayer = nil
         selectedIDs = []
         caret = nil
     }

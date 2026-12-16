@@ -117,6 +117,37 @@ import simd
         return Vec2(h.x / z, h.y / z)
     }
 
+    /// Resolve a screen drag on the layer plane, including parent scale and camera
+    /// perspective. Negative spacing reverses the visible train, not its authored sign.
+    func repeatAngle(from origin: CGPoint, to point: CGPoint, spacing: Double) -> Double? {
+        guard abs(M.determinant) > 1e-12, hypot(point.x - origin.x, point.y - origin.y) >= 6 else { return nil }
+        let a = M.inverse * SIMD3(Double(origin.x - fit.minX), Double(origin.y - fit.minY), 1)
+        let b = M.inverse * SIMD3(Double(point.x - fit.minX), Double(point.y - fit.minY), 1)
+        guard a.z > 1e-9, b.z > 1e-9 else { return nil }
+        let sign = spacing < 0 ? -1.0 : 1.0
+        let x = (b.x / b.z - a.x / a.z) * sign
+        let y = (b.y / b.z - a.y / a.z) * sign
+        guard x.isFinite, y.isFinite, hypot(x, y) > 1e-8 else { return nil }
+        return atan2(y, x) * 180 / .pi
+    }
+
+    func repeatGrip(from origin: CGPoint, direction: Double, spacing: Double) -> (handle: CGPoint, tip: CGPoint)? {
+        guard abs(M.determinant) > 1e-12, direction.isFinite, fit.width >= 44, fit.height >= 44 else { return nil }
+        let start = toLocal(origin), radians = direction * .pi / 180
+        let sign = spacing < 0 ? -1.0 : 1.0
+        let h = M * SIMD3(start.x + sign * cos(radians), start.y + sign * sin(radians), 1)
+        guard h.z > 1e-9 else { return nil }
+        let dx = CGFloat(h.x / h.z) + fit.minX - origin.x, dy = CGFloat(h.y / h.z) + fit.minY - origin.y
+        let length = hypot(dx, dy)
+        guard length.isFinite, length > 1e-8 else { return nil }
+        // Keep a comfortable radius even when spacing or spread is zero.
+        let bounds = fit.insetBy(dx: 22, dy: 22)
+        let x = min(bounds.maxX, max(bounds.minX, origin.x + 64 * dx / length))
+        let y = min(bounds.maxY, max(bounds.minY, origin.y + 64 * dy / length))
+        let tip = CGPoint(x: origin.x + 64 * dx / length, y: origin.y + 64 * dy / length)
+        return (CGPoint(x: x, y: y), tip)
+    }
+
     /// The letter nearest to a screen point.
     func nearest(_ p: CGPoint) -> Glyph? {
         glyphs.min { a, b in hypot(a.center.x - p.x, a.center.y - p.y) < hypot(b.center.x - p.x, b.center.y - p.y) }
@@ -192,7 +223,11 @@ struct TextCanvasOverlay: View {
                     .gesture(drag(geo, layerText: layer.text ?? text, time: t))
                     .simultaneousGesture(SpatialTapGesture().onEnded { v in tap(geo, at: v.location) })
                     .accessibilityLabel("Text Letters")
-                if !state.textTyping, !session.selectedIDs.isEmpty {
+                if !state.textTyping, !state.isPlaying, !layer.isLocked, session.repeatDirectionLayer == id,
+                   let train = text.letterRepeat, train.enabled {
+                    RepeatDirectionHandle(state: state, geometry: geo, train: train, time: t)
+                        .id(id)
+                } else if !state.textTyping, !session.selectedIDs.isEmpty {
                     LetterRotationHandle(state: state, geometry: geo, ids: session.selectedIDs)
                 }
             }
@@ -256,6 +291,61 @@ struct TextCanvasOverlay: View {
     }
 }
 
+
+/// Screen-sized grip over the actual targeted glyphs, independent of copy count.
+private struct RepeatDirectionHandle: View {
+    @ObservedObject var state: EditorState
+    let geometry: TextCanvasGeometry
+    let train: LetterRepeat
+    let time: Double
+    @State private var start: CGPoint?
+    @GestureState private var dragging = false
+
+    var body: some View {
+        let targets = Set(train.targets)
+        let centers = geometry.glyphs.filter { targets.isEmpty || targets.contains($0.id) }.map(\.center)
+        let spacing = train.spacing.value(at: time)
+        let direction = train.direction.value(at: time)
+        if let x0 = centers.map(\.x).min(), let x1 = centers.map(\.x).max(),
+           let y0 = centers.map(\.y).min(), let y1 = centers.map(\.y).max() {
+            let center = CGPoint(x: (x0 + x1) / 2, y: (y0 + y1) / 2)
+            if let grip = geometry.repeatGrip(from: center, direction: direction, spacing: spacing) {
+                Path { path in path.move(to: center); path.addLine(to: grip.handle) }
+                    .stroke(Theme.accentGlow, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                    .allowsHitTesting(false)
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 16, weight: .bold)).foregroundStyle(Theme.accentGlow)
+                    .rotationEffect(.radians(Double(atan2(grip.tip.y - center.y, grip.tip.x - center.x))))
+                    .frame(width: 34, height: 34).background(Circle().fill(Theme.surface))
+                    .overlay(Circle().stroke(Theme.accentGlow, lineWidth: 1.5))
+                    .frame(width: 44, height: 44).contentShape(Circle()).position(grip.handle)
+                    .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                        .updating($dragging) { _, active, _ in active = true }
+                        .onChanged { drag in
+                            let initial = start ?? grip.tip
+                            let tip = CGPoint(x: initial.x + drag.translation.width, y: initial.y + drag.translation.height)
+                            guard let value = geometry.repeatAngle(from: center, to: tip, spacing: spacing) else { return }
+                            if start == nil {
+                                start = initial
+                                state.beginPanelGesture("Aim Letter Repeat")
+                            }
+                            state.editTextContinuous { $0.letterRepeat?.direction.set(value, at: time) }
+                        }
+                        .onEnded { _ in finish() })
+                    .onChange(of: dragging) { _, active in if !active { finish() } }
+                    .onDisappear { finish() }
+                    .accessibilityLabel("Letter repeat direction")
+                    .accessibilityValue(String(format: "%.1f degrees", direction))
+            }
+        }
+    }
+
+    private func finish() {
+        guard start != nil else { return }
+        start = nil
+        state.endPanelGesture()
+    }
+}
 
 /// One direct rotation handle for the current letter selection. Uses existing stable-ID animator tracks.
 private struct LetterRotationHandle: View {

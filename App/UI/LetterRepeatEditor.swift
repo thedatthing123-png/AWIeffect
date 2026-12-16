@@ -4,6 +4,7 @@ struct LetterRepeatEditor: View {
     @ObservedObject var state: EditorState
     let text: TextData
     let selection: [UInt32]
+    @ObservedObject private var session = TextStudioSession.shared
     @State private var open = false
     @State private var tab = 0
     @State private var index = 1
@@ -33,6 +34,21 @@ struct LetterRepeatEditor: View {
                         number("Spread", r, \.spread, 0...100, "%")
                         number("Spacing", r, \.spacing, -500...500, " px")
                         number("Direction", r, \.direction, -180...180, "\u{00B0}")
+                        if let id = state.selectedLayerID {
+                            let aiming = session.repeatDirectionLayer == id
+                            Button {
+                                session.repeatDirectionLayer = aiming ? nil : id
+                            } label: {
+                                Label(aiming ? "Done aiming" : "Aim on canvas", systemImage: aiming ? "checkmark" : "location.north.line")
+                                    .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 40)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(aiming ? Theme.accent.opacity(0.35) : Theme.raised))
+                            }
+                            .disabled(!r.enabled || state.selectedLayer?.isLocked == true)
+                            .onDisappear {
+                                if session.repeatDirectionLayer == id { session.repeatDirectionLayer = nil }
+                            }
+                            .onChange(of: r.enabled) { _, enabled in if !enabled { session.repeatDirectionLayer = nil } }
+                        }
                         number("Depth per copy", r, \.depth, -500...500, " px")
                     case 1:
                         number("Slide", r, \.travel, -1000...1000, " px")

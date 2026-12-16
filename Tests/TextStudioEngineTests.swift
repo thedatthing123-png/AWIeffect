@@ -5,6 +5,33 @@ import simd
 
 /// Text Studio Part 1: ids, migration, selectors, animated bounds, style stack, real per-letter 3D.
 final class TextStudioEngineTests: XCTestCase {
+    @MainActor
+    func testRepeatGripResolvesLayerAxisAndRetainsNegativeSpacing() throws {
+        var p = Project.new(name: "Aim", width: 960, height: 540, fps: 60, duration: 2)
+        var layer = p.makeLayer(name: "FREE", content: .text, size: Vec2(400, 100))
+        let text = TextData(string: "FREE", fontSize: 80)
+        layer.text = text
+        layer.transform.rotation = Animated(37)
+        layer.transform.scale = Animated(Vec2(80, 135))
+        let fit = CGRect(x: 20, y: 60, width: 320, height: 180)
+        for spatial in [false, true] {
+            layer.is3D = spatial
+            p.layers = [layer]
+            let geo = TextCanvasGeometry(layer: layer, project: p, text: text, time: 0, fit: fit)
+            for center in [CGPoint(x: fit.midX, y: fit.midY), CGPoint(x: fit.maxX - 4, y: fit.minY + 2)] {
+                for spacing in [-72.0, 0, 72] {
+                    for angle in [-147.0, -30, 0, 90, 160] {
+                        let grip = try XCTUnwrap(geo.repeatGrip(from: center, direction: angle, spacing: spacing))
+                        XCTAssertTrue(fit.insetBy(dx: 21, dy: 21).contains(grip.handle))
+                        let actual = try XCTUnwrap(geo.repeatAngle(from: center, to: grip.tip, spacing: spacing))
+                        XCTAssertEqual(actual, angle, accuracy: 0.001)
+                    }
+                }
+                XCTAssertNil(geo.repeatAngle(from: center, to: center, spacing: 1))
+            }
+        }
+    }
+
     func testRepeatHingeFollowsSpreadAndKeepsLocalKeys() throws {
         var text = TextData(string: "E", fontSize: 80)
         var copies = LetterRepeat()
