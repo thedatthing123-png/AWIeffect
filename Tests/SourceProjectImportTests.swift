@@ -416,7 +416,14 @@ final class SourceProjectImportTests: XCTestCase {
         var warp = AEPImporter.importEffect(AEProp(matchName: "ADBE WRPMESH", kind: .group([])),
             timebase: 24576, layerStart: 0, layer: "Source", report: &report)
         warp.params["bend"] = .number(Animated(0))
+        XCTAssertTrue(ImportedEffectRenderers.isNeutralWarp(warp))
         XCTAssertEqual(try frame([warp]), base)
+        var perspective = Animated(0.0)
+        perspective.insertKeyframe(Keyframe(time: 0, value: 0))
+        perspective.insertKeyframe(Keyframe(time: 1, value: 50))
+        warp.params["horizontal"] = .number(perspective)
+        XCTAssertFalse(ImportedEffectRenderers.isNeutralWarp(warp))
+        warp.params["horizontal"] = .number(Animated(0))
         for style in 0..<15 {
             warp.params["style"] = .choice(style)
             warp.params["bend"] = .number(Animated(-100))

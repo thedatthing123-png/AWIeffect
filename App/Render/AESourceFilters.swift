@@ -57,8 +57,22 @@ extension ImportedEffectRenderers {
 
     // The AEP pard/pdnm descriptors enumerate these menus in source order.
     // Keep the original popups and signed percentages on the imported instance.
+    static let warpSourceID = afterEffectsTypeID("ADBE WRPMESH")
+
+    // A neutral warp must bypass the local raster pass too. Drawing a shape to
+    // a texture and resampling it can change edge coverage even at zero bend.
+    // Animated controls stay in the stack for shutter and expression sampling.
+    static func isNeutralWarp(_ effect: EffectInstance) -> Bool {
+        guard effect.typeID == warpSourceID else { return false }
+        func zero(_ key: String) -> Bool {
+            guard case .number(let track)? = effect.params[key] else { return false }
+            return track.staticValue == 0 && !track.isAnimated && !track.hasActiveExpression
+        }
+        return zero("bend") && zero("horizontal") && zero("vertical")
+    }
+
     static let aeWarp = EffectDefinition(
-        id: afterEffectsTypeID("ADBE WRPMESH"), name: "Warp", category: .distort, aeMatchNames: [],
+        id: warpSourceID, name: "Warp", category: .distort, aeMatchNames: [],
         summary: "Bend the layer along one axis and adjust perspective independently on each side.",
         params: [
             .choice("style", "Warp Style", ["Arc", "Arc Lower", "Arc Upper", "Arch", "Bulge",

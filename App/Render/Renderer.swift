@@ -908,7 +908,7 @@ final class Renderer {
             }
             let pixelFX = layer.effects.filter { e in
                 guard e.isEnabled, let d = EffectRegistry.definition(e.typeID) else { return false }
-                return d.isPixelEffect
+                return d.isPixelEffect && !ImportedEffectRenderers.isNeutralWarp(e)
             }
 
             if case .adjustment = layer.content {

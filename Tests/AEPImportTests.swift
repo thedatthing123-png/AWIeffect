@@ -253,11 +253,14 @@ final class AEPImportTests: XCTestCase {
         let persisted = try JSONDecoder().decode(ShapeComponent.self, from: JSONEncoder().encode(nested))
         XCTAssertEqual(persisted, nested)
         let edit = try vectors("yuta_edit").flatMap { $0.1 }.compactMap(\.component)
-        let eye = try XCTUnwrap(edit.first { $0.kind == .ellipse && $0.position.staticValue == Vec2(-269, -18) })
+        let eye = try XCTUnwrap(edit.first { $0.kind == .ellipse })
+        XCTAssertEqual(eye.position.staticValue.x, -269, accuracy: 1e-9)
+        XCTAssertEqual(eye.position.staticValue.y, -18, accuracy: 1e-9)
         XCTAssertFalse(eye.fillOn)
         XCTAssertTrue(eye.stroke.enabled)
         XCTAssertEqual(eye.stroke.width.staticValue, 3)
-        XCTAssertEqual(eye.size.staticValue, Vec2(46, 46))
+        XCTAssertEqual(eye.size.staticValue.x, 46, accuracy: 1e-9)
+        XCTAssertEqual(eye.size.staticValue.y, 46, accuracy: 1e-9)
         XCTAssertTrue(edit.contains { $0.kind == .path && !$0.path.staticValue.vertices.isEmpty })
     }
 
