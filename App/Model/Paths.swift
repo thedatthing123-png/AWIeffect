@@ -43,14 +43,50 @@ struct BezierPath: Interpolatable {
         return out
     }
 
+    /// Extrema of each cubic in local pixels. Bounds are requested before
+    /// allocating a layer texture, so never flatten into a temporary buffer
+    /// here. A sampled bound can cut off the tip of a strongly bent curve.
     var bounds: (min: Vec2, max: Vec2) {
-        var lo = Vec2(.infinity, .infinity), hi = Vec2(-.infinity, -.infinity)
-        for s in segments(stepsPerCurve: 8) {
-            lo = Vec2(min(lo.x, Double(min(s.x, s.z))), min(lo.y, Double(min(s.y, s.w))))
-            hi = Vec2(max(hi.x, Double(max(s.x, s.z))), max(hi.y, Double(max(s.y, s.w))))
+        guard vertices.count >= 2 else { return (.zero, .zero) }
+        var lo = vertices[0].point, hi = lo
+        for v in vertices.dropFirst() {
+            lo.x = min(lo.x, v.point.x); hi.x = max(hi.x, v.point.x)
+            lo.y = min(lo.y, v.point.y); hi.y = max(hi.y, v.point.y)
         }
-        if !lo.x.isFinite { return (.zero, .zero) }
+        let n = vertices.count
+        for i in 0..<(closed ? n : n - 1) {
+            let a = vertices[i], b = vertices[i + 1 == n ? 0 : i + 1]
+            if a.outTangent == .zero && b.inTangent == .zero { continue }
+            let c = a.point + a.outTangent, d = b.point + b.inTangent
+            Self.extend(a.point.x, c.x, d.x, b.point.x, &lo.x, &hi.x)
+            Self.extend(a.point.y, c.y, d.y, b.point.y, &lo.y, &hi.y)
+        }
+        guard lo.x.isFinite, lo.y.isFinite, hi.x.isFinite, hi.y.isFinite else { return (.zero, .zero) }
         return (lo, hi)
+    }
+
+    private static func extend(_ p0: Double, _ p1: Double, _ p2: Double, _ p3: Double,
+                               _ low: inout Double, _ high: inout Double) {
+        // A cubic cannot escape its control hull.
+        if min(p1, p2) >= low && max(p1, p2) <= high { return }
+        let u = p1 - p0, v = p2 - p1, w = p3 - p2
+        let a = u - 2 * v + w, h = v - u
+        func include(_ t: Double) {
+            guard t > 0, t < 1 else { return }
+            let s = 1 - t
+            let value = s*s*(s*p0 + 3*t*p1) + t*t*(3*s*p2 + t*p3)
+            low = min(low, value); high = max(high, value)
+        }
+        if a == 0 {
+            if h != 0 { include(-u / (2 * h)) }
+            return
+        }
+        let discriminant = h*h - a*u
+        guard discriminant > 0 else { return }
+        let root = discriminant.squareRoot()
+        let q = h < 0 ? root - h : -root - h
+        include(q / a)
+        if q != 0 { include(u / q) }
     }
 
     // MARK: Builders

@@ -224,10 +224,9 @@ final class AEPImportTests: XCTestCase {
         ] {
             let c = try XCTUnwrap(try contents(name).first?.component)
             let path = c.base(at: 0).mapped(c.matrix(at: 0))
-            let pts = path.segments(stepsPerCurve: 128)
-            let xs = pts.map { Double($0.x) }, ys = pts.map { Double($0.y) }
-            XCTAssertEqual(try XCTUnwrap(xs.max()) - XCTUnwrap(xs.min()), width, accuracy: 0.02, name)
-            XCTAssertEqual(try XCTUnwrap(ys.max()) - XCTUnwrap(ys.min()), height, accuracy: 0.02, name)
+            let box = path.bounds
+            XCTAssertEqual(box.max.x - box.min.x, width, accuracy: 0.01, name)
+            XCTAssertEqual(box.max.y - box.min.y, height, accuracy: 0.01, name)
         }
         star.radialValues.outer = Animated(80)
         star.sides = Animated(5.5)

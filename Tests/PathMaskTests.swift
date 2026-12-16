@@ -18,6 +18,18 @@ final class PathMaskTests: XCTestCase {
         return p
     }
 
+    func testBoundsIncludeExtremaBetweenSamplesAndExcludeOpenSeam() {
+        let a = PathVertex(point: .zero, inTangent: Vec2(-900, 0), outTangent: Vec2(90, 60))
+        let b = PathVertex(point: Vec2(0, 0), inTangent: Vec2(0, 60), outTangent: Vec2(-900, 0))
+        var path = BezierPath(vertices: [a, b], closed: false)
+        // x peaks at t = 1/3. The y derivative is linear and vanishes at t = 1/2.
+        XCTAssertEqual(path.bounds.max.x, 40, accuracy: 1e-8)
+        XCTAssertEqual(path.bounds.max.y, 45, accuracy: 1e-8)
+        XCTAssertEqual(path.bounds.min, .zero)
+        path.closed = true
+        XCTAssertEqual(path.bounds.min.x, -675, accuracy: 1e-8)
+    }
+
     func testPathSegmentsAndBounds() {
         let e = BezierPath.ellipse(size: Vec2(100, 50))
         XCTAssertEqual(e.segments(stepsPerCurve: 8).count, 32)
