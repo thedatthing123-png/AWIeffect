@@ -38,6 +38,34 @@ final class AMImportTests: XCTestCase {
         XCTAssertTrue(editor.project.layers.allSatisfy { $0.content == footage })
     }
 
+    func testLiveShapeDefaultsUseLocalHandlesBeforeLayerScale() throws {
+        let xml = """
+        <scene width="1080" height="1350" fps="30" totalTime="1000">
+          <shape id="1" label="Box" s=".rect" fillType="color" startTime="0" endTime="1000">
+            <transform><scale value="9,9"/></transform>
+          </shape>
+          <shape id="2" label="Photo" s="com.alightcreative.shapes.circle" fillType="media" fillImage="pic.png" startTime="0" endTime="1000"/>
+          <shape id="3" label="Card" s=".roundrect" startTime="0" endTime="1000">
+            <property name="size"><kf t="0" v="155,40"/><kf t="1" v="215,90"/></property>
+            <property name="cornerRadius" value="17"/>
+          </shape>
+          <shape id="4" label="Default corners" s=".roundrect" startTime="0" endTime="1000"/>
+        </scene>
+        """
+        let p = try AMImporter.load(data: Data(xml.utf8), fallbackName: "Shapes").project
+        func layer(_ name: String) throws -> Layer { try XCTUnwrap(p.layers.first { $0.name == name }) }
+        XCTAssertEqual(try layer("Box").size.value(at: 0), Vec2(200, 200))
+        XCTAssertEqual(try layer("Box").transform.scale.value(at: 0), Vec2(900, 900))
+        XCTAssertEqual(try layer("Photo").size.value(at: 0), Vec2(200, 200))
+        XCTAssertEqual(try layer("Card").size.value(at: 0.5), Vec2(370, 130))
+        XCTAssertEqual(try layer("Card").cornerRadius.value(at: 0), 17)
+        XCTAssertEqual(try layer("Default corners").cornerRadius.value(at: 0), 25)
+        let imported = try load("am_effects").project
+        let lifts = imported.layers.filter { $0.transform.scale.value(at: 1).x > 960 }
+        XCTAssertFalse(lifts.isEmpty)
+        XCTAssertTrue(lifts.contains { $0.size.value(at: 1) == Vec2(200, 200) })
+    }
+
     func testShakeEditImports() throws {
         let r = try load("am_shakes")
         XCTAssertEqual(r.project.width, 1080); XCTAssertEqual(r.project.height, 1350)

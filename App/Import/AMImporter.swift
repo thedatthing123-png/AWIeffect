@@ -455,8 +455,20 @@ enum AMImporter {
                 l.fill = fill
             }
             l.blendMode = blend(node["blending"])
-            if let size = animated(node.all("property").first { $0["name"] == "size" }, inPoint: start, length: length, { v in
-                v.count >= 2 ? Vec2(v[0] * 2, v[1] * 2) : nil }) { l.size = size }
+            let sizeProperty = node.all("property").first { $0["name"] == "size" }
+            let shapeID = (node["s"] ?? "").split(separator: ".").last.map(String.init) ?? ""
+            // These live shapes omit unchanged parameters. Their default handles
+            // are ±100 local units, independent of the scene and media size.
+            let usesShapeBounds = node.name == "shape" && ["rect", "roundrect", "circle"].contains(shapeID)
+            if let size = animated(sizeProperty, inPoint: start, length: length, { v in
+                v.count >= 2 ? Vec2(v[0] * 2, v[1] * 2) : nil }) {
+                l.size = size
+            } else if usesShapeBounds {
+                l.size = Animated(Vec2(200, 200))
+            }
+            if usesShapeBounds && shapeID == "roundrect" {
+                l.cornerRadius = double(node.all("property").first { $0["name"] == "cornerRadius" }, start, length) ?? Animated(25)
+            }
 
             switch node.name {
             case "camera":
@@ -614,7 +626,7 @@ enum AMImporter {
                     l.fill = Animated(RGBA(0.25, 0.2, 0.35))
                     if let offset = Double(node["inTime"] ?? ""), offset.isFinite { l.sourceStart = offset / 1000 }
                     if let sp = Double(node["speed"] ?? ""), sp.isFinite { l.speed = sp }
-                    if node.all("property").first(where: { $0["name"] == "size" }) == nil { l.size = Animated(Vec2(mw, mh)) }
+                    if sizeProperty == nil && !usesShapeBounds { l.size = Animated(Vec2(mw, mh)) }
                     report.add(label, "Media", .missing, "Media isn't inside AM exports — Replace Media on this layer relinks your clip (timing kept).")
                 } else if sk.contains("ellipse") || sk.contains("circle") { l.content = .shape(.ellipse); report.add(label, "Ellipse", .native) }
                 else if sk.contains("star") || sk.contains("foil") { l.content = .shape(.star); report.add(label, "Star", .native) }
