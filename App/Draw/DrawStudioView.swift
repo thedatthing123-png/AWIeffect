@@ -1134,6 +1134,8 @@ struct DrawStudioView: View {
             chip("Select Layer", "square.dashed") { engine.selectOpaque() }
             if engine.hasSelection && !engine.isSelectingSubject {
                 chip("Repair Ink", "bandage") { engine.repairInkSelection() }
+                chip("Repair Texture", "square.grid.3x3.fill") { engine.repairTextureSelection() }
+                    .accessibilityHint("Fill a small selection from nearby patterns on a new layer")
             }
             chip("To New Layer", "square.on.square") { engine.liftSelectionToLayer() }
             chip("Cut", "scissors") { engine.cutSelection() }

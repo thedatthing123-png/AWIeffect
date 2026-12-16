@@ -1551,13 +1551,16 @@ final class DrawEngine: ObservableObject {
     /// Vision runs off the drawing/UI thread. Results are applied only to the unchanged selection/layer.
     func selectSubjectAsync(refineEdges: Bool = false) { beginSubjectSelection(brush: false, refineEdges: refineEdges) }
 
-    func repairInkSelection() {
+    func repairInkSelection() { repairSelection(texture: false) }
+    func repairTextureSelection() { repairSelection(texture: true) }
+
+    private func repairSelection(texture: Bool) {
         guard let layer = activeLayer, hasSelection, !isFloating else {
             selectionMessage = "Select a small gap on the artwork first."
             return
         }
         guard width * height <= 12_000_000, max(width, height) <= 8192 else {
-            selectionMessage = "Use a smaller canvas for ink repair (up to 12 MP)."
+            selectionMessage = "Use a smaller canvas for repair (up to 12 MP)."
             return
         }
         cancelSubjectSelection()
@@ -1567,7 +1570,9 @@ final class DrawEngine: ObservableObject {
         selectionMessage = nil
         isSelectingSubject = true
         selectionTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let patch = InkRepair.patch(source, mask: mask, width: w, height: h)
+            let patch = texture
+                ? TextureRepair.patch(source, mask: mask, width: w, height: h)
+                : InkRepair.patch(source, mask: mask, width: w, height: h)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self, self.selectionGeneration == generation else { return }
@@ -1575,11 +1580,13 @@ final class DrawEngine: ObservableObject {
                 guard self.revision == expected, self.activeLayer?.id == layerID,
                       self.hasSelection, !self.isFloating, self.selectionBytes() == mask else { return }
                 guard let patch else {
-                    self.selectionMessage = "Choose a gap up to 128 px across with artwork on both sides."
+                    self.selectionMessage = texture
+                        ? "Select a smaller gap with unselected, opaque texture nearby."
+                        : "Choose a gap up to 128 px across with artwork on both sides."
                     return
                 }
                 self.recordStructure()
-                guard self.addLayer(name: "Ink repair", bytes: patch) != nil else {
+                guard self.addLayer(name: texture ? "Texture repair" : "Ink repair", bytes: patch) != nil else {
                     self.selectionMessage = "Unable to create the repair layer."
                     return
                 }

@@ -3,6 +3,32 @@ import simd
 @testable import AWIeffect
 
 final class DrawStudioTests: XCTestCase {
+    func testTextureRepairCopiesUnselectedMaterialAndPreservesFeather() throws {
+        let w = 71
+        var original = [UInt8](repeating: 255, count: w*w*4)
+        var mask = [UInt8](repeating: 0, count: w*w)
+        for i in mask.indices {
+            let x = i%w, y = i/w
+            original[i*4] = UInt8((x%5)*35)
+            original[i*4+1] = UInt8((y%7)*29)
+            if (26...44).contains(x), (27...43).contains(y) { mask[i] = x == 26 ? 100 : 255 }
+        }
+        var damaged = original
+        for i in mask.indices where mask[i] != 0 {
+            for c in 0..<4 { damaged[i*4+c] = 0 }
+        }
+        let patch = try XCTUnwrap(TextureRepair.patch(damaged, mask: mask, width: w, height: w))
+        for i in mask.indices {
+            for c in 0..<4 {
+                let expected = UInt8((Int(original[i*4+c]) * Int(mask[i]) + 127) / 255)
+                XCTAssertEqual(patch[i*4+c], expected)
+            }
+        }
+        let hidden = [UInt8](repeating: 255, count: w*w)
+        XCTAssertNil(TextureRepair.patch(original, mask: hidden, width: w, height: w))
+        XCTAssertNil(TextureRepair.patch([], mask: mask, width: w, height: w))
+    }
+
     func testInkRepairOnlyBridgesSupportedSelectedPixels() throws {
         let w = 17, h = 11
         var image = [UInt8](repeating: 255, count: w * h * 4)
