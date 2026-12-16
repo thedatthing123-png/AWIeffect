@@ -1405,6 +1405,64 @@ extension EffectTests {
         XCTAssertTrue(mask.contains { $0 > 0 && $0 < 255 })
     }
 
+    func testOrbitWordmarkRetainsEditableCounterAndTaper() throws {
+        let gpu = try renderer()
+        let out = URL(fileURLWithPath: "/tmp/awi-authoring/orbit", isDirectory: true)
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let store = ProjectStore(root: temp)
+        let original = OrbitStudy.make()
+        let archive = try ProjectPackage.export(original, store: store)
+        defer { try? FileManager.default.removeItem(at: archive) }
+        let data = try Data(contentsOf: archive)
+        let saved = try ProjectPackage.importPackage(data, store: store)
+        var edit = try store.load(saved.id)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        try data.write(to: out.appendingPathComponent("Orbit.awi"))
+        func pixels(_ p: Project, _ t: Double) throws -> [UInt8] {
+            try XCTUnwrap(gpu.renderPixels(project: p, time: t, preserveAlpha: true,
+                                            mediaURL: { URL(fileURLWithPath: $0) })).rgba
+        }
+        let still = try pixels(edit, 2)
+        XCTAssertEqual(still[(270*960 + 282)*4+3],0, "Counter must remain open")
+        XCTAssertGreaterThan(still[(270*960 + 337)*4+3],230, "The O needs a solid rim")
+        XCTAssertTrue(try pixels(edit, 2.75) == still, "The logo must settle")
+        XCTAssertTrue(try pixels(original, 0.38) == pixels(edit, 0.38))
+        for format in [FrameFormat.png, .pngAlpha] {
+            let url = try Exporter.renderFrame(project: edit, time: 2, scale: 1, format: format, crop: .original,
+                                               alignment: 0.5, mediaURL: { URL(fileURLWithPath: $0) })
+            defer { try? FileManager.default.removeItem(at: url) }
+            try Data(contentsOf: url).write(to: out.appendingPathComponent(format == .png ? "solid.png" : "transparent.png"))
+        }
+        for i in 0...24 {
+            try autoreleasepool {
+                let frame = try XCTUnwrap(gpu.renderImage(project: edit, time: Double(i)/12, maxDimension: 640,
+                                                          mediaURL: { URL(fileURLWithPath:$0) }))
+                try XCTUnwrap(frame.pngData()).write(to: out.appendingPathComponent(String(format:"orbit-%02d.png", i)))
+            }
+        }
+        let mark = try XCTUnwrap(edit.layers.firstIndex { $0.name == "Aperture" })
+        let word = try XCTUnwrap(edit.layers.firstIndex { $0.name == "Word ending" })
+        let before = try pixels(edit, 0.93)
+        var contents = try XCTUnwrap(edit.layers[mark].shapeContents)
+        var shape = try XCTUnwrap(contents[1].component)
+        XCTAssertEqual(shape.path.keyframes.map { $0.value.vertices.count }, [8,8])
+        let last = shape.path.keyframes[1].value
+        shape.path.keyframes[1].value = last.reordered(start: 1, backwards: false)
+        contents[1].component = shape
+        edit.layers[mark].shapeContents = contents
+        XCTAssertTrue(try pixels(edit, 0.93) != before)
+        edit.layers[word].text?.string = "PEN"
+        edit.duration = 3.5
+        edit.layers[word].outPoint = 3.5
+        edit.layers[mark].outPoint = 3.5
+        try store.save(edit)
+        let revised = try store.load(edit.id)
+        XCTAssertEqual(revised.duration, 3.5)
+        XCTAssertTrue(try pixels(revised, 3.2) != still)
+        XCTAssertTrue(try pixels(revised, 3.2) == pixels(revised, 2.0))
+    }
+
     func testNightRailInterfaceSurvivesReopenAndRetiming() throws {
         let gpu = try renderer()
         let out = URL(fileURLWithPath: "/tmp/awi-authoring/night-rail", isDirectory: true)
