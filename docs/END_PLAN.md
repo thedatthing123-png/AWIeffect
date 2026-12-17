@@ -359,3 +359,17 @@ A checked implementation means its controls and rendering path exist. Treat pend
 - [x] [Live pack verification](https://github.com/thedatthing123-png/AWIeffect/actions/runs/50014997061) resumed at byte 4,204,424, installed 181 assets and decoded all four legacy clips. This result covers the library check within that run. Other groups had separate failures.
 - [x] Compare [alternate part masks](PROMPT_BENCHMARK.md), check [cut continuity](PART_TRACKING.md) and measure [narrow redraw gaps](REDRAW_REVIEW.md). Reject the experimental automatic ranker. Keep the existing model order and let the editor compare tap-compatible alternatives.
 - [ ] Recheck LUT loading, the Smooth Scene switch and Files presentation from [the integrated run](https://github.com/thedatthing123-png/AWIeffect/actions/runs/50030349605). The [focused run](https://github.com/thedatthing123-png/AWIeffect/actions/runs/50093552349) adds rendered ECHO coverage at 120 and 320 pixels. Verify all test groups including the new cutout handoff before packaging. AEP/XML work remains paused.
+
+### December 17 · native editor follow-up
+
+The owner has paused both AI and AEP/XML development. Keep prior results and fixtures. The [native review at 42d522e](https://github.com/thedatthing123-png/AWIeffect/actions/runs/50095927649) selects 320 distinct tests, including all 209 text and effects checks that could not get a hosted Mac in the integrated retry. It cannot produce an IPA.
+
+The [integrated retry at 18321c0](https://github.com/thedatthing123-png/AWIeffect/actions/runs/50030349605) passed 1,000 core, 129 effects and 18 render checks. The camera sweep at 192 × 128 took 7.614 ms median and 9.810 ms p95 across 21 measured frames with 508,384 bytes peak new scratch allocation. Direct blur and copy took 1.732 ms median, paired 1.197 ms. Maximum channel difference was 0.001465. This small offscreen simulator sample excludes display presentation.
+
+Open native review areas, grouped by editing workflow
+
+1. Browser and touch. Verify the revised LUT previews, Smooth Scene switch, Files sheet and ECHO study, plus the complete text and effects group.
+2. Transitions and audio. Check per-landmark Lead and Radius through moving footage, reverse seeks and export. Verify [repeat and bounce timing](NESTED_AUDIO.md) against generated WAVs. The standalone timing replay matched 2,633,535 interior samples. Dense repeats still require a track per audible pass.
+3. Character and scene work. Compare live and baked puppet hair, arm, glove, eye and lid animation, reverse scrub and undo in CharacterPerformanceTests. Check Relight, camera and model scenes.
+4. Retime and [Video Enhance](VIDEO_ENHANCE_REVIEW.md). Check irregular presentation times, rotated comparison crops, high-rate output, SDR detail and uncropped delivery. Apple hardware acceleration is outside simulator coverage.
+5. Integrated stability. Reconcile the latest native changes with the remaining UI and export results. Review long playback, seeks, memory, project reopen and export retries together. Keep simulator timings separate from measured phone performance. Defer packaging until all release checks including postponed work are complete.
