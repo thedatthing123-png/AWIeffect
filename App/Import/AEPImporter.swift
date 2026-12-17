@@ -647,9 +647,10 @@ enum AEPImporter {
                 t.tracking = Animated(document.tracking ?? 0)
                 t.lineSpacing = Animated(document.leading.map { $0 / t.fontSize } ?? 1.2)
             }
-            t.fill = Animated(textDocument?.fill ?? .white)
+            t.fill = Animated(textDocument?.fill ?? (textDocument?.fillDisabled == true ? RGBA(0,0,0,0) : .white))
+            textDocument?.applyCharacterRuns(to: &t)
             if let document = textDocument, let width = document.strokeWidth, let paint = document.stroke {
-                if document.fill == nil {
+                if document.fill == nil && document.runs.isEmpty {
                     t.fill = Animated(paint)
                     t.outline = width
                 } else {
@@ -1002,5 +1003,30 @@ enum AEPImporter {
             verts.append(PathVertex(point: v, inTangent: inT - v, outTangent: outT - v))
         }
         return BezierPath(vertices: verts, closed: !open)
+    }
+}
+
+extension AETextDocument {
+    /// Use the same editable IDs as Text Studio. Bind once in linear time,
+    /// rather than remigrating the entire string for every source style run.
+    func applyCharacterRuns(to data: inout TextData) {
+        guard !runs.isEmpty, data.string == text else { return }
+        let ids = data.resolvedCharIDs
+        var overrides: [UInt32: TextCharStyle] = [:]
+        for run in runs {
+            var style = TextCharStyle()
+            if let name = run.font, name != font { style.fontName = name }
+            if let points = run.size, points != data.fontSize, data.fontSize > 0 {
+                style.sizePercent = 100 * points / data.fontSize
+            }
+            if let color = run.fill, color != data.fill.staticValue { style.fill = color }
+            if run.strokeWidth != strokeWidth { style.strokeWidth = run.strokeWidth ?? 0 }
+            if let paint = run.stroke, paint != stroke { style.strokeColor = paint }
+            guard !style.isEmpty, run.range.upperBound <= ids.count else { continue }
+            for id in ids[run.range] { overrides[id] = style }
+        }
+        guard !overrides.isEmpty else { return }
+        data.ensureCharIDs()
+        data.charStyles = overrides
     }
 }

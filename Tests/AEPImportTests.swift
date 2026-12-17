@@ -386,6 +386,45 @@ final class AEPImportTests: XCTestCase {
         XCTAssertEqual(try load("expression").project.layers[0].transform.opacity.expression, "50")
     }
 
+    func testMixedSourceTextUsesUTF16RunLengthsAndEditableLetterIDs() throws {
+        // Reduced COS layout observed in py-aep text_ranges and text_writes.
+        func string(_ text: String) -> [UInt8] {
+            [40, 254, 255] + text.utf16.flatMap { [UInt8($0 >> 8), UInt8($0 & 255)] } + [41]
+        }
+        func run(_ font: Int, _ size: Int, _ color: String, _ length: Int, visible: Bool = true) -> String {
+            "<< /0 << /0 << /0 () /5 0 /6 << /0 \(font) /1 \(size) /53 << /99 /SimplePaint /0 << /0 1 /1 [ 1 \(color) ] >> >> /56 \(visible) /57 false >> >> >> /1 \(length) >> "
+        }
+        var bytes: [UInt8] = []
+        for face in ["Helvetica", "Arial-BoldMT"] {
+            bytes += Array("/CoolTypeFont /0 << /0 ".utf8) + string(face) + Array(" >> ".utf8)
+        }
+        bytes += Array("/1 [ << /0 << /0 ".utf8) + string("ab😀cd\rZ\r")
+        bytes += Array(" /5 << /6 << /0 [ ".utf8)
+        bytes += Array(run(0, 36, "1 1 1", 2).utf8)
+        bytes += Array(run(1, 90, "1 0 0", 2).utf8)
+        bytes += Array(run(0, 36, "0 1 0", 3, visible: false).utf8)
+        let prefix = bytes
+        bytes += Array((run(0, 36, "0 0 1", 2) + "] >>").utf8)
+        let source = try XCTUnwrap(AETextDocument.read(bytes))
+        XCTAssertEqual(source.runs.map(\.range), [2..<3, 3..<6, 6..<7])
+        var data = TextData(string: source.text, fontSize: 36)
+        data.fill = Animated(.white)
+        source.applyCharacterRuns(to: &data)
+        XCTAssertEqual(data.string, "ab😀cd\nZ")
+        XCTAssertNil(data.charStyle(at: 1))
+        XCTAssertEqual(data.charStyle(at: 2)?.fontName, "Arial-BoldMT")
+        XCTAssertEqual(data.charStyle(at: 2)?.sizePercent, 250)
+        XCTAssertEqual(data.baseColor(forCharacter: 2, time: 0), RGBA(1,0,0))
+        XCTAssertEqual(data.baseColor(forCharacter: 3, time: 0).a, 0)
+        XCTAssertEqual(data.baseColor(forCharacter: 6, time: 0), RGBA(0,0,1))
+        data.edit(replacing: 0..<2, with: "A")
+        let saved = try JSONDecoder().decode(TextData.self, from: JSONEncoder().encode(data))
+        XCTAssertEqual(saved.charStyle(at: 1)?.sizePercent, 250)
+        XCTAssertEqual(saved.baseColor(forCharacter: 5, time: 0), RGBA(0,0,1))
+        let broken = prefix + Array((run(0, 36, "0 0 1", Int.max) + "] >>").utf8)
+        XCTAssertTrue(try XCTUnwrap(AETextDocument.read(broken)).runs.isEmpty)
+    }
+
     func testAuthoredFontIndexFillAndOutlineInRealDocuments() throws {
         func documents(_ name: String) throws -> [AETextDocument] {
             let root = try RIFXParser.parse(Data(contentsOf: fixture(name), options: .mappedIfSafe))

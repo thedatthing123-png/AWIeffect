@@ -60,7 +60,13 @@ For the intended controls see Adobe's [Generate effects](https://helpx.adobe.com
 
 On a fresh AEP import, supported point text is laid out from the first line's baseline. Paragraph text uses the saved box width, origin and first-line offset. Tracking converts from thousandths of the font size to pixels. Leading uses either the saved distance or the paragraph multiplier. The font reference survives saving even if the system substitutes the font. An imported animation's speed pivot follows the layer in-point after stretch. Native and previously centered layers retain their layout.
 
-The standalone reader check used 35 first documents from the local AEP fixtures. In `text_ink.aep`, compare `Hello_36`, `Hello_36_center` and `Hello_36_right` at position (200, 300). Check 3.6 px tracking, 43.2 and 50 px baseline spacing, then the 220 px box in PROBE_MAIN. This covers the first paragraph style and character run. Mixed formatting, vertical text, overset text, font substitution and line-break parity need separate inspection.
+The standalone reader check used 35 first documents from the local AEP fixtures. In `text_ink.aep`, compare `Hello_36`, `Hello_36_center` and `Hello_36_right` at position (200, 300). Check 3.6 px tracking, 43.2 and 50 px baseline spacing, then the 220 px box in PROBE_MAIN. This covers the first paragraph style. Vertical text, overset text, font substitution and line-break parity need separate inspection.
+
+### Mixed character styles
+
+On fresh AEP imports the first source document can carry runs with independent font names, size, fill enablement and color, and stroke width and paint. The importer converts UTF-16 ranges into Text Studio character IDs. Inserting letters before a styled word keeps its overrides attached. Unsupported or inconsistent run lengths leave the base style intact. Fonts still need to be installed to match. Paragraph-specific spacing, changing Source Text documents over time and expression-driven style changes remain separate.
+
+The standalone Swift reader was checked against 43 documents in [py-aep](https://github.com/forticheprod/py-aep/tree/main/samples/models/text) text_ranges, text_writes, text_writes2 and text_writes3. An independent byte-pattern scan matched all 54 additional character ranges across 29 mixed documents for position, font, size and enabled RGBA fill. This checks decoded data. It does not establish raster or stroke parity.
 
 ## Frame comparison
 

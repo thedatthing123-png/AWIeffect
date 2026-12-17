@@ -2,6 +2,17 @@
 // numbered character run, not the unrelated dictionaries of default styles.
 // Keep UTF-16 values opaque during token matching, including escaped delimiters.
 struct AETextDocument {
+    /// Ranges in Swift Characters, converted once from the source UTF-16 lengths.
+    struct Run {
+        var range: Range<Int>
+        var font: String?
+        var size: Double?
+        var fill: RGBA?
+        var stroke: RGBA?
+        var strokeWidth: Double?
+    }
+    var runs: [Run] = []
+    var fillDisabled = false
     var text: String
     var font: String?
     var size: Double?
@@ -67,7 +78,7 @@ struct AETextDocument {
               style + 2 < tokens.count, tokens[style+1] == "/1" else { return document }
         if let font = Int(tokens[style]), fonts.indices.contains(font) { document.font = fonts[font] }
         if let size = Double(tokens[style+2]), (0.1...4096).contains(size) { document.size = size }
-        // Match only the first active paragraph and character run. Defaults
+        // Use the first paragraph and character run as the base. Defaults
         // and unused style sheets can contain identical numbered keys.
         func numeric(_ index: Int) -> Double? {
             guard tokens.indices.contains(index), let v = Double(tokens[index]), v.isFinite else { return nil }
@@ -107,19 +118,68 @@ struct AETextDocument {
             }
         }
         let end = match([">>",">>",">>","/1"], from: style, before: tokens.count) ?? min(tokens.count,style+400)
-        func color(_ key: String) -> RGBA? {
+        func color(_ key: String, from style: Int, before end: Int) -> RGBA? {
             guard let paint = match([key,"<<","/99","/SimplePaint","/0","<<","/0","1","/1","["], from: style, before: end),
                   paint+4 < end, tokens[paint+4] == "]" else { return nil }
             let components = tokens[paint..<(paint+4)].compactMap { Double($0) }
             guard components.count == 4, components.allSatisfy({ (0...1).contains($0) }) else { return nil }
             return RGBA(components[1],components[2],components[3],components[0])
         }
-        if match(["/56","true"], from: style, before: end) != nil { document.fill = color("/53") }
-        if match(["/57","true"], from: style, before: end) != nil,
-           let at = match(["/63"], from: style, before: end), at < end,
-           let width = Double(tokens[at]), width > 0, width <= 1024, let paint = color("/54") {
-            document.stroke = paint
-            document.strokeWidth = width
+        func stroke(from style: Int, before end: Int) -> (RGBA?, Double?) {
+            guard match(["/57","true"], from: style, before: end) != nil,
+                  let at = match(["/63"], from: style, before: end), at < end,
+                  let width = Double(tokens[at]), width > 0, width <= 1024,
+                  let paint = color("/54", from: style, before: end) else { return (nil, nil) }
+            return (paint, width)
+        }
+        document.fillDisabled = match(["/56","false"], from: style, before: end) != nil
+        if match(["/56","true"], from: style, before: end) != nil { document.fill = color("/53", from: style, before: end) }
+        (document.stroke, document.strokeWidth) = stroke(from: style, before: end)
+        // Only adjacent entries from this style array belong to this text.
+        // Later arrays may describe another key, unused defaults or a new layer.
+        let nextRun = [">>", "<<", "/0", "<<", "/0", "<<", "/0", "()", "/5", "0", "/6", "<<", "/0"]
+        guard end < tokens.count, let firstLength = Int(tokens[end]),
+              tokens[(end + 1)...].starts(with: nextRun) else { return document }
+        let unitCount = document.text.utf16.count
+        guard firstLength > 0, firstLength <= unitCount else { return document }
+        var cursorEnd = end
+        var units = firstLength
+        var ranges: [Run] = []
+        // Track grapheme starts. A split inside a combining sequence or a
+        // surrogate pair keeps the style of the first code unit of that glyph.
+        var characters = document.text.makeIterator()
+        var offset = 0, index = 0
+        func advance(to limit: Int) {
+            while offset < limit, let character = characters.next() {
+                offset += String(character).utf16.count
+                index += 1
+            }
+        }
+        advance(to: units)
+        while cursorEnd < tokens.count, tokens[(cursorEnd+1)...].starts(with: nextRun) {
+            let run = cursorEnd + 1 + nextRun.count
+            guard run + 2 < tokens.count, tokens[run+1] == "/1",
+                  let finish = match([">>",">>",">>","/1"], from: run, before: tokens.count),
+                  finish < tokens.count, let length = Int(tokens[finish]), length > 0,
+                  length <= unitCount + 1 - units else { return document }
+            let first = index
+            units += length
+            advance(to: min(units, unitCount))
+            let face = Int(tokens[run]).flatMap { fonts.indices.contains($0) ? fonts[$0] : nil }
+            let pointSize = numeric(run + 2).flatMap { (0.1...4096).contains($0) ? $0 : nil }
+            let hidden = match(["/56","false"], from: run, before: finish) != nil
+            let fill = hidden ? RGBA(0,0,0,0) : color("/53", from: run, before: finish)
+            let outline = stroke(from: run, before: finish)
+            if first < index {
+                ranges.append(Run(range: first..<index, font: face, size: pointSize, fill: fill,
+                                  stroke: outline.0, strokeWidth: outline.1))
+            }
+            cursorEnd = finish
+        }
+        // Some writers count the final paragraph terminator, others omit it.
+        if (units == unitCount || units == unitCount + 1),
+           tokens[(cursorEnd+1)...].starts(with: [">>", "]"]) {
+            document.runs = ranges
         }
         return document
     }
