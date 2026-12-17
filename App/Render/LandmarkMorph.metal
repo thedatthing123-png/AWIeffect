@@ -55,7 +55,12 @@ kernel void fxLandmarkMorph(texture2d<float, access::sample> source [[texture(0)
     float4 coords = xy.xyxy + (offset - p.c.y * correction) * (sum / (sum + weight));
     float4 a, b;
     if (p.i.y) {
-        float2 lo = p.b.xy + 0.5f, hi = max(lo, p.b.xy + p.b.zw - 0.5f);
+        // Extend when a sample leaves the artwork. Outside it, keep the
+        // pixel's existing margin (transparent padding, shadow or glow).
+        // Clamping the whole buffer to the layer painted a solid box around
+        // an unwarped input on the first and last in-between frames.
+        float2 lo = min(xy, p.b.xy + 0.5f);
+        float2 hi = max(xy, p.b.xy + p.b.zw - 0.5f);
         a = source.sample(extendEdge, clamp(coords.xy, lo, hi));
         b = target.sample(extendEdge, clamp(coords.zw, lo, hi));
     } else {

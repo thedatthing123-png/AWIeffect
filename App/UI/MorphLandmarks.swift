@@ -1,6 +1,74 @@
 import SwiftUI
 import simd
 
+/// SceneKit has already projected models and modeled text when it runs
+/// the morph. Ordinary layers still run in their local artwork rectangle.
+struct LandmarkProjection {
+    private let matrix: simd_double3x3
+    private let half: Vec2
+
+    init?(project: Project, layerID: UUID, time: Double) {
+        let scoped = SmoothScene.applying(to: project, at: time)
+        let scene = Renderer.resolveParenting(ExpressionResolver.resolve(scoped, time: time),
+                                               time: time, meshSource: project)
+        guard let layer = scene.layers.first(where: { $0.id == layerID }) else { return nil }
+        let model = layer.content == .model && layer.is3D && layer.model3D != nil
+        let modeledType = layer.content == .text && layer.text?.text3D != nil
+        if layer.content == .adjustment || model || modeledType {
+            let center = Vec2(Double(project.width) / 2, Double(project.height) / 2)
+            half = center
+            var m = matrix_identity_double3x3
+            m.columns.2 = SIMD3(center.x, center.y, 1)
+            matrix = m
+        } else {
+            half = Renderer.layerHalfSize(layer, time: time)
+            matrix = Renderer.placementMatrix(layer, camera: Renderer.activeCamera(scene, time: time),
+                                              time: time, renderScale: 1)
+        }
+        guard half.x > 0, half.y > 0, abs(matrix.determinant) > 1e-12 else { return nil }
+    }
+
+    func position(_ uv: Vec2) -> Vec2? {
+        let q = matrix * SIMD3((uv.x * 2 - 1) * half.x, (uv.y * 2 - 1) * half.y, 1)
+        guard q.z > 1e-9 else { return nil }
+        let point = Vec2(q.x / q.z, q.y / q.z)
+        return point.x.isFinite && point.y.isFinite ? point : nil
+    }
+
+    func endpoint(at point: Vec2) -> Vec2? {
+        let q = matrix.inverse * SIMD3(point.x, point.y, 1)
+        guard q.z > 1e-9 else { return nil }
+        let uv = Vec2(0.5 + q.x / q.z / (2 * half.x), 0.5 + q.y / q.z / (2 * half.y))
+        guard uv.x.isFinite, uv.y.isFinite else { return nil }
+        return Vec2(min(2, max(-1, uv.x)), min(2, max(-1, uv.y)))
+    }
+
+    // The shader bends the trajectory in pixels before projection. Bending
+    // normalized UVs instead would stretch the guide on portrait artwork.
+    func trajectory(from a: Vec2, to b: Vec2, bend: Double, progress t: Double) -> Vec2? {
+        let delta = b - a
+        let turn = Vec2(-delta.y * half.y / half.x, delta.x * half.x / half.y)
+        return position(a + delta * t + turn * (2 * bend * t * (1 - t)))
+    }
+}
+
+extension EditorState {
+    /// Match one side at the playhead, retaining all other authored point keys.
+    func anchorLandmark(_ id: UUID, index: Int, usingTarget: Bool) {
+        guard let e = selectedLayer?.effects.first(where: { $0.id == id && $0.typeID == LandmarkMorph.id }),
+              (0..<LandmarkMorph.count(EffectStackR4.resolved(e, at: currentTime) ?? e)).contains(index) else { return }
+        let uv = LandmarkMorph.endpoint(e, index: index, target: usingTarget, time: currentTime)
+        guard uv != LandmarkMorph.endpoint(e, index: index, target: !usingTarget, time: currentTime) else { return }
+        beginEdit("Anchor Landmark")
+        defer { endEdit() }
+        setEffectParam(id, (usingTarget ? "from" : "to") + String(index)) { value, time in
+            guard case .point(var track) = value else { return }
+            track.set(uv, at: time)
+            value = .point(track)
+        }
+    }
+}
+
 /// Only the active landmark's coordinates occupy the inspector. The sheet renders
 /// two endpoint stills once and moves handles locally while the user edits.
 struct MorphLandmarks: View {
@@ -16,7 +84,10 @@ struct MorphLandmarks: View {
         }
         VStack(alignment: .leading, spacing: 8) {
             if let target = available {
-                Button { showing = true } label: {
+                Button {
+                    if state.isPlaying { state.pause() }
+                    showing = true
+                } label: {
                     Label("Match Landmarks", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
@@ -68,8 +139,8 @@ private struct MorphPairEditor: View {
     @State private var failed = false
     @State private var editing = false
     @State private var queue = ScopeRenderQueueOf<[UIImage]>()
-    @State private var projection = matrix_identity_double3x3
-    @State private var half = Vec2(1, 1)
+    @State private var projection: LandmarkProjection?
+    @State private var guideVisible = true
 
     var body: some View {
         VStack(spacing: 14) {
@@ -93,6 +164,7 @@ private struct MorphPairEditor: View {
                         ZStack(alignment: .topLeading) {
                             Image(uiImage: stills[target ? 1 : 0]).resizable()
                                 .frame(width: sz.width, height: sz.height)
+                            if guideVisible { guide(active, scale: Double(scale)) }
                             ForEach(0..<LandmarkMorph.count(active), id: \.self) { i in
                                 marker(e, i, Double(scale))
                             }
@@ -107,9 +179,9 @@ private struct MorphPairEditor: View {
                 } else if failed {
                     Text("Preview unavailable. You can still set each pair by percentage in Effects.")
                 } else { ProgressView().frame(maxHeight: .infinity) }
-                Text(target ? "Place the same feature on the destination. Select another number for the next pair." :
-                        "Mark a feature here. Tap To, then mark where it lands.")
-                    .font(.subheadline).foregroundStyle(Theme.textDim)
+                if stills.count == 2 {
+                    anchorTools(active)
+                }
                 MorphPairBar(count: LandmarkMorph.count(active), selected: $selected)
             }
         }
@@ -118,10 +190,55 @@ private struct MorphPairEditor: View {
         .onDisappear { finish(); queue.invalidate() }
     }
 
+    private func anchorTools(_ e: EffectInstance) -> some View {
+        let from = LandmarkMorph.endpoint(e, index: selected, target: false, time: state.currentTime)
+        let to = LandmarkMorph.endpoint(e, index: selected, target: true, time: state.currentTime)
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Button {
+                    finish()
+                    state.anchorLandmark(effectID, index: selected, usingTarget: target)
+                } label: {
+                    Label(from == to ? "Anchored" : "Anchor Here", systemImage: from == to ? "pin.fill" : "pin")
+                        .frame(minHeight: 44)
+                }
+                .disabled(from == to)
+                .accessibilityHint("Match the other endpoint at the playhead. Other keyframes stay unchanged.")
+                Spacer()
+                Toggle("Path", isOn: $guideVisible).fixedSize()
+            }
+            Text(target ? "Place the destination. Anchor Here copies this position to From." :
+                    "Place the source, then tap To. Anchor Here holds both ends at this point.")
+                .font(.caption).foregroundStyle(Theme.textDim)
+        }
+    }
+
+    private func guide(_ e: EffectInstance, scale: Double) -> some View {
+        let from = LandmarkMorph.endpoint(e, index: selected, target: false, time: state.currentTime)
+        let to = LandmarkMorph.endpoint(e, index: selected, target: true, time: state.currentTime)
+        let bend = min(1, max(-1, e.number("bend", state.currentTime) / 100))
+        let path = Path { line in
+            var drawing = false
+            for step in 0...24 {
+                guard let p = projection?.trajectory(from: from, to: to, bend: bend, progress: Double(step) / 24)
+                else { drawing = false; continue }
+                let point = CGPoint(x: p.x * scale, y: p.y * scale)
+                if drawing { line.addLine(to: point) } else { line.move(to: point) }
+                drawing = true
+            }
+        }
+        return ZStack {
+            path.stroke(.black.opacity(0.65), lineWidth: 3)
+            path.stroke(Color.mint, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
     private func marker(_ e: EffectInstance, _ i: Int, _ scale: Double) -> some View {
-        let uv = e.point((target ? "to" : "from") + String(i), state.currentTime)
-        let q = projection * SIMD3((uv.x * 2 - 1) * half.x, (uv.y * 2 - 1) * half.y, 1)
-        let x = q.x * scale / q.z, y = q.y * scale / q.z
+        let uv = LandmarkMorph.endpoint(e, index: i, target: target, time: state.currentTime)
+        let position = projection?.position(uv)
+        let x = (position?.x ?? -1000) * scale, y = (position?.y ?? -1000) * scale
         return ZStack {
             Circle().stroke(Color.black.opacity(0.7), lineWidth: 4)
             Circle().stroke(i == selected ? Color.mint : Color.white, lineWidth: 2)
@@ -134,11 +251,8 @@ private struct MorphPairEditor: View {
     }
 
     private func setPoint(_ point: CGPoint, scale: Double) {
-        guard scale > 0 else { return }
-        let q = projection.inverse * SIMD3(Double(point.x) / scale, Double(point.y) / scale, 1)
-        let uv = Vec2(0.5 + q.x / q.z / (2 * half.x), 0.5 + q.y / q.z / (2 * half.y))
-        guard uv.x.isFinite, uv.y.isFinite else { return }
-        let safe = Vec2(min(2, max(-1, uv.x)), min(2, max(-1, uv.y)))
+        guard scale > 0, let safe = projection?.endpoint(at: Vec2(Double(point.x) / scale, Double(point.y) / scale))
+        else { return }
         if !editing { state.beginEdit("Match Landmark"); editing = true }
         state.setEffectParam(effectID, (target ? "to" : "from") + String(selected)) { v, time in
             if case .point(var track) = v { track.set(safe, at: time); v = .point(track) }
@@ -154,18 +268,14 @@ private struct MorphPairEditor: View {
         var project = state.project
         let time = state.currentTime
         guard let j = project.layers[index].effects.firstIndex(where: { $0.id == effectID }) else { failed = true; return }
-        let resolved = Renderer.resolveParenting(project, time: time)
-        guard let l = resolved.layers.first(where: { $0.id == project.layers[index].id }) else { failed = true; return }
-        if l.content == .adjustment {
-            half = Vec2(Double(project.width) / 2, Double(project.height) / 2)
-            projection.columns.2 = SIMD3(half.x, half.y, 1)
-        } else {
-            half = Renderer.layerHalfSize(l, time: time)
-            projection = Renderer.placementMatrix(l, camera: Renderer.activeCamera(resolved, time: time), time: time, renderScale: 1)
+        projection = LandmarkProjection(project: project, layerID: project.layers[index].id, time: time)
+        guard projection != nil else { failed = true; return }
+        if let ref = project.layers[index].effects[j].text?["layer"].flatMap(UUID.init(uuidString:)),
+           let r = project.layers.firstIndex(where: { $0.id == ref }) {
+            project.layers[r].isVisible = false
         }
-        let ref = project.layers[index].effects[j].text?["layer"]
-        if let r = project.layers.firstIndex(where: { $0.id.uuidString == ref }) { project.layers[r].isVisible = false }
         project.layers[index].effects[j].isEnabled = true
+        project.layers[index].effects[j].text?.removeValue(forKey: "soloMute")
         project.layers[index].effects[j].params.removeValue(forKey: EffectStackR4.mixKey)
         for k in project.layers[index].effects.indices where k > j {
             let id = project.layers[index].effects[k].typeID

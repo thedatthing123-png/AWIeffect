@@ -10,6 +10,15 @@ enum LandmarkMorph {
 
     static func count(_ e: EffectInstance) -> Int { 1 + min(initial.count - 1, max(0, e.choice("pairs"))) }
 
+    // The editor and the GPU must see the same endpoint even in a partial
+    // project that omitted a control or has a key beyond the usable margin.
+    static func endpoint(_ e: EffectInstance, index: Int, target: Bool, time: Double) -> Vec2 {
+        guard initial.indices.contains(index) else { return .zero }
+        let key = (target ? "to" : "from") + String(index)
+        let uv = e.params[key]?.point(at: time) ?? initial[index]
+        return Vec2(min(2, max(-1, uv.x)), min(2, max(-1, uv.y)))
+    }
+
     static func destination(_ e: EffectInstance, source: Layer, project: Project, time: Double) -> Layer? {
         guard let raw = e.text?["layer"], let id = UUID(uuidString: raw), id != source.id,
               let target = project.layers.first(where: { $0.id == id }),
@@ -61,15 +70,13 @@ enum LandmarkMorph {
             let size = ctx.layerPixels ?? SIMD2(Double(ctx.width), Double(ctx.height))
             let origin = ctx.layerPixelOrigin ?? (SIMD2(Double(ctx.width), Double(ctx.height)) - size) * 0.5
             let n = count(ctx.effect)
-            func point(_ key: String, _ i: Int) -> SIMD2<Float> {
-                let uv = ctx.effect.params[key]?.point(at: ctx.time) ?? initial[i]
-                let x = uv.x.isFinite ? min(2, max(-1, uv.x)) : initial[i].x
-                let y = uv.y.isFinite ? min(2, max(-1, uv.y)) : initial[i].y
-                return SIMD2<Float>(Float(origin.x + size.x * x), Float(origin.y + size.y * y))
+            func point(_ i: Int, target: Bool) -> SIMD2<Float> {
+                let uv = endpoint(ctx.effect, index: i, target: target, time: ctx.time)
+                return SIMD2<Float>(Float(origin.x + size.x * uv.x), Float(origin.y + size.y * uv.y))
             }
             var pins: [SIMD4<Float>] = []
             for i in 0..<n {
-                let a = point("from\(i)", i), b = point("to\(i)", i)
+                let a = point(i, target: false), b = point(i, target: true)
                 pins.append(SIMD4(a.x, a.y, b.x, b.y))
             }
             let center = ctx.num("bias") * 0.01
