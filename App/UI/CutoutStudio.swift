@@ -117,8 +117,8 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
     private var active: Bool { !closed && state.project.id == projectID && state.selectedLayerID == layer.id && state.project.layers.first(where: { $0.id == layer.id })?.content == layer.content }
 
     func followPlayhead() {
-        guard isVideo else { return }
-        let target = min(lastFrame, MatteTiming.index(layer.sourceTime(at: state.currentTime), fps: rate))
+        guard isVideo, let clip = state.selectedLayer, clip.id == layer.id else { return }
+        let target = min(lastFrame, MatteTiming.index(clip.sourceTime(at: state.currentTime), fps: rate))
         // The normal video renderer already decodes playback. Do not launch a second detached image/matte decode
         // for every playhead tick merely to keep the refinement panel open.
         if state.isPlaying || tool == .none {
@@ -190,14 +190,15 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
     private func scanBaked() {
         let prefix = "matte-\(bakeID)-"
         let folder = path(0).deletingLastPathComponent()
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        let names = Set((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
         bakedFrames = Set(names.compactMap { n in
             guard n.hasPrefix(prefix), n.hasSuffix(".awimatte") else { return nil }
             return Int(n.dropFirst(prefix.count).dropLast(9))
         })
         for (frame, id) in settings.bakeOverrides ?? [:] {
             guard let f = Int(frame) else { continue }
-            if id.isEmpty { bakedFrames.remove(f) } else { bakedFrames.insert(f) }
+            if !id.isEmpty, names.contains(CutoutBake.fileName(id, frame: f)) { bakedFrames.insert(f) }
+            else { bakedFrames.remove(f) }
         }
     }
 
@@ -295,6 +296,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         settings.bakeOverrides?[String(frame)] = namespace
         if prompts != nil, settings.guides == nil { settings.guides = [:] }
         settings.guides?[String(frame)] = prompts
+        settings.setReview(nil, at: frame)
         bakedFrames.insert(frame)
         if !settings.manualFrames.contains(frame) { settings.manualFrames.append(frame) }
         settings.bakeRevision = (settings.bakeRevision ?? 0) + 1
@@ -305,6 +307,40 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
 
     func undoLast() {
         guard active else { return }; state.undo(); sync(state.selectedLayer?.cutout)
+    }
+
+    var reviewAvailable: Bool {
+        active && autoProgress == nil && (tool != .guide || (guidePreview == nil && guide == settings.guides?[String(frame)]))
+    }
+
+    func visitReview(forward: Bool) {
+        guard reviewAvailable, let review = settings.review, let clip = state.selectedLayer else { return }
+        state.pause()
+        let end = min(clip.outPoint, state.project.autoLength ? 3600 : state.project.duration)
+        guard let t = review.destination(from: state.currentTime, forward: forward, fps: state.project.fps,
+                                         start: clip.inPoint, end: end, rate: rate, last: lastFrame,
+                                         sourceTime: { clip.sourceTime(at: $0) }) else {
+            state.recoveryNotice = "No other flagged source frames are visible at this trim, speed and project frame rate."
+            return
+        }
+        state.seek(t)
+        followPlayhead()
+    }
+
+    /// Accept the exact file that was reviewed. Never re-encode its pixels
+    /// or lock a live result that has no saved matte.
+    func acceptReview() {
+        guard reviewAvailable, !state.isPlaying, settings.review?.frames[frame] != nil else { return }
+        let saved = bakedFrames.contains(frame)
+        if saved {
+            guard CutoutBake.load(path(frame)) != nil else {
+                state.recoveryNotice = "This saved matte could not be read. Repair the frame before locking it."
+                return
+            }
+            if !settings.manualFrames.contains(frame) { settings.manualFrames.append(frame) }
+        }
+        settings.setReview(nil, at: frame)
+        publish(saved ? "Keep Reviewed Matte" : "Dismiss Cutout Flag")
     }
 
     /// A missed frame can be repaired from either side of an occlusion.
@@ -324,6 +360,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         if settings.bakeOverrides == nil { settings.bakeOverrides = [:] }
         settings.bakeOverrides?[String(frame)] = ""
         settings.guides?[String(frame)] = nil
+        settings.setReview(nil, at: frame)
         if tool == .guide { reloadGuide() }
         bakedFrames.remove(frame); settings.manualFrames.removeAll { $0 == frame }
         settings.bakeRevision = (settings.bakeRevision ?? 0) + 1
@@ -427,11 +464,15 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         var job = CutoutBake.AutoJob(url: url, bakeID: namespace, folder: { media.appendingPathComponent($0) }, box: box,
                                     startFrame: frame, lastFrame: lastFrame, rate: rate, mode: mode, locked: manualFrames)
         job.edgeMode = edges
-        job.didWrite = { [weak self] f in
+        job.existing = bakedFrames
+        job.didWrite = { [weak self] f, uncertain in
             Task { @MainActor in
                 guard let self, self.active, self.autoGeneration == generation, self.autoProgress != nil else { return }
                 if self.settings.bakeOverrides == nil { self.settings.bakeOverrides = [:] }
                 self.settings.bakeOverrides?[String(f)] = namespace
+                if uncertain || self.settings.review?.frames[f] != nil {
+                    self.settings.setReview(uncertain ? .tentative : nil, at: f)
+                }
                 self.settings.bakeRevision = (self.settings.bakeRevision ?? 0) + 1
                 self.bakedFrames.insert(f)
                 if f == self.frame { self.state.cutoutPreview = (self.layer.id, self.settings) }
@@ -446,28 +487,34 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
             }
             await MainActor.run {
                 guard let self, self.active, self.autoGeneration == generation else { return }
-                guard let written = result else {
+                guard let result else {
                     self.autoProgress = nil; self.autoTask = nil
                     self.state.cutoutPreview = nil
                     self.state.recoveryNotice = "Auto Box couldn’t find a subject on the starting frame. No frames changed. Draw a tighter box or choose another frame."
                     return
                 }
                 self.autoProgress = nil; self.autoTask = nil
+                let written = result.written
                 guard !written.isEmpty else {
                     self.state.cutoutPreview = nil
-                    self.state.recoveryNotice = "No new mattes were saved. Check your manual frames and available storage."
+                    if let review = result.review, self.settings.review != review, self.committedSettings != nil {
+                        self.settings.review = review
+                        self.publish("Review Skipped Cutout Frames")
+                    }
+                    self.state.recoveryNotice = self.settings.review != nil
+                        ? "No new mattes were saved. Use the review arrows to inspect skipped frames."
+                        : "No new mattes were saved. Check your manual frames and available storage."
                     return
                 }
+                self.settings.review = result.review
                 if self.settings.bakeOverrides == nil { self.settings.bakeOverrides = [:] }
                 for f in written { self.settings.bakeOverrides?[String(f)] = namespace }
                 self.bakedFrames.formUnion(written)
                 self.settings.bakeRevision = (self.settings.bakeRevision ?? 0) + 1
                 self.publish("Auto Cutout Clip")
-                let locked = self.manualFrames.filter { (0...self.lastFrame).contains($0) }
-                let missing = self.lastFrame + 1 - locked.count - written.count
-                if missing > 0 {
-                    let count = missing == 1 ? "one frame" : "\(missing) frames"
-                    self.state.recoveryNotice = "Auto Box left \(count) unchanged. Use Frame Actions to copy a nearby matte or paint a fix."
+                if let flags = result.review?.frames {
+                    let count = flags.count == 1 ? "one frame" : "\(flags.count) frames"
+                    self.state.recoveryNotice = "Auto Box flagged \(count). Use the review arrows to check skipped or uncertain frames."
                 }
                 self.load()
             }
@@ -490,11 +537,12 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
 
 }
 
-/// Which frames are done: blue = automatic, green = fixed by hand.
+/// Amber flags stay visible over both missing and tentative automatic frames.
 struct FrameMarks: View {
     let last: Int
     let baked: Set<Int>
     let manual: Set<Int>
+    let review: CutoutReview?
     let current: Int
     var body: some View {
         Canvas { ctx, size in
@@ -503,6 +551,12 @@ struct FrameMarks: View {
             for f in baked {
                 ctx.fill(Path(CGRect(x: CGFloat(f) * w, y: 0, width: max(1, w), height: size.height)),
                          with: .color(manual.contains(f) ? Theme.ok : Theme.accent))
+            }
+            if let review {
+                for f in review.frames.keys where f >= 0 && f <= last {
+                    ctx.fill(Path(CGRect(x: CGFloat(f) * w, y: 0, width: max(2, w), height: size.height)),
+                             with: .color(Theme.warning))
+                }
             }
             ctx.fill(Path(CGRect(x: CGFloat(current) * w, y: 0, width: max(2, w), height: size.height)), with: .color(.white))
         }

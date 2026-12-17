@@ -19,6 +19,51 @@ struct MatteTiming {
     func sample(_ frame: Int) -> Double { (Double(frame) + 0.5) / fps }
 }
 
+/// Source indices stay stable across trims and retiming. The review control
+/// visits only those that the active edit can actually display.
+struct CutoutReview: Codable, Equatable {
+    enum Issue: String, Codable { case skipped, tentative }
+    var frames: [Int: Issue] = [:]
+
+    static func completed(last: Int, locked: Set<Int>, written: Set<Int>, tentative: Set<Int>) -> CutoutReview? {
+        guard last >= 0, last < Int.max else { return nil }
+        var review = CutoutReview()
+        for f in 0...last where !locked.contains(f) {
+            if !written.contains(f) { review.frames[f] = .skipped }
+            else if tentative.contains(f) { review.frames[f] = .tentative }
+        }
+        return review.frames.isEmpty ? nil : review
+    }
+
+    /// Walk the project frame grid in playback order, wrapping once. A
+    /// repeated source frame (hold or slow motion) is just one review stop.
+    func destination(from time: Double, forward: Bool, fps: Double, start: Double, end: Double,
+                     rate: Double, last: Int, sourceTime: (Double) -> Double) -> Double? {
+        guard !frames.isEmpty, fps.isFinite, fps > 0, rate.isFinite, rate > 0, last >= 0,
+              time.isFinite, start.isFinite, end.isFinite, end > max(0, start),
+              let first = Int(exactly: (max(0, start) * fps).rounded(.down)),
+              let limit = Int(exactly: (end * fps).rounded(.up)), first < limit,
+              let here = Int(exactly: (time * fps).rounded()) else { return nil }
+        func source(_ t: Double) -> Int? {
+            let seconds = sourceTime(t)
+            guard seconds.isFinite, seconds >= 0 else { return nil }
+            return min(last, MatteTiming.index(seconds, fps: rate))
+        }
+        // Filter in seconds below. Rounding a fractional trim upward can
+        // skip the first visible sample (e.g. 0.07 × 100 > 7 in Double).
+        let current = time >= max(0, start) && time < end ? source(time) : nil
+        if let current, frames.count == 1, frames[current] != nil { return nil }
+        var index = (first..<limit).contains(here) ? here : (forward ? limit - 1 : first)
+        for _ in first..<limit {
+            if forward { index = index == limit - 1 ? first : index + 1 }
+            else { index = index == first ? limit - 1 : index - 1 }
+            let t = Double(index) / fps
+            if t >= start, t < end, let f = source(t), f != current, frames[f] != nil { return t }
+        }
+        return nil
+    }
+}
+
 /// Range-weighted temporal filter. When the silhouette moves, the other frame
 /// has no vote at the vacated / newly covered pixels. Comparable alpha samples
 /// still settle toward their local mean. Work one neighbour at a time.

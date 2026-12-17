@@ -48,7 +48,7 @@ struct CutoutSettings: Codable, Equatable {
     var draft: CutoutDraft? = nil
     private enum CodingKeys: String, CodingKey {
         case mode, refineIllustrationEdges, preserveSoftEdges, choke, feather, invert, stabilityStore, edgeContrastStore
-        case strokesStore, pick, bakeID, bakeOverrides, manualOnly, bakeRate, bakeRevision, manualFramesStore, guides
+        case strokesStore, pick, bakeID, bakeOverrides, manualOnly, bakeRate, bakeRevision, manualFramesStore, guides, review
     }
     var mode: CutoutMode = .realistic
     var refineIllustrationEdges: Bool? = nil
@@ -86,6 +86,13 @@ struct CutoutSettings: Codable, Equatable {
     var bakeOverrides: [String: String]? = nil
     /// Editable per-frame prompts. Rendering always reads the saved pixels.
     var guides: [String: CutoutGuide]? = nil
+    /// Editor-only metadata. The compositor always uses the same saved matte.
+    var review: CutoutReview? = nil
+    mutating func setReview(_ issue: CutoutReview.Issue?, at frame: Int) {
+        if issue != nil, review == nil { review = CutoutReview() }
+        review?.frames[frame] = issue
+        if review?.frames.isEmpty == true { review = nil }
+    }
     var manualOnly: Bool? = nil
     var bakeRate: Double? = nil
     var bakeRevision: Int? = nil

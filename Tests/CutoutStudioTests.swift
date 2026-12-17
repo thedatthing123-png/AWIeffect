@@ -213,6 +213,92 @@ final class CutoutStudioTests: XCTestCase {
         XCTAssertEqual(IllustrationEdgeModel.predict(sharp, rgba: rgba, width: w, height: h), sharp)
     }
 
+    func testReviewFlagsOnlyMissesAndTentativeWritesAndSurvivesReopen() throws {
+        var settings = CutoutSettings(mode: .object)
+        settings.review = CutoutReview.completed(last: 5, locked: [0,3], written: [1,2,4], tentative: [2,3,5])
+        XCTAssertEqual(settings.review?.frames, [2: .tentative, 5: .skipped])
+        var decoded = try JSONDecoder().decode(CutoutSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(decoded, settings)
+        decoded.setReview(nil, at: 2)
+        XCTAssertEqual(decoded.review?.frames, [5: .skipped])
+        decoded.setReview(nil, at: 5)
+        XCTAssertNil(decoded.review)
+        XCTAssertNil(CutoutReview.completed(last: 2, locked: [1], written: [0,2], tentative: []))
+        XCTAssertNil(try JSONDecoder().decode(CutoutSettings.self, from: JSONEncoder().encode(decoded)).review)
+    }
+
+    func testReviewArrowsRespectTrimSpeedHoldsRemapAndWrapInPlaybackOrder() {
+        let review = CutoutReview(frames: [0: .skipped, 2: .tentative, 3: .skipped, 6: .skipped, 8: .skipped])
+        func jump(_ time: Double, _ forward: Bool, _ sample: (Double) -> Double) -> Double? {
+            review.destination(from: time, forward: forward, fps: 4, start: 0.25, end: 1,
+                               rate: 4, last: 8, sourceTime: sample)
+        }
+        // Project frames at 0.25, 0.50 and 0.75 sample source 2, 4 and 6.
+        XCTAssertEqual(jump(0.25, true) { 2 * $0 }, 0.75)
+        XCTAssertEqual(jump(0.75, true) { 2 * $0 }, 0.25)
+        XCTAssertEqual(jump(0.25, false) { 2 * $0 }, 0.75)
+        XCTAssertEqual(jump(0, true) { 2 * $0 }, 0.25)
+        XCTAssertEqual(jump(0.25, true) { 2 - 2 * $0 }, 0.75)
+        XCTAssertEqual(jump(0.25, true) { $0 < 0.75 ? 0.5 : 0.75 }, 0.75)
+        XCTAssertNil(jump(0.25, true) { _ in 0.5 })
+        XCTAssertNil(jump(0.25, true) { _ in .nan })
+        XCTAssertEqual(review.destination(from: 0, forward: true, fps: 100, start: 0.07, end: 1,
+                                          rate: 24, last: 8, sourceTime: { 2 * $0 }), 0.07)
+    }
+
+    func testTentativeTrackCannotReplaceExistingMatteAndManualFramesStayLocked() {
+        let url = tempFile()
+        let job = CutoutBake.AutoJob(url: url, bakeID: "review", folder: { _ in url },
+                                     box: CGRect(x: 0, y: 0, width: 1, height: 1), startFrame: 0,
+                                     lastFrame: 3, rate: 30, mode: .object, locked: [1], existing: [1,2])
+        XCTAssertFalse(job.canWrite(1, tentative: false))
+        XCTAssertFalse(job.canWrite(1, tentative: true))
+        XCTAssertFalse(job.canWrite(2, tentative: true))
+        XCTAssertTrue(job.canWrite(2, tentative: false))
+        XCTAssertTrue(job.canWrite(3, tentative: true))
+    }
+
+    @MainActor func testReviewLocksExistingFileWithoutChangingPixelsAndUndoRestoresFlag() throws {
+        let root = tempFile()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = Project.new(name: "Review", width: 64, height: 64, fps: 30, duration: 1)
+        var layer = project.makeLayer(name: "Clip", content: .video(fileName: "missing.mov", pixelWidth: 64,
+                                                                     pixelHeight: 64, hasAudio: false), size: Vec2(64,64))
+        var saved = CutoutSettings(mode: .object)
+        saved.bakeID = "base"; saved.bakeRate = 30; saved.manualOnly = true
+        saved.bakeOverrides = ["0":"prior","1":"fixed"]
+        saved.manualFrames = [1]
+        saved.setReview(.tentative, at: 0)
+        saved.setReview(.skipped, at: 2)
+        layer.cutout = saved
+        project.layers = [layer]
+        let state = EditorState(project: project, store: ProjectStore(root: root))
+        state.select(layer.id)
+        let file = state.mediaURL(CutoutBake.fileName("prior", frame: 0))
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try CutoutBake.save(.filled(8,8,213), to: file)
+        let data = try Data(contentsOf: file)
+        let model = CutoutStudioModel(state: state, layer: layer, url: state.mediaURL("missing.mov"))
+        defer { model.finish() }
+        model.autoProgress = 0.5
+        model.acceptReview()
+        XCTAssertEqual(state.selectedLayer?.cutout, saved)
+        model.autoProgress = nil
+        model.acceptReview()
+        let updated = try XCTUnwrap(state.selectedLayer?.cutout)
+        XCTAssertEqual(updated.manualFrames, [1,0])
+        XCTAssertEqual(updated.review?.frames, [2: .skipped])
+        XCTAssertEqual(updated.bakeOverrides, saved.bakeOverrides)
+        XCTAssertEqual(updated.bakeRevision, saved.bakeRevision)
+        XCTAssertEqual(try Data(contentsOf: file), data)
+        model.undoLast()
+        XCTAssertEqual(state.selectedLayer?.cutout, saved)
+        model.resetFrame()
+        XCTAssertEqual(state.selectedLayer?.cutout?.review?.frames, [2: .skipped])
+        model.undoLast()
+        XCTAssertEqual(state.selectedLayer?.cutout, saved)
+    }
+
     func testMissingOrInvalidStartFrameStopsBeforeScanningOrWriting() {
         let url = tempFile().appendingPathExtension("mov")
         var job = CutoutBake.AutoJob(url: url, bakeID: "missing", folder: { _ in

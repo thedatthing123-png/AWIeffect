@@ -272,7 +272,17 @@ enum CutoutBake {
         /// Frames edited by hand are never overwritten.
         var locked: Set<Int>
         var edgeMode: CutoutEdgeMode = .original
-        var didWrite: ((Int) -> Void)? = nil
+        var existing: Set<Int> = []
+        var didWrite: ((Int, Bool) -> Void)? = nil
+
+        func canWrite(_ frame: Int, tentative: Bool) -> Bool {
+            !locked.contains(frame) && !(tentative && existing.contains(frame))
+        }
+    }
+
+    struct AutoResult {
+        let written: Set<Int>
+        let review: CutoutReview?
     }
 
     // Each Vision sequence must see the exact frame the editor drew on.
@@ -305,10 +315,10 @@ enum CutoutBake {
 
     /// nil means no valid seed. Never turn a failed first selection into a
     /// clip-wide search for anything that eventually crosses the rectangle.
-    static func runAuto(_ job: AutoJob, progress: @escaping (Double) -> Void) -> Set<Int>? {
+    static func runAuto(_ job: AutoJob, progress: @escaping (Double) -> Void) -> AutoResult? {
         guard job.rate.isFinite, job.rate > 0, job.box.width > 0, job.box.height > 0,
               CGRect(x: 0, y: 0, width: 1, height: 1).contains(job.box) else { return nil }
-        var written = Set<Int>()
+        var written = Set<Int>(), tentative = Set<Int>()
         var seed: TrackReference?
         let total = Double(job.lastFrame) + 1
         var done = 0.0
@@ -318,12 +328,16 @@ enum CutoutBake {
             guard let valid = result.seed else { return nil }
             seed = valid
             written.formUnion(result.written)
+            tentative.formUnion(result.tentative)
         }
-        return seed == nil ? nil : written
+        guard seed != nil, !Task.isCancelled else { return nil }
+        let review = CutoutReview.completed(last: job.lastFrame, locked: job.locked,
+                                           written: written, tentative: tentative)
+        return AutoResult(written: written, review: review)
     }
 
     private static func pass(_ job: AutoJob, plan: TrackingPass, seed: TrackReference?,
-                             step: () -> Void) -> (written: Set<Int>, seed: TrackReference?) {
+                             step: () -> Void) -> (written: Set<Int>, tentative: Set<Int>, seed: TrackReference?) {
         let seq = VNSequenceRequestHandler()
         var start = seed, reference = seed
         var decodedSeed = false, lastWasConfirmed = false
@@ -332,11 +346,15 @@ enum CutoutBake {
         var lastThumb: [UInt8] = [], lastMatte: MatteFrame?
         var window = MatteWindow()
         let context = CIContext(options: [.cacheIntermediates: false])
-        var written = Set<Int>()
+        var written = Set<Int>(), tentative = Set<Int>()
 
         func emit(_ index: Int, _ m: MatteFrame) {
-            guard !Task.isCancelled, !job.locked.contains(index), m.containsSubject() else { return }
-            if (try? save(m, to: job.folder(fileName(job.bakeID, frame: index)))) != nil { written.insert(index); job.didWrite?(index) }
+            let uncertain = tentative.contains(index)
+            guard !Task.isCancelled, job.canWrite(index, tentative: uncertain), m.containsSubject() else { return }
+            if (try? save(m, to: job.folder(fileName(job.bakeID, frame: index)))) != nil {
+                written.insert(index)
+                job.didWrite?(index, uncertain)
+            }
         }
 
         func process(_ f: Int, seedOnly: Bool) {
@@ -398,6 +416,7 @@ enum CutoutBake {
             // Comparing each held frame to its immediate neighbour can freeze
             // a slow pan indefinitely when every small step passes the test.
             lastMatte = matte
+            if !lastWasConfirmed { tentative.insert(f) }
             window.push(f, matte, emit: emit)
         }
         for f in plan.frames {
@@ -408,6 +427,6 @@ enum CutoutBake {
             if !seedOnly { step() }
         }
         if !Task.isCancelled { window.finish(emit: emit) }
-        return (written, start)
+        return (written, tentative, start)
     }
 }

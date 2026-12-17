@@ -102,7 +102,11 @@ struct InlineCutoutControls: View {
                 Toggle("Invert", isOn: Binding(get: { model.settings.invert }, set: { value in model.edge("Invert Cutout") { $0.invert = value } })).frame(minHeight: 44)
                 if model.isVideo {
                     edge("Stability", model.settings.stability, 0...100) { $0.stability = $1 }
-                    FrameMarks(last: model.lastFrame, baked: model.bakedFrames, manual: model.manualFrames, current: model.frame).frame(height: 10)
+                    FrameMarks(last: model.lastFrame, baked: model.bakedFrames, manual: model.manualFrames,
+                               review: model.settings.review, current: model.frame).frame(height: 10)
+                    if model.autoProgress == nil, let review = model.settings.review, !review.frames.isEmpty {
+                        reviewControls(review)
+                    }
                     HStack {
                         Button { model.state.stepFrame(-1); model.followPlayhead() } label: { Label("Frame", systemImage: "chevron.left").frame(maxWidth: .infinity, minHeight: 44) }
                             .accessibilityLabel("Previous Cutout Frame")
@@ -124,6 +128,37 @@ struct InlineCutoutControls: View {
             .onDisappear {
                 if model.state.cutoutPeekOriginal == model.layer.id { model.state.cutoutPeekOriginal = nil }
             }
+    }
+
+    private func reviewControls(_ review: CutoutReview) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Button { model.visitReview(forward: false) } label: {
+                    Image(systemName: "chevron.left").frame(width: 44, height: 44)
+                }.accessibilityLabel("Previous flagged frame")
+                Label("Review · \(review.frames.count) flagged", systemImage: "flag.fill")
+                    .font(.caption.weight(.semibold)).foregroundStyle(Theme.warning)
+                    .frame(maxWidth: .infinity)
+                Button { model.visitReview(forward: true) } label: {
+                    Image(systemName: "chevron.right").frame(width: 44, height: 44)
+                }.accessibilityLabel("Next flagged frame")
+            }
+            if !model.reviewAvailable {
+                Text("Apply or close Guided Box before moving to another flagged frame.")
+            } else if let issue = review.frames[model.frame] {
+                let saved = model.bakedFrames.contains(model.frame)
+                Text(saved && issue == .tentative ? "Tracking was uncertain. Check the subject, then keep or repair this matte."
+                     : saved ? "Auto Box left the earlier matte in place. Keep it or repair this frame."
+                     : "Auto Box skipped this frame. Paint a fix or copy a nearby matte in Frame Actions.")
+                Button(saved ? "Keep and Lock This Matte" : "Dismiss This Flag") { model.acceptReview() }
+                    .frame(minHeight: 44).disabled(model.state.isPlaying || model.frameLoading)
+            } else {
+                Text("Amber marks skipped or uncertain source frames. The arrows visit those visible in this edit.")
+            }
+        }
+        .font(.caption).foregroundStyle(Theme.textDim)
+        .disabled(!model.reviewAvailable)
+        .accessibilityIdentifier("cutout-frame-review")
     }
 
     private var guideControls: some View {
