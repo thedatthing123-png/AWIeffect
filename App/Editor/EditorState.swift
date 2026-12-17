@@ -100,6 +100,8 @@ final class EditorState: ObservableObject {
     @Published var puppetPlace = true
     /// Selected pin for the indirect X/Y position pad. UI-only; never serialized.
     @Published var selectedPuppetPin: Int? = nil
+    /// Temporary handoff between the spring editors and Physics. Never saved in a project.
+    @Published var physicsTarget: PhysicsSpringTarget?
     @Published var puppetCursor: Vec2?
     @Published var puppetPlacementKind: EffectRegistry.PuppetPinKind = .position
     /// Motion Sketch: moving the layer records position keyframes in real time.
@@ -292,7 +294,12 @@ final class EditorState: ObservableObject {
                 }
             }
         }
-        didSet { if selectedLayerID != oldValue { rigOriginJointID = nil; keyframeFocusEffects = []; maskSelection = nil; selectedShapeContentID = nil } }
+        didSet {
+            if selectedLayerID != oldValue {
+                rigOriginJointID = nil; keyframeFocusEffects = []; maskSelection = nil; selectedShapeContentID = nil
+                physicsTarget = nil
+            }
+        }
     }
     /// Mask point being edited on the canvas (Masks panel). R2.
     @Published var maskSelection: MaskSelection?
@@ -303,7 +310,10 @@ final class EditorState: ObservableObject {
                 inspectorGraph = nil
                 graphReturnPanel = .none
             }
-            if panel != oldValue { CrashReporter.note("Opened \(panel)"); endScrub() }
+            if panel != oldValue {
+                CrashReporter.note("Opened \(panel)"); endScrub()
+                transferPhysicsTarget(from: oldValue, to: panel)
+            }
             if oldValue == .puppet, panel != .puppet, liveGesture { endPanelGesture() }
             if (oldValue == .rig || oldValue == .boneWeight),panel != .rig,panel != .boneWeight {
                 if liveGesture { endPanelGesture() }

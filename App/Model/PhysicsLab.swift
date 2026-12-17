@@ -324,7 +324,11 @@ extension EditorState {
             Self.simulatedProject(original, at: start, choices: choices, settings: settings)
         }
         let baked = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
-        guard !Task.isCancelled, let baked else { return }
+        guard !Task.isCancelled else { return }
+        guard let baked else {
+            recoveryNotice = "Physics couldn't bake this selection. Check parent scale and links, and keep the simulation within 3,600 frames."
+            return
+        }
         guard project == original else {
             recoveryNotice = "The composition changed during simulation. Review the layers and bake again."
             return
@@ -388,6 +392,7 @@ extension EditorState {
             var pos = p.layers[i].transform.position, rot = p.layers[i].transform.rotation
             let ac = anchors[id] ?? (Vec2.zero, Vec2(1, 1))
             let parentID = p.layers[i].parentID
+            let boneID = p.layers[i].artworkRigBoneID
             let off = Vec2(ac.anchor.x * ac.scale.x, ac.anchor.y * ac.scale.y)
             // Each sample is already ordered. Splice the run into both tracks once.
             var xy: [Keyframe<Vec2>] = [], angles: [Keyframe<Double>] = []
@@ -398,7 +403,8 @@ extension EditorState {
                 if time == xy.last?.time { break }
                 let a = sample.rotation * .pi / 180
                 let world = sample.position + Vec2(off.x * cos(a) - off.y * sin(a), off.x * sin(a) + off.y * cos(a))
-                let local = Self.physicsLocal(world: world, rotation: sample.rotation, parent: parentID, in: p, time: time)
+                guard let local = Self.physicsLocal(world: world, rotation: sample.rotation, parent: parentID,
+                                                    bone: boneID, in: p, time: time) else { return nil }
                 xy.append(Keyframe(time: time, value: local.position, interpolation: .linear))
                 angles.append(Keyframe(time: time, value: local.rotation, interpolation: .linear))
             }
@@ -411,12 +417,22 @@ extension EditorState {
     }
 
     /// Comp-space body pose -> the layer's own position / rotation (in its parent's space at `time`).
-    nonisolated static func physicsLocal(world: Vec2, rotation: Double, parent: UUID?, in p: Project, time: Double) -> (position: Vec2, rotation: Double) {
-        guard let pid = parent, let a = Renderer.parentAffine(pid, in: p, time: time), abs(a.m.determinant) > 1e-12 else {
-            return (world, rotation)
+    nonisolated static func physicsLocal(world: Vec2, rotation: Double, parent: UUID?, bone: UUID?,
+                                        in p: Project, time: Double) -> (position: Vec2, rotation: Double)? {
+        guard let pid = parent else { return (world, rotation) }
+        guard let a = Renderer.parentAffine(pid, in: p, time: time), abs(a.m.determinant) > 1e-12 else { return nil }
+        var q = a.m.inverse * SIMD3(world.x, world.y, 1)
+        var localRotation = rotation - a.rot
+        // Playback applies the attachment before the parent transform. Undo
+        // both in reverse order so the baked pose doesn't inherit it twice.
+        if let bone, let owner = p.layers.first(where: { $0.id == pid }),
+           let pose = owner.artworkRig?.pose(at: time)[bone] {
+            let frame = ArtworkRigAttachments.inParentSpace(pose, anchor: owner.transform.anchor.value(at: time))
+            guard abs(frame.matrix.determinant) > 1e-12 else { return nil }
+            q = frame.matrix.inverse * q
+            localRotation -= atan2(frame.b, frame.a) * 180 / .pi
         }
-        let q = a.m.inverse * SIMD3(world.x, world.y, 1)
-        return (Vec2(q.x, q.y), rotation - a.rot)
+        return (Vec2(q.x, q.y), localRotation)
     }
 
     func addModelLayer(text: String?, fileURL: URL?, startingAt: Double = 0) {

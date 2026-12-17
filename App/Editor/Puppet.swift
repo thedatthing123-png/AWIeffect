@@ -358,6 +358,9 @@ struct PuppetPanel: View {
             .disabled(state.selectedLayer?.isLocked != false)
         }
         .onAppear { resetSelection() }
+        .onChange(of: (editingGroups || dynamics) ? currentGroup?.id : nil) { _, id in
+            if state.panel == .puppet { state.physicsTarget = id.map(PhysicsSpringTarget.group) }
+        }
         .onChange(of: state.selectedLayerID) { _, _ in activeGroup = nil; resetSelection() }
         .onDisappear { state.selectedPuppetPin = nil; state.puppetCursor = nil }
     }
@@ -550,30 +553,13 @@ struct PuppetPanel: View {
     }
 
     private func groupDynamics(_ group: PuppetPinGroup) -> some View {
-        let phase = group.phase ?? 0
-        let fps = state.project.fps
-        let duration = state.selectedLayer.map { $0.outPoint - $0.inPoint } ?? 0
-        let canBake = group.motion != nil && group.bypassed != true && duration > 0 && duration * fps <= 3600
-            && group.pins.contains { $0 != group.root && $0 != group.driver && state.puppetKind($0).moves }
-        return VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
             groupPicker(state.puppetEffect?.puppetGroups ?? [])
             TSSection(title: group.name)
             groupMotionGuide(group)
-            TSToggleRow(title: "Preview Group Motion", isOn: group.bypassed != true) { enabled in
-                editGroup(group.id, "Preview Group Motion") { $0.bypassed = enabled ? nil : true }
-            }
-            FollowMotionControls(settings: group.motion, update: { value in
-                editGroup(group.id, "Puppet Group Dynamics") { $0.motion = value }
-            }, bake: canBake ? { state.bakePuppetGroup(group) } : nil,
-               begin: { state.beginPanelGesture("Puppet Group Dynamics") }, end: state.endPanelGesture, groupForces: true)
-            if group.motion?.hasSway == true {
-                TSNumberRow(title: "Sway Phase", value: phase, range: -180...180, step: 1, unit: "°",
-                            onBegin: { state.beginPanelGesture("Group Sway Phase") },
-                            onChange: { phase in editGroup(group.id, "Group Sway Phase") { $0.phase = phase } },
-                            onEnd: state.endPanelGesture)
-            }
-            if let pin = state.selectedPuppetPin, let effect = state.puppetEffect {
-                DisclosureGroup("Individual Pin Motion") { pinDynamics(pin, effect: effect) }
+            PhysicsSpringControls(state: state, target: .group(group.id))
+            if let pin = state.selectedPuppetPin {
+                DisclosureGroup("Individual Pin Motion") { PhysicsSpringControls(state: state, target: .pin(pin)) }
             }
         }
     }
@@ -681,7 +667,7 @@ struct PuppetPanel: View {
                 let kind = state.puppetKind(k)
                 let point = pins[k].current
                 if dynamics {
-                    pinDynamics(k, effect: effect)
+                    PhysicsSpringControls(state: state, target: .pin(k))
                 } else {
                 if !state.puppetUsesLocalDeformation || kind.moves {
                     HStack(spacing: 6) {
@@ -719,26 +705,6 @@ struct PuppetPanel: View {
             Toggle("Fine Positioning", isOn: $fine).tint(Theme.accent)
             Button("Reset Pose") { state.resetPuppetPose() }.frame(minHeight: 44)
             }
-        }
-    }
-
-    @ViewBuilder private func pinDynamics(_ index: Int, effect: EffectInstance) -> some View {
-        if let layer = state.selectedLayer, state.puppetKind(index).moves,
-           case .point(let track)? = effect.params["pinD\(index)"] {
-            let settings = EffectRegistry.puppetFollow(effect, index, at: state.currentTime)
-            let start = layer.inPoint, end = layer.outPoint, fps = state.project.fps
-            let bake: (() -> Void)? = settings != nil && (track.keyframes.count > 1 || settings?.hasSway == true) && (end - start) * fps <= 3600 ? {
-                guard let settings, let keys = FollowMotion.bake(track, from: start, to: end, fps: fps,
-                                                                 value: { settings.position(track, at: $0) }) else { return }
-                state.setPuppetFollow(index, settings: nil, baked: keys)
-            } : nil
-            FollowMotionControls(settings: settings, update: { state.setPuppetFollow(index, settings: $0) },
-                                 bake: bake, begin: { state.beginEdit("Puppet Spring Follow") }, end: state.endEdit)
-                .disabled(layer.isLocked)
-            Text("\(layer.name) · Pin \(index + 1) follows its own position keys. Bake writes only this pin’s motion and leaves the layer transform intact.")
-                .font(.caption).foregroundStyle(Theme.textDim)
-        } else {
-            Text("Select a movable pin to tune follow-through.").font(.caption).foregroundStyle(Theme.textDim)
         }
     }
 
@@ -825,8 +791,20 @@ struct PuppetPanel: View {
     }
 
     private func resetSelection() {
-        state.puppetPlace = state.puppetPins.isEmpty
-        state.selectedPuppetPin = state.puppetPins.isEmpty ? nil : 0
+        let pins = state.puppetPins
+        state.puppetPlace = pins.isEmpty
+        state.selectedPuppetPin = pins.indices.first
+        editingGroups = false
+        dynamics = false
+        if case .group(let id) = state.physicsTarget,
+           let group = state.puppetEffect?.puppetGroups?.first(where: { $0.id == id }) {
+            activeGroup = id
+            dynamics = true
+            state.puppetPlace = false
+            state.selectedPuppetPin = group.driver ?? group.pins.first
+        } else if case .pin(let index) = state.physicsTarget, pins.indices.contains(index) {
+            state.selectedPuppetPin = index
+        }
         state.puppetCursor = state.compPoint(fromLocal: .zero)
         state.puppetPlacementKind = .position
     }

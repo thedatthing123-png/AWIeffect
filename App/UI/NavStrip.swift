@@ -21,6 +21,7 @@ struct NavStrip: View {
 
     var body: some View {
         HStack(spacing: 4) {
+            ScrollViewReader { scroll in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 2) {
                     ForEach(items) { item in
@@ -45,10 +46,17 @@ struct NavStrip: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel(item.id)
                         .accessibilityAddTraits(active ? .isSelected : [])
+                        .id(item.id)
                     }
                 }
             }
             .accessibilityIdentifier("editor-tool-strip")
+            // Reveal only the clipped portion. Fully visible shortcuts stay
+            // under the finger, including after a change from another studio.
+            .onChange(of: items.first(where: { $0.panel == state.panel })?.id, initial: true) { _, id in
+                if let id { scroll.scrollTo(id) }
+            }
+            }
             if items.count > 1 {
                 Button {
                     toolSearch = ""

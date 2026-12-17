@@ -53,7 +53,10 @@ struct ArtworkRigStudio: View {
         }
         .onAppear {
             state.rigCursor = .zero
-            if let bone = rig.bones.first { select(bone, atStart: false) }
+            if case .bone(let id) = state.physicsTarget, let bone = rig.bones.first(where: { $0.id == id }) {
+                select(bone, atStart: false)
+                mode = .dynamics
+            } else if let bone = rig.bones.first { select(bone, atStart: false) }
         }
         .onChange(of: brush) { _, value in state.artworkRigBrush = value }
         .onChange(of: weightRadius) { _, value in state.artworkRigBrushRadius = value }
@@ -205,22 +208,7 @@ struct ArtworkRigStudio: View {
 
     @ViewBuilder private var dynamicsControls: some View {
         if let bone = selected {
-            let start = layer.inPoint, end = layer.outPoint, fps = state.project.fps
-            let bake: (() -> Void)? = bone.follow != nil && end > start && (end - start) * fps <= 3600 ? {
-                guard let keys = FollowMotion.bake(bone.rotation ?? Animated(0), from: start, to: end, fps: fps,
-                                                   value: { rig.authoredRotation(bone, at: $0) }) else { return }
-                changeBone(bone.id, "Bake Bone Spring") { $0.rotation = keys; $0.follow = nil }
-            } : nil
-            TSSection(title: "\(layer.name)  ·  \(bone.name)")
-            TSMenuRow(title: "Motion Driver", options: BoneFollowDriver.allCases.map { ($0, $0.rawValue) },
-                      selection: bone.followDriver ?? .combined) { driver in
-                changeBone(bone.id, "Set Bone Motion Driver") { $0.followDriver = driver == .combined ? nil : driver }
-            }
-            FollowMotionControls(settings: bone.follow, unit: "°", update: { value in
-                changeBone(bone.id, "Bone Spring Follow") { $0.follow = value }
-            }, bake: bake, begin: { state.beginEdit("Bone Spring Follow") }, end: state.endEdit)
-            Text("Bake the secondary motion into the bone’s rotation keys when the pose is ready.")
-                .font(.caption).foregroundStyle(Theme.textDim)
+            PhysicsSpringControls(state: state, target: .bone(bone.id))
         } else {
             Text("Select a bone to tune follow-through.").font(.caption).foregroundStyle(Theme.textDim)
         }

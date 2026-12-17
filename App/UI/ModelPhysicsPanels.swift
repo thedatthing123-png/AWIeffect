@@ -91,7 +91,9 @@ struct ModelPanel: View {
 /// Separates deformation from rigid body setup and baking.
 struct PhysicsPanel: View {
     @ObservedObject var state: EditorState
-    private enum Page: String, CaseIterable { case bodies = "Bodies", forces = "Forces", soft = "Soft Body", bake = "Bake" }
+    private enum Page: String, CaseIterable {
+        case bodies = "Bodies", forces = "Forces", soft = "Soft Body", springs = "Springs", bake = "Bake"
+    }
     @State private var page = Page.bodies
     @State private var settings = PhysicsSettings()
     @State private var dynamic: Set<UUID> = []
@@ -120,11 +122,66 @@ struct PhysicsPanel: View {
                         Label(parent.name, systemImage: "link").lineLimit(1).font(.caption).foregroundStyle(Theme.textDim)
                     }
                 }
+                if let id = layer.artworkRigBoneID,
+                   let owner = state.project.layers.first(where: { $0.id == layer.parentID }),
+                   let bone = owner.artworkRig?.bones.first(where: { $0.id == id }) {
+                    Text("Attached to \(owner.name) · \(bone.name). Keys stay relative to the bone.")
+                        .font(.caption).foregroundStyle(Theme.textDim)
+                }
             }
             if layers.contains(where: { $0.transform.positionFollow != nil || $0.transform.autoOrient }) {
                 Text("Position follow or auto-orient stays active over baked motion. Disable it in Motion Path for a direct simulation.")
                     .font(.caption).foregroundStyle(Theme.warning)
             }
+        }
+    }
+
+    @ViewBuilder private var springs: some View {
+        let targets = state.springTargets
+        if let layer = state.selectedLayer, let first = targets.first {
+            let target = targets.first(where: { $0.0 == state.physicsTarget })?.0 ?? first.0
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(targets, id: \.0) { choice in
+                        Button { state.physicsTarget = choice.0 } label: {
+                            if choice.0 == target { Label(choice.1, systemImage: "checkmark") }
+                            else { Text(choice.1) }
+                        }
+                    }
+                } label: {
+                    HStack {
+                        Text(targets.first(where: { $0.0 == target })?.1 ?? layer.name)
+                            .lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 2)
+                        Image(systemName: "chevron.up.chevron.down")
+                    }
+                    .font(.subheadline.weight(.semibold)).padding(.horizontal, 10)
+                    .frame(minHeight: 44).background(Theme.raised, in: RoundedRectangle(cornerRadius: 9))
+                }
+                .accessibilityLabel("Spring Target")
+                .accessibilityValue(targets.first(where: { $0.0 == target })?.1 ?? "")
+                Button(target.studio == .rig ? "Rig Studio" : "Puppet") {
+                    state.physicsTarget = target
+                    state.panel = target.studio
+                }
+                .font(.subheadline.bold()).frame(minHeight: 44).foregroundStyle(Theme.accentGlow)
+                .accessibilityIdentifier("physics-open-studio")
+            }
+            .foregroundStyle(Theme.text)
+            LiveReader(live: state.live) { _ in
+                PhysicsSpringControls(state: state, target: target).id(target)
+            }
+        } else if let layer = state.selectedLayer {
+            Text("Add a movable pin or artwork bone to \(layer.name) to edit its local motion here.")
+                .font(.subheadline).foregroundStyle(Theme.textDim)
+            if layer.content != .text {
+                TSButton(title: "Open Puppet", icon: "hand.point.up.braille") { state.panel = .puppet }
+            }
+            if state.usesArtworkRigStudio {
+                TSButton(title: "Open Rig Studio", icon: "figure.arms.open") { state.panel = .rig }
+            }
+        } else {
+            Text("Select an artwork layer to edit its springs.").font(.caption).foregroundStyle(Theme.textDim)
         }
     }
 
@@ -138,10 +195,12 @@ struct PhysicsPanel: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     switch page {
+                    case .springs:
+                        springs
                     case .soft:
                         SoftPhysicsSection(state: state)
                     case .bodies:
-                    group("Bodies", "Tap to cycle Falls, Solid and Off. Rig colliders stay solid unless set to fall. Use Rig or Puppet for local springs.") {
+                    group("Bodies", "Tap to cycle Falls, Solid and Off. Rig colliders stay solid unless set to fall. Springs edits local pins and bones.") {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 2), spacing: 6) {
                             ForEach(state.project.layers.filter(PhysicsSelection.supports)) { l in
                                 let mode = choices.moving.contains(l.id) ? 1 : (choices.solid.contains(l.id) ? 2 : 0)
@@ -165,7 +224,7 @@ struct PhysicsPanel: View {
                                         if l.isLocked { Image(systemName: "lock.fill").font(.caption) }
                                         if l.isCollider { Image(systemName: "shield.fill").font(.caption) }
                                     }
-                                    .padding(8)
+                                    .padding(8).frame(minHeight: 44).contentShape(Rectangle())
                                     .background(RoundedRectangle(cornerRadius: 10).fill(mode == 0 ? Theme.raised : (mode == 1 ? Theme.accent.opacity(0.4) : Theme.warning.opacity(0.35))))
                                     .foregroundStyle(Theme.text)
                                 }
@@ -197,7 +256,7 @@ struct PhysicsPanel: View {
                             .tint(Theme.accent).foregroundStyle(Theme.text).font(.system(size: 13))
                     }
                     case .bake:
-                    group("Bake", "Replaces position and rotation keys from the playhead for the duration below. Linked layers keep their parent. Pin and bone keys stay intact.") {
+                    group("Rigid Body Bake", "Replaces layer position and rotation keys from the playhead. Linked layers keep their parent. To bake pin or bone motion, use Bake to Keys in Springs.") {
                         report(choices)
                         slider("Duration s", $settings.duration, 0.5...10)
                         slider("Accuracy", Binding(get: { Double(settings.substeps) }, set: { settings.substeps = Int($0.rounded()) }), 1...32)
@@ -226,13 +285,19 @@ struct PhysicsPanel: View {
                 }
                 .padding(.horizontal, 12).padding(.bottom, 14)
             }
+            .id(page)
+            .accessibilityIdentifier("physics-studio-scroll")
         }
         .onAppear {
             guard !initialized else { return }
             initialized = true
+            if state.physicsTarget != nil { page = .springs }
             if let layer = state.selectedLayer, PhysicsSelection.supports(layer), !layer.isLocked, !layer.isCollider {
                 dynamic.insert(layer.id)
             }
+        }
+        .onChange(of: page) { _, value in
+            if value == .springs, state.physicsTarget == nil { state.physicsTarget = state.springTargets.first?.0 }
         }
         .onDisappear { running?.cancel() }
     }
