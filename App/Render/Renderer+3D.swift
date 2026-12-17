@@ -21,8 +21,12 @@ struct CameraState {
         return CameraState(world: translation(SIMD3(c.x, c.y, -zoom)), zoom: zoom, center: c, options: nil, projects2DDepth: true)
     }
 
-    /// AE's default 50 mm-equivalent camera ≈ zoom of comp width × 1.37 (close enough for layout).
-    static func defaultZoom(_ p: Project) -> Double { Double(p.width) * 1.3733 }
+    /// AEP's square-pixel default is a 50 mm lens on a 36 mm gate.
+    /// Preserve the existing framing of native and AM projects.
+    static func defaultZoom(_ p: Project) -> Double {
+        if p.importedFormat == .afterEffects { return Double(p.width) / 0.72 }
+        return Double(p.width) * 1.3733
+    }
 
     static func translation(_ t: SIMD3<Double>) -> simd_double4x4 {
         simd_double4x4(columns: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(t.x, t.y, t.z, 1)))

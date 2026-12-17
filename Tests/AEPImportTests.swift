@@ -684,6 +684,35 @@ final class AEPImportTests: XCTestCase {
         XCTAssertEqual(twoNode.camera?.pointOfInterestZ?.staticValue, 100)
     }
 
+    func testDefaultLensMatchesAfterEffectsSourcePointProbe() throws {
+        // py-aep samples/models/layer/camera_rigs_probe.json, no_camera / conv / t0.
+        // The three offsets are measured from the middle of the source plane.
+        let data = try Data(contentsOf: fixture("camera_rigs"))
+        let report = try AEPImporter.importData(data).report
+        var matched = false
+        for comp in report.compositions {
+            let project = try AEPImporter.importData(data, compositionID: comp.id).project
+            guard !project.layers.contains(where: { $0.content == .camera }),
+                  let card = project.layers.first(where: {
+                      $0.transform.position.staticValue == Vec2(600, 400) && $0.transform.positionZ.staticValue == 150
+                  }) else { continue }
+            matched = true
+            let lens = Renderer.activeCamera(project, time: 0)
+            XCTAssertEqual(lens.zoom, 2666.6666666, accuracy: 1e-5)
+            let matrix = Renderer.layerHomography(card, camera: lens, time: 0, renderScale: 1)
+            let anchor = card.transform.anchor.value(at: 0)
+            let samples: [(Double, Double, Double)] = [(-1, 565.00463867, 317.36068726),
+                                                       (0, 619.17156982, 407.45562744),
+                                                       (1, 673.51373291, 497.84194946)]
+            for (offset, x, y) in samples {
+                let point = matrix * SIMD3(anchor.x + offset * 100, anchor.y + offset * 50, 1)
+                XCTAssertEqual(point.x / point.z, x, accuracy: 0.001)
+                XCTAssertEqual(point.y / point.z, y, accuracy: 0.001)
+            }
+        }
+        XCTAssertTrue(matched, "Expected the source plane in the no-camera composition")
+    }
+
     func testLocalOrientationAndRotationUseDistinctAxes() {
         var tr = LayerTransform(position: Animated(.zero))
         tr.rotationX = Animated(15)

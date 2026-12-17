@@ -101,3 +101,7 @@ The camera_rigs fixture checks the 5°, 15°, 0° camera. Additional checks exer
 ### AEP controller depth
 
 For imported 3D parent chains, evaluate the nulls in local space, including their Z anchor, depth scale and rotation. Keep a frame-only matrix so nested tilts and non-uniform scale can affect artwork. Camera and light mounts follow the same chain with normalized direction axes. A two-node light also needs the same anchor conversion as a camera target. Check a two-null chain with a tilted root, camera, spotlight and artwork. Inspect save data for transient state and check cycles. Temporal echo baking and matching full AE shots remain separate checks.
+
+### Default lens reference
+
+Use 50 mm on a 36 mm gate for square-pixel AE compositions without an explicit lens. Compare three points on the tilted plane in camera_rigs.aep with the [AE source-point probe](https://github.com/forticheprod/py-aep/blob/main/samples/models/layer/camera_rigs_probe.json) under no_camera / conv / t0. The independent projection calculation differed by less than 0.00003 pixels. The simulator test accepts 0.001 pixels. This only verifies default-camera projection. Source-point measurements are independent of the active camera, so an animated camera still needs rendered frames. Non-square pixel aspect ratios need separate coverage.
