@@ -273,6 +273,7 @@ final class EffectTests: XCTestCase {
                    "awi.amref.ec69cd2450d1e", "awi.projectedLight", "awi.ignition", "awi.volumetricBacklight",
                    "awi.mobiusFlow", "awi.contourRetreat", "awi.standingWaveRelease", "awi.catEyeBokeh",
                    "awi.photoelasticStress", "awi.diffractionGrating", "awi.rollingShutter"]
+            + EffectRegistry.glassLab.map(\.id) + EffectRegistry.signalLab.map(\.id) + EffectRegistry.compLab.map(\.id)
         for id in ids {
             let definition = try XCTUnwrap(EffectRegistry.definition(id))
             var project = EffectThumbnails.previewProject(effect: EffectThumbnails.showcase(definition))
@@ -528,6 +529,7 @@ final class EffectTests: XCTestCase {
     // A dark silhouette and the standard pale star differ even at zero strength.
     private func specialPlate(_ id: String, effect: EffectInstance?) -> Project? {
         switch id {
+        case "awi.zebraMonitor": return CompLabFixtures.exposureRamp(effect)
         case "awi.fringeRebuild", "awi.matteRepair": return MatteProcessFixtures.damagedCutout(effect)
         case MotionTrail.id: return motionPlate(effect)
         case "awi.volumetricBacklight", "awi.edgeCurrent": return silhouettePlate(effect)
@@ -1021,6 +1023,10 @@ final class EffectTests: XCTestCase {
                 }
                 func compare(_ low: Double, _ high: Double) {
                     a.params[pd.id] = .number(Animated(low)); b.params[pd.id] = .number(Animated(high))
+                }
+                if d.id == "awi.bitplaneSlip", pd.id == "distance" {
+                    // Keep both source positions inside the 160px plate.
+                    compare(-15, 23)
                 }
                 if d.id == "awi.amref.efc580f636abc", pd.id == "EVO2" { both("SPREAD",3) }
                 if ["awi.amref.e150bc7e80a57","awi.amref.e255ba2d47539"].contains(d.id), pd.id == "phase" {

@@ -47,8 +47,8 @@ struct EffectContext {
     /// A number setting, kept inside its defined range (imported or typed values can't stall the GPU).
     func num(_ k: String) -> Double {
         let v = effect.number(k, time)
-        guard let r = EffectRegistry.paramRanges[effect.typeID]?[k] else { return v }
-        return min(max(v, r.lowerBound), r.upperBound)
+        guard let r = EffectRegistry.paramRanges[effect.typeID]?[k] else { return v.isFinite ? v : 0 }
+        return min(max(v.isFinite ? v : 0, r.lowerBound), r.upperBound)
     }
     func temp() -> MTLTexture { pool.acquire(width: width, height: height) }
 }
@@ -261,7 +261,7 @@ final class EffectGPU {
     private let failures = NSMapTable<AnyObject, NSString>(keyOptions: [.weakMemory, .objectPointerPersonality],
                                                           valueOptions: .strongMemory)
 
-    static let kernels: Set<String> = [
+    static let kernels: Set<String> = Set([
         "fxAMBoxPairs", "fxCopy", "fxClear", "fxLandmarkMorph", "fxGaussian", "fxDirectional", "fxRadial",
         "fxColor", "fxGlowThreshold", "fxGlowCombine", "fxFractalNoise", "fxChromaKey", "fxRGBSplit",
         "fxAdjustMix", "fxBackdropMix", "fxBackdropMask", "fxBackdropTransform", "fxWarp", "fxStylize",
@@ -293,7 +293,9 @@ final class EffectGPU {
         "fxSpatialContourSeed", "fxSpatialContourJump", "fxSpatialContourRetreat", "fxSpatialStandingWave", "fxSpatialMobius",
         "fxSourceCurves", "fxSourceHueRanges", "fxSourceStreak", "fxSourceScatter", "fxSourceSetMatte", "fxSourceScreenKey", "fxSourceTwitch", "fxSourceMotionCurves", "fxSourceBCCFastLensBlur", "fxSourceWipe", "fxSourceRampAndBlocks", "fxSourceExtrema", "fxSourceTurbulence", "fxSourceAEGradient", "fxSourceXML",
         "fxContourRedraw", "fxRisingFilaments"
-    ]
+    ]).union(EffectRegistry.compLabKernels)
+      .union(EffectRegistry.signalLabKernels)
+      .union(EffectRegistry.glassLabKernels)
 
     init(device: MTLDevice, library: MTLLibrary) throws {
         self.device = device
@@ -463,6 +465,7 @@ enum EffectRegistry {
         exposure, brightnessContrast, hueSaturation, tint, levels, invert, fill, vignette,
         glow, rgbSplit, fractalNoise, chromaKey, shake, motionTrail,
     ] + [letterSpacing] + batch2 + batch3 + batch4 + batch5 + batch6 + batch7 + batch8 + batch9 + batch10 + batch11 + batch12 + batch13 + batch14 + batch15 + batch16 + batch17 + batch18 + batch19 + batch20 + batch21 + batch22 + batch23 + batchR4 + batchAM35 + referenceTransitions + reviewedReferenceEffects + ghostEffects + motionFinishEffects + remadeEffects + elementalEffects + [deskCRT] + opticalProcesses + revealProcesses + [contourRedraw] + temporalOptics + matteProcesses + spatialTransitions
+        + glassLab + signalLab + compLab
 
     private static let byID: [String: EffectDefinition] = Dictionary(uniqueKeysWithValues:
         (all + [importedOscillate, importedRandomDisplacement, xmlShake, xmlScale, xmlDisplace]).map { ($0.id, EffectStackR4.wrap($0)) })

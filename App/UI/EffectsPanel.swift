@@ -179,6 +179,18 @@ final class EffectThumbnails {
         let demo: (String, Double, Double)?
         switch definition.id {
         case "awi.diffractionGrating": demo = ("axis", -28, 52)
+        case "awi.glassFissure": demo = ("progress", 0, 100)
+        case "awi.dovePrism": demo = ("angle", 0, 180)
+        case "awi.calciteDisplacer": demo = ("analyzer", 0, 180)
+        case "awi.axiconHalo": demo = ("distance", 32, 150)
+        case "awi.lensComa": demo = ("amount", -40, 40)
+        case "awi.predictorDrift": demo = ("slope", 28, 2)
+        case "awi.bayerPhase": demo = ("pitch", 3, 20)
+        case "awi.scanInterleave": demo = ("density", 10, 90)
+        case "awi.bandStop": demo = ("gain", -100, 200)
+        case "awi.bitplaneSlip": demo = ("distance", 0, 48)
+        case "awi.dualBacking", "awi.guidedCoverage", "awi.idCoverage", "awi.undoOver",
+             "awi.zebraMonitor": demo = ("amount", 0, 100)
         case "awi.catEyeBokeh": demo = ("radius", 0, 26)
         case "awi.photoelasticStress": demo = ("load", 3, 52)
         case "awi.mobiusFlow": demo = ("travel", -0.75, 1.1)
@@ -218,6 +230,7 @@ final class EffectThumbnails {
     }
 
     static func previewProject(effect: EffectInstance?) -> Project {
+        if let effect, let demo = EffectPlates.example(effect) { return demo }
         if let effect, let demo = EffectRegistry.matteProcessPreview(effect) { return demo }
         var p = Project.new(name: "thumb", width: 360, height: 360, fps: 30, duration: 2, background: RGBA(0.05, 0.04, 0.08))
         var l = p.makeLayer(name: "img", content: .image(fileName: "preview", pixelWidth: 720, pixelHeight: 720), size: Vec2(720, 720))
@@ -311,6 +324,8 @@ final class EffectThumbnails {
         var inst = def.makeInstance()
         // Make subtle defaults visible in a thumbnail.
         switch def.id {
+        case "awi.bandStop": inst.params["period"] = .number(Animated(14))
+        case "awi.bayerPhase": inst.params["pitch"] = .number(Animated(10))
         case "awi.volumetricBacklight":
             inst.params["center"] = .point(Animated(Vec2(0.43,0.29)))
             inst.params["spread"] = .number(Animated(84))
@@ -656,7 +671,7 @@ struct EffectsPanel: View {
             expressionLink || ($0.id != state.selectedLayerID && !$0.isAudioOnly && $0.content != .camera && $0.content != .light)
         }
         return HStack {
-            Text(e.typeID == LandmarkMorph.id ? "Destination" : e.typeID == "awi.projectedLight" ? "Light Mask" : e.typeID == "awi.fogBank" ? "Depth Map" : "Layer").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text).frame(width: 96, alignment: .leading)
+            Text(EffectPlates.referenceTitle(e.typeID)).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text).frame(width: 96, alignment: .leading)
             Menu {
                 Button(e.typeID == "awi.projectedLight" ? "Blinds" : e.typeID == "awi.fogBank" ? "Vertical Slope" : "None") { setRef(e, nil) }
                 ForEach(others) { l in Button(l.name) { setRef(e, l.id.uuidString) } }
