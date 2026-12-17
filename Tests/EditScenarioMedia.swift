@@ -8,6 +8,11 @@ import XCTest
 /// use the first presentation timestamp on the output clock.
 enum EditScenarioMedia {
     static func firstPulse(_ asset: AVAsset) async throws -> Double {
+        let times = try await pulseTimes(asset)
+        return try XCTUnwrap(times.first)
+    }
+
+    static func pulseTimes(_ asset: AVAsset) async throws -> [Double] {
         let tracks = try await asset.loadTracks(withMediaType: .audio)
         let track = try XCTUnwrap(tracks.first)
         let reader = try AVAssetReader(asset: asset)
@@ -19,9 +24,9 @@ enum EditScenarioMedia {
         guard reader.canAdd(audio) else { throw CocoaError(.fileReadCorruptFile) }
         reader.add(audio)
         XCTAssertTrue(reader.startReading())
-        var onset: Double?
+        var onsets: [Double] = []
         while let sample = audio.copyNextSampleBuffer() {
-            guard onset == nil, let block = CMSampleBufferGetDataBuffer(sample) else { continue }
+            guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
             let length = CMBlockBufferGetDataLength(block)
             guard length > 0, length.isMultiple(of: 4) else { continue }
             var words = [Int16](repeating: 0, count: length / 2)
@@ -30,14 +35,16 @@ enum EditScenarioMedia {
             }
             XCTAssertEqual(result,kCMBlockBufferNoErr)
             if let index = words.firstIndex(where: { abs(Int($0)) > 2000 }) {
-                onset = CMSampleBufferGetPresentationTimeStamp(sample).seconds + Double(index / 2) / 48000
+                let onset = CMSampleBufferGetPresentationTimeStamp(sample).seconds + Double(index / 2) / 48000
+                // A 50 ms pulse can cross multiple audio packets.
+                if onset - (onsets.last ?? -1) > 0.1 { onsets.append(onset) }
             }
         }
         XCTAssertEqual(reader.status, .completed)
-        return try XCTUnwrap(onset)
+        return onsets
     }
 
-    static func whiteFrames(_ asset: AVAsset) async throws -> [Double] {
+    static func whiteFrames(_ asset: AVAsset, fps: Double = 60, frames: Int = 30) async throws -> [Double] {
         let tracks = try await asset.loadTracks(withMediaType: .video)
         let track = try XCTUnwrap(tracks.first)
         let reader = try AVAssetReader(asset: asset)
@@ -52,7 +59,7 @@ enum EditScenarioMedia {
         while let sample = video.copyNextSampleBuffer() {
             guard let image = CMSampleBufferGetImageBuffer(sample) else { continue }
             let t = CMSampleBufferGetPresentationTimeStamp(sample).seconds
-            XCTAssertEqual(t, Double(count) / 60, accuracy: 0.002)
+            XCTAssertEqual(t, Double(count) / fps, accuracy: 0.002)
             count += 1
             CVPixelBufferLockBaseAddress(image, .readOnly)
             defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
@@ -67,7 +74,7 @@ enum EditScenarioMedia {
             if flashed { times.append(t) }
         }
         XCTAssertEqual(reader.status, .completed)
-        XCTAssertEqual(count, 30)
+        XCTAssertEqual(count, frames)
         return times
     }
 

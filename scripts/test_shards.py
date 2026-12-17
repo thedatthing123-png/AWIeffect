@@ -20,7 +20,7 @@ RENDERS = {'ReferenceFragmentAuditTests', 'ReferenceTransitionTests', 'Expansion
 TEXT = {'TextPremadeTests', 'CraftPresets33Tests', 'TextPresetLibraryTests', 'TextStudioTests',
         'TextStudioEngineTests', 'Text3DTests', 'TextTests'}
 SCOPES = {
-    'export': ['ExportTests'],
+    'export': ['ExportTests', 'LongMixTests', 'NestedAudioTests'],
     'import-art': ['AEPImportTests', 'AESourceLensTests', 'RealAEPTests', 'AMImportTests', 'SourceProjectImportTests', 'PrecompMaskImportTests',
                    'DrawStudioTests', 'CutoutStudioTests', 'ArtStudioRenewTests', 'ExportTests',
                    'VideoEnhanceRetimingTests', 'EditScenarioTests', 'PreviewPerformanceTests',
