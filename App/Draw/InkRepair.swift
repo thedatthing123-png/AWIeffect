@@ -248,18 +248,45 @@ private extension InkRepair {
         var right = Array(repeating: -1, count: ends.count)
         var lCost = Array(repeating: Double.infinity, count: starts.count)
         var rCost = Array(repeating: Double.infinity, count: ends.count)
+        // A short arc can have good pen tips even when its chord is a poor
+        // tangent at either end. Keep the established straight-line fit first.
+        func needsArc(_ a: Tip, _ b: Tip) -> Bool {
+            let m = (b.v - a.v) / Double(b.u - a.u)
+            return abs(m - a.slope) > 0.18 || abs(m - b.slope) > 0.18
+        }
+        // Cubic Hermite interpolation in the stroke's major axis. Check the
+        // actual curve against the selection before pairing the endpoints.
+        func centerline(_ a: Tip, _ b: Tip, _ t: Double) -> Double {
+            let chord = a.v + (b.v - a.v) * t
+            guard needsArc(a, b) else { return chord }
+            let span = Double(b.u - a.u)
+            let m = (b.v - a.v) / span
+            let bend = (1 - t) * (a.slope - m) - t * (b.slope - m)
+            // Each slope averages five pixels beyond its tip, so it samples
+            // the tangent 2.5 px farther out on a quadratic arc.
+            return chord + span * t * (1 - t) * bend * (span / (span + 5))
+        }
         for (i,a) in starts.enumerated() {
             if Task.isCancelled { return }
             for (j,b) in ends.enumerated() {
                 let n = b.u-a.u
                 guard (3...129).contains(n), abs(a.width-b.width) < 1.25 else { continue }
                 let m = (b.v-a.v)/Double(n)
-                guard abs(m) <= 1.001, abs(m-a.slope) <= 0.18, abs(m-b.slope) <= 0.18 else { continue }
-                let cost = abs(m-a.slope)+abs(m-b.slope)+0.1*abs(a.width-b.width)+0.001*Double(n)
+                guard abs(m) <= 1.001 else { continue }
+                let curved = needsArc(a, b)
+                if curved {
+                    let l = a.slope - m, r = b.slope - m
+                    guard n <= 24, max(abs(l), abs(r)) <= 0.50, l * r < 0,
+                          abs(l + r) <= 0.18, abs(a.width - b.width) <= 0.8 else { continue }
+                }
+                // Valid straight matches cost less than one. An arc can
+                // supply a missing match but cannot displace a straight one.
+                let cost = (curved ? 1.0 : 0.0) + abs(m-a.slope)+abs(m-b.slope)+0.1*abs(a.width-b.width)+0.001*Double(n)
                 guard cost < lCost[i] || cost < rCost[j] else { continue }
                 // Never join two different selections through a gap in the mask.
                 guard (1..<n).allSatisfy({ step in
-                    let v = a.v+m*Double(step)
+                    let v = curved ? centerline(a, b, Double(step) / Double(n)) : a.v+m*Double(step)
+                    guard v >= 0, v <= Double(h - 1) else { return false }
                     let center = Int(v.rounded())
                     if mask[index(a.u+step,center)] > 0 { return true }
                     if abs(v-Double(center)) < 0.45 { return false }
@@ -273,7 +300,9 @@ private extension InkRepair {
         // Two parallel strokes can trick a diagonal scan into joining the
         // upper line to the lower one. Clear only the supported paper between
         // adjacent pairs with aligned ends. Preserve any intervening ink.
-        let pairs = left.indices.filter { left[$0] >= 0 && right[left[$0]] == $0 }
+        let pairs = left.indices.filter {
+            left[$0] >= 0 && right[left[$0]] == $0 && !needsArc(starts[$0], ends[left[$0]])
+        }
         for (i,j) in zip(pairs, pairs.dropFirst()) {
             let a = starts[i], b = ends[left[i]], c = starts[j], d = ends[left[j]]
             let start = min(a.u, c.u), end = max(b.u, d.u)
@@ -321,9 +350,24 @@ private extension InkRepair {
         }
         for (i,j) in left.enumerated() where j >= 0 && right[j] == i {
             let a = starts[i], b = ends[j]
+            // The earlier directional scan can leave a second, straight
+            // stroke between curved tips. Rebuild its narrow footprint
+            // only when all recorded contacts belong to one dark arc.
+            func contact(_ k: Int, at tip: Tip) -> Bool {
+                let x = k % width, y = k / width
+                let u = horizontal ? x : y, v = horizontal ? y : x
+                let delta = u - tip.u
+                let line = tip.v + tip.slope * Double(delta)
+                return abs(delta) <= 4 && abs(Double(v) - line) <= tip.width * 0.5 + 1.0
+            }
+            let isolated = needsArc(a, b) && starts.count == 1 && ends.count == 1 &&
+                max(grey(a.ink), grey(b.ink)) <= 48 &&
+                edges.0.count + edges.1.count <= 64 &&
+                (edges.0 + edges.1).allSatisfy { contact($0, at: a) || contact($0, at: b) }
             for u in (a.u+1)..<b.u {
                 let t = Double(u-a.u)/Double(b.u-a.u)
-                let center = a.v+(b.v-a.v)*t
+                let center = centerline(a, b, t)
+                let chord = a.v + (b.v - a.v) * t
                 let mass = a.width+(b.width-a.width)*t
                 let density = Double(255-min(grey(a.ink),grey(b.ink)))/255
                 let radius = 0.5*mass/density
@@ -331,12 +375,13 @@ private extension InkRepair {
                     let k = index(u,v)
                     let alpha = Int(mask[k])
                     guard alpha > 0, patch[4*k+3] > 0 else { continue }
+                    let replace = isolated && abs(Double(v) - chord) <= radius + 0.75
                     let coverage = min(1,max(0,radius+0.5-abs(Double(v)-center)))
                     for c in 0..<3 {
                         let l = Double(src[4*a.ink+c]), r = Double(src[4*b.ink+c])
                         let color = 255 + coverage * ((1-t)*l+t*r-255)
                         let component = UInt8(clamping: Int((color*Double(alpha)/255).rounded()))
-                        patch[4*k+c] = min(patch[4*k+c],component)
+                        patch[4*k+c] = replace ? component : min(patch[4*k+c],component)
                     }
                 }
             }

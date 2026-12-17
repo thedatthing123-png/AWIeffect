@@ -200,6 +200,27 @@ Curved brush boundaries cut nearby lines at different positions. Extend the prot
 
 Run `python scripts/check_ink_repair.py` with and without `--alternate`. The alternate group varies slopes, widths, curvature, spacing and gap sizes. Both suites assert no patch pixels outside the selection. These synthetic strokes measure line continuity and false bridges. They cannot validate semantic reconstruction of missing artwork.
 
+### Restoring a short bend in hand-drawn ink
+
+In Art Studio, select a small break in an outline and choose **Repair Ink**. Leave a few pixels of the intact line and light paper visible on both sides. Inspect the new layer for unwanted connections, especially at tight corners or near another stroke. Undo restores the selection and the prior layer.
+
+The old solver rejected a pair if either measured pen slope differed from the straight connection by more than 0.18. A curved line can fail that check on both ends. A new fallback accepts opposing, roughly balanced slope differences when both widths agree within 0.8 px, the span along the main axis is at most 24 px and the fitted center stays inside the same selection. Straight matches keep priority. Cubic Hermite interpolation uses the incoming pen directions, accounting for the five-pixel measurement interval. If only one dark arc accounts for every recorded contact, its narrow footprint can replace an incorrect straight line from the preliminary fill.
+
+Run `python -B scripts/check_drawn_repair.py --remote` with Swift, requests, OpenCV and NumPy. Add `--check` for the intermediate group or `--held-out` for the final group. A checkout without history can use `--baseline PATH` pointing to InkRepair.swift from 5e61ec4. The script takes the first 32 KiB per category from the simplified [Google Quick, Draw! dataset](https://github.com/googlecreativelab/quickdraw-dataset), keeping the traces in memory. It rasterizes the first six eligible recognized sketches per category on white paper at four times the target resolution with pen settings of 5, 8 or 11 high-resolution pixels. This uses human-drawn geometry with a simulated pen and damage.
+
+The pilot used 48 sketches. An intermediate set of 72 prompted a check for duplicate straight strokes beneath a curve. The final 72 drawings came from 12 other categories. For each drawing, select five dark locations at least 32 px apart, seeded by the drawing ID. Remove circles with diameters 9, 15 and 21 px at each center. Replay both Swift solvers in a 65 × 65 window without the hidden pixels. Threshold grayscale below 128 for ink. Mean absolute error uses the original grayscale bytes. Both results must match the selection alpha everywhere. Replacing the blank transparent holes with white produced identical new patches.
+
+| Final group | Ink F1 before → after | Mean byte error before → after | Extra ink before → after | Missed ink before → after |
+| --- | ---: | ---: | ---: | ---: |
+| 360 gaps, 9 px | .7105 → .7348 | 46.68 → 43.63 | 112 → 140 | 3,146 → 2,914 |
+| 360 gaps, 15 px | .5988 → .6485 | 36.87 → 33.75 | 300 → 397 | 7,507 → 6,745 |
+| 360 gaps, 21 px | .5150 → .5654 | 30.95 → 28.98 | 714 → 914 | 13,223 → 12,135 |
+| All 1,080 gaps | .5794 → .6242 | 34.16 → 31.75 | 1,126 → 1,451 | 23,876 → 21,794 |
+
+The fallback changed 75 patches. It recovered 2,082 more ink pixels and put 325 more ink pixels on paper. Mean error fell on 33 drawings, rose on one and stayed equal on 38. Resampling the 72 paired drawing averages 10,000 times with seed 15432 gave a 95% percentile interval of −3.24 to −1.63 byte levels for the change. All 12 category averages improved. The three earlier synthetic line suites produced the same summary counts as the baseline, and all 64 cropped versus full repair comparisons passed.
+
+These are short gaps centered on known dark strokes. Many hidden pixels in junctions and longer gaps still go missing. The experiment does not establish recovery of an unseen character, a textured illustration, handwriting semantics or motion through an occlusion.
+
 ## Revising the selected region
 
 The correction study compares a change confined to the touched component with a wider selection in the direction of the stroke. For each proposed edit, preserve previous clicks, measure agreement across decoder outputs, and constrain erasure to a third of the previous area. This experiment takes inspiration from [FocalClick's interactive correction work](https://arxiv.org/abs/2204.02574). It uses the existing frozen EfficientSAM encoder and decoder with a fitted linear ranker. The weights are stored outside the application.
