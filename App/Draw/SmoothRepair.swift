@@ -1,6 +1,34 @@
 /// Interpolate soft colour from an opaque rim. Each connected hole gets its
 /// own starting colour. Never sample selected pixels, even beneath feathering.
 enum SmoothRepair {
+    // Contacts on the two opposite sides of one axis. For a closed hole
+    // there are equally many positive and negative crossings, even on curves.
+    private struct RimAxis {
+        var count = 0
+        var sum = SIMD3<Float>.zero, delta = SIMD3<Float>.zero
+        var squared: Float = 0
+
+        mutating func add(_ c: SIMD3<Float>, square: Float, positive: Bool) {
+            count += 1
+            sum += c
+            delta += positive ? c : -c
+            squared += square
+        }
+
+        func narrowSupport(total: Int, variance: Float, separation: Float) -> Float {
+            // A long cut across an edge has few contacts on its short ends.
+            // Let those ends support the fit only when their two mean colors
+            // explain at least 90% of the variation between their samples.
+            guard count >= 8, count * 3 <= total else { return 0 }
+            let n = Float(count), d2 = (delta * delta).sum()
+            let spread = max(0, n * squared - (sum * sum).sum())
+            // Endpoints of a continuous ramp can be far apart too. In that
+            // case the rim has much less variance than two color plateaus.
+            guard d2 >= 0.9 * spread, d2 <= 1.5 * n * n * variance else { return 0 }
+            return 2 * (min(separation, d2) / (max(0, variance) + 100)).squareRoot() / n
+        }
+    }
+
     /// An edge across the gap creates a net RGB change along its normal.
     /// Continue colour along the perpendicular direction, weighting both
     /// sides equally. A weak or conflicting signal keeps the smooth solve.
@@ -8,11 +36,14 @@ enum SmoothRepair {
         let major, minor: Int
         let fraction, strength: Float
 
-        init?(gx: SIMD3<Float>, gy: SIMD3<Float>, variance: Float, count: Int, width: Int) {
+        init?(x: RimAxis, y: RimAxis, variance: Float, count: Int, width: Int) {
+            let gx = x.delta, gy = y.delta
             let xx = (gx * gx).sum(), yy = (gy * gy).sum(), xy = (gx * gy).sum()
             let difference = xx - yy
             let separation = (difference * difference + 4 * xy * xy).squareRoot()
-            let confidence = 4 * (separation / (max(0, variance) + 100)).squareRoot() / Float(count)
+            let whole = 4 * (separation / (max(0, variance) + 100)).squareRoot() / Float(count)
+            let normal = xx >= yy ? x : y
+            let confidence = max(whole, normal.narrowSupport(total: count, variance: variance, separation: separation))
             guard confidence > 1.2 else { return nil }
             strength = min(1, (confidence - 1.2) / 0.4) * 0.97
             // Tangent of the dominant colour transition, normalized to
@@ -47,7 +78,7 @@ enum SmoothRepair {
             let start = selected.count
             var cursor = start
             var sum = SIMD3<Float>.zero, total = 0
-            var gx = SIMD3<Float>.zero, gy = SIMD3<Float>.zero, squared: Float = 0
+            var x = RimAxis(), y = RimAxis(), squared: Float = 0
             selected.append(first)
             visited[first] = true
             while cursor < selected.count {
@@ -61,11 +92,10 @@ enum SmoothRepair {
                         let c = SIMD3(Float(source[4*j]), Float(source[4*j+1]), Float(source[4*j+2]))
                         colors[j] = c
                         if followEdge {
-                            if d == 1 { gx += c }
-                            else if d == -1 { gx -= c }
-                            else if d == w { gy += c }
-                            else { gy -= c }
-                            squared += (c * c).sum()
+                            let square = (c * c).sum()
+                            if abs(d) == 1 { x.add(c, square: square, positive: d > 0) }
+                            else { y.add(c, square: square, positive: d > 0) }
+                            squared += square
                         }
                         sum += c
                         total += 1
@@ -80,7 +110,7 @@ enum SmoothRepair {
             for i in selected[start...] { colors[i] = mean }
             if followEdge {
                 let variance = squared / Float(total) - (mean * mean).sum()
-                let direction = Direction(gx: gx, gy: gy, variance: variance, count: total, width: w)
+                let direction = Direction(x: x, y: y, variance: variance, count: total, width: w)
                 for i in selected[start...] { directions[i] = direction }
             }
         }

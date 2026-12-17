@@ -73,4 +73,45 @@ final class DrawnInkRepairTests: XCTestCase {
         let wide = try bow(vertical: false, sign: 1, radius: 14)
         XCTAssertGreaterThan(wide.patch[4 * center], 220)
     }
+
+    func testEdgeRepairAcrossNarrowForearmWindowsPreservesStepAndRamps() throws {
+        for rotated in [false, true] {
+            let w = rotated ? 25 : 9, h = rotated ? 9 : 25
+            var mask = [UInt8](repeating: 0, count: w * h)
+            var source = [UInt8](repeating: 255, count: w * h * 4)
+            var ramp = source
+            for i in mask.indices {
+                let x = i % w, y = i / w
+                let u = rotated ? y : x, v = rotated ? x : y
+                source[4*i] = v < 12 ? 15 : 255
+                ramp[4*i] = UInt8(30 + 3*u + 7*v)
+                if x > 0 && x < w-1 && y > 0 && y < h-1 { mask[i] = 255 }
+            }
+            func solve(_ pixels: [UInt8]) throws -> [UInt8] {
+                try XCTUnwrap(SmoothRepair.patch(pixels, mask: mask, width: w, height: h, followEdge: true))
+            }
+            var cut = source
+            for i in mask.indices where mask[i] > 0 {
+                for c in 0..<4 { cut[4*i+c] = 0 }
+            }
+            let patch = try solve(cut)
+            XCTAssertEqual(try solve(source), patch)
+            let plane = try solve(ramp)
+            for i in mask.indices {
+                XCTAssertEqual(patch[4*i+3], mask[i])
+                for c in 0..<4 {
+                    if mask[i] == 0 {
+                        XCTAssertEqual(patch[4*i+c], 0)
+                        XCTAssertEqual(plane[4*i+c], 0)
+                    } else {
+                        XCTAssertLessThanOrEqual(abs(Int(plane[4*i+c]) - Int(ramp[4*i+c])), 1)
+                    }
+                }
+            }
+            let before = rotated ? 4*w + 11 : 11*w + 4
+            let after = before + (rotated ? 1 : w)
+            XCTAssertLessThan(patch[4*before], 48)
+            XCTAssertGreaterThan(patch[4*after], 222)
+        }
+    }
 }
