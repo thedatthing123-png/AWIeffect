@@ -93,6 +93,8 @@ enum ImportedEffectRenderers {
     // Entries are exact source IDs, with source defaults and units. Shared GPU
     // primitives are independent of the AWI effect browser and its defaults.
     private static let aeDefinitions: [String: EffectDefinition] = [
+        "ADBE Ramp": sourceRamp,
+        "ADBE Block Dissolve": sourceBlockDissolve,
         "ADBE Motion Blur": sourceDirectionalBlur,
         "BCC3Directional Blur": sourceBCCDirection,
         "PEDG": sourceDeepGlow,

@@ -2,6 +2,56 @@ import Foundation
 import Metal
 
 extension ImportedEffectRenderers {
+    static let sourceRamp = EffectDefinition(
+        id: afterEffectsTypeID("ADBE Ramp"), name: "Gradient Ramp", category: .generate, aeMatchNames: [],
+        summary: "Linear or radial color interpolation between two animated source points.",
+        params: [.point("from", "Start of Ramp", Vec2(0.5, 0), ae: 1),
+                 .color("low", "Start Color", .black, ae: 2),
+                 .point("to", "End of Ramp", Vec2(0.5, 1), ae: 3),
+                 .color("high", "End Color", .white, ae: 4),
+                 .choice("shape", "Ramp Shape", ["Linear Ramp", "Radial Ramp"], 0, ae: 5),
+                 .number("scatter", "Ramp Scatter", 0, 0, 512, ae: 6),
+                 .number("original", "Blend With Original", 0, 0, 100, unit: "%", ae: 7)],
+        stage: .pixels { rampOrBlocks($0, blocks: false) })
+
+    static let sourceBlockDissolve = EffectDefinition(
+        id: afterEffectsTypeID("ADBE Block Dissolve"), name: "Block Dissolve", category: .transition, aeMatchNames: [],
+        summary: "Remove fixed cells in a stable order. Feather controls how quickly each cell disappears.",
+        params: [.number("progress", "Transition Completion", 0, 0, 100, unit: "%", ae: 1),
+                 .number("width", "Block Width", 1, 1, 1024, unit: "px", ae: 2),
+                 .number("height", "Block Height", 1, 1, 1024, unit: "px", ae: 3),
+                 .number("feather", "Feather", 0, 0, 100, unit: "%", ae: 4)],
+        stage: .pixels { rampOrBlocks($0, blocks: true) })
+
+    private static func rampOrBlocks(_ ctx: EffectContext, blocks: Bool) -> MTLTexture {
+        let e = ctx.effect
+        guard e.imported?.support != .unavailable else { return ctx.input }
+        var p = EffectParams()
+        p.c = EffectRegistry.layerRect(ctx)
+        if let origin = ctx.layerPixelOrigin { p.c.x = Float(origin.x); p.c.y = Float(origin.y) }
+        if blocks {
+            let fraction = min(1, max(0, ctx.num("progress") / 100))
+            if fraction == 0 { return ctx.input }
+            p.i.x = 1
+            p.a = SIMD4(Float(fraction), Float(max(1, ctx.num("width"))), Float(max(1, ctx.num("height"))),
+                        Float(min(1, max(0, ctx.num("feather") / 100))))
+            p.b.x = Float(ctx.unit)
+        } else {
+            let blend = min(1, max(0, ctx.num("original") / 100))
+            if blend >= 1 { return ctx.input }
+            let start = e.point("from", ctx.time), end = e.point("to", ctx.time)
+            p.a = SIMD4(Float(start.x), Float(start.y), Float(end.x), Float(end.y))
+            p.b = e.color("low", ctx.time).simd
+            p.b.w = Float(min(512, max(0, ctx.num("scatter"))) * ctx.unit)
+            p.d = e.color("high", ctx.time).simd
+            p.d.w = Float(blend)
+            p.i.y = e.choice("shape") == 1 ? 1 : 0
+        }
+        let output = ctx.temp()
+        ctx.gpu.run("fxSourceRampAndBlocks", ctx.cb, textures: [ctx.input, output], params: p, grid: output)
+        return output
+    }
+
     // These two angle conventions differ by a quarter turn. Keep their
     // separate source IDs and control spaces even when pasted into native work.
     static let sourceDirectionalBlur = EffectDefinition(

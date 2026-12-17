@@ -616,6 +616,53 @@ final class AEPImportTests: XCTestCase {
         })
     }
 
+    func testGradientAndBlocksUseSourceScaleAndRetainArtworkCoverage() throws {
+        // effect_param_defaults.aep and its AE property dump pair a normalized
+        // start position with (100,200) on a 1920 by 1080 source.
+        var data = Data(count: 40)
+        for (i, value) in [100.0 / 1920, 200.0 / 1080].enumerated() {
+            withUnsafeBytes(of: value.bitPattern.bigEndian) { data.replaceSubrange(i*8..<(i*8 + 8), with: $0) }
+        }
+        var header = Data(count: 124)
+        header[3] = 2
+        let child = RIFXChunk(id: "LIST", listType: "tdbs", data: Data(), children: [
+            RIFXChunk(id: "tdb4", listType: nil, data: header, children: []),
+            RIFXChunk(id: "cdat", listType: nil, data: data, children: [])])
+        let property = AEProp(matchName: "ADBE Ramp-0001", kind: .value(child))
+        let group = AEProp(matchName: "ADBE Ramp", kind: .group([property]))
+        var report = ImportReport()
+        let ramp = AEPImporter.importEffect(group, timebase: 24, layerStart: 0, layer: "Ramp", report: &report)
+        XCTAssertEqual(ramp.point("from", 0).x * 1920, 100, accuracy: 1e-6)
+        XCTAssertEqual(ramp.point("from", 0).y * 1080, 200, accuracy: 1e-6)
+        XCTAssertEqual(ramp.point("to", 0), Vec2(0.5, 1))
+
+        let renderer = try XCTUnwrap(Renderer.shared)
+        var project = Project.new(name: "Mask", width: 80, height: 80, fps: 30, duration: 1,
+                                  background: RGBA(0,0,0,0))
+        var dot = project.makeLayer(name: "Circle", content: .shape(.ellipse), size: Vec2(60,60))
+        dot.fill = Animated(.white)
+        func pixels(_ fx: [EffectInstance], _ time: Double = 0) throws -> [UInt8] {
+            dot.effects = fx
+            project.layers = [dot]
+            return try XCTUnwrap(renderer.renderPixels(project: project, time: time, preserveAlpha: true,
+                                                        mediaURL: { URL(fileURLWithPath: $0) })).rgba
+        }
+        let result = try pixels([ramp])
+        XCTAssertEqual(result[(13 * 80 + 13) * 4 + 3], 0)
+        XCTAssertGreaterThan(result[(60 * 80 + 40) * 4], result[(20 * 80 + 40) * 4])
+        var blocks = ImportedEffectRenderers.sourceBlockDissolve.makeInstance()
+        blocks.params["width"] = .number(Animated(5))
+        blocks.params["height"] = .number(Animated(3))
+        XCTAssertEqual(try pixels([ramp, blocks]), result)
+        blocks.params["progress"] = .number(Animated(45))
+        let mid = try pixels([ramp, blocks])
+        XCTAssertEqual(try pixels([ramp, blocks], 0.5), mid)
+        let alpha = stride(from: 3, to: mid.count, by: 4).filter { mid[$0] > 128 }.count
+        XCTAssertTrue((800...2150).contains(alpha))
+        blocks.params["progress"] = .number(Animated(100))
+        XCTAssertTrue(try pixels([ramp, blocks]).allSatisfy { $0 == 0 })
+    }
+
     func testSourceStreakAxesAndGlowCoverage() throws {
         guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
         var project = Project.new(name: "Optics", width: 96, height: 96, fps: 30, duration: 1,

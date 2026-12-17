@@ -66,3 +66,41 @@ kernel void fxSourceScatter(texture2d<half, access::sample> src [[texture(0)]],
     }
     dst.write(half4(result), gid);
 }
+
+static float aeCellOrder(float2 cell) {
+    uint2 key = as_type<uint2>(int2(clamp(cell, -1.0e8f, 1.0e8f)));
+    uint h = (key.x * 0x9e3779b9u) ^ (key.y * 0x85ebca6bu) ^ 0x68bc21ebu;
+    h = (h ^ (h >> 16)) * 0x7feb352du;
+    h = (h ^ (h >> 15)) * 0x846ca68bu;
+    return float((h ^ (h >> 16)) >> 8) / 16777216.0f;
+}
+
+kernel void fxSourceRampAndBlocks(texture2d<half, access::read> src [[texture(0)]],
+                                  texture2d<half, access::write> dst [[texture(1)]],
+                                  constant EffectParams& p [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    float4 pixel = float4(src.read(gid));
+    float2 xy = float2(gid) + 0.5f - p.c.xy;
+    if (p.i.x == 1u) {
+        // Integrate four subpixel cells on low-quality previews. Do not vary
+        // the cell order with time, padding or the preview resolution.
+        float2 spacing = max(p.a.yz * p.b.x, 0.0001f);
+        float coverage = 0.0f;
+        for (uint i = 0; i < 4; ++i) {
+            float2 offset = (float2(i & 1u, i >> 1) - 0.5f) * 0.5f;
+            float rank = aeCellOrder(floor((xy + offset) / spacing));
+            float t = p.a.x * (1.0f + p.a.w) - p.a.w;
+            coverage += p.a.w > 1.0e-5f ? smoothstep(t, t + p.a.w, rank) : step(p.a.x, rank);
+        }
+        dst.write(half4(pixel * (0.25f * coverage)), gid);
+        return;
+    }
+    float2 from = p.a.xy * p.c.zw;
+    float2 axis = (p.a.zw - p.a.xy) * p.c.zw;
+    float extent = max(length(axis), 0.0001f);
+    float distanceAlong = p.i.y == 1u ? length(xy - from) : dot(xy - from, axis / extent);
+    float dither = p.b.w * (aeCellOrder(floor(xy)) - 0.5f);
+    float t = saturate((distanceAlong + dither) / extent);
+    float3 color = mix(p.b.rgb, p.d.rgb, t);
+    dst.write(half4(mix(color * pixel.a, pixel.rgb, p.d.w), pixel.a), gid);
+}
