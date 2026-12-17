@@ -1153,6 +1153,19 @@ final class AEPImportTests: XCTestCase {
         var cam = p.makeLayer(name: "Camera", content: .camera, size: Vec2(1,1))
         cam.is3D = true
         cam.camera = CameraOptions()
+        cam.transform.position = Animated(Vec2(200,100))
+        cam.transform.positionZ = Animated(-1500)
+        cam.camera?.pointOfInterest = Animated(Vec2(900,600))
+        p.layers = [card, cam]
+        // The fixture logs default projection of the pose facing the custom eye.
+        // Render through the active camera separately when composing the shot.
+        let facing = Renderer.resolveParenting(p, time: 0)
+        let check = Renderer.layerHomography(facing.layers[0], camera: lens, time: 0, renderScale: 1)
+        let left = check * SIMD3<Double>(-50,-50,1), right = check * SIMD3<Double>(50,0,1)
+        XCTAssertEqual(left.x / left.z, 395.79144, accuracy: 0.001)
+        XCTAssertEqual(left.y / left.z, 271.63324, accuracy: 0.001)
+        XCTAssertEqual(right.x / right.z, 484.29337, accuracy: 0.001)
+        XCTAssertEqual(right.y / right.z, 316.28827, accuracy: 0.001)
         cam.parentID = root.id
         cam.transform.position = Animated(Vec2(50,40))
         cam.transform.positionZ = Animated(-400)
