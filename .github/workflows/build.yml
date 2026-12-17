@@ -96,6 +96,16 @@ jobs:
         if: inputs.validation == 'segmentation' || inputs.validation == 'all' || inputs.validation == ''
         run: python3 scripts/prepare_prompt_benchmark.py
 
+      - name: Reuse pinned offline overlay decoder
+        if: inputs.validation != 'quick'
+        uses: actions/cache@v4
+        with:
+          path: build/overlay-codec/iphonesimulator
+          key: overlay-iphonesimulator-${{ runner.arch }}-26.6-${{ hashFiles('scripts/prepare_overlay_codec.py', 'scripts/overlay_codec/*') }}
+      - name: Prepare offline AVI and WMV reader
+        if: inputs.validation != 'quick'
+        run: python3 scripts/prepare_overlay_codec.py iphonesimulator
+
       - name: Generate project
         run: xcodegen generate
 
@@ -124,7 +134,7 @@ jobs:
           if [[ "${{ inputs.live_overlay && inputs.validation == 'editor' }}" == "true" ]]; then
             opt_in+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) AWI_LIVE_OVERLAY')
           fi
-          xcodebuild build-for-testing -jobs 2 "${opt_in[@]}" \
+          xcodebuild build-for-testing -jobs 2 ARCHS="$(uname -m)" "${opt_in[@]}" \
             -project AWIeffect.xcodeproj -scheme AWIeffect \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build/TestBuild CODE_SIGNING_ALLOWED=NO 2>&1 | tee compile.log
@@ -280,6 +290,14 @@ jobs:
 
       - name: Prepare on-device subject and part selection
         run: python3 scripts/prepare_mobile_subject.py
+
+      - name: Reuse pinned offline overlay decoder
+        uses: actions/cache@v4
+        with:
+          path: build/overlay-codec/iphoneos
+          key: overlay-iphoneos-${{ runner.arch }}-26.6-${{ hashFiles('scripts/prepare_overlay_codec.py', 'scripts/overlay_codec/*') }}
+      - name: Prepare offline AVI and WMV reader
+        run: python3 scripts/prepare_overlay_codec.py iphoneos
 
       - name: Generate project
         run: xcodegen generate

@@ -5,6 +5,71 @@ import ImageIO
 
 final class OverlayLibraryTests: XCTestCase {
     #if AWI_LIVE_OVERLAY && targetEnvironment(simulator)
+    private func verifyLegacyClip(_ url: URL, in library: URL, originalBytes: Int) async throws {
+        XCTAssertTrue(UserLibrary.needsOverlayConversion(url, in: library))
+        let mp4 = library.appendingPathComponent(UUID().uuidString + ".mp4")
+        defer { try? FileManager.default.removeItem(at: mp4) }
+        let frames: Int, width: Int, sample: Int, x: Int, y: Int
+        let period: Double
+        // Frame counts and asymmetric bright regions measured on the source with
+        // ffprobe + area averages. ASF advertises twice the true picture rate.
+        switch originalBytes {
+        case 1_614_506:  (frames, width, sample, x, y, period) = (150, 1280, 85, 2, 12, 1.0/30)
+        case 17_786_287: (frames, width, sample, x, y, period) = (1551, 1280, 122, 8, 15, 1.0/25)
+        case 118_203_160: (frames, width, sample, x, y, period) = (19, 1920, 18, 6, 15, 1.0/30)
+        case 199_074_080: (frames, width, sample, x, y, period) = (32, 1920, 15, 1, 13, 1001.0/24000)
+        default: throw UserLibrary.Failure.unexpectedPack
+        }
+        let poster = try XCTUnwrap(LegacyOverlay.poster(url))
+        XCTAssertLessThanOrEqual(poster.width, 320)
+        try await LegacyOverlay.convert(url, to: mp4)
+        let asset = AVURLAsset(url: mp4)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        let track = try XCTUnwrap(tracks.first)
+        let duration = try await asset.load(.duration)
+        XCTAssertEqual(duration.seconds, Double(frames) * period, accuracy: 0.002)
+        let size = try await track.load(.naturalSize)
+        XCTAssertEqual(size, CGSize(width: width, height: width * 9 / 16))
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+        ])
+        guard reader.canAdd(output) else { throw UserLibrary.Failure.unreadableMedia }
+        reader.add(output)
+        XCTAssertTrue(reader.startReading())
+        var n = 0
+        while let frame = output.copyNextSampleBuffer() {
+            XCTAssertEqual(CMSampleBufferGetPresentationTimeStamp(frame).seconds, Double(n) * period, accuracy: 0.002)
+            if n == sample {
+                let image = try XCTUnwrap(CMSampleBufferGetImageBuffer(frame))
+                guard CVPixelBufferLockBaseAddress(image, .readOnly) == kCVReturnSuccess else {
+                    throw UserLibrary.Failure.unreadableMedia
+                }
+                defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+                let bytes = try XCTUnwrap(CVPixelBufferGetBaseAddress(image)).assumingMemoryBound(to: UInt8.self)
+                let w = CVPixelBufferGetWidth(image), h = CVPixelBufferGetHeight(image)
+                let stride = CVPixelBufferGetBytesPerRow(image)
+                func level(_ row: Int) -> Double {
+                    var total: Double = 0
+                    var count = 0
+                    for j in (row*h/16)..<((row+1)*h/16) {
+                        for i in (x*w/16)..<((x+1)*w/16) {
+                            let p = bytes.advanced(by: j*stride + i*4)
+                            total += 0.0722*Double(p[0]) + 0.7152*Double(p[1]) + 0.2126*Double(p[2])
+                            count += 1
+                        }
+                    }
+                    return total / Double(count)
+                }
+                XCTAssertGreaterThan(level(y), level(15-y) + 20, "Vertical orientation of \(originalBytes)")
+            }
+            n += 1
+        }
+        XCTAssertEqual(reader.status, .completed)
+        XCTAssertEqual(n, frames)
+        print("OVERLAY_CONVERT bytes=\(originalBytes) frames=\(n) duration=\(duration.seconds)")
+    }
+
     // Explicit workflow opt-in. No footage is ever included in review artifacts.
     private func verifyDriveDelivery() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -43,6 +108,7 @@ final class OverlayLibraryTests: XCTestCase {
         XCTAssertEqual(library.items.count, 181)
         XCTAssertEqual(Set(library.items.compactMap(\.folder)), Set(folders.map(\.id)))
         var bytes: Int64 = 0
+        var converted = 0
         var unsupported: [String: Int] = [:]
         var extensions: [String: Int] = [:]
         for item in library.items {
@@ -50,7 +116,10 @@ final class OverlayLibraryTests: XCTestCase {
             extensions[ext, default: 0] += 1
             let size = try item.url.resourceValues(forKeys: [.fileSizeKey]).fileSize
             bytes += Int64(try XCTUnwrap(size))
-            if UserLibrary.isVideo(item.url) {
+            if ["avi", "wmv"].contains(ext) {
+                try await verifyLegacyClip(item.url, in: root, originalBytes: try XCTUnwrap(size))
+                converted += 1
+            } else if UserLibrary.isVideo(item.url) {
                 let asset = AVURLAsset(url: item.url)
                 if (try? await asset.loadTracks(withMediaType: .video).first) == nil {
                     unsupported[ext, default: 0] += 1
@@ -63,10 +132,33 @@ final class OverlayLibraryTests: XCTestCase {
             }
         }
         XCTAssertEqual(bytes, cache.installedBytes)
+        XCTAssertEqual(converted, 4)
+        XCTAssertTrue(unsupported.isEmpty, "Unable to open overlays: \(unsupported)")
         try FileManager.default.removeItem(at: base)
         print("OVERLAY_REVIEW resumed=\(saved) installed=\(bytes) formats=\(extensions) unreadableTracksOrImages=\(unsupported)")
     }
     #endif
+
+    func testDamagedLegacyFilesDoNotPublishAnEmptyVideoOrOverwriteMedia() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let pack = root.appendingPathComponent(".awi-molob-2434113483")
+        try FileManager.default.createDirectory(at: pack, withIntermediateDirectories: true)
+        let url = pack.appendingPathComponent(UUID().uuidString + ".avi")
+        let output = root.appendingPathComponent("out.mp4")
+        let sample = Data([1, 2, 3, 4])
+        try sample.write(to: url)
+        XCTAssertTrue(UserLibrary.needsOverlayConversion(url, in: root))
+        XCTAssertFalse(UserLibrary.needsOverlayConversion(root.appendingPathComponent(url.lastPathComponent), in: root))
+        XCTAssertFalse(UserLibrary.needsOverlayConversion(pack.appendingPathComponent("clip.wmv"), in: root))
+        XCTAssertNil(LegacyOverlay.poster(url))
+        do { try await LegacyOverlay.convert(url, to: output); XCTFail("Truncated AVI was accepted") } catch { }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+        try sample.write(to: output)
+        do { try await LegacyOverlay.convert(url, to: output); XCTFail("Existing media was replaced") } catch { }
+        XCTAssertEqual(try Data(contentsOf: output), sample)
+        XCTAssertEqual(try Data(contentsOf: url), sample)
+    }
 
     func testLibrarySearchUsesNestedFoldersWordsAndFormatsWithoutCrossingShelves() throws {
         let pack = UserLibrary.Folder(name: "Pack")

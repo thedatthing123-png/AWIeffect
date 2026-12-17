@@ -29,3 +29,12 @@ On a phone, verify a complete install, app suspension and termination during tra
 ## Hosted simulator delivery check
 
 Choose the editor scope and enable `live_overlay` to include the real archive in OverlayLibraryTests. This is off by default. It interrupts after 4 MiB, opens a fresh session, verifies every ZIP entry during extraction and reopens all four folders. Look for `OVERLAY_REVIEW` in the core test log. The format breakdown reports track and image discovery. Discovery alone cannot guarantee playback of every codec. Only the temporary simulator holds the ZIP and media, which the test removes before returning.
+
+
+## Legacy pack originals
+
+The [first live delivery check](https://github.com/thedatthing123-png/AWIeffect/actions/runs/50008770776/job/154162286962) resumed from 4,276,215 bytes. It recovered all 181 originals in four folders (2,833,277,560 bytes). AVFoundation and ImageIO identified 177. Two raw AVI files and two VC-1 WMV files had no native video track.
+
+The reader opens only the matching silent clips in the installed collection. Selecting one creates a project-local H.264 copy. Closing the panel or choosing Cancel stops conversion. The original remains in the library. The AVI clips contain 19 frames at 30 fps and 32 at 24000/1001 fps. The WMVs carry 150 pictures at 30 fps and 1,551 at 25 fps, despite headers suggesting twice that rate. The live check decodes the MP4s, verifies every timestamp, compares asymmetric bright areas for orientation, and checks the originals still account for the complete pack. No media enters the repository.
+
+For a local Apple build, run `python3 scripts/prepare_overlay_codec.py iphonesimulator` or `python3 scripts/prepare_overlay_codec.py iphoneos` before XcodeGen. Use the host architecture for simulator builds. Delete the SDK's build/overlay-codec subfolder before rebuilding the decoder after source changes. CI caches by source, architecture, SDK and Xcode version. The script builds the [unmodified FFmpeg 9.1 source](https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz) with only local custom I/O, two demuxers and two video decoders. The bridge and build flags are in scripts/overlay_codec and scripts/prepare_overlay_codec.py. The original LGPL text ships as a resource. The project can be rebuilt against a modified library using the same interface.

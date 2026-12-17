@@ -1,0 +1,4 @@
+module OverlayCodec {
+    header "OverlayCodec.h"
+    export *
+}

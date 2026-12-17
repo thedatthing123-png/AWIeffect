@@ -16,6 +16,8 @@ struct MyLibrarySection: View {
     @State private var confirmDiscard = false
     @State private var importing = false
     @State private var adding = false
+    @State private var conversion: Task<Void, Never>?
+    @State private var convertingName: String?
     @State private var error: String?
     @State private var draft = ""
     @State private var naming: NameAction?
@@ -62,6 +64,14 @@ struct MyLibrarySection: View {
                         .frame(minWidth: 44, minHeight: 44)
                 }
                 .onAppear { searchFocused = true }
+            }
+            if let convertingName {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Preparing \(convertingName) for playback…").font(.caption).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Button("Cancel") { conversion?.cancel() }.frame(minHeight: 44)
+                }
             }
             if sounds { soundControls }
             else if let status = pack.status {
@@ -159,7 +169,7 @@ struct MyLibrarySection: View {
         } message: {
             Text("The temporary ZIP will be removed. Your library and projects stay intact.")
         }
-        .onDisappear { audition.stop(); placement?.cancel() }
+        .onDisappear { audition.stop(); placement?.cancel(); conversion?.cancel() }
         .onChange(of: location) { _, _ in audition.stop(); search = "" }
         .onChange(of: search) { _, _ in if audition.active != nil { audition.stop() } }
         .onChange(of: state.currentTime) { _, t in if let start = audition.playhead, start != t { audition.stop() } }
@@ -393,9 +403,11 @@ struct MyLibrarySection: View {
     private func add(_ item: UserLibrary.Item, asOverlay: Bool) {
         guard !adding else { return }
         adding = true
-        Task {
-            defer { adding = false }
+        if UserLibrary.needsOverlayConversion(item.url) { convertingName = item.name }
+        conversion = Task {
+            defer { adding = false; convertingName = nil; conversion = nil }
             do { try await state.addLibraryMedia(item, asOverlay: asOverlay) }
+            catch is CancellationError { }
             catch { self.error = error.localizedDescription }
         }
     }
@@ -485,6 +497,7 @@ actor LibraryPosters {
     }
 
     private static func decode(_ url: URL) async -> CGImage? {
+        if UserLibrary.needsOverlayConversion(url) { return LegacyOverlay.poster(url) }
         if UserLibrary.isVideo(url) {
             let asset = AVURLAsset(url: url)
             guard let track = try? await asset.loadTracks(withMediaType: .video).first,
@@ -519,12 +532,24 @@ extension EditorState {
         let destinationFolder = store.mediaFolder(for: rootProject.id)
         let projectID = project.id
         let time = currentTime
-        let name = UUID().uuidString + "." + source.pathExtension
+        let legacy = UserLibrary.needsOverlayConversion(source)
+        let name = UUID().uuidString + "." + (legacy ? "mp4" : source.pathExtension)
         let destination = destinationFolder.appendingPathComponent(name)
-        let media = try await Task.detached(priority: .userInitiated) { () -> (LayerContent, Vec2, Double?) in
+        let preparation = Task.detached(priority: .userInitiated) { () -> (LayerContent, Vec2, Double?) in
+            var converted = false
+            var complete = false
+            defer {
+                if converted && !complete { try? FileManager.default.removeItem(at: destination) }
+            }
+            if legacy {
+                try FileManager.default.createDirectory(at: destinationFolder, withIntermediateDirectories: true)
+                try await LegacyOverlay.convert(source, to: destination)
+                converted = true
+            }
+            try Task.checkCancellation()
             let result: (LayerContent, Vec2, Double?)
             if UserLibrary.isVideo(source) {
-                let asset = AVURLAsset(url: source)
+                let asset = AVURLAsset(url: legacy ? destination : source)
                 guard let track = try await asset.loadTracks(withMediaType: .video).first else {
                     throw UserLibrary.Failure.unreadableMedia
                 }
@@ -547,10 +572,16 @@ extension EditorState {
                           Vec2(Double(width), Double(height)), nil)
             }
             try FileManager.default.createDirectory(at: destinationFolder, withIntermediateDirectories: true)
-            do { try FileManager.default.copyItem(at: source, to: destination) }
-            catch { try? FileManager.default.removeItem(at: destination); throw error }
+            if !converted {
+                do { try FileManager.default.copyItem(at: source, to: destination) }
+                catch { try? FileManager.default.removeItem(at: destination); throw error }
+            }
+            complete = true
             return result
-        }.value
+        }
+        let media = try await withTaskCancellationHandler {
+            try await preparation.value
+        } onCancel: { preparation.cancel() }
         guard project.id == projectID, !Task.isCancelled else {
             try? FileManager.default.removeItem(at: destination)
             return

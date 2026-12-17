@@ -83,6 +83,13 @@ enum UserLibrary {
         fm.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("MyLibrary", isDirectory: true)
     }
 
+    static func needsOverlayConversion(_ url: URL, in root: URL = folder) -> Bool {
+        guard ["avi", "wmv"].contains(url.pathExtension.lowercased()),
+              UUID(uuidString: url.deletingPathExtension().lastPathComponent) != nil else { return false }
+        return url.deletingLastPathComponent().standardizedFileURL.path ==
+            packDirectory(in: root).standardizedFileURL.path
+    }
+
     private static func packDirectory(in root: URL) -> URL {
         root.appendingPathComponent(".awi-molob-2434113483", isDirectory: true)
     }
