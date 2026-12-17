@@ -752,7 +752,7 @@ struct EffectsPanel: View {
                 let shown = EffectStackR4.resolved(e, at: state.currentTime) ?? e
                 ForEach(def.params.filter { pd in
                     guard def.id != EffectRegistry.grade.id else { return false }
-                    if def.id == LandmarkMorph.id && (pd.id.hasPrefix("from") || pd.id.hasPrefix("to")) { return false }
+                    if def.id == LandmarkMorph.id && LandmarkMorph.isPairControl(pd.id) { return false }
                     if def.id == "awi.ignition", pd.id == "protectSource" { return shown.choice("fuel") == 0 }
                     if def.id == "awi.edgeCurrent", (pd.id == "spill" || pd.id == "halo") { return shown.bool("filament") }
                     if def.id == "awi.impactGlass" { return EffectRegistry.glassControlVisible(pd.id, in: shown) }

@@ -22,16 +22,25 @@ kernel void fxLandmarkMorph(texture2d<float, access::sample> source [[texture(0)
     float fringe = reach / max(1.f, edge);
     float weight = 1.f + p.a.w * fringe * fringe * fringe * fringe;
     float sum = 0.f, variance = 0.f;
+    float timeOffset = 0.f;
+    const bool regional = p.i.z != 0;
     float2 mean = 0.f;
     float4 offset = 0.f, covariance = 0.f;
     for (uint i = 0; i < min(p.i.x, 8u); ++i) {
         float4 ab = pairs[i];
         float2 d = ab.zw - ab.xy;
-        float2 mid = mix(ab.xy, ab.zw, p.a.x) +
-                     float2(-d.y, d.x) * (p.a.z * 2.f * p.a.x * (1.f - p.a.x));
+        float pinTime = regional ? pairs[p.i.x + i].x : p.a.x;
+        float2 mid = mix(ab.xy, ab.zw, pinTime) +
+                     float2(-d.y, d.x) * (p.a.z * 2.f * pinTime * (1.f - pinTime));
         float2 relative = mid - xy;
         float w = reach * reach / (dot(relative, relative) + 0.0625f);
         w *= w;
+        if (regional) {
+            // A circular feather travels with the feature. Neighboring
+            // landmarks share influence instead of creating a hard seam.
+            float r2 = dot(relative, relative) * pairs[p.i.x + i].y;
+            timeOffset += w * (pinTime - p.a.x) * (1.f - smoothstep(0.f, 1.f, r2));
+        }
         // Weighted online covariance. Subtracting large sums of squares is
         // unstable within a fraction of a pixel of a pin, especially at 4K.
         float2 delta = relative - mean;
@@ -68,5 +77,11 @@ kernel void fxLandmarkMorph(texture2d<float, access::sample> source [[texture(0)
         b = target.sample(clearEdge, coords.zw);
     }
     // Both inputs are already premultiplied. Preserve coverage at fine edges.
-    result.write(mix(a, b, p.a.y), gid);
+    float blend = p.a.y;
+    if (regional) {
+        float local = p.a.x + timeOffset / (sum + weight);
+        float v = saturate((local - p.c.z) * p.c.w);
+        blend = v * v * (3.f - 2.f * v);
+    }
+    result.write(mix(a, b, blend), gid);
 }

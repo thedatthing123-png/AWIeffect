@@ -101,9 +101,12 @@ struct MorphLandmarks: View {
             }
             MorphPairBar(count: count, selected: $selected)
             let index = min(count - 1, selected)
-            ForEach(LandmarkMorph.definition.params.filter { $0.id == "from\(index)" || $0.id == "to\(index)" }) { parameter in
+            let keys = ["from", "to", "lead", "radius"].map { $0 + String(index) }
+            ForEach(LandmarkMorph.definition.params.filter { keys.contains($0.id) }) { parameter in
                 ParamRow(state: state, effect: effect, def: parameter)
             }
+            Text("Positive Lead moves this feature earlier. Negative moves it later. Radius controls the local blend. Zero uses Reach.")
+                .font(.caption).foregroundStyle(Theme.textDim)
         }
         .onChange(of: count) { _, n in selected = min(selected, n - 1) }
         .sheet(isPresented: $showing) {

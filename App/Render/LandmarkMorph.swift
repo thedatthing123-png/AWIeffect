@@ -41,6 +41,18 @@ enum LandmarkMorph {
         return target
     }
 
+    /// Move the halfway point while keeping both endpoints and monotone travel.
+    /// A positive lead brings a feature forward, a negative one delays it.
+    static func localProgress(_ t: Double, lead: Double) -> Double {
+        let u = min(1, max(0, t))
+        guard lead.isFinite, lead != 0 else { return u }
+        return u / (u + (1 - u) * exp2(-0.03 * min(100, max(-100, lead))))
+    }
+
+    static func isPairControl(_ key: String) -> Bool {
+        ["from", "to", "lead", "radius"].contains { key.hasPrefix($0) }
+    }
+
     private static func parameters() -> [ParamDef] {
         var p: [ParamDef] = [
             .number("progress", "Progress", 50, 0, 100, unit: "%"),
@@ -56,6 +68,8 @@ enum LandmarkMorph {
         for (i, uv) in initial.enumerated() {
             p.append(.point("from\(i)", "From \(i+1)", uv))
             p.append(.point("to\(i)", "To \(i+1)", uv))
+            p.append(.number("lead\(i)", "Lead \(i+1)", 0, -100, 100, unit: "%"))
+            p.append(.number("radius\(i)", "Radius \(i+1)", 0, 0, 150, unit: "%"))
         }
         return p
     }
@@ -79,6 +93,17 @@ enum LandmarkMorph {
                 let a = point(i, target: false), b = point(i, target: true)
                 pins.append(SIMD4(a.x, a.y, b.x, b.y))
             }
+            // Keep the existing pair layout for untimed projects. Timed
+            // pairs use a second block in the same small Metal constant buffer.
+            if (0..<n).contains(where: { ctx.effect.number("lead" + String($0), ctx.time) != 0 }) {
+                for i in 0..<n {
+                    let local = localProgress(t, lead: ctx.num("lead" + String(i)))
+                    let radius = ctx.num("radius" + String(i))
+                    let span = radius > 0 ? radius : ctx.num("influence")
+                    let pixels = max(1, min(size.x, size.y) * span * 0.01)
+                    pins.append(SIMD4(Float(local), Float(1 / (pixels * pixels)), 0, 0))
+                }
+            }
             let center = ctx.num("bias") * 0.01
             let half = ctx.num("blend") * 0.005
             let start = max(0, center - half), end = min(1, center + half)
@@ -88,6 +113,9 @@ enum LandmarkMorph {
             p.b = SIMD4(Float(origin.x), Float(origin.y), Float(size.x), Float(size.y))
             p.c.x = Float(max(1, min(size.x, size.y) * ctx.num("influence") * 0.01))
             p.c.y = Float(ctx.num("fit") * 0.01)
+            p.c.z = Float(start)
+            p.c.w = Float(1 / max(0.001, end - start))
+            p.i.z = pins.count > n ? 1 : 0
             p.i.x = UInt32(n)
             p.i.y = ctx.effect.choice("extend") == 1 ? 1 : 0
             let out = ctx.temp()

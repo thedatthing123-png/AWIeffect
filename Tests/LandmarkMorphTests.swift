@@ -91,6 +91,61 @@ final class LandmarkMorphTests: XCTestCase {
         XCTAssertEqual(editor.selectedLayer?.effects.first?.point("from0", 1), c)
     }
 
+    func testRegionalTimingEndpointsAndMonotonicity() {
+        for lead in stride(from: -100.0, through: 100.0, by: 10) {
+            let times = (0...100).map { LandmarkMorph.localProgress(Double($0) / 100, lead: lead) }
+            XCTAssertEqual(times.first, 0)
+            XCTAssertEqual(times.last, 1)
+            XCTAssertTrue(zip(times, times.dropFirst()).allSatisfy { $0 < $1 })
+            XCTAssertEqual(times[50] + LandmarkMorph.localProgress(0.5, lead: -lead), 1, accuracy: 1e-10)
+        }
+    }
+
+    func testIndependentLandmarkTimingIsLocalReversibleAndOptional() throws {
+        let r = try renderer()
+        var project = Project.new(name: "Regional blend", width: 160, height: 100, fps: 60, duration: 2, background: .black)
+        var source = project.makeLayer(name: "Ink", content: .solid, size: Vec2(160, 100))
+        source.fill = Animated(.black)
+        var target = project.makeLayer(name: "Paper", content: .solid, size: Vec2(160, 100))
+        target.fill = Animated(.white)
+        target.isVisible = false
+        var e = LandmarkMorph.definition.makeInstance()
+        e.text = ["layer": target.id.uuidString]
+        e.params["pairs"] = .choice(1)
+        for i in 0...1 {
+            let at = Vec2(i == 0 ? 0.25 : 0.75, 0.5)
+            e.params["from\(i)"] = .point(Animated(at))
+            e.params["to\(i)"] = .point(Animated(at))
+            e.params["radius\(i)"] = .number(Animated(20))
+        }
+        func row(_ effect: EffectInstance) throws -> [Int] {
+            source.effects = [effect]
+            project.layers = [source, target]
+            let roundTrip = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(project))
+            let pixels = try XCTUnwrap(r.renderPixels(project: roundTrip, time: 0.5,
+                                                      mediaURL: { URL(fileURLWithPath: $0) }))
+            return (0..<160).map { Int(pixels.rgba[(50 * 160 + $0) * 4]) }
+        }
+        let base = try row(e)
+        e.params["lead0"] = .number(Animated(80))
+        e.params["lead1"] = .number(Animated(-80))
+        let mixed = try row(e)
+        XCTAssertGreaterThan(mixed[40], base[40] + 25)
+        XCTAssertLessThan(mixed[120], base[120] - 25)
+        XCTAssertEqual(mixed[80], base[80], accuracy: 1)
+        e.params["radius0"] = .number(Animated(5))
+        let narrow = try row(e)
+        XCTAssertGreaterThan(mixed[50], narrow[50] + 15)
+        e.params["progress"] = .number(Animated(100))
+        XCTAssertGreaterThan(try row(e).min() ?? 0, 248)
+        e.params["progress"] = .number(Animated(0))
+        XCTAssertLessThan(try row(e).max() ?? 255, 7)
+        e.params["progress"] = .number(Animated(50))
+        XCTAssertEqual(try row(e), narrow)
+        for i in 0...1 { e.params["lead\(i)"] = nil; e.params["radius\(i)"] = nil }
+        XCTAssertEqual(try row(e), base)
+    }
+
     func testExtendKeepsTransparentPaddingAndAFeatheredEdgeOnStationaryPairs() throws {
         let r = try renderer()
         let w = 128, h = 64
