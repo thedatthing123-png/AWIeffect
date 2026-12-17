@@ -90,14 +90,43 @@ kernel void fxInkBenchDescreen(texture2d<half, access::sample> src [[texture(0)]
     if (base.a <= 0.0f) { dst.write(half4(0), gid); return; }
     float2 pos = float2(gid) + 0.5f;
     float2 u = p.a.xy, v = float2(-u.y, u.x);
-    float mismatch = 0.0f;
+    float2 extent = float2(src.get_width(), src.get_height());
+    float mismatch = 0.0f, second = 0.0f;
+    float2 obstacle = float2(0);
+    int support = 0;
     for (int i = 0; i < 4; ++i) {
         float2 dir = (i < 2 ? u : v) * (i % 2 == 0 ? 1.0f : -1.0f);
-        float4 patch = float4(src.sample(inkBenchLinear, pos + dir));
+        float2 q = pos + dir;
+        if (any(q < 0.5f) || any(q > extent - 0.5f)) continue;
+        ++support;
+        float4 patch = float4(src.sample(inkBenchLinear, q));
         float3 delta = abs(inkBenchRGB(patch) - inkBenchRGB(base));
         float error = max(max(delta.r, delta.g), max(delta.b, abs(base.a - patch.a)));
-        mismatch = max(mismatch, error);
+        second = max(second, min(mismatch, error));
+        if (error > mismatch) { mismatch = error; obstacle = dir; }
     }
+    // One neighbouring cell may overlap a letter. Check the opposite
+    // half-cells on BOTH axes before treating an isolated mark as a dot.
+    // A continuous stem stays dark along its tangent.
+    float2 center = pos + 0.5f;
+    if (support == 4 && mismatch > 0.08f && second < 0.32f) {
+        float tone = inkBenchTone(base);
+        float low = 1.0f, high = -1.0f;
+        for (int i = 0; i < 4; ++i) {
+            float2 d = (i < 2 ? u : v) * (i % 2 == 0 ? 0.5f : -0.5f);
+            float delta = inkBenchTone(float4(src.sample(inkBenchLinear, pos + d))) - tone;
+            low = min(low, delta);
+            high = max(high, delta);
+        }
+        float isolated = smoothstep(0.08f, 0.32f, max(low, -high));
+        float confidence = isolated * (1.0f - smoothstep(0.08f, 0.32f, second));
+        center -= 0.5f * obstacle * confidence * saturate(1.5f * p.a.z);
+        mismatch = mix(mismatch, second, confidence);
+    }
+    // Keep the complete averaging cell in bounds rather than stretching
+    // the last sample across the missing part of a dot at a page edge.
+    float2 inset = min(0.5f * (abs(u) + abs(v)), extent * 0.5f);
+    center = clamp(center, inset, extent - inset);
     float blend = 1.0f - saturate(1.5f * p.a.z * smoothstep(0.08f, 0.32f, mismatch));
     if (blend <= 0.0f) { dst.write(half4(base), gid); return; }
     float4 sum = float4(0);
@@ -105,7 +134,7 @@ kernel void fxInkBenchDescreen(texture2d<half, access::sample> src [[texture(0)]
     float middle = 0.5f * float(grid - 1);
     for (int y = 0; y < grid; ++y) {
         for (int x = 0; x < grid; ++x) {
-            float2 q = pos + 0.5f + (u * (float(x) - middle) + v * (float(y) - middle)) / float(grid);
+            float2 q = center + (u * (float(x) - middle) + v * (float(y) - middle)) / float(grid);
             sum += float4(src.sample(inkBenchLinear, q));
         }
     }

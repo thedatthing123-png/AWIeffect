@@ -156,7 +156,24 @@ final class InkBenchTests: XCTestCase {
         for y in 24..<32 {
             for x in 24..<32 { check(read(filtered, x, y), SIMD4(0.375, 0.375, 0.375, 0.5)) }
         }
+        for x in [0, 1, 32] {
+            for y in [0, 1, 79] { check(read(filtered, x, y), SIMD4(0.375, 0.375, 0.375, 0.5)) }
+        }
         check(read(filtered, 90, 30), read(src, 90, 30))
+        let besideLetter = plate { x, y in
+            let dot = x % 8 < 4 && y % 8 < 4
+            let glyph = x >= 86
+            return (glyph || dot) ? SIMD4(0, 0, 0, 1) : SIMD4(repeating: 1)
+        }
+        let edge = try apply(e, besideLetter)
+        check(read(edge, 86, 30), read(besideLetter, 86, 30))
+        let inverse = plate { x, y in
+            let hole = x < 86 && x % 8 < 4 && y % 8 < 4
+            return hole ? SIMD4(repeating: 1) : SIMD4(0, 0, 0, 1)
+        }
+        // A paper hole one period from a letter can still be recognized.
+        let darkScreen = try apply(e, inverse)
+        check(read(darkScreen, 81, 25), SIMD4(0.25, 0.25, 0.25, 1))
         e.params["protect"] = .number(Animated(0.0))
         XCTAssertGreaterThan(read(try apply(e, src), 90, 30).x, 0.05)
         XCTAssertTrue(try apply(e, src, unit: 0.125) == src)
