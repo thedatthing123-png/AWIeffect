@@ -14,7 +14,7 @@ on:
       validation:
         description: Test scope (audit runs do not publish an IPA)
         type: choice
-        options: [all, repairs, final-repairs, audit, export, import-art, timing, stability, authoring, segmentation, motion-blur, reference-repairs, reference-controls, source-import, text-studio, text-premades, home, ui-remaster, motion-rig, spatial-light, core-polish, cinematic-rig, effect-polish, quick]
+        options: [all, editor, repairs, final-repairs, audit, export, import-art, timing, stability, authoring, segmentation, motion-blur, reference-repairs, reference-controls, source-import, text-studio, text-premades, home, ui-remaster, motion-rig, spatial-light, core-polish, cinematic-rig, effect-polish, quick]
         default: all
       package_ipa:
         description: Package an IPA after validation (disable for expansion checkpoints)

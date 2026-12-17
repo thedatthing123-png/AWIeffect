@@ -2,6 +2,7 @@
 No test is disabled to make a shard green; CI records the complete inventory.
 """
 import argparse
+from functools import lru_cache
 import json
 import re
 from pathlib import Path
@@ -100,15 +101,21 @@ def needs_final_repair_check(target, cls, method):
         return method in {'testJunctionFlaresSeeFlatCutoutCornersAndKeepEmptyInputEmpty','testDefaultsChangeRichSourceAndBlendZeroIsExact','testOldSerializedInstancesUseIdenticalParameterFallbacks'}
     return False
 
+def editor_check(target, cls, method):
+    # Run the integration suite without starting the separate model evaluation.
+    return cls not in SCOPES['segmentation']
+
 def active_shards(scope):
     if scope == 'quick': return ['quick']
-    if scope == 'all':
-        return [shard for shard in SHARDS if any(shard_for(*test)==shard for test in inventory())]
+    if scope in {'all', 'editor'}:
+        return [shard for shard in SHARDS if any(shard_for(*test)==shard and
+                (scope == 'all' or editor_check(*test)) for test in inventory())]
     if scope in {'repairs','final-repairs'}:
         predicate=needs_repair_check if scope=='repairs' else needs_final_repair_check
         return [shard for shard in SHARDS if any(predicate(*test) and shard_for(*test)==shard for test in inventory())]
     return ['scope']
 
+@lru_cache(maxsize=1)
 def inventory():
     result = []
     for target, directory in [('AWIeffectTests', 'Tests'), ('AWIeffectUITests', 'UITests')]:
@@ -130,14 +137,17 @@ def shard_for(target, cls, method):
                       'testTextGlitch', 'testTextTypewriter', 'testTextKinetic'}: return 'text-motion-a'
         return 'text-motion-b'
     if cls in EFFECT_A: return 'effects-a'
-    if cls in EFFECT_B: return 'effects-b'
+    if cls in EFFECT_B or cls.endswith('BenchTests'): return 'effects-b'
+    if cls == 'LongMixTests': return 'renders'
     if cls in RENDERS: return 'renders'
     if cls in TEXT: return 'text-core'
     return 'core'
 
 def selectors(scope, shard):
     tests = inventory()
-    if scope in {'all','repairs','final-repairs'}:
+    if scope == 'editor':
+        chosen = [test for test in tests if shard_for(*test) == shard and editor_check(*test)]
+    elif scope in {'all','repairs','final-repairs'}:
         predicate=needs_repair_check if scope=='repairs' else needs_final_repair_check
         chosen = [test for test in tests if shard_for(*test) == shard and (scope=='all' or predicate(*test))]
     else:
@@ -156,6 +166,9 @@ def check():
     selected = [s for shard in active_shards('all') for s in selectors('all', shard)]
     assert len(selected) == len(tests) == len(set(selected)), 'Shards overlap or omit tests'
     for scope in SCOPES: selectors(scope, 'scope')
+    editor = [flag for name in active_shards('editor') for flag in selectors('editor', name)]
+    combined = editor + selectors('segmentation', 'scope')
+    assert len(combined) == len(selected) and set(combined) == set(selected), 'Split validation overlaps or omits tests'
     repair_tests=[test for test in tests if needs_repair_check(*test)]
     repair_flags=[flag for shard in active_shards('repairs') for flag in selectors('repairs',shard)]
     assert len(repair_flags)==len(repair_tests)==len(set(repair_flags))
