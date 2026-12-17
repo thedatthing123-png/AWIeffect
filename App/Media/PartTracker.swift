@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Vision
 
@@ -76,6 +77,22 @@ struct PartTracker {
         return result
     }
 
+    static func shot(_ image: CGImage) -> Shot? {
+        let width = 32, height = 24
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        let drew = rgba.withUnsafeMutableBytes { buffer -> Bool in
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let bitmap = CGContext(data: buffer.baseAddress, width: width, height: height,
+                                         bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                             CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
+            bitmap.interpolationQuality = .high
+            bitmap.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        return drew ? Shot(rgba: rgba) : nil
+    }
+
     static func agrees(_ candidate: IndexSet, with prior: IndexSet, seed: IndexSet) -> Bool {
         guard candidate.count >= 3, prior.count >= 3, seed.count >= 3 else { return false }
         func overlap(_ reference: IndexSet) -> Double {
@@ -83,6 +100,36 @@ struct PartTracker {
             return Double(common)/Double(reference.count+candidate.count-common)
         }
         return overlap(prior) >= 0.42 && overlap(seed) >= 0.23
+    }
+
+    /// Box-relative overlap alone can match a different person after an edit.
+    /// Require both a large spatial change and a substantially different palette
+    /// before declining a frame. Panning alone may change nearly every pixel.
+    struct Shot {
+        private let rgba: [UInt8]
+        private let palette: [Int]
+
+        init(rgba: [UInt8]) {
+            self.rgba = rgba
+            var counts = [Int](repeating: 0, count: 64)
+            for i in stride(from: 0, to: rgba.count - 2, by: 4) {
+                let color = Int(rgba[i] >> 6) * 16 + Int(rgba[i+1] >> 6) * 4 + Int(rgba[i+2] >> 6)
+                counts[color] += 1
+            }
+            palette = counts
+        }
+
+        func isCut(from previous: Shot) -> Bool {
+            guard rgba.count == previous.rgba.count, !rgba.isEmpty else { return true }
+            let overlap = palette.indices.reduce(0) { $0 + min(palette[$1], previous.palette[$1]) }
+            let pixels = rgba.count / 4
+            guard overlap * 2 < pixels else { return false }
+            var difference = 0
+            for i in stride(from: 0, to: rgba.count - 2, by: 4) {
+                for j in i...i+2 { difference += abs(Int(rgba[j]) - Int(previous.rgba[j])) }
+            }
+            return difference > pixels * 3 * 48
+        }
     }
 
     func run(progress: (Double) -> Void) throws -> PartTrackResult {
@@ -96,9 +143,9 @@ struct PartTracker {
         var observation = VNDetectedObjectObservation(boundingBox:
             CGRect(x: initial.box.minX, y: 1-initial.box.maxY, width: initial.box.width, height: initial.box.height))
         let engine = MobileSubjectPredictor(retainEncoder: true)
-        return try trackFrames(progress: progress) { frame in
-            guard let image = VideoSources.shared.cgImage(url: source, time: (Double(frame)+0.5)/rate,
-                                                          maxSize: 1024) else { return nil }
+        return try trackScenes(progress: progress, image: { frame in
+            VideoSources.shared.cgImage(url: source, time: (Double(frame)+0.5)/rate, maxSize: 1024)
+        }) { frame, image in
             let tracker = VNTrackObjectRequest(detectedObjectObservation: observation)
             tracker.trackingLevel = .accurate
             guard (try? sequence.perform([tracker], on: image)) != nil,
@@ -121,6 +168,20 @@ struct PartTracker {
             let current = Self.silhouette(mask, in: box)
             guard Self.agrees(current, with: last, seed: first) else { return nil }
             last = current
+            return mask
+        }
+    }
+
+    func trackScenes(progress: (Double) -> Void, image: (Int) -> CGImage?,
+                     predict: (Int, CGImage) throws -> MatteFrame?) throws -> PartTrackResult {
+        var lastShot: Shot?
+        return try trackFrames(progress: progress) { frame in
+            guard let source = image(frame), let currentShot = Self.shot(source) else { return nil }
+            // A one-frame flash can recover. Two rejected frames in a new shot
+            // must never confirm each other or advance the Vision sequence.
+            if let lastShot, currentShot.isCut(from: lastShot) { return nil }
+            guard let mask = try predict(frame, source) else { return nil }
+            lastShot = currentShot
             return mask
         }
     }

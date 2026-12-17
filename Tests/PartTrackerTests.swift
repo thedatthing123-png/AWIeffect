@@ -1,3 +1,4 @@
+import CoreGraphics
 import XCTest
 @testable import AWIeffect
 
@@ -35,6 +36,69 @@ final class PartTrackerTests: XCTestCase {
         XCTAssertTrue(PartTracker.agrees(right, with: left, seed: left))
         XCTAssertFalse(PartTracker.agrees(other, with: other, seed: left))
         XCTAssertFalse(PartTracker.agrees([], with: left, seed: left))
+    }
+
+    private func image(_ level: CGFloat) throws -> CGImage {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 160, height: 90, bitsPerComponent: 8,
+                                               bytesPerRow: 640, space: CGColorSpaceCreateDeviceRGB(),
+                                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(red: level, green: level, blue: level, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 160, height: 90))
+        return try XCTUnwrap(context.makeImage())
+    }
+
+    func testCutStopsBeforeRunningPredictorEvenForMatchingSilhouettes() throws {
+        let job = try request(14)
+        let dark = try image(0.12), light = try image(0.88)
+        var predicted = [Int]()
+        let result = try job.trackScenes(progress: { _ in }, image: { $0 >= 8 ? light : dark }) { f, _ in
+            predicted.append(f)
+            return job.anchor
+        }
+        XCTAssertEqual(predicted, [6, 7])
+        XCTAssertEqual(result.written, [7])
+        XCTAssertEqual(result.skipped, [8, 9])
+    }
+
+    func testFlashCanRecoverButCannotCrossOrReplaceForwardLockedFrame() throws {
+        let job = try request(14, locked: [6, 10])
+        let dark = try image(0.12), light = try image(0.88)
+        var read = [Int]()
+        let result = try job.trackScenes(progress: { _ in }, image: { f in
+            read.append(f)
+            return f == 8 ? light : dark
+        }) { _, _ in job.anchor }
+        XCTAssertEqual(read, [6, 7, 8, 9])
+        XCTAssertEqual(result.written, [7, 9])
+        XCTAssertEqual(result.skipped, [8])
+        for f in [6, 8, 10] {
+            let file = job.destination.appendingPathComponent(CutoutBake.fileName(result.id, frame: f))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        }
+    }
+
+    func testSimilarPaletteOrLowContrastDoNotTriggerSceneChange() {
+        func shot(_ values: [UInt8]) -> PartTracker.Shot {
+            PartTracker.Shot(rgba: values.flatMap { [$0, $0, $0, 255] })
+        }
+        // Moving a bright subject onto the opposite half changes every pixel.
+        XCTAssertFalse(shot([240, 240, 8, 8]).isCut(from: shot([8, 8, 240, 240])))
+        // A small exposure step can push every pixel into another palette bin.
+        XCTAssertFalse(shot([124, 124]).isCut(from: shot([130, 130])))
+    }
+
+    func testAdjacentLocksStopBothDirectionsBeforePrediction() throws {
+        for end in [0, 14] {
+            let job = try request(end, locked: [5, 6, 7])
+            var visits = [Int]()
+            let result = try job.trackFrames(progress: { _ in }) { frame in
+                visits.append(frame)
+                return job.anchor
+            }
+            XCTAssertEqual(visits, [6])
+            XCTAssertTrue(result.written.isEmpty)
+            XCTAssertTrue(result.skipped.isEmpty)
+        }
     }
 
     func testBackwardsPassCannotOverwriteAnchorOrCrossHandEdits() throws {
