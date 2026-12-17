@@ -333,9 +333,12 @@ final class RelightStudioTests: XCTestCase {
         let flat = try render("comb-far.png", preview: .normals, strength: 0)
         let litFar = try render("comb-far.png", preview: nil, strength: 180)
         let litNear = try render("comb-near.png", preview: nil, strength: 180)
-        XCTAssertTrue(stride(from: 3, to: far.count, by: 4).allSatisfy {
-            far[$0] == near[$0] && far[$0] == flat[$0] && far[$0] == litFar[$0] && far[$0] == litNear[$0]
-        })
+        for result in [near, flat, litFar, litNear] {
+            guard result.count == far.count else { return XCTFail("Relight changed the image dimensions") }
+            for index in stride(from: 3, to: far.count, by: 4) where far[index] != result[index] {
+                return XCTFail("Relight changed alpha at byte \(index)")
+            }
+        }
         var noise = 0, lightNoise = 0, relief = 0, count = 0
         for y in stride(from: 40, through: 100, by: 10) {
             for tooth in 0..<8 {

@@ -8,18 +8,18 @@ Run `python scripts/audit_source_routes.py` at the repository root. Add `--json`
 
 | Files | Route | Instances |
 | --- | --- | ---: |
-| 24 AEP | AE effect or controller implementation | 799 |
+| 24 AEP | AE effect or controller implementation | 847 |
 | | No implementation for an ADBE ID | 1 |
-| | Other unresolved IDs | 136 |
+| | Other unresolved IDs | 88 |
 | 3 XML | Bundled fragment | 346 |
 | | Host or layer control path | 204 |
 | | Custom Black Bars, approximate | 2 |
 
-One project accounts for 917 of the 936 AE entries. The sample cannot predict general compatibility. There are 46 registered AE match names and 41 appear in these files. Count audio and controllers separately from image effects. Third-party entries include Twitch, BCC, Keylight and Deep Glow. Preserve the source data when a renderer is missing.
+One project accounts for 917 of the 936 AE entries. The sample cannot predict general compatibility. There are 55 registered AE match names and 47 appear in these files. Count audio and controllers separately from image effects. Third-party entries include Twitch, BCC, Keylight and Deep Glow. Preserve the source data when a renderer is missing.
 
 ## What the counts cover
 
-The 799 include 33 controls and 32 audio effects. A control contributes its keyed value to another property and has no visible output of its own. AEP records describe an effect and its parameters. They do not normally contain a copy of its renderer. XML can address a shader in the bundled reference catalog or a host operation. Appearance still requires matching coordinates, timing, color and sampling.
+The 847 include 33 controls and 32 audio effects. A control contributes its keyed value to another property and has no visible output of its own. AEP records describe an effect and its parameters. They do not normally contain a copy of its renderer. XML can address a shader in the bundled reference catalog or a host operation. Appearance still requires matching coordinates, timing, color and sampling.
 
 - [Expression controls](https://helpx.adobe.com/after-effects/desktop/work-with-expressions/expression-controls/expression-controls.html) support Slider, Checkbox, Color, Point, 3D Point and Angle. Reference a control by its saved instance name, source ID or stack index. Read the value on this layer or a named controller layer at the current time. Duplicate names resolve to the first supported match. The snapshot precedes expression evaluation. 3D Point exposes the layer-relative point and a separate Z track scaled to the layer height. Verify nondefault depth against a reference export. Layer Control resolves a one-based source slot to a stable project identity and follows changes to layer order. None and deleted links return null. The real fixture contains an unassigned control. Verify populated binary references and chained expressions separately.
 - [Transform and Turbulent Displace](https://helpx.adobe.com/after-effects/desktop/apply-effects-and-animation-presets/list-of-effects/distort-effects.html) use the source fields, including scale linking, anchor, skew axis, sampling, pinning and evolution. The built-in wiggle controller supplies frequency and pixel amplitude. This uses deterministic local noise. Noise, displacement fields, sampling, motion blur and trajectories still need visual comparisons.
@@ -138,3 +138,13 @@ The [AE coordinate log](https://github.com/forticheprod/py-aep/blob/main/samples
 - [S_BlurMoCurves](https://borisfx.com/documentation/sapphire/ae/blurmocurves/) has 26 instances in the fixture. All use the same four X values (200, −50, 10, 0) and reflected X and Y. Sample the keyed inverse transform across the shutter at the original comp rate. Transform and Blur follows the authored pose. Blur Only cancels the current transform. Static transforms need one sample. Up to 48 samples follow eased, rotating and reversing motion. This local approximation keeps mask, crop, subpixel, opacity mode and plug-in resolution settings as source data only.
 - [BCC Fast Lens Blur](https://borisfx.com/documentation/continuum/bcc-fast-lens-blur/) has 29 layer instances. The 28 animated iris tracks use 0 → 40 → 0. The other entry uses the descriptor’s default 15. Match numeric suffixes even when longer than four digits. The local lens approximates radius and highlight response. Mocha, depth-map variation and advanced finishing controls still need reference work.
 - [Alight Motion camera objects](https://support.alightmotion.com/hc/en-us/articles/10536993608977-Camera-Objects-Guide) measure the view angle across the longer side. Twelve camera samples match their source distance within 0.001 px. Zoom keys remain editable. At playback, reconstruct the endpoint angles, evaluate the segment in degrees and project with the resulting focal distance. The new convention applies only to newly imported XML lenses. Existing native and saved cameras retain their prior interpolation. Zero-only Z channels in animated XYZ tuples stay planar.
+
+
+### Source finishing and animated gradients
+
+A fresh import now routes 48 more instances from the 140-composition project. The original IDs and control indices stay editable after saving. The rendering is approximate. Reopen the original AEP to exercise these bindings. In particular, dense masks, Mocha tracking, alternate inputs, border expansion and third-party compositing rules can differ.
+
+- [Shadow](https://borisfx.com/documentation/sapphire/ae/dropshadow/) separates the source and cast opacities, with independent blur and two signed shifts. [Vignette](https://borisfx.com/documentation/sapphire/ae/vignette/) supports animated radius and relative axes, rotated contour, soft edge, interior or border blur, tint, multiply and add.
+- [Invert](https://borisfx.com/documentation/sapphire/ae/invert/) separates luminance, chroma, tint endpoints and channel switches. [Edge detection](https://borisfx.com/documentation/sapphire/ae/edgedetect/) uses a smoothed Scharr derivative in the selected color space.
+- [Unmult](https://help.maxon.net/uni/en-us/Content/html/unmult.html) removes black or white backing with tolerance. [Gradient Ramp](https://help.maxon.net/uni/en-us/Content/html/gradient-ramp.html) keeps points off the canvas, with a separate alpha for each stop. Only the normal composite is available.
+- Check the source inspector against AEPImportTests.testImportedOpticsKeepSourceControlsAndRealOverRangeKeys. Test a white plate, black plate, alpha ramp, off-center vignette and isolated edge with testSourceFinishingRespectsOpacityCenterAndMode. These checks do not compare against exports from the commercial plug-ins.
