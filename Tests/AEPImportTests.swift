@@ -584,6 +584,74 @@ final class AEPImportTests: XCTestCase {
         XCTAssertTrue(sharpened.allSatisfy { $0.number("creativeSat", 0) == 99 && $0.number("temperature", 0) == 0 })
     }
 
+    func testSavedOperatorEnvelopesAndPickedScreens() throws {
+        let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
+        let ids: Set<String> = ["Keylight 906", "Videocopilot Twitch"]
+        var effects: [EffectInstance] = []
+        var report = ImportReport()
+        func visit(_ chunk: RIFXChunk) {
+            if chunk.key == "tdgp", chunk.children("tdmn").contains(where: { ids.contains($0.string) }) {
+                for prop in AEPImporter.walkGroup(chunk) where ids.contains(prop.matchName) {
+                    effects.append(AEPImporter.importEffect(prop, timebase: 30720, layerStart: 1.5,
+                                                            layer: "Plate", report: &report))
+                }
+            }
+            for child in chunk.children { visit(child) }
+        }
+        visit(root)
+        let saved = try JSONDecoder().decode([EffectInstance].self, from: JSONEncoder().encode(effects))
+        XCTAssertEqual(effects, saved)
+        let keys = saved.filter { $0.typeID == "source.ae.v2.Keylight 906" }
+        XCTAssertEqual(keys.count, 44)
+        XCTAssertTrue(keys.contains { $0.number("balance", 0) == 0 })
+        XCTAssertTrue(keys.contains { abs($0.color("screen", 0).g * 255 - 215) < 0.01 })
+        let bursts = saved.filter { $0.typeID == "source.ae.v2.Videocopilot Twitch" }
+        XCTAssertEqual(bursts.count, 80)
+        let burst = try XCTUnwrap(bursts.first { item in
+            guard case .number(let a)? = item.params["amount"] else { return false }
+            return a.keyframes.map(\.value) == [180, 0]
+        })
+        XCTAssertEqual(burst.imported?.phaseOrigin, 1.5)
+        XCTAssertTrue(burst.bool("slide"))
+        XCTAssertTrue(burst.bool("blur"))
+        XCTAssertTrue(bursts.contains { $0.number("direction", 0) == 25 })
+        XCTAssertTrue(saved.allSatisfy { $0.imported?.support == .approximation })
+    }
+
+    func testKeyedPlateAndBurstAreSeekableAndPreserveCoverage() throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
+        var project = Project.new(name: "Plate", width: 96, height: 96, fps: 30, duration: 2,
+                                  background: RGBA(0, 0, 0, 0))
+        var plate = project.makeLayer(name: "Green", content: .solid, size: Vec2(64, 64))
+        plate.fill = Animated(RGBA(0, 1, 0, 1))
+        func pixels(_ e: EffectInstance?, _ time: Double = 0) throws -> [UInt8] {
+            plate.effects = e.map { [$0] } ?? []
+            project.layers = [plate]
+            return try XCTUnwrap(renderer.renderPixels(project: project, time: time, preserveAlpha: true,
+                                                        mediaURL: { URL(fileURLWithPath: $0) })).rgba
+        }
+        let alpha = (48 * 96 + 48) * 4 + 3
+        let original = try pixels(nil)
+        var key = ImportedEffectRenderers.sourceScreenKey.makeInstance()
+        key.params["screen"] = .color(Animated(RGBA(0, 1, 0)))
+        XCTAssertEqual(try pixels(key)[alpha], 0)
+        key.params["softness"] = .number(Animated(3))
+        XCTAssertEqual(try pixels(key)[alpha], 0)
+        key.params["screen"] = .color(Animated(RGBA(0, 0, 1)))
+        XCTAssertEqual(try pixels(key)[alpha], 255)
+        XCTAssertEqual(try pixels(key)[3], 0)
+        var burst = ImportedEffectRenderers.sourceTwitch.makeInstance()
+        burst.params["slide"] = .toggle(true)
+        XCTAssertEqual(try pixels(burst), original)
+        burst.params["amount"] = .number(Animated(100))
+        burst.params["distance"] = .number(Animated(18))
+        burst.params["split"] = .number(Animated(20))
+        let first = try pixels(burst, 0.1)
+        XCTAssertNotEqual(first, original)
+        XCTAssertNotEqual(try pixels(burst, 0.7), first)
+        XCTAssertEqual(try pixels(burst, 0.1), first)
+    }
+
     func testImportedOpticsKeepSourceControlsAndRealOverRangeKeys() throws {
         let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
         var effects = [EffectInstance]()

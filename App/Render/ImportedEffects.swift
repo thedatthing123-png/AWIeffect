@@ -98,6 +98,8 @@ enum ImportedEffectRenderers {
         "ADBE Motion Blur": sourceDirectionalBlur,
         "BCC3Directional Blur": sourceBCCDirection,
         "PEDG": sourceDeepGlow,
+        "Keylight 906": sourceScreenKey,
+        "Videocopilot Twitch": sourceTwitch,
         "ADBE Slider Control": control("ADBE Slider Control", "Slider Control", .number("value", "Slider", 0, -1000000, 1000000, ae: 1, scrubTravel: 200)),
         "ADBE Angle Control": control("ADBE Angle Control", "Angle Control", .angle("value", "Angle", 0, ae: 1)),
         "ADBE Point3D Control": point3DControl,

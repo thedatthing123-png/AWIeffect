@@ -289,7 +289,7 @@ final class EffectGPU {
         "fxBacklightScatter", "fxWaterlineReveal", "fxLeafGustReveal", "fxDeskCRTScene", "fxOpticalProcess", "fxIgnitionHeat",
         "fxIgnitionPrint", "fxProjectedLight", "fxImpactGlass", "fxInkPull", "fxFogBank", "fxSourceAE",
         "fxTemporalGrating", "fxTemporalShutter", "fxTemporalStress", "fxTemporalBokeh",
-        "fxSourceCurves", "fxSourceHueRanges", "fxSourceStreak", "fxSourceScatter", "fxSourceRampAndBlocks", "fxSourceExtrema", "fxSourceTurbulence", "fxSourceAEGradient", "fxSourceXML",
+        "fxSourceCurves", "fxSourceHueRanges", "fxSourceStreak", "fxSourceScatter", "fxSourceScreenKey", "fxSourceTwitch", "fxSourceRampAndBlocks", "fxSourceExtrema", "fxSourceTurbulence", "fxSourceAEGradient", "fxSourceXML",
         "fxContourRedraw", "fxRisingFilaments"
     ]
 

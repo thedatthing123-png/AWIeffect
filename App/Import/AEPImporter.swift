@@ -899,8 +899,13 @@ enum AEPImporter {
         let support: ImportedEffect.Support = adapter == nil ? .unavailable : .approximation
         instance.imported = ImportedEffect(format: .afterEffects, matchName: match, displayName: displayName,
                                            support: support, version: 2, properties: [capture(effect)], sourceCurves: curves)
+        if match == "Videocopilot Twitch" { instance.imported?.phaseOrigin = layerStart }
         let detail: String
         switch match {
+        case "Keylight 906":
+            detail = "Approximate screen matte and despill. Screen color, gain, balance, pre-blur, clipping and softness are editable. Bias, masks and correction groups are stored only."
+        case "Videocopilot Twitch":
+            detail = "Approximate seeded slide, light, color, scale and blur. Random patterns can differ. Time jumps and advanced operator settings are stored only."
         case "ADBE Lumetri":
             detail = "Approximate Basic, Creative adjustments and Vignette. LUTs, curves, wheels, split toning, HDR and secondary keys are stored only."
         case "PEDG":
