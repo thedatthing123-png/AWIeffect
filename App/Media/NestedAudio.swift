@@ -11,6 +11,14 @@ enum NestedAudio {
             let map: Animated<Double>
             let start, end, from, to: Double
 
+            // At a Repeat reset the outgoing pass reaches its own end and
+            // the incoming pass begins at the opposite side of the jump.
+            func sample(_ time: Double) -> Double {
+                if time <= start { return from }
+                if time >= end { return to }
+                return map.value(at: time)
+            }
+
             func inverse(_ value: Double) -> Double {
                 let up = to > from
                 if up ? value <= from : value >= from { return start }
@@ -33,10 +41,23 @@ enum NestedAudio {
                 reversed != ((leg.rate < 0) != (leg.to < leg.from))
             }
         }
-        func local(_ root: Double) -> Double {
+        func local(_ root: Double, forPCM: Bool = false) -> Double {
             var t = root
             for leg in legs {
-                t = leg.map.value(at: min(leg.end, max(leg.start, leg.offset + leg.rate * t)))
+                let input = leg.offset + leg.rate * t
+                // Clipping needs one-sided limits. An actual sample exactly
+                // on a reversed reset, or rounded just before a turn, follows
+                // the original picture curve at that sample's precise time.
+                if forPCM, input <= leg.start || input >= leg.end,
+                   let kind = leg.map.keyframes.first?.curve?.kind {
+                    switch kind {
+                    case .cycleRepeat, .cyclePingPong, .bounceIn, .bounceOut:
+                        t = leg.map.value(at: input)
+                        continue
+                    default: break
+                    }
+                }
+                t = leg.sample(input)
             }
             return offset + rate * t
         }
@@ -52,30 +73,82 @@ enum NestedAudio {
             if curved {
                 // Disjoint cues never need a numerical inverse.
                 let first = local(window.lowerBound), last = local(window.upperBound)
-                guard min(first, last) < end, max(first, last) > start else { return nil }
+                guard first != last, min(first, last) < end, max(first, last) > start else { return nil }
             }
             let a = max(window.lowerBound, root(reverse ? end : start))
             let b = min(window.upperBound, root(reverse ? start : end))
             return b > a ? a..<b : nil
         }
 
-        /// Split cubic overshoots at the exact roots of dy/du. An excursion
-        /// returning to its starting value can have two audible directions.
-        func eased(_ a: Keyframe<Double>, _ b: Keyframe<Double>) -> [Clock] {
-            guard a.time.isFinite, b.time.isFinite, b.time > a.time, a.value.isFinite, b.value.isFinite else { return [] }
+        /// Visit monotonic runs without allocating a Clock for every pass at once.
+        /// Only Repeat needs distinct one-sided source times at a shared boundary.
+        func eased(_ a: Keyframe<Double>, _ b: Keyframe<Double>, visit: (Clock) throws -> Void) rethrows {
+            guard a.time.isFinite, b.time.isFinite, b.time > a.time, a.value.isFinite, b.value.isFinite else { return }
             var times = [a.time, b.time]
+            var resets: [Double: (before: Double, after: Double)] = [:]
             if let curve = a.curve {
-                // Steps freeze between jumps. Oscillatory math curves need their
-                // own turning-point analysis before they can be inverted safely.
                 switch curve.kind {
-                case .steps, .bounceIn, .bounceOut, .backIn, .backOut, .backInOut,
-                     .elasticIn, .elasticOut, .spring, .overshoot, .cycleRepeat, .cyclePingPong: return []
-                case .swing where curve.a > 1 / (2 * Double.pi): return []
+                case .steps, .backIn, .backOut, .backInOut,
+                     .elasticIn, .elasticOut, .spring, .overshoot: return
+                case .swing where curve.a > 1 / (2 * Double.pi): return
+                case .cycleRepeat, .cyclePingPong, .bounceIn, .bounceOut:
+                    guard a.value != b.value else { return }
+                    let bounce = curve.kind == .bounceIn || curve.kind == .bounceOut
+                    // EaseCurve.bounce converts its parameter to Int before clamping.
+                    if bounce && (Int(exactly: curve.a.rounded()) == nil || !curve.b.isFinite) { return }
+                    let first = curve.window?.start ?? 0, last = curve.window?.end ?? 1
+                    guard first.isFinite, last.isFinite else { return }
+                    var base = curve
+                    base.window = nil
+                    let origin = base.progress(first), scale = base.progress(last) - origin
+                    // A window between identical values uses linear progress in EaseCurve.
+                    guard abs(scale) > 1e-9 else { break }
+                    let reversed = a.reversedSegment == true
+                    func cut(_ x: Double, reset: Bool = false) {
+                        let u = (x - first) / (last - first)
+                        guard u >= 0, u <= 1 else { return }
+                        let fraction = reversed ? 1 - u : u
+                        let t = fraction == 0 ? a.time : fraction == 1 ? b.time : a.time + (b.time - a.time) * fraction
+                        if t > a.time && t < b.time { times.append(t) }
+                        if reset {
+                            func value(_ raw: Double) -> Double {
+                                let f = (raw - origin) / scale
+                                return Animated<Double>.blend(a, b, reversed ? 1 - f : f)
+                            }
+                            let forward = (last > first) != reversed
+                            resets[t] = (value(forward ? 1 : 0), value(forward ? 0 : 1))
+                        }
+                    }
+                    // A trimmed window can extend beyond the curve's clamped domain.
+                    cut(0)
+                    cut(1)
+                    if bounce {
+                        // EaseCurve.bounce starts at rest. Each rebound takes
+                        // 2*r^k drop times, reversing at impact and halfway up.
+                        let n = min(12, max(1, Int(curve.a.rounded())))
+                        let r = min(0.95, max(0.05, curve.b))
+                        var total = 1.0
+                        for k in 1...n { total += 2 * pow(r, Double(k)) }
+                        let drop = 1 / total
+                        var impact = drop
+                        for k in 1...n {
+                            let half = drop * pow(r, Double(k))
+                            let top = impact + half
+                            cut(curve.kind == .bounceIn ? 1 - impact : impact)
+                            cut(curve.kind == .bounceIn ? 1 - top : top)
+                            impact += 2 * half
+                        }
+                    } else {
+                        let count = Int(min(1000, max(1, curve.a.isFinite ? curve.a : 3)).rounded())
+                        let repeating = curve.kind == .cycleRepeat
+                        let passes = repeating ? count : 2 * count - 1
+                        for i in 1..<passes { cut(Double(i) / Double(passes), reset: repeating) }
+                    }
                 default: break
                 }
             } else {
                 let x1 = a.easeOut.x, x2 = b.easeIn.x
-                guard (0...1).contains(x1), (0...1).contains(x2) else { return [] }
+                guard (0...1).contains(x1), (0...1).contains(x2) else { return }
                 let delta = b.value - a.value
                 var c1 = delta * a.easeOut.y, c2 = delta * b.easeIn.y
                 if delta == 0, let controls = a.returnControls, controls.count == 2,
@@ -102,11 +175,12 @@ enum NestedAudio {
             times.sort()
             var map = Animated(a.value)
             map.keyframes = [a, b]
-            return zip(times, times.dropFirst()).compactMap { lo, hi in
-                let from = map.value(at: lo), to = map.value(at: hi)
-                guard from.isFinite, to.isFinite, to != from else { return nil }
+            for (lo, hi) in zip(times, times.dropFirst()) where hi > lo {
+                let from = resets[lo]?.after ?? map.value(at: lo)
+                let to = resets[hi]?.before ?? map.value(at: hi)
+                guard from.isFinite, to.isFinite, to != from else { continue }
                 let leg = Leg(offset: offset, rate: rate, map: map, start: lo, end: hi, from: from, to: to)
-                return Clock(legs: legs + [leg])
+                try visit(Clock(legs: legs + [leg]))
             }
         }
     }
@@ -296,6 +370,9 @@ enum NestedAudio {
                       !scene.path.contains(id), layer.timeFX?.freezeAt == nil else { continue }
                 func appendChild(_ clock: Clock, _ span: Range<Double>) throws {
                     guard let window = clock.clip(span, from: 0, to: child.duration) else { return }
+                    if clock.curved && (window.lowerBound * 48000).rounded() == (window.upperBound * 48000).rounded() {
+                        return
+                    }
                     scope += 1
                     guard scope <= 8192, scene.path.count <= 12 else { throw limit }
                     stack.append(Scene(project: child, path: scene.path + [id], scope: scope,
@@ -318,7 +395,12 @@ enum NestedAudio {
                         guard a.interpolation != .hold,
                               let span = scene.clock.clip(range, from: a.time, to: b.time) else { continue }
                         if a.interpolation == .bezier {
-                            for clock in scene.clock.eased(a, b) { try appendChild(clock, span) }
+                            try scene.clock.eased(a, b) { clock in
+                                visits += 1
+                                guard visits <= 250_000 else { throw limit }
+                                if visits % 64 == 0 && (isCancelled() || Task.isCancelled) { throw ExportError.cancelled }
+                                try appendChild(clock, span)
+                            }
                         } else if b.value != a.value {
                             try descend(span, origin: a.time, source: a.value, rate: (b.value - a.value) / (b.time - a.time))
                         }

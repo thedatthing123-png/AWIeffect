@@ -335,4 +335,128 @@ final class NestedAudioTests: XCTestCase {
         XCTAssertEqual(baked.source, 0)
         XCTAssertEqual(baked.speed, 2)
     }
+
+    private func remapped(_ curve: EaseCurve, reversed: Bool = false,
+                          duration: Double = 1.5, from: Double = 0, to: Double = 1) -> Project {
+        var root = scene("Parent", duration: duration), child = scene("Nested music", duration: 2)
+        let sound = audio(&child)
+        child.layers = [sound]
+        var parent = instance(&root, child)
+        var map = Animated(from)
+        map.keyframes = [Keyframe(time: 0, value: from, interpolation: .bezier, curve: curve, reversedSegment: reversed),
+                         Keyframe(time: duration, value: to)]
+        parent.timeRemap = map
+        root.layers = [parent]
+        root.precomps = [child]
+        return root
+    }
+
+    func testRepeatClipsEachPassIndependentlyAndRestartsChildGain() throws {
+        var curve = EaseCurve(.cycleRepeat)
+        curve.a = 3
+        curve.b = 0
+        var root = remapped(curve)
+        var cue = root.precomps[0].layers[0]
+        cue.inPoint = 0.25
+        cue.outPoint = 0.75
+        cue.volume.insertKeyframe(Keyframe(time: 0.25, value: 0))
+        cue.volume.insertKeyframe(Keyframe(time: 0.75, value: 100))
+        root.precomps[0].layers[0] = cue
+        let clips = try NestedAudio.placements(root).sorted { $0.range.lowerBound < $1.range.lowerBound }
+        XCTAssertEqual(clips.count, 3)
+        for (index, clip) in clips.enumerated() {
+            let start = Double(index) * 0.5
+            let warp = try XCTUnwrap(RetimedAudio.Warp(clip))
+            XCTAssertEqual(warp.first, (start + 0.125) * 48000)
+            XCTAssertEqual(warp.end, (start + 0.375) * 48000)
+            XCTAssertEqual(clip.gain(at: start + 0.25), 0.5, accuracy: 1e-6)
+            XCTAssertEqual(warp.local(0, in: cue), 0.25, accuracy: 1e-12)
+            XCTAssertEqual(warp.local(11999, in: cue), 0.75 - 2.0 / 48000, accuracy: 1e-12)
+        }
+    }
+
+    func testReversedRepeatResetAndFollowingPCMMatchThePicture() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try wave(at: url)
+        var curve = EaseCurve(.cycleRepeat)
+        curve.a = 3
+        curve.b = 0.35
+        let root = remapped(curve, reversed: true, from: 0.187, to: 0.781)
+        let parent = root.layers[0]
+        let clips = try NestedAudio.placements(root).sorted { $0.range.lowerBound < $1.range.lowerBound }
+        guard clips.count == 3 else { return XCTFail("Each repeat needs an audible pass") }
+        let clip = clips[1]
+        let warp = try XCTUnwrap(RetimedAudio.Warp(clip))
+        XCTAssertEqual(warp.first, 24000)
+        XCTAssertEqual(warp.end, 48000)
+        let pcm = try RetimedAudio.source(for: clip.layer, source: url, warp: warp)
+        let file = try AVAudioFile(forReading: pcm.asset.url, commonFormat: .pcmFormatFloat32, interleaved: false)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 24000))
+        try file.read(into: buffer)
+        guard buffer.frameLength == 24000 else { return XCTFail("Incomplete repeat PCM") }
+        let samples = try XCTUnwrap(buffer.floatChannelData)[0]
+        for i in [0, 1, 2, 193, 9197, 15133, 23999] {
+            let t = (24000 + Double(i)) / 48000
+            let source = parent.sourceTime(at: t)
+            XCTAssertEqual(warp.local(Int64(i), in: clip.layer), source, accuracy: 1e-12)
+            XCTAssertEqual(samples[i], Float(0.4 * sin(source * 440 * 2 * .pi)), accuracy: 0.002)
+        }
+    }
+
+    func testPingPongAndReboundsShareSampleCutsAndFollowTrimmedWindows() throws {
+        for kind in [EaseCurve.Kind.cycleRepeat, .cyclePingPong, .bounceIn, .bounceOut] {
+            for trimmed in [false, true] {
+                var curve = EaseCurve(kind)
+                curve.a = 3
+                curve.b = 0.45
+                if trimmed { curve.window = EaseCurve.Window(start: 0.07, end: 0.93) }
+                let root = remapped(curve, reversed: trimmed, duration: 1.799931, from: 0.6, to: 1.1)
+                let parent = root.layers[0]
+                let clips = try NestedAudio.placements(root).sorted { $0.range.lowerBound < $1.range.lowerBound }
+                if !trimmed {
+                    let expected = kind == .cycleRepeat ? 3 : kind == .cyclePingPong ? 5 : 7
+                    XCTAssertEqual(clips.count, expected)
+                    for (i, clip) in clips.enumerated() {
+                        XCTAssertEqual(clip.clock.backwards, kind != .cycleRepeat && i % 2 == 1)
+                    }
+                }
+                var next = 0.0
+                for clip in clips {
+                    let warp = try XCTUnwrap(RetimedAudio.Warp(clip))
+                    XCTAssertEqual(warp.first, next)
+                    next = warp.end
+                    for i in stride(from: 0, to: Int(warp.end - warp.first), by: 251) {
+                        let t = (warp.first + Double(i)) / 48000
+                        let actual = warp.local(Int64(i), in: clip.layer)
+                        let source = parent.sourceTime(at: t)
+                        XCTAssertEqual(actual, source, accuracy: 1e-11)
+                        if i > 0 { XCTAssertEqual(clip.clock.root(source), t, accuracy: 1e-7) }
+                    }
+                }
+                XCTAssertEqual(next, (root.duration * 48000).rounded())
+            }
+        }
+    }
+
+    func testExtremePingPongCountIsBoundedAndCancellable() throws {
+        var curve = EaseCurve(.cyclePingPong)
+        curve.a = 1e12
+        let root = remapped(curve, duration: 12.0 / 48000)
+        let keys = try XCTUnwrap(root.layers[0].timeRemap?.keyframes)
+        var count = 0
+        NestedAudio.Clock().eased(keys[0], keys[1]) { _ in count += 1 }
+        XCTAssertEqual(count, 1999)
+        let clips = try NestedAudio.placements(root)
+        XCTAssertEqual(clips.count, 12)
+        XCTAssertTrue(clips.allSatisfy { clip in
+            guard let warp = RetimedAudio.Warp(clip) else { return false }
+            return warp.end - warp.first == 1
+        })
+        var polls = 0
+        XCTAssertThrowsError(try NestedAudio.placements(root, isCancelled: {
+            polls += 1
+            return polls >= 4
+        }))
+    }
 }

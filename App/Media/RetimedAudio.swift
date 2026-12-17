@@ -31,7 +31,7 @@ enum RetimedAudio {
         }
 
         func local(_ sample: Int64, in layer: Layer) -> Double {
-            let t = clock.local((first + Double(sample)) / RetimedAudio.rate)
+            let t = clock.local((first + Double(sample)) / RetimedAudio.rate, forPCM: true)
             // A decreasing leg can start exactly at the excluded out point.
             return max(layer.inPoint, min(layer.outPoint - 1 / RetimedAudio.rate, t))
         }
@@ -137,9 +137,22 @@ enum RetimedAudio {
         if layer.timeFX?.freezeAt != nil { return 0 }
         if layer.timeRemap == nil {
             let a = layer.sourceTime(at: warp?.local(0, in: layer) ?? layer.inPoint)
-            let b = layer.sourceTime(at: warp.map { $0.clock.local($0.end / rate) } ?? layer.outPoint)
-            let start = max(0, min(a, b) - 2 / rate)
-            let end = min(asset.duration.seconds, max(a, b) + 2 / rate)
+            let b, incoming: Double
+            if let warp {
+                guard let count = Int64(exactly: warp.end - warp.first), count > 0 else {
+                    throw ExportError.writer("Invalid audio layer duration.")
+                }
+                // A reversed Repeat may start on the opposite side of the
+                // reset. The remaining samples are monotonic. Include both
+                // the first actual sample and the span from second to last.
+                incoming = layer.sourceTime(at: warp.local(min(1, count - 1), in: layer))
+                b = layer.sourceTime(at: warp.local(count - 1, in: layer))
+            } else {
+                incoming = a
+                b = layer.sourceTime(at: layer.outPoint)
+            }
+            let start = max(0, min(a, b, incoming) - 2 / rate)
+            let end = min(asset.duration.seconds, max(a, b, incoming) + 2 / rate)
             guard start.isFinite, end.isFinite, end > start else { return 0 }
             reader.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 48000), duration: CMTime(seconds: end - start, preferredTimescale: 48000))
         }
