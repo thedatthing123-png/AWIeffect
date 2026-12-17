@@ -335,3 +335,11 @@ A checked implementation means its controls and rendering path exist. Treat pend
 - Pause further AEP and XML development at `71d2b96`. Keep existing source projects, routes, raw properties, tests, comparison data and all earlier changes. Continue running regression checks as part of the integrated app. Resume new importer work only at the owner's request after the editor pass. Source parity is deferred and no longer blocks core editor work or the eventual core package.
 - In the 24 AEP samples, 851 of 936 entries have a renderer or controller route. This includes approximations, audio and expression controls. The 3 XML examples reference 346 shader instances and 206 host operations. These are coverage counts, not a visual match percentage. See [source differences](SOURCE_ROUTES.md).
 - Prioritize cutout and redraw on photos, artwork and moving footage. Review original effects in motion and exercise selection, navigation, mix, preview and export under load. Preserve old masks, original media, fonts and user-made templates. Do not package an interim IPA. Use simulator checks for release as requested and report any device-only limits separately.
+
+
+### December 16 · editor before model training
+
+1. Complete native workflow work first. Include [editable glyph outlines](TEXT_OUTLINES.md), saved title recovery, [eased nested audio](NESTED_AUDIO.md), seek priority, effect authoring, preview review and the continuous three-minute movie test. Validate the current editor with the editor scope. It cannot package an IPA.
+2. Then evaluate part selection, background removal, video propagation and redraw together. Keep the [rejected edge correction](PART_EDGES.md) out of production. Retain clean masks and undo history. Stop or roll back any model change that degrades finished edges. Report actual held-out results.
+3. Keep AEP and XML development parked at the existing checkpoint until separately requested. Their saved tests continue as regression checks. No percentage of completion is inferred from the number of routed effects or test cases.
+4. Require an integrated final check before release. The editor and segmentation test inventories must partition the full suite exactly. Preserve the no-interim-IPA decision, simulator target and device measurement caveats.
