@@ -316,6 +316,28 @@ Threshold the reference alpha at 128 for the silhouette. Simulate an interior ta
 
 No individual correction lost over .10 IoU. The box provides extra information. Repeating it gave negligible benefit. These results use precise simulated prompts on photographs with one labeled foreground. They do not establish comparable performance with freehand boxes, individual limbs or moving subjects. The app's Auto Box uses Vision instance labels and overlap. It does not run this ONNX model. A separate on-device encoder and prompt decoder would need conversion, numerical parity checks, installation and cancellation, memory and latency checks, and direct comparison with Vision before adoption.
 
+### Whole object or one connected part
+
+Run `python -B scripts/check_part_prompts.py MODEL_DIR --remote` with the checked EfficientSAM-Ti exports, ONNX Runtime, NumPy, OpenCV, Pillow and remotezip. A local `PartImageNet_Seg.zip` can replace `--remote`. This comparison uses [He et al.'s PartImageNet segmentation split](https://github.com/TACJu/PartImageNet) from the [authors' archive](https://huggingface.co/datasets/turkeyju/PartImageNet). The fixed DAVIS first-tap and correction weights saw none of these test examples during fitting. This does not establish the pretraining history of the base encoder.
+
+Use the first eligible photograph from each of 16 different ImageNet classes in test archive order. Treat the annotated whole-object foreground as one silhouette. Within it, take the largest connected component of any individual part label between 1% and 40% of the foreground, with at least 256 pixels. Place one tap at the deepest interior point of the part. Both tasks start with that identical tap and identical ranked prediction. For one correction, tap the deepest missed or extra pixel according to the intended target. Both local policies see the same corrective click and retain the first tap. Full replacement instead picks the highest-confidence two-click mask satisfying both taps, keeping the original when none qualifies.
+
+The box comparison starts over with the original tap and a target rectangle padded on every side by 10% of the longer span, with a two-pixel minimum. This gives the model more information than a single corrective click. The scale hint instead picks the largest or smallest initial candidate containing the tap with predicted confidence at least .75, falling back to the initial mask. The last row scores the best raw first-tap candidate using the answer key for diagnosis only.
+
+| Method | Whole mean IoU | Whole failures recovered / 2 | Whole losses over .10 | Part mean IoU | Part failures recovered / 15 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ranked first tap | .7767 | — | — | .2411 | — |
+| Local correction | .7848 | 0 | 0 | .2411 | 0 |
+| Learned correction | .7824 | 0 | 1 | .2411 | 0 |
+| Full replacement after correction | .7248 | 0 | 2 | .2411 | 0 |
+| Explicit box and original tap | .8453 | 2 | 1 | .7799 | 15 |
+| Whole or part scale hint | .6721 | 0 | 2 | .3458 | 2 |
+| Best raw first candidate with answer key | .8281 | 1 | 0 | .6804 | 13 |
+
+A failure starts below .50 IoU and recovers at .50 or higher. No part result lost more than .10. Box prompts improved all 16 part results. On the 15 failed starts the mean went from .2147 to .7842. On the whole-object task the box reduced one good selection from .5820 to .3254. The learned selector lost .1293 on a different whole object. As in earlier experiments the simulator encodes a cut with label 0. The [reference EfficientSAM prompt encoder](https://github.com/yformer/EfficientSAM/blob/main/efficient_sam/efficient_sam_decoder.py) provides positional information at that label without a separate learned negative-point embedding. These results cannot isolate its effect from the ranking and locality constraints.
+
+Keep the production correction policy. Offer a box as an explicit fresh preview when the target scale is wrong. The editor needs a way to decline the proposed replacement. The sample is small, prompts are idealized, and each photo contributes two related observations. This study does not test Vision, freehand strokes, video motion or real device latency. No model, photos or annotations are included in the app.
+
 ## Smooth Repair
 
 Select a gap up to 128 × 128 pixels surrounded by opaque paint on the active Art Studio layer. Choose Smooth Repair for gentle shading, Repair Ink for outlines, or Repair Texture for repeating motifs. Each creates an editable layer. Undo restores the previous layer and selection. Smooth solves a discrete Laplace equation with a separate starting color for each connected gap. Only the one-pixel unselected rim supplies paint. The solver checks cancellation on each sweep and stops after convergence or 320 sweeps. Selection alpha controls the output, including the feathered edge.
