@@ -691,9 +691,17 @@ enum AEPImporter {
             layer.castsShadows = materialFlag("ADBE Casts Shadows") ?? false
         }
         layer.fill = Animated(fill)
-        let bm = blendMode(ldta.u8(99))
-        layer.blendMode = bm.0
-        if !bm.1 { report.add(name, "Blend mode", .approximate, "Blend mode #\(ldta.u8(99)) mapped to \(bm.0.title).") }
+        let transfer = ldta.u8(99)
+        switch transfer {
+        case 17: layer.maskBelow = .alpha
+        case 18: layer.maskBelow = .luma
+        case 19: layer.maskBelow = .alphaInverted
+        case 20: layer.maskBelow = .lumaInverted
+        default:
+            let bm = blendMode(transfer)
+            layer.blendMode = bm.0
+            if !bm.1 { report.add(name, "Blend mode", .approximate, "Blend mode #\(transfer) mapped to \(bm.0.title).") }
+        }
         if content == .text {
             var t = TextData(string: textString ?? name, fontSize: textDocument?.size ?? 100)
             // Use the project's font when iOS has it (Arial, Helvetica, Futura...), else keep the default.

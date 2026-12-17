@@ -44,6 +44,19 @@ struct BlendModePicker: View {
     @ObservedObject var state: EditorState
     let layer: Layer
     @State private var family: String?
+
+    private var stackMask: some View {
+        Picker(selection: Binding(get: { layer.maskBelow }, set: { value in
+            state.mutate("Mask Layers Below") { project in
+                guard let index = project.layers.firstIndex(where: { $0.id == layer.id }) else { return }
+                project.layers[index].maskBelow = value
+            }
+        })) {
+            ForEach(TrackMatte.allCases) { mode in Text(mode.title).tag(mode) }
+        } label: { Text("Mask Layers Below") }
+        .pickerStyle(.menu)
+        .disabled(layer.isLocked)
+    }
     @State private var previews: [BlendMode: CGImage] = [:]
     @State private var previewToken: String?
     @State private var queue = ScopeRenderQueueOf<[BlendMode: CGImage]>()
@@ -66,6 +79,18 @@ struct BlendModePicker: View {
                 }
                 .accessibilityLabel("Blend family: \(group)")
             }
+            if !layer.isNull && layer.content != .adjustment && layer.content != .camera && layer.content != .light && !layer.isAudioOnly {
+                HStack {
+                    Label("Mask Layers Below", systemImage: "square.stack.3d.up")
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                    stackMask
+                }
+                if layer.maskBelow != .none {
+                    Text("The mask cuts every layer below it in this composition. Choose a blend mode to draw this layer instead.")
+                        .font(.caption).foregroundStyle(Theme.textDim)
+                }
+            }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(modes) { mode in tile(mode, preview: previewToken == token ? previews[mode] : nil) }
             }
@@ -85,6 +110,7 @@ struct BlendModePicker: View {
                 var preview = project
                 for mode in modes {
                     guard renderQueue?.latestToken == token else { return nil }
+                    preview.layers[index].maskBelow = .none
                     preview.layers[index].blendMode = mode
                     images[mode] = renderer.renderInspectorImage(project: preview, time: time, maxDimension: 160,
                                                         mediaURL: { store.mediaURL($0, projectID: root) })?.cgImage
@@ -102,10 +128,13 @@ struct BlendModePicker: View {
     private func tile(_ mode: BlendMode, preview: CGImage?) -> some View {
         Button {
             let id = layer.id
-            guard !layer.isLocked, mode != layer.blendMode else { return }
+            guard !layer.isLocked, mode != layer.blendMode || layer.maskBelow != .none else { return }
             if family == nil { family = layer.blendMode == .normal ? "Common" : layer.blendMode.group }
             state.mutate("Blend Mode") { project in
-                if let index = project.layers.firstIndex(where: { $0.id == id }) { project.layers[index].blendMode = mode }
+                if let index = project.layers.firstIndex(where: { $0.id == id }) {
+                    project.layers[index].maskBelow = .none
+                    project.layers[index].blendMode = mode
+                }
             }
         } label: {
             VStack(spacing: 4) {
@@ -122,13 +151,13 @@ struct BlendModePicker: View {
             .background(Theme.surface)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(layer.blendMode == mode ? Theme.playhead : Theme.stroke).allowsHitTesting(false))
+                .strokeBorder(layer.maskBelow == .none && layer.blendMode == mode ? Theme.playhead : Theme.stroke).allowsHitTesting(false))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(mode.title)
         .accessibilityValue(preview == nil ? "Preview pending" : "Preview ready")
-        .accessibilityAddTraits(layer.blendMode == mode ? .isSelected : [])
+        .accessibilityAddTraits(layer.maskBelow == .none && layer.blendMode == mode ? .isSelected : [])
         .disabled(layer.isLocked)
     }
 }

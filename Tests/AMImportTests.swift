@@ -157,6 +157,15 @@ final class AMImportTests: XCTestCase {
         for y in [40, 72, 103] { XCTAssertGreaterThan(channel(y), 245) }
     }
 
+    func testMasksAndExclusionAreScopedToTheirImportedScenes() throws {
+        let project = try load("am_effects").project
+        let masks = project.precomps.flatMap(\.layers).filter { $0.maskBelow != .none }
+        XCTAssertEqual(masks.filter { $0.maskBelow == .alpha }.count, 4)
+        XCTAssertEqual(masks.filter { $0.maskBelow == .alphaInverted }.count, 1)
+        XCTAssertTrue(masks.allSatisfy { $0.blendMode == .normal })
+        XCTAssertFalse(project.layers.contains { $0.maskBelow != .none })
+    }
+
     func testBigEffectsEditImportsMostEffects() throws {
         let r = try load("am_effects")
         let bars = (r.project.layers + r.project.precomps.flatMap(\.layers)).flatMap(\.effects)

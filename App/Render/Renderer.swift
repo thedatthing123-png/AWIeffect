@@ -132,7 +132,7 @@ final class Renderer {
         let library = precompLibrary, depth = currentDepth, savedPool = currentPool
         let savedParts = groupParts, savedCameras = groupCameras
         var sub = project, one = layer
-        one.trackMatte = .none; one.clipToBelow = false; one.isSolo = false; one.isVisible = true; one.groupID = nil
+        one.maskBelow = .none; one.trackMatte = .none; one.clipToBelow = false; one.isSolo = false; one.isVisible = true; one.groupID = nil
         one.effects.removeAll { $0.typeID == MotionTrail.id }
         let descendants = layer.isGroup ? EditorState.descendantIDs(of: layer.id, in: project) : []
         sub.layers = project.layers.filter { $0.content == .camera } + [one] + project.layers.filter { descendants.contains($0.id) }
@@ -883,6 +883,27 @@ final class Renderer {
             if case .light = layer.content { continue }
             if !layer.is3D && camera.projects2DDepth && layer.transform.positionZ.value(at: time) - camera.world.columns.3.z <= max(1, abs(camera.zoom) * 0.01) { continue }
             let opacity = layer.transform.opacity.value(at: time) / 100
+            if layer.maskBelow != .none, !layer.isNull, layer.content != .adjustment {
+                // Render coverage without its stack operation, then multiply the entire
+                // premultiplied backdrop. Pixels outside the shape must be included.
+                guard currentDepth < 8 else { continue }
+                var stencil = layer
+                stencil.blendMode = .normal
+                let coverage = fullLayer(stencil, project: project, time: globalTime, renderScale: renderScale,
+                                         comp: comp, cb: cb, pool: pool, mediaURL: mediaURL)
+                let backdrop = pool.acquire(width: comp.width, height: comp.height)
+                fx.run("fxCopy", cb, textures: [comp, backdrop], grid: backdrop)
+                var parameters = EffectParams()
+                parameters.i.x = 6
+                switch layer.maskBelow {
+                case .alphaInverted: parameters.i.y = 1
+                case .luma: parameters.i.y = 2
+                case .lumaInverted: parameters.i.y = 3
+                default: parameters.i.y = 0
+                }
+                fx.run("fxGlow4", cb, textures: [backdrop, comp, coverage], params: parameters, grid: comp)
+                continue
+            }
             if opacity <= 0 { continue }
             if layer.content != .adjustment,
                layer.effects.contains(where: MotionTrail.isVisible),

@@ -423,7 +423,7 @@ enum AMImporter {
         case "lighten": return .lighten
         case "darken": return .darken
         case "difference": return .difference
-        case "exclude", "exclusion": return .exclusion
+        case "exclusion": return .exclusion
         default: return .normal
         }
     }
@@ -464,6 +464,11 @@ enum AMImporter {
                 l.fill = fill
             }
             l.blendMode = blend(node["blending"])
+            switch node["blending"]?.lowercased() {
+            case "mask": l.maskBelow = .alpha
+            case "exclude": l.maskBelow = .alphaInverted
+            default: break
+            }
             let sizeProperty = node.all("property").first { $0["name"] == "size" }
             let shapeID = (node["s"] ?? "").split(separator: ".").last.map(String.init) ?? ""
             // These live shapes omit unchanged parameters. Their default handles

@@ -358,6 +358,8 @@ struct Layer: Codable, Equatable, Identifiable {
     /// Optional strength (0–100) for the adjustment or camera motion scope.
     var smoothSceneStrength: Double? = nil
     var trackMatte: TrackMatte = .none
+    /// Stencil or silhouette applied to the accumulated layers in this scene.
+    var maskBelow: TrackMatte = .none
     /// Newer After Effects projects can reference a matte anywhere in the comp.
     var matteSourceID: UUID? = nil
     /// Clipping mask (Alight Motion style): only shows where the layer directly below has pixels; that layer still draws.
@@ -456,6 +458,7 @@ struct Layer: Codable, Equatable, Identifiable {
         motionBlur = try c.decodeIfPresent(Bool.self, forKey: .motionBlur) ?? false
         smoothSceneStrength = try c.decodeIfPresent(Double.self, forKey: .smoothSceneStrength)
         trackMatte = try c.decodeIfPresent(TrackMatte.self, forKey: .trackMatte) ?? .none
+        maskBelow = try c.decodeIfPresent(TrackMatte.self, forKey: .maskBelow) ?? .none
         matteSourceID = try c.decodeIfPresent(UUID.self, forKey: .matteSourceID)
         clipToBelow = try c.decodeIfPresent(Bool.self, forKey: .clipToBelow) ?? false
         timeFX = try c.decodeIfPresent(LayerTimeFX.self, forKey: .timeFX)

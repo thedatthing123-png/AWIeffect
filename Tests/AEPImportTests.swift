@@ -96,6 +96,40 @@ final class AEPImportTests: XCTestCase {
         }
     }
 
+    func testStackMattesRoundTripAndCutOnlyLowerLayers() throws {
+        var bytes = try Data(contentsOf: fixture("blendingMode"))
+        let record = try XCTUnwrap(bytes.range(of: Data("ldta".utf8)))
+        let modes: [TrackMatte] = [.alpha, .luma, .alphaInverted, .lumaInverted]
+        for (i, mode) in modes.enumerated() {
+            bytes[record.upperBound + 103] = UInt8(17 + i)
+            let imported = try AEPImporter.importData(bytes)
+            XCTAssertEqual(imported.project.layers.first?.maskBelow, mode)
+        }
+
+        guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
+        var project = Project.new(name: "Stencil", width: 80, height: 80, fps: 30, duration: 2,
+                                  background: RGBA(0, 0, 0, 0))
+        var mask = project.makeLayer(name: "Mask", content: .solid, size: Vec2(24, 24))
+        mask.fill = Animated(.white)
+        var lower = project.makeLayer(name: "Lower", content: .solid, size: Vec2(80, 80))
+        lower.fill = Animated(RGBA(1, 0, 0, 1))
+        var upper = project.makeLayer(name: "Upper", content: .solid, size: Vec2(12, 12))
+        upper.transform.position = Animated(Vec2(10, 10))
+        upper.fill = Animated(RGBA(0, 1, 0, 1))
+        for mode in modes {
+            mask.maskBelow = mode
+            project.layers = [upper, mask, lower]
+            let copy = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(project))
+            XCTAssertEqual(copy.layers[1].maskBelow, mode)
+            let result = try XCTUnwrap(renderer.renderPixels(project: copy, time: 0.5, preserveAlpha: true,
+                                                             mediaURL: { URL(fileURLWithPath: $0) }))
+            let inverted = mode == .alphaInverted || mode == .lumaInverted
+            XCTAssertEqual(result.rgba[(40 * 80 + 40) * 4 + 3] > 230, !inverted)
+            XCTAssertEqual(result.rgba[(70 * 80 + 70) * 4 + 3] > 230, inverted)
+            XCTAssertGreaterThan(result.rgba[(10 * 80 + 10) * 4 + 1], 230)
+        }
+    }
+
     func testLayerStartTimeImports() throws {
         XCTAssertEqual(try load("layer_timing").project.layers[0].inPoint, 5, accuracy: 0.001)
     }
