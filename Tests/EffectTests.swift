@@ -276,7 +276,7 @@ final class EffectTests: XCTestCase {
         for family in [EffectRegistry.glassLab, EffectRegistry.signalLab, EffectRegistry.compLab,
                        EffectRegistry.inkBench, EffectRegistry.transitionBench, EffectRegistry.opticalBench,
                        EffectRegistry.spatialBench, EffectRegistry.mapBench,
-                       EffectRegistry.colorBench, EffectRegistry.typeBench] {
+                       EffectRegistry.colorBench, EffectRegistry.typeBench, EffectRegistry.cutBench, EffectRegistry.surfaceBench] {
             ids.append(contentsOf: family.map(\.id))
         }
         for id in ids {

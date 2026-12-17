@@ -191,6 +191,11 @@ final class EffectThumbnails {
         case "awi.negativePrint": demo = ("density", 0.8, 2.1)
         case "awi.exposureZone": demo = ("center", -4, 2)
         case "awi.chromaRepair": demo = ("amount", 0, 100)
+        case "awi.jacquardWeave": demo = ("light", -65, 120)
+        case "awi.guilloche": demo = ("azimuth", -55, 110)
+        case "awi.waxDiffusion": demo = ("radius", 0, 38)
+        case "awi.rakingShadows": demo = ("angle", -30, 160)
+        case "awi.pigmentGlaze": demo = ("thickness", 0, 220)
         case "awi.typeEnvelope": demo = ("bow", -42, 42)
         case "awi.broadNib": demo = ("angle", -68, 105)
         case "awi.inlineLettering": demo = ("inset", 1.5, 12)
@@ -256,6 +261,8 @@ final class EffectThumbnails {
         if let effect, let demo = EffectPlates.example(effect) { return demo }
         if let effect, let demo = EffectRegistry.matteProcessPreview(effect) { return demo }
         if let effect, let demo = EffectRegistry.colorBenchPreview(effect) { return demo }
+        if let effect, let demo = EffectRegistry.cutBenchPreview(effect) { return demo }
+        if let effect, let demo = EffectRegistry.surfaceBenchPreview(effect) { return demo }
         if let effect, let demo = EffectRegistry.typeBenchPreview(effect) { return demo }
         if let effect, let demo = EffectRegistry.spatialBenchPreview(effect) { return demo }
         if let effect, let demo = EffectRegistry.mapBenchPreview(effect) { return demo }

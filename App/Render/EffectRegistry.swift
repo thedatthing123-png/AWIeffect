@@ -295,6 +295,8 @@ final class EffectGPU {
         "fxSpatialBenchHoldout", "fxSpatialBenchDefocus", "fxSpatialBenchParallax", "fxSpatialBenchNormals", "fxSpatialBenchVelocity",
         "fxMapBenchCoordinates", "fxMapBenchSplice", "fxMapBenchGraft", "fxMapBenchRanges",
         "fxColorBenchTone", "fxColorBenchAdapt", "fxColorBenchHarmony", "fxColorBenchGamut", "fxColorBenchNegative", "fxColorBenchZone", "fxColorBenchChroma",
+        "fxCutDetail", "fxCutPalette", "fxCutPan", "fxCutRaster", "fxCutFlash",
+        "fxSurfaceBenchWeave", "fxSurfaceBenchGuilloche", "fxSurfaceBenchLinear", "fxSurfaceBenchWax", "fxSurfaceBenchRake", "fxSurfaceBenchGlaze",
         "fxTypeBenchEnvelope", "fxTypeBenchNib", "fxTypeBenchInline", "fxTypeBenchExterior", "fxTypeBenchCounters", "fxTypeBenchBridges",
         "fxOpticalBenchPanini", "fxOpticalBenchStereo", "fxOpticalBenchAstigmatism", "fxOpticalBenchBreathing",
         "fxBenchFocusHandoff", "fxBenchFilmPulldown", "fxBenchDyeWashout", "fxBenchVortexWake",
@@ -483,7 +485,7 @@ enum EffectRegistry {
             batchAM35, referenceTransitions, reviewedReferenceEffects, ghostEffects, motionFinishEffects, remadeEffects,
             elementalEffects, [deskCRT], opticalProcesses, revealProcesses, [contourRedraw], temporalOptics,
             matteProcesses, spatialTransitions, glassLab, signalLab, compLab, opticalBench,
-            transitionBench, inkBench, spatialBench, mapBench, colorBench, typeBench,
+            transitionBench, inkBench, spatialBench, mapBench, colorBench, typeBench, cutBench, surfaceBench,
         ]
         return families.flatMap { $0 }
     }()
