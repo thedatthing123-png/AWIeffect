@@ -38,8 +38,11 @@ struct CameraState {
         let length2 = simd_length_squared(vector)
         guard length2.isFinite, length2 > 1e-10 else { return matrix_identity_double4x4 }
         let forward = simd_normalize(vector)
-        let up = abs(forward.y) > 0.999 ? SIMD3<Double>(0, 0, -1) : SIMD3<Double>(0, 1, 0)
-        let right = simd_normalize(simd_cross(up, forward))
+        // Preserve azimuth through near-vertical sweeps. Only the exact pole
+        // has no horizontal direction, where AE uses a pure X quarter-turn.
+        let horizontal = SIMD3<Double>(forward.z, 0, -forward.x)
+        let right = simd_length_squared(horizontal) > 1e-24
+            ? simd_normalize(horizontal) : SIMD3<Double>(1, 0, 0)
         let down = simd_cross(forward, right)
         return simd_double4x4(columns: (SIMD4(right, 0), SIMD4(down, 0), SIMD4(forward, 0), SIMD4(0, 0, 0, 1)))
     }

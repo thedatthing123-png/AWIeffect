@@ -16,7 +16,7 @@ extension Renderer {
     /// Static XY pivots are folded into child keys during import. Animated
     /// pivots and source Z stay independent until sampling the parent frame.
     /// Walk each chain once, including controllers from a containing group.
-    static func sourceParentFrames(_ p: Project, time: Double) -> [UUID: simd_double4x4] {
+    static func sourceParentFrames(_ p: Project, time: Double, lens: SIMD4<Double>? = nil) -> [UUID: simd_double4x4] {
         guard p.importedFormat == .afterEffects,
               p.layers.contains(where: { $0.is3D && $0.parentID != nil }) else { return [:] }
         let nodes = Dictionary((p.layers + (p.parentContext ?? [])).map { ($0.id, $0) },
@@ -37,7 +37,7 @@ extension Renderer {
             guard !invalid.contains(parentID) else { continue }
             var matrix = cursor.flatMap { frames[$0] } ?? matrix_identity_double4x4
             for id in path.reversed() {
-                guard let node = nodes[id], let pose = sourceWorld(node, parent: matrix, time: time) else {
+                guard let node = nodes[id], let pose = sourceWorld(node, parent: matrix, time: time, lens: lens) else {
                     invalid.insert(id)
                     break
                 }
@@ -50,7 +50,7 @@ extension Renderer {
         return frames
     }
 
-    static func sourceWorld(_ layer: Layer, parent: simd_double4x4, time: Double) -> simd_double4x4? {
+    static func sourceWorld(_ layer: Layer, parent: simd_double4x4, time: Double, lens: SIMD4<Double>? = nil) -> simd_double4x4? {
         let tr = layer.transform, fx = transformOffsets(layer, time: time)
         let pos = tr.position.value(at: time)
         let origin = SIMD3(pos.x + fx.dx, pos.y + fx.dy, tr.positionZ.value(at: time) + fx.dz)
@@ -60,6 +60,10 @@ extension Renderer {
                                                z: camera.pointOfInterestZ?.value(at: time) ?? 0)
         } else if layer.content == .light {
             pose = pose * CameraState.lightBasis(layer, at: time)
+        } else if tr.sourceFacesCamera == true, let lens, abs(parent.determinant) > 1e-12 {
+            let eye = parent.inverse * lens
+            pose = pose * CameraState.aimBasis(SIMD3(eye.x, eye.y, eye.z),
+                                              target: Vec2(origin.x, origin.y), z: origin.z)
         }
         pose = pose * CameraState.layerRotation(tr, at: time, roll: fx.dr)
         if layer.content == .camera || layer.content == .light {

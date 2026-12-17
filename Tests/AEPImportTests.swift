@@ -1126,6 +1126,57 @@ final class AEPImportTests: XCTestCase {
         XCTAssertEqual(edited[1].z, sqrt(0.5), accuracy: 1e-8)
     }
 
+    func testSourceArtworkFacesDefaultLensAndFollowsParentedLens() throws {
+        var p = Project.new(name: "Billboard", width: 1920, height: 1080, fps: 24, duration: 2)
+        p.importedFormat = .afterEffects
+        var card = p.makeLayer(name: "Card", content: .solid, size: Vec2(100,100))
+        card.is3D = true
+        card.transform.position = Animated(Vec2(400,300))
+        card.transform.positionZ = Animated(200)
+        card.transform.sourceFacesCamera = true
+        p.layers = [card]
+        let saved = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+        let frame = Renderer.resolveParenting(saved, time: 0)
+        let lens = Renderer.activeCamera(frame, time: 0)
+        let m = Renderer.layerHomography(frame.layers[0], camera: lens, time: 0, renderScale: 1)
+        // AE ORIENT_3D/towards_default_cam, opposite sides of the artwork.
+        let a = m * SIMD3<Double>(-50,-50,1), b = m * SIMD3<Double>(50,0,1)
+        XCTAssertEqual(a.x / a.z, 391.4530, accuracy: 0.001)
+        XCTAssertEqual(a.y / a.z, 269.1031, accuracy: 0.001)
+        XCTAssertEqual(b.x / b.z, 486.3026, accuracy: 0.001)
+        XCTAssertEqual(b.y / b.z, 317.4883, accuracy: 0.001)
+        var root = p.makeLayer(name: "Mount", content: .solid, size: Vec2(1,1))
+        root.is3D = true
+        root.isNull = true
+        root.transform.position.keyframes = [Keyframe(time: 0, value: Vec2(30,40)),
+                                             Keyframe(time: 1, value: Vec2(900,80))]
+        var cam = p.makeLayer(name: "Camera", content: .camera, size: Vec2(1,1))
+        cam.is3D = true
+        cam.camera = CameraOptions()
+        cam.parentID = root.id
+        cam.transform.position = Animated(Vec2(50,40))
+        cam.transform.positionZ = Animated(-400)
+        p.layers = [card, cam, root]
+        for time in [1.0, 0.125, 0.0] {
+            let snap = Renderer.resolveParenting(p, time: time)
+            let eye = Renderer.activeCamera(snap, time: time).world[3]
+            let pose = try XCTUnwrap(snap.layers[0].transform.sourceParentPose).world
+            let expected = simd_normalize(SIMD3<Double>(400 - eye.x, 300 - eye.y, 200 - eye.z))
+            XCTAssertEqual(simd_distance(pose[2], SIMD4(expected, 0)), 0, accuracy: 1e-8)
+        }
+        XCTAssertNil(p.layers[0].transform.sourceParentPose)
+    }
+
+    func testSteepTiltRetainsAzimuthUntilAtPole() {
+        for sign in [-1.0, 1.0] {
+            let steep = CameraState.aimBasis(.zero, target: Vec2(1, sign * 10000), z: 0)
+            XCTAssertEqual(steep[0].z, -1, accuracy: 1e-10)
+            let pole = CameraState.aimBasis(.zero, target: Vec2(0, sign), z: 0)
+            XCTAssertEqual(pole[0].x, 1, accuracy: 1e-10)
+            XCTAssertEqual(pole[1].z, -sign, accuracy: 1e-10)
+        }
+    }
+
     func testSpatialParentCarriesCameraLightAndArtworkThroughDepth() throws {
         var project = Project.new(name: "Local axes", width: 200, height: 200, fps: 24, duration: 5)
         project.importedFormat = .afterEffects

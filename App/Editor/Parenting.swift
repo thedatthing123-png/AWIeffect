@@ -114,15 +114,36 @@ extension Renderer {
         // This is a frame snapshot. Nested groups/mattes encode it again; retaining live IK constraints would
         // solve already-world-space rotations as local FK values a second time. The editable raw project stays intact.
         for i in p.layers.indices where p.layers[i].ik != nil { p.layers[i].ik = nil }
-        guard p.layers.contains(where: { $0.parentID != nil }) else { return p }
+        let faceLens = p.layers.contains { $0.is3D && $0.transform.sourceFacesCamera == true && $0.transform.sourceParentPose == nil }
+        let hasParent = p.layers.contains { $0.parentID != nil }
+        guard hasParent || faceLens else { return p }
+        var lens: SIMD4<Double>?
+        var spatial = hasParent ? sourceParentFrames(p, time: time) : [:]
+        if faceLens {
+            // Resolve the lens once before posing billboards. A camera bound to
+            // a billboard uses the un-aimed mount, avoiding circular evaluation.
+            var eye = activeCamera(p, time: time).world[3]
+            if let camera = p.layers.first(where: { $0.content == .camera && $0.isActive(at: time) }),
+               let id = camera.parentID, let parent = spatial[id] {
+                eye = parent * eye
+            }
+            lens = eye
+            if !spatial.isEmpty { spatial = sourceParentFrames(p, time: time, lens: eye) }
+            for i in p.layers.indices where p.layers[i].is3D && p.layers[i].parentID == nil &&
+                    p.layers[i].transform.sourceFacesCamera == true && p.layers[i].transform.sourceParentPose == nil {
+                if let pose = sourceWorld(p.layers[i], parent: matrix_identity_double4x4, time: time, lens: eye) {
+                    p.layers[i].transform.sourceParentPose = SourceParentPose(pose)
+                }
+            }
+        }
+        guard hasParent else { return p }
         var q = p
         let frames = parentAffineMap(p,time: time)
-        let spatial = sourceParentFrames(p, time: time)
         for i in q.layers.indices {
             guard let pid = q.layers[i].parentID, let a = frames[pid] else { continue }
             var t = q.layers[i].transform
             if q.layers[i].is3D, let parent = spatial[pid],
-               let pose = sourceWorld(p.layers[i], parent: parent, time: time) {
+               let pose = sourceWorld(p.layers[i], parent: parent, time: time, lens: lens) {
                 t.sourceParentPose = SourceParentPose(pose)
                 t.position = Animated(Vec2(pose[3].x, pose[3].y))
                 t.positionZ = Animated(pose[3].z)

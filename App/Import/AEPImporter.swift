@@ -661,6 +661,8 @@ enum AEPImporter {
         if flags1 & 1 != 0 {
             layer.transform.autoOrient = true
             if layer.is3D { layer.transform.sourcePath3D = true }
+        } else if layer.is3D, flags1 & 0x20 != 0, content != .camera, content != .light {
+            layer.transform.sourceFacesCamera = true
         }
         if content == .camera {
             let group = tree.first { $0.matchName == "ADBE Camera Options Group" }

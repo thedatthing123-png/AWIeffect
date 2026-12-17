@@ -126,3 +126,9 @@ Real XML groups in am_effects.xml use four mask rows and one exclude row. These 
 ## Follow a source path
 
 Use the [auto-orient project and measured points](https://github.com/forticheprod/py-aep/blob/main/samples/models/layer/auto_orient_probe.json). The layer flag at ldta byte 38 bit zero requests path orientation. For a 2D layer this turns the X axis along the path. For an AE 3D layer the local Z axis follows the XYZ tangent before authored rotations. Check the top left corner of the 100 px plate at 0, 0.25, 0.5, 1 and 1.5 seconds. The independent straight-line calculation differs from those ten observations by under 0.005 px per axis. The simulator test uses reconstructed keys and 0.01 px tolerance. The camera-facing switch is a separate mode.
+
+### Face Camera
+
+Keep the 3D artwork facing flag separate from path orientation and camera points of interest. Re-evaluate the camera position, including its parent mount, before posing the artwork. When a camera is itself attached to a facing layer the unrotated mount determines the eye for that evaluation. Preserve layer rotations on top. Near vertical, retain azimuth until the direction actually reaches the pole.
+
+The [AE coordinate log](https://github.com/forticheprod/py-aep/blob/main/samples/models/layer/auto_orient_probe.json) supplies two points for the default-camera test. For an independent moving camera test the forward axis is checked against the current lens, including after a reverse seek. The separate ORIENT_CAM sample with a two-node camera still needs an end-to-end import comparison. Per-character camera facing is separate and remains open.
