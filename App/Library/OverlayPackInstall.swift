@@ -32,8 +32,7 @@ final class OverlayPackInstall: ObservableObject {
     }
 
     func start() {
-        guard task == nil,
-              let url = URL(string: "https://drive.usercontent.google.com/download?id=15WpOZlqrjcWNV9n_XCKNc62yzX4t9WSZ&export=download&confirm=t") else { return }
+        guard task == nil, let url = OverlayPackCache.sourceURL else { return }
         finished = false
         error = nil
         discardOnStop = false
@@ -62,8 +61,7 @@ final class OverlayPackInstall: ObservableObject {
                 let download = Progress(totalUnitCount: cache.archiveBytes)
                 current = download
                 try await Task.detached(priority: .utility) {
-                    try cache.cleanStaging()
-                    try cache.checkCapacity(saved: cache.savedBytes)
+                    try cache.prepareForInstall()
                 }.value
                 try Task.checkCancellation()
                 try await cache.download(from: url, progress: download)

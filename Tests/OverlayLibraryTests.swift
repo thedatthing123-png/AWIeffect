@@ -1,7 +1,73 @@
 import XCTest
+import AVFoundation
+import ImageIO
 @testable import AWIeffect
 
 final class OverlayLibraryTests: XCTestCase {
+    #if AWI_LIVE_OVERLAY && targetEnvironment(simulator)
+    // Explicit workflow opt-in. No footage is ever included in review artifacts.
+    private func verifyDriveDelivery() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let expected = OverlayPackCache.current
+        let cache = OverlayPackCache(file: base.appendingPathComponent("pack.zip"),
+                                     archiveBytes: expected.archiveBytes, installedBytes: expected.installedBytes)
+        let url = try XCTUnwrap(OverlayPackCache.sourceURL)
+        let root = base.appendingPathComponent("Library")
+        try cache.prepareForInstall()
+        let partial = Progress(totalUnitCount: cache.archiveBytes)
+        let observer = partial.observe(\.completedUnitCount, options: [.new]) { progress, _ in
+            if progress.completedUnitCount >= 4 * 1024 * 1024 && !progress.isCancelled { progress.cancel() }
+        }
+        do {
+            try await cache.download(from: url, progress: partial)
+            XCTFail("Expected an interrupted transfer")
+        } catch {
+            guard partial.isCancelled else { throw error }
+        }
+        observer.invalidate()
+        let saved = cache.savedBytes
+        XCTAssertGreaterThan(saved, 0)
+        XCTAssertLessThan(saved, cache.archiveBytes)
+        try cache.prepareForInstall()
+        try await cache.download(from: url, progress: Progress(totalUnitCount: cache.archiveBytes))
+        XCTAssertEqual(cache.savedBytes, cache.archiveBytes)
+        try cache.checkCapacity(saved: cache.archiveBytes)
+        try UserLibrary.installPack(from: cache.file, in: root, progress: Progress(totalUnitCount: 181))
+        try cache.discard()
+        let library = try UserLibrary.snapshot(in: root)
+        let collection = try XCTUnwrap(library.installedPack)
+        let folders = library.folders.filter { $0.parent == collection }
+        XCTAssertEqual(folders.count, 4)
+        XCTAssertEqual(library.items.count, 181)
+        XCTAssertEqual(Set(library.items.compactMap(\.folder)), Set(folders.map(\.id)))
+        var bytes: Int64 = 0
+        var unsupported: [String: Int] = [:]
+        var extensions: [String: Int] = [:]
+        for item in library.items {
+            let ext = item.url.pathExtension.lowercased()
+            extensions[ext, default: 0] += 1
+            let size = try item.url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+            bytes += Int64(try XCTUnwrap(size))
+            if UserLibrary.isVideo(item.url) {
+                let asset = AVURLAsset(url: item.url)
+                if (try? await asset.loadTracks(withMediaType: .video).first) == nil {
+                    unsupported[ext, default: 0] += 1
+                }
+            } else {
+                let readable = autoreleasepool {
+                    CGImageSourceCreateWithURL(item.url as CFURL, nil).map { CGImageSourceGetCount($0) > 0 } ?? false
+                }
+                if !readable { unsupported[ext, default: 0] += 1 }
+            }
+        }
+        XCTAssertEqual(bytes, cache.installedBytes)
+        try FileManager.default.removeItem(at: base)
+        print("OVERLAY_REVIEW resumed=\(saved) installed=\(bytes) formats=\(extensions) unreadableTracksOrImages=\(unsupported)")
+    }
+    #endif
+
     func testLibraryKeepsLegacyMediaAndPersistsNamesAndMoves() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -24,7 +90,11 @@ final class OverlayLibraryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: legacy), Data([1, 2, 3]))
     }
 
-    func testPackCreatesOriginalFoldersAndDoesNotInstallTwice() throws {
+    func testPackCreatesOriginalFoldersAndDoesNotInstallTwice() async throws {
+        #if AWI_LIVE_OVERLAY && targetEnvironment(simulator)
+        executionTimeAllowance = 600
+        try await verifyDriveDelivery()
+        #endif
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: base) }
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)

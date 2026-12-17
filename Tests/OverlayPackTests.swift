@@ -16,6 +16,18 @@ private final class OverlayPackProtocol: URLProtocol {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
         }
+        if resume && url.path.hasPrefix("/replacement") {
+            let headers = ["Content-Type": "application/zip", "ETag": "\"pack-v2\"", "Content-Length": "8"]
+            let response = HTTPURLResponse(url: url, statusCode: 200,
+                                           httpVersion: "HTTP/1.1", headerFields: headers)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            // A full replacement may disconnect before its first byte.
+            if url.path == "/replacement" {
+                client?.urlProtocol(self, didLoad: Data(repeating: 9, count: 8))
+            }
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         var headers = ["Content-Type": "application/zip", "ETag": "\"pack-v1\"",
                        "Content-Length": resume ? "4" : "8"]
         headers["Content-Range"] = resume ? "bytes 4-7/8" : "bytes 0-7/8"
@@ -98,6 +110,78 @@ final class OverlayPackTests: XCTestCase {
         try replacement.close()
         XCTAssertEqual(try Data(contentsOf: cache.file), Data(repeating: 9, count: 8))
         XCTAssertEqual(cache.validator, "new")
+    }
+
+    func testReplacementWithNoBodyKeepsPreviousBytesAndValidatorForRetry() async throws {
+        let cache = try fixture()
+        let old = Data([1, 2, 3, 4])
+        try old.write(to: cache.file)
+        try "\"pack-v1\"".write(to: cache.file.appendingPathExtension("validator"), atomically: true, encoding: .utf8)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [OverlayPackProtocol.self]
+        config.timeoutIntervalForRequest = 3
+        do {
+            try await cache.download(from: URL(string: "https://overlay.test/replacement-empty")!,
+                                     progress: Progress(totalUnitCount: 8), configuration: config)
+            XCTFail("An empty replacement body cannot complete a download.")
+        } catch {
+            XCTAssertEqual(try Data(contentsOf: cache.file), old)
+            XCTAssertEqual(cache.validator, "\"pack-v1\"")
+            XCTAssertEqual(cache.savedBytes, 4)
+        }
+        try await cache.download(from: URL(string: "https://overlay.test/replacement")!,
+                                 progress: Progress(totalUnitCount: 8), configuration: config)
+        XCTAssertEqual(try Data(contentsOf: cache.file), Data(repeating: 9, count: 8))
+        XCTAssertEqual(cache.validator, "\"pack-v2\"")
+    }
+
+    func testRetryReclaimsUnusableBytesBeforeStorageCheck() throws {
+        let cache = try fixture()
+        let marker = cache.file.appendingPathExtension("validator")
+        let sibling = cache.file.deletingLastPathComponent().appendingPathComponent("original.mp4")
+        try Data([42]).write(to: sibling)
+        let capacity = cache.requiredBytes(saved: 0)
+        for sidecar in [nil, Data(), Data([255]), Data("bad\nversion".utf8)] as [Data?] {
+            try Data(repeating: 1, count: 5).write(to: cache.file)
+            try sidecar?.write(to: marker)
+            XCTAssertEqual(cache.savedBytes, 0)
+            XCTAssertThrowsError(try cache.checkCapacity(saved: 0, available: capacity - 5))
+            let saved = try cache.reclaimUnusableCheckpoint()
+            XCTAssertEqual(saved, 0)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: cache.file.path))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+            XCTAssertNoThrow(try cache.checkCapacity(saved: saved, available: capacity))
+        }
+        try modified.write(to: marker, atomically: true, encoding: .utf8)
+        XCTAssertEqual(try cache.reclaimUnusableCheckpoint(), 0)
+        XCTAssertNil(cache.validator)
+        try Data(repeating: 0, count: 9).write(to: cache.file)
+        XCTAssertEqual(try cache.reclaimUnusableCheckpoint(), 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cache.file.path))
+        XCTAssertEqual(try Data(contentsOf: sibling), Data([42]))
+    }
+
+    func testRetryProtectsValidPartialCompleteAndUnreadableCheckpoints() throws {
+        let cache = try fixture()
+        let marker = cache.file.appendingPathExtension("validator")
+        let partial = Data([1, 2, 3, 4])
+        try partial.write(to: cache.file)
+        try modified.write(to: marker, atomically: true, encoding: .utf8)
+        XCTAssertEqual(try cache.reclaimUnusableCheckpoint(), 4)
+        XCTAssertEqual(try Data(contentsOf: cache.file), partial)
+        XCTAssertEqual(cache.validator, modified)
+        try FileManager.default.removeItem(at: marker)
+        try FileManager.default.createDirectory(at: marker, withIntermediateDirectories: false)
+        let unrelated = marker.appendingPathComponent("keep")
+        try Data([9]).write(to: unrelated)
+        XCTAssertThrowsError(try cache.reclaimUnusableCheckpoint())
+        XCTAssertEqual(try Data(contentsOf: cache.file), partial)
+        XCTAssertEqual(try Data(contentsOf: unrelated), Data([9]))
+        try FileManager.default.removeItem(at: marker)
+        let whole = Data(repeating: 7, count: 8)
+        try whole.write(to: cache.file)
+        XCTAssertEqual(try cache.reclaimUnusableCheckpoint(), 8)
+        XCTAssertEqual(try Data(contentsOf: cache.file), whole)
     }
 
     func testSpaceChecksCountOnlyRemainingDownloadAndRecheckExtraction() throws {

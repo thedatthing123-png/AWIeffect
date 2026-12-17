@@ -3,6 +3,7 @@ import Foundation
 /// The only persistent download is this versioned file in Caches. The actual
 /// file length is the checkpoint, including after an interrupted write.
 struct OverlayPackCache: Sendable {
+    static let sourceURL: URL? = URL(string: "https://drive.usercontent.google.com/download?id=15WpOZlqrjcWNV9n_XCKNc62yzX4t9WSZ&export=download&confirm=t")
     static let current = OverlayPackCache(
         file: URL.cachesDirectory.appendingPathComponent("awi-molob-2434113483.zip"),
         archiveBytes: 2_434_113_483, installedBytes: 2_833_277_560)
@@ -12,21 +13,52 @@ struct OverlayPackCache: Sendable {
     private var marker: URL { file.appendingPathExtension("validator") }
     var staging: URL { file.appendingPathExtension("extracting") }
 
-    var validator: String? {
-        guard let value = try? String(contentsOf: marker, encoding: .utf8), !value.isEmpty,
+    private func byteCount(of url: URL) throws -> Int64? {
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard attributes[.type] as? FileAttributeType == .typeRegular,
+                  let size = attributes[.size] as? NSNumber else { throw CocoaError(.fileReadUnknown) }
+            return size.int64Value
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            return nil
+        }
+    }
+
+    private func readValidator() throws -> String? {
+        guard let length = try byteCount(of: marker), length > 0, length <= 8192,
+              let value = String(data: try Data(contentsOf: marker), encoding: .utf8), !value.isEmpty,
               !value.contains("\n"), !value.contains("\r") else { return nil }
         return value
     }
 
-    var savedBytes: Int64 {
-        guard let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value,
-              size > 0, size <= archiveBytes, size == archiveBytes || validator != nil else { return 0 }
-        return size
+    private func checkpointSize() throws -> Int64 {
+        guard let size = try byteCount(of: file), size > 0, size <= archiveBytes else { return 0 }
+        if size == archiveBytes { return size }
+        return try readValidator() == nil ? 0 : size
+    }
+
+    var validator: String? { try? readValidator() }
+    var savedBytes: Int64 { (try? checkpointSize()) ?? 0 }
+
+    /// A killed process may leave a partial ZIP without a usable validator.
+    /// Release that space before checking capacity. Never treat an I/O error
+    /// as proof that a resumable download can be removed.
+    @discardableResult
+    func reclaimUnusableCheckpoint() throws -> Int64 {
+        let saved = try checkpointSize()
+        if saved == 0 { try discard() }
+        return saved
+    }
+
+    func prepareForInstall() throws {
+        try cleanStaging()
+        let saved = try reclaimUnusableCheckpoint()
+        try checkCapacity(saved: saved)
     }
 
     func discard() throws {
-        for url in [file, marker] where FileManager.default.fileExists(atPath: url.path) {
-            try FileManager.default.removeItem(at: url)
+        for url in [file, marker] {
+            if try byteCount(of: url) != nil { try FileManager.default.removeItem(at: url) }
         }
     }
 
@@ -84,7 +116,7 @@ struct OverlayPackCache: Sendable {
 
     /// Validate the entire response before changing a checkpoint. A server can
     /// legitimately return a full representation if If-Range no longer matches.
-    func begin(_ response: HTTPURLResponse, offset: Int64) throws -> (FileHandle, Int64) {
+    fileprivate func validate(_ response: HTTPURLResponse, offset: Int64) throws -> (start: Int64, version: String?) {
         func header(_ key: String) -> String? { response.value(forHTTPHeaderField: key) }
         let tag = header("ETag")
         let version = tag?.hasPrefix("\"") == true ? tag : header("Last-Modified")
@@ -105,6 +137,11 @@ struct OverlayPackCache: Sendable {
         }
         guard let length = header("Content-Length").flatMap(Int64.init),
               length == archiveBytes - start else { throw Failure.invalidResponse }
+        return (start, version)
+    }
+
+    func begin(_ response: HTTPURLResponse, offset: Int64) throws -> (FileHandle, Int64) {
+        let (start, version) = try validate(response, offset: offset)
         if start == 0 {
             try discard()
             if let version { try version.write(to: marker, atomically: true, encoding: .utf8) }
@@ -129,6 +166,7 @@ private final class OverlayPackStream: NSObject, URLSessionDataDelegate, @unchec
     let offset: Int64
     private let completion: CheckedContinuation<Void, Error>
     private var destination: FileHandle?
+    private var pending: HTTPURLResponse?
     private var failure: Error?
 
     init(cache: OverlayPackCache, progress: Progress, offset: Int64, completion: CheckedContinuation<Void, Error>) {
@@ -143,9 +181,11 @@ private final class OverlayPackStream: NSObject, URLSessionDataDelegate, @unchec
         do {
             guard !progress.isCancelled else { throw CancellationError() }
             guard let http = response as? HTTPURLResponse else { throw OverlayPackCache.Failure.invalidResponse }
-            let (file, start) = try cache.begin(http, offset: offset)
-            destination = file
-            progress.completedUnitCount = start
+            // A 200 replacement can disconnect after its headers. Keep the
+            // previous checkpoint until there is an actual body to write.
+            let verified = try cache.validate(http, offset: offset)
+            pending = http
+            progress.completedUnitCount = verified.start
             completionHandler(.allow)
         } catch {
             failure = error
@@ -154,11 +194,16 @@ private final class OverlayPackStream: NSObject, URLSessionDataDelegate, @unchec
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard failure == nil, !progress.isCancelled else { return }
+        guard failure == nil, !progress.isCancelled, !data.isEmpty else { return }
         do {
-            guard let destination, Int64(data.count) <= cache.archiveBytes - progress.completedUnitCount else {
+            guard Int64(data.count) <= cache.archiveBytes - progress.completedUnitCount else {
                 throw OverlayPackCache.Failure.invalidResponse
             }
+            if let pending {
+                destination = try cache.begin(pending, offset: offset).0
+                self.pending = nil
+            }
+            guard let destination else { throw OverlayPackCache.Failure.invalidResponse }
             try destination.write(contentsOf: data)
             progress.completedUnitCount += Int64(data.count)
         } catch {
@@ -180,7 +225,7 @@ private final class OverlayPackStream: NSObject, URLSessionDataDelegate, @unchec
             completion.resume()
         } catch {
             // A response without a validator cannot be safely spliced later.
-            if cache.savedBytes == 0 { try? cache.discard() }
+            _ = try? cache.reclaimUnusableCheckpoint()
             completion.resume(throwing: error)
         }
     }
@@ -190,7 +235,7 @@ extension OverlayPackCache {
     func download(from url: URL, progress: Progress, configuration: URLSessionConfiguration = .ephemeral) async throws {
         try Task.checkCancellation()
         if progress.isCancelled { throw CancellationError() }
-        let offset = savedBytes
+        let offset = try checkpointSize()
         progress.totalUnitCount = archiveBytes
         progress.completedUnitCount = offset
         if offset == archiveBytes { return }

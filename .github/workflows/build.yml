@@ -16,6 +16,10 @@ on:
         type: choice
         options: [all, editor, repairs, final-repairs, audit, export, import-art, timing, stability, authoring, segmentation, motion-blur, reference-repairs, reference-controls, source-import, text-studio, text-premades, home, ui-remaster, motion-rig, spatial-light, core-polish, cinematic-rig, effect-polish, quick]
         default: all
+      live_overlay:
+        description: Exercise the full Drive pack on an editor simulator (downloads 2.43 GB)
+        type: boolean
+        default: false
       package_ipa:
         description: Package an IPA after validation (disable for expansion checkpoints)
         type: boolean
@@ -116,7 +120,11 @@ jobs:
         timeout-minutes: 38
         run: |
           set -o pipefail
-          xcodebuild build-for-testing -jobs 2 \
+          opt_in=()
+          if [[ "${{ inputs.live_overlay && inputs.validation == 'editor' }}" == "true" ]]; then
+            opt_in+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) AWI_LIVE_OVERLAY')
+          fi
+          xcodebuild build-for-testing -jobs 2 "${opt_in[@]}" \
             -project AWIeffect.xcodeproj -scheme AWIeffect \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build/TestBuild CODE_SIGNING_ALLOWED=NO 2>&1 | tee compile.log
