@@ -46,7 +46,11 @@ final class EditorPolishUITests: XCTestCase {
         let output = URL(fileURLWithPath: "/tmp/awi-ui")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         try XCUIScreen.main.screenshot().pngRepresentation.write(to: output.appendingPathComponent("cc-lut-grid.png"))
-        firstRow[0].tap()
+        // Resolve the button again after changing the grade and refreshing its thumbnails.
+        let clear = app.buttons["cc-lut-none"].firstMatch
+        let usable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: clear)
+        XCTAssertEqual(XCTWaiter.wait(for: [usable], timeout: 5), .completed)
+        clear.tap()
         XCTAssertTrue(firstRow[0].isSelected)
         XCTAssertFalse(firstRow[1].isSelected)
     }

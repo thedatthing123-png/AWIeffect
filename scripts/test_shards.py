@@ -22,6 +22,7 @@ RENDERS = {'ReferenceFragmentAuditTests', 'ReferenceTransitionTests', 'Expansion
 TEXT = {'TextPremadeTests', 'CraftPresets33Tests', 'TextPresetLibraryTests', 'TextStudioTests',
         'TextStudioEngineTests', 'Text3DTests', 'TextTests'}
 SCOPES = {
+    'preview-repairs': ['VideoEnhanceRetimingTests', 'EditorPolishUITests'],
     'native-review': ['LandmarkMorphTests', 'NestedAudioTests', 'VideoEnhanceRetimingTests',
                       'CharacterPerformanceTests', 'PreviewPerformanceTests', 'RenderPreviewTests',
                       'EditScenarioTests', 'RelightStudioTests', 'Model3DSceneTests', 'ExportTests',
@@ -170,6 +171,9 @@ def selectors(scope, shard):
             chosen = [test for test in chosen if test[1] not in focused or test[2] in focused[test[1]]]
             assert all({method for _, cls, method in chosen if cls == name} == wanted
                        for name, wanted in focused.items()), 'Review selection lost a test'
+        if scope == 'preview-repairs':
+            chosen = [test for test in chosen if test[1] == 'VideoEnhanceRetimingTests'
+                      or test[2] == 'testLUTThumbnailsUseThreeColumnsAndApplyInOneTap']
         if scope == 'ui-remaster':
             # Device-confirmed control. Keep its AX-specific assertion in the full suite.
             chosen = [test for test in chosen if test[1:] != (

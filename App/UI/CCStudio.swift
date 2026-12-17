@@ -313,7 +313,8 @@ struct CCStudioPanel: View {
         let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 3)
         let current = g.text?["lut"]
         return VStack(alignment: .leading, spacing: 8) {
-            LazyVGrid(columns: columns, spacing: 8) {
+            // Keep the first three hit targets mounted while previews refresh.
+            HStack(alignment: .top, spacing: 6) {
                 lutButton(g, nil, selected: current == nil, previewKey: key)
                 ForEach(names.prefix(2), id: \.self) { name in
                     lutButton(g, name, selected: current == name, previewKey: key)
@@ -366,7 +367,6 @@ struct CCStudioPanel: View {
                     .overlay {
                         if let preview {
                             Image(decorative: preview, scale: 1).resizable().scaledToFit()
-                                .allowsHitTesting(false)
                         }
                     }
                     .aspectRatio(1.55, contentMode: .fit)
@@ -374,7 +374,6 @@ struct CCStudioPanel: View {
                     .overlay {
                         RoundedRectangle(cornerRadius: 6)
                             .strokeBorder(selected ? Theme.accentGlow : Theme.stroke, lineWidth: selected ? 2 : 1)
-                            .allowsHitTesting(false)
                     }
                 Text(name.map { name in
                     let stem = (name as NSString).deletingPathExtension
@@ -387,6 +386,10 @@ struct CCStudioPanel: View {
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contentShape(Rectangle())
+        .transaction { $0.animation = nil }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name.map { ($0 as NSString).deletingPathExtension } ?? "None")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("cc-lut-\(name ?? "none")")
         .accessibilityValue(preview == nil ? "Preview loading" : "Preview ready")

@@ -232,15 +232,21 @@ final class VideoEnhanceRetimingTests: XCTestCase {
         let asset = AVURLAsset(url: url)
         let tracks = try await asset.loadTracks(withMediaType: .video)
         let reader = try AVAssetReader(asset: asset)
-        let output = AVAssetReaderTrackOutput(track: try XCTUnwrap(tracks.first), outputSettings: nil)
+        // Count displayed pictures, not compressed sample packets or timing markers.
+        let output = AVAssetReaderTrackOutput(track: try XCTUnwrap(tracks.first), outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+        ])
         guard reader.canAdd(output) else { throw VideoEnhancer.Failure.source }
         reader.add(output)
         guard reader.startReading() else { throw reader.error ?? VideoEnhancer.Failure.source }
         defer { reader.cancelReading() }
         var times: [CMTime] = []
-        while let sample = output.copyNextSampleBuffer() { times.append(CMSampleBufferGetPresentationTimeStamp(sample)) }
+        while let sample = output.copyNextSampleBuffer() {
+            _ = try XCTUnwrap(CMSampleBufferGetImageBuffer(sample))
+            times.append(CMSampleBufferGetPresentationTimeStamp(sample))
+        }
         guard reader.status == .completed else { throw reader.error ?? VideoEnhancer.Failure.source }
-        return times.sorted()
+        return times
     }
 
     func testNinetyKHzCutBoundaryAndIrregularHoldsSurviveSoftwareUpscale() async throws {
@@ -266,9 +272,13 @@ final class VideoEnhanceRetimingTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: result) }
         let before = try await sampleTimes(source)
         let after = try await sampleTimes(result)
-        XCTAssertEqual(before.count, 5)
-        XCTAssertEqual(before.count, after.count)
-        for (a, b) in zip(before, after) { XCTAssertEqual(CMTimeCompare(a, b), 0) }
+        let expected = [0, 3002, 6005, 12_009, 15_012].map { CMTime(value: Int64($0), timescale: 90_000) }
+        for (label, times) in [("source", before), ("enhanced", after)] {
+            XCTAssertEqual(times.count, expected.count, "\(label) pictures: \(times)")
+            for (a, b) in zip(expected, times) {
+                XCTAssertEqual(CMTimeCompare(a, b), 0, "\(label) expected \(a), got \(b)")
+            }
+        }
         let delivered = try await VideoEnhancer.Clip.read(result)
         XCTAssertEqual(delivered.duration, clip.duration, accuracy: 1.0 / 90_000)
         XCTAssertEqual(delivered.width, 128)
