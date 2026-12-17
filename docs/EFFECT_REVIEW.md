@@ -26,3 +26,29 @@ The effect-polish workflow runs focused tests including export. Download the vis
 - [Real-time glow](https://developer.nvidia.com/gpugems/gpugems/part-iv-image-processing/chapter-21-real-time-glow) for separating emission, filtering and composition.
 - [Apple multisample antialiasing](https://developer.apple.com/documentation/metal/improving-edge-rendering-quality-with-multisample-antialiasing-msaa) for resolving coverage in tile memory.
 - [Metal presentation timestamps](https://developer.apple.com/documentation/metal/mtldrawable/presentedtime) for measuring when a drawable reached the display.
+
+### Optical motion
+
+Review the temporary browser keys separately from the controls an editor adds. Attach each effect to a title inside an animated precomp. Seek across the middle in both directions and compare that frame with the exported PNG.
+
+| Effect | Editing check | Design reference |
+| --- | --- | --- |
+| Diffraction Grating | Sweep the spectral axis over a narrow white stroke. The opposing spectra should separate with red farther out. Threshold should isolate highlights. | [Grating equation](https://www.newport.com/n/the-grating-equation) |
+| Rolling Shutter | Reverse readout while translating. Opposite scan lines should change order. The pose is synthesized from the authored motion on a single frame. | [Row exposure](https://docs.baslerweb.com/electronic-shutter-types) |
+| Photoelastic Stress | Animate the contact load on a cutout. Rotate the analyzer. The extinction lobes and the colored fringes should move independently. The two-contact field is stylized. | [Crossed polarizers](https://www.stonybrook.edu/commcms/me-eng/undergraduate/_docs/syllabus_fall2023/MEC316%20Lab%20Manual%20Fall%202023.pdf#page=83) |
+| Cat-Eye Bokeh | Defocus points near the optical center and both corners. Vary clipping without changing the center disk. | [Off-axis pupil clipping](https://opticallimits.com/vintage/vintage-lens-test-helios-44m-4-58mm-f-2/) |
+
+### Matte workflows
+
+Use a locked camera for the first pair. Choose the empty plate via Layer. Keep it hidden from the composition. Check registration at reduced preview scales and in the final export.
+
+- **Clean Plate Key** compares a shot with its [empty background](https://helpx.adobe.com/after-effects/desktop/animate-in-after-effects/work-with-keying-effects/keying-effects.html). Align the plate and compensate exposure before widening the key. Turn on matte inspection to find areas of missing reference.
+- **Shadow Extract** estimates [loss of incident light](https://www.csie.ntu.edu.tw/~cyy/publications/papers/Chuang2003SMC.pdf). Change the surface under the shadow. Check that a change of hue is rejected. A dark object with the same hue can require a holdout mask.
+- **Fringe Rebuild** [extends interior color](https://learn.foundry.com/nuke/17.0v4/content/comp_environment/filters/edge_extend.html). Compare hair over white and near black. Check alpha remains identical, especially around translucent edges.
+- **Matte Spot Repair** uses [local morphology](https://scikit-image.org/docs/stable/auto_examples/applications/plot_morphology.html). Remove pinholes while watching small detached details, which can disappear at high radius.
+
+### Spatial transitions
+
+- **Contour Retreat** propagates edge distances by [jump flooding](https://www.comp.nus.edu.sg/~tants/jfa/i3d06.pdf). Disable Detail Edges to isolate the alpha contour. Check internal counters in lettering, thin strands and the final transparent frame.
+- **Standing Wave Release** gathers pixels around [nodal lines](https://physicslabs.colorado.edu/demos/oscillations-and-waves/instruments/resonance-in-plates-bars-solids/chladni-figures/) with paired [membrane modes](https://homepage.villanova.edu/robert.jantzen/courses/mat8800/AEM/aem28.pdf). Rotate around an off-center pivot. Check the two endpoints and intermediate gathers. This is a visual model.
+- **Möbius Flow** uses a [two-point conformal transformation](https://quantum.lvc.edu/lyons/algeom_text/algeom_text_files/section-12.html). Place the pins on recognizable features. Animate Travel through zero while varying Orbit. Test coincident pins and heavily minified patterns.

@@ -97,7 +97,10 @@ import XCTest
         state.redo()
         state.select(layer.id)
         state.project.layers[0].volume = Animated(35.0)
-        state.project.layers[0].audioFX = LayerAudioFX(fadeIn: 0.03, fadeOut: 0.08)
+        var fades = LayerAudioFX()
+        fades.fadeIn = 0.03
+        fades.fadeOut = 0.08
+        state.project.layers[0].audioFX = fades
         let before = try XCTUnwrap(state.selectedLayer)
         let target = try XCTUnwrap(MediaReplacement(state, layerID: layer.id))
         try await state.placeSound(next, replacing: target)
