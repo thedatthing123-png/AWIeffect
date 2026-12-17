@@ -553,56 +553,78 @@ struct LayerMenuPanel: View {
     @State private var renaming = ""
     @State private var showParent = false
 
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title.uppercased()).font(.caption2.bold()).tracking(0.8).foregroundStyle(Theme.textDim)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 144), spacing: 6)], spacing: 6, content: content)
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            PanelHeader(state: state, title: "Layer", showKeyNav: false)
+            PanelHeader(state: state, title: "Layer", showKeyNav: false, onBack: { state.panel = .layerHome })
             ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
-                ToolTile(icon: "character.cursor.ibeam", title: "Rename") { renaming = state.selectedLayer?.name ?? ""; showRename = true }
-                ToolTile(icon: state.selectedLayer?.isLocked == true ? "lock.fill" : "lock.open", title: state.selectedLayer?.isLocked == true ? "Unlock" : "Lock",
-                         active: state.selectedLayer?.isLocked == true) {
-                    state.mutate("Lock Layer") { p in if let i = state.selectedIndex { p.layers[i].isLocked.toggle() } }
-                }
-                ToolTile(icon: "s.circle", title: "Solo", active: state.selectedLayer?.isSolo == true) {
-                    state.mutate("Solo Layer") { p in if let i = state.selectedIndex { p.layers[i].isSolo.toggle() } }
-                }
-                ToolTile(icon: "plus.square.on.square", title: "Duplicate") { state.duplicateSelected() }
-                ToolTile(icon: "link", title: state.selectedLayer?.parentID == nil ? "Parent" : "Parented", active: state.selectedLayer?.parentID != nil) { showParent = true }
-                ToolTile(icon: "doc.on.doc", title: "Copy Keys") { state.copyKeyframes() }
-                ToolTile(icon: "sparkles.rectangle.stack", title: "Copy Effects") { state.copyEffects() }
-                if !state.effectClipboard.isEmpty {
-                    ToolTile(icon: "sparkles", title: "Paste Effects (\(state.effectClipboard.count))") { state.pasteEffects() }
-                }
-                ToolTile(icon: "doc.on.clipboard", title: "Paste Keys") { state.pasteKeyframes() }
-                ToolTile(icon: "checklist", title: "Select Many") { if let id = state.selectedLayerID { state.beginMultiSelect(id) } }
-                if case .precomp = state.selectedLayer?.content {
-                    ToolTile(icon: "arrow.down.right.and.arrow.up.left", title: "Open Pre-comp") { state.openPrecomp() }
-                } else {
-                    ToolTile(icon: "folder.badge.plus", title: "Group") { state.groupSelected() }
-                    ToolTile(icon: "square.stack.3d.up", title: "Pre-compose") { state.precomposeSelected() }
-                }
-                if state.selectedLayer?.supportsMediaReplacement == true, state.selectedLayer?.isLocked == false {
-                    ToolTile(icon: "arrow.triangle.2.circlepath", title: "Replace Media") { mediaLauncher.replaceTarget = state.selectedLayerID }
-                }
-                if case .video(_, _, _, true)? = state.selectedLayer?.content {
-                    ToolTile(icon: "waveform.badge.plus", title: "Extract Audio") { state.extractAudioFromSelected() }
-                }
-                ToolTile(icon: "arrow.up", title: "Move Up") { state.moveSelected(up: true) }
-                ToolTile(icon: "arrow.down", title: "Move Down") { state.moveSelected(up: false) }
-                ToolTile(icon: "scissors", title: "Split") { state.splitSelected() }
-                ToolTile(icon: "eye", title: "Hide/Show") { if let id = state.selectedLayerID { state.toggleVisibility(id) } }
-                ToolTile(icon: "paintpalette", title: "Tag Color") {
-                    state.mutate("Tag Color") { p in
-                        guard let i = state.selectedIndex else { return }
-                        let all = LayerTag.allCases
-                        let next = (all.firstIndex(of: p.layers[i].tag)! + 1) % all.count
-                        p.layers[i].tag = all[next]
+                VStack(alignment: .leading, spacing: 12) {
+                    section("Layer") {
+                        LayerActionButton(icon: "character.cursor.ibeam", title: "Rename") { renaming = state.selectedLayer?.name ?? ""; showRename = true }
+                        LayerActionButton(icon: state.selectedLayer?.isLocked == true ? "lock.fill" : "lock.open", title: state.selectedLayer?.isLocked == true ? "Unlock" : "Lock",
+                                 active: state.selectedLayer?.isLocked == true) {
+                            state.mutate("Lock Layer") { p in if let i = state.selectedIndex { p.layers[i].isLocked.toggle() } }
+                        }
+                        LayerActionButton(icon: "s.circle", title: "Solo", active: state.selectedLayer?.isSolo == true) {
+                            state.mutate("Solo Layer") { p in if let i = state.selectedIndex { p.layers[i].isSolo.toggle() } }
+                        }
+                        LayerActionButton(icon: "plus.square.on.square", title: "Duplicate") { state.duplicateSelected() }
+                        LayerActionButton(icon: "link", title: state.selectedLayer?.parentID == nil ? "Parent" : "Parented", active: state.selectedLayer?.parentID != nil) { showParent = true }
+                        if state.selectedLayer?.supportsMediaReplacement == true, state.selectedLayer?.isLocked == false {
+                            LayerActionButton(icon: "arrow.triangle.2.circlepath", title: "Replace Media") { mediaLauncher.replaceTarget = state.selectedLayerID }
+                        }
+                        if case .video(_, _, _, true)? = state.selectedLayer?.content {
+                            LayerActionButton(icon: "waveform.badge.plus", title: "Extract Audio") { state.extractAudioFromSelected() }
+                        }
+                    }
+                    section("Organize") {
+                        LayerActionButton(icon: "checklist", title: "Select Many") { if let id = state.selectedLayerID { state.beginMultiSelect(id) } }
+                        if case .precomp = state.selectedLayer?.content {
+                            LayerActionButton(icon: "arrow.down.right.and.arrow.up.left", title: "Open Pre-comp") { state.openPrecomp() }
+                        } else {
+                            if let layer = state.selectedLayer, layer.content != .camera && layer.content != .light {
+                                if layer.isGroup {
+                                    LayerActionButton(icon: "folder.badge.minus", title: "Ungroup") { state.ungroupSelected() }
+                                } else {
+                                    LayerActionButton(icon: "folder.badge.plus", title: "Group") { state.groupSelected() }
+                                }
+                            }
+                            LayerActionButton(icon: "square.stack.3d.up", title: "Pre-compose") { state.precomposeSelected() }
+                        }
+                    }
+                    section("Copy & paste") {
+                        LayerActionButton(icon: "doc.on.doc", title: "Copy Keys") { state.copyKeyframes() }
+                        LayerActionButton(icon: "sparkles.rectangle.stack", title: "Copy Effects") { state.copyEffects() }
+                        if !state.effectClipboard.isEmpty {
+                            LayerActionButton(icon: "sparkles", title: "Paste Effects (\(state.effectClipboard.count))") { state.pasteEffects() }
+                        }
+                        LayerActionButton(icon: "doc.on.clipboard", title: "Paste Keys") { state.pasteKeyframes() }
+                    }
+                    section("Timeline") {
+                        LayerActionButton(icon: "arrow.up", title: "Move Up") { state.moveSelected(up: true) }
+                        LayerActionButton(icon: "arrow.down", title: "Move Down") { state.moveSelected(up: false) }
+                        LayerActionButton(icon: "scissors", title: "Split") { state.splitSelected() }
+                        LayerActionButton(icon: "eye", title: "Hide/Show") { if let id = state.selectedLayerID { state.toggleVisibility(id) } }
+                        LayerActionButton(icon: "paintpalette", title: "Tag Color") {
+                            state.mutate("Tag Color") { p in
+                                guard let i = state.selectedIndex else { return }
+                                let all = LayerTag.allCases
+                                let next = (all.firstIndex(of: p.layers[i].tag)! + 1) % all.count
+                                p.layers[i].tag = all[next]
+                            }
+                        }
+                        LayerActionButton(icon: "trash", title: "Delete", destructive: true) { state.deleteSelected() }
                     }
                 }
-                ToolTile(icon: "trash", title: "Delete") { state.deleteSelected() }
+                .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 12)
             }
-            .padding(.horizontal, 12).padding(.bottom, 12)
-            }
+            .id(state.selectedLayerID)
         }
         .awiSheet(isPresented: $showParent) { ParentPicker(state: state) }
         .alert("Rename Layer", isPresented: $showRename) {

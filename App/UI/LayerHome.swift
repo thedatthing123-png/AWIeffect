@@ -69,31 +69,10 @@ struct LayerHomePanel: View {
     }
 
     private func tile(_ t: Tile, primary: Bool) -> some View {
-        let layout = primary ? AnyLayout(VStackLayout(spacing: 5)) : AnyLayout(HStackLayout(spacing: 8))
-        return Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        LayerActionButton(icon: t.icon, title: t.id, primary: primary) {
             if let p = t.panel { state.panel = p }
             t.action?()
-        } label: {
-            layout {
-                Image(systemName: t.icon).font(.system(size: primary ? 17 : 14, weight: .medium))
-                    .frame(width: 20).foregroundStyle(primary ? Theme.accentGlow : Theme.textDim)
-                Text(t.id).font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.text).lineLimit(2).minimumScaleFactor(0.89)
-                    .multilineTextAlignment(primary ? .center : .leading)
-            }
-            .padding(.horizontal, primary ? 4 : 9)
-            .frame(maxWidth: .infinity, minHeight: primary ? 60 : 44, alignment: primary ? .center : .leading)
-            .background {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(LinearGradient(colors: [primary ? Theme.accent.opacity(0.34) : Theme.raised, Theme.raised.opacity(0.7)],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(primary ? Theme.accent.opacity(0.5) : Theme.stroke, lineWidth: 0.6))
-            }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(t.id)
         .accessibilityIdentifier("overview-" + t.id)
     }
 
@@ -117,6 +96,8 @@ struct LayerHomePanel: View {
         if l.supportsMediaReplacement && !l.isLocked {
             quick.append(Tile(id: "Replace Media", icon: "arrow.triangle.2.circlepath") { mediaLauncher.replaceTarget = l.id })
         }
+        let isPrecomp: Bool
+        if case .precomp = c { isPrecomp = true } else { isPrecomp = false }
         if l.isGroup {
             layer.append(Tile(id: "Open Group", icon: "folder") { state.openGroup() })
             layer.append(Tile(id: "Ungroup", icon: "folder.badge.minus") { state.ungroupSelected() })
@@ -132,6 +113,7 @@ struct LayerHomePanel: View {
         default: break
         }
         switch c {
+        case .solid where l.isGroup || l.isNull: break
         case .shape, .solid, .text: look.append(Tile(id: "Color & Fill", icon: "paintpalette", panel: .fill))
         default: break
         }
@@ -163,26 +145,36 @@ struct LayerHomePanel: View {
         var hasSound = l.isAudioOnly
         if case .video(_, _, _, let a) = c { hasSound = a }
         if hasSound { timing.append(Tile(id: "Captions", icon: "captions.bubble") { captionsSource = CaptionsSource(id: l.id) }) }
-        if !l.isGroup { timing.append(Tile(id: "Speed & Reverse", icon: "speedometer", panel: .clip)) }
+        if !l.isGroup && c != .camera && c != .light {
+            timing.append(Tile(id: l.isAudioOnly ? "Audio & Speed" : "Speed & Reverse",
+                               icon: l.isAudioOnly ? "waveform" : "speedometer", panel: .clip))
+        }
         if case .video = c { timing.append(Tile(id: "Twixtor", icon: "tortoise.fill", panel: .clip)) }
         if visual { timing.append(Tile(id: "Time", icon: "timer", panel: .time)) }
+        if !l.isLocked {
+            if c != .camera && c != .light && !l.isGroup {
+                layer.append(Tile(id: "Group", icon: "folder.badge.plus") { state.groupSelected() })
+            }
+            if !isPrecomp {
+                layer.append(Tile(id: "Pre-compose", icon: "square.stack.3d.up") { state.precomposeSelected() })
+            }
+        }
+        layer.append(Tile(id: "Select Many", icon: "checklist") { state.beginMultiSelect(l.id) })
         layer.append(Tile(id: "Duplicate", icon: "plus.square.on.square") { state.duplicateSelected() })
         layer.append(Tile(id: "Parent & More", icon: "square.3.layers.3d", panel: .layerMenu))
         // Promote the relevant tools without duplicating them below.
         if l.isLocked {
             quick.append(Tile(id: "Unlock", icon: "lock.open") { state.toggleLock(l.id) })
         }
-        if let index = layer.firstIndex(where: { $0.id == "Open Group" || $0.id == "Open Precomp" }) {
-            quick.append(layer.remove(at: index))
+        if (l.isGroup || isPrecomp), !layer.isEmpty {
+            quick.append(layer.removeFirst())
         }
         if c == .light, let index = move.firstIndex(where: { $0.panel == .threeD }) {
             quick.append(move.remove(at: index))
         }
         if !move.isEmpty { quick.append(move.removeFirst()) }
-        if c == .camera {
-            if let i = move.firstIndex(where: { $0.panel == .threeD }), quick.count < 3 {
-                quick.append(move.remove(at: i))
-            }
+        if c == .camera, let i = move.firstIndex(where: { $0.panel == .threeD }), quick.count < 3 {
+            quick.append(move.remove(at: i))
         }
         if l.mediaFile == nil, !look.isEmpty, quick.count < 3, !l.isGroup {
             quick.append(look.removeFirst())
@@ -194,5 +186,43 @@ struct LayerHomePanel: View {
         while quick.count < 3 && !timing.isEmpty { quick.append(timing.removeFirst()) }
         return [("Quick", quick), ("Motion & space", move), ("Appearance", look),
                 ("Effects & masking", fx), ("Timing & audio", timing), ("Layer & links", layer)]
+    }
+}
+
+struct LayerActionButton: View {
+    let icon: String
+    let title: String
+    var primary = false
+    var active = false
+    var destructive = false
+    let action: () -> Void
+
+    var body: some View {
+        let layout = primary ? AnyLayout(VStackLayout(spacing: 5)) : AnyLayout(HStackLayout(spacing: 8))
+        let highlight = primary || active
+        return Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+        } label: {
+            layout {
+                Image(systemName: icon).font(.system(size: primary ? 17 : 14, weight: .medium))
+                    .frame(width: 20).foregroundStyle(highlight ? Theme.accentGlow : Theme.textDim)
+                Text(title).font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(destructive ? Color.red : Theme.text).lineLimit(2).minimumScaleFactor(0.89)
+                    .multilineTextAlignment(primary ? .center : .leading)
+            }
+            .padding(.horizontal, primary ? 4 : 9)
+            .frame(maxWidth: .infinity, minHeight: primary ? 60 : 44, alignment: primary ? .center : .leading)
+            .background {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(LinearGradient(colors: [highlight ? Theme.accent.opacity(0.34) : Theme.raised, Theme.raised.opacity(0.7)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(highlight ? Theme.accent.opacity(0.5) : Theme.stroke, lineWidth: 0.6))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }

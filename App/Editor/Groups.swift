@@ -36,7 +36,7 @@ extension EditorState {
         }
         multiSelection = nil; multiAnchor = nil
         selectedLayerID = gid
-        panel = .transform
+        panel = .layerHome
     }
 
     /// Dissolve the container and its treatments; retain each child's own effects and editable transforms.

@@ -193,28 +193,8 @@ extension EditorState {
 
     /// Moves the selected layer into a new comp (same size/duration) and replaces it with a pre-comp layer.
     func precomposeSelected() {
-        guard let i0 = selectedIndex else { return }
-        let sid = project.layers[i0].id
-        var clean = project
-        Self.unparentKeepingWorld(&clean) { $0.id == sid || $0.parentID == sid }
-        if clean != project { mutate("Unlink Parents") { $0 = clean } }
-        guard let i = selectedIndex else { return }
-        let layer = project.layers[i]
-        var comp = Project.new(name: "\(layer.name) Comp", width: project.width, height: project.height,
-                               fps: project.fps, duration: project.duration, background: RGBA(0, 0, 0, 0))
-        comp.layers = [layer]
-        mutate("Pre-compose") { p in
-            var all = p.precomps
-            all.append(comp)
-            p.precomps = all
-            var pl = p.makeLayer(name: comp.name, content: .precomp(id: comp.id), size: Vec2(Double(p.width), Double(p.height)))
-            pl.inPoint = layer.inPoint
-            pl.outPoint = layer.outPoint
-            pl.sourceStart = layer.inPoint
-            pl.tag = p.nextContainerTag()
-            p.layers[i] = pl
-            selectedLayerID = pl.id
-        }
+        guard let layer = selectedLayer else { return }
+        precomposeLayers([layer.id], name: "\(layer.name) Comp", cropBounds: nil)
     }
 
     /// Opens the pre-comp behind the selected layer for editing.

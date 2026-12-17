@@ -515,7 +515,7 @@ struct EditorView: View {
                 if l.isGroup {
                     Button { state.openGroup() } label: { Label("Open Group", systemImage: "folder") }
                     Button { state.ungroupSelected() } label: { Label("Ungroup", systemImage: "folder.badge.minus") }
-                } else {
+                } else if l.content != .camera && l.content != .light {
                     Button { state.groupSelected() } label: { Label("Group Layers", systemImage: "folder.badge.plus") }
                 }
                 Button { state.moveSelected(up: true) } label: { Label("Move Up", systemImage: "arrow.up") }

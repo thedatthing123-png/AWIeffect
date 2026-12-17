@@ -246,7 +246,12 @@ struct Scene3DPanel: View {
     }
 
     private func selectionRow(_ layer: Layer, detail: String) -> some View {
-        Button { state.select(layer.id) } label: {
+        Button {
+            // Scene artwork selection exposes inline placement fields. Camera
+            // and light rows have their own overview and dedicated shortcuts.
+            if layer.content == .camera || layer.content == .light { state.openLayer(layer.id) }
+            else { state.select(layer.id) }
+        } label: {
             HStack(spacing: 8) {
                 Image(systemName: layer.content.symbol).frame(width: 22)
                 Text(layer.name).lineLimit(1)

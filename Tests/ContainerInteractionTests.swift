@@ -135,6 +135,27 @@ final class ContainerInteractionTests: XCTestCase {
         XCTAssertEqual(s.project.timelineLayers.count, 4)
     }
 
+    @MainActor func testSingleLayerMenuPrecomposeKeepsGroupSubtreeAndUndo() throws {
+        let s = editor()
+        defer { try? FileManager.default.removeItem(at: s.store.root) }
+        s.multiSelection = Set(s.project.layers.prefix(2).map(\.id))
+        s.groupSelected()
+        let group = try XCTUnwrap(s.selectedLayer)
+        let before = s.project
+        let moved = before.layers.filter { $0.groupID == group.id || $0.id == group.id }
+        s.openLayer(group.id)
+        s.precomposeSelected()
+        guard case .precomp(let id) = s.selectedLayer?.content else { return XCTFail("Expected precomp") }
+        let comp = try XCTUnwrap(s.project.precomps.first { $0.id == id })
+        XCTAssertEqual(comp.layers, moved)
+        XCTAssertEqual(comp.timelineLayers.map(\.id), [group.id])
+        XCTAssertFalse(s.project.layers.contains { $0.groupID == group.id })
+        XCTAssertEqual(s.panel, .layerHome)
+        s.undo()
+        XCTAssertEqual(s.project.layers, before.layers)
+        XCTAssertEqual(s.project.precomps, before.precomps)
+    }
+
     @MainActor func testPrecomposingGroupIncludesItsHiddenChildren() throws {
         let s = editor(), original = s.project.layers
         s.multiSelection = Set(original.prefix(2).map(\.id)); s.groupSelected()

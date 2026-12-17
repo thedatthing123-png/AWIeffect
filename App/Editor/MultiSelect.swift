@@ -85,14 +85,19 @@ extension EditorState {
     /// Groups the selection into one pre-comp, keeping order and timing.
     func precomposeMulti(name: String? = nil, cropBounds: CGRect? = nil) {
         guard let selected = multiSelection, !selected.isEmpty else { return }
+        precomposeLayers(selected, name: name, cropBounds: cropBounds)
+    }
+
+    /// Both entry points move the full subtree. Internal parenting survives.
+    /// Detaching links that cross the boundary is part of the same undo step.
+    func precomposeLayers(_ selected: Set<UUID>, name: String?, cropBounds: CGRect?) {
         let ids = rigTransferIDs(selected)
         var clean = project
         Self.unparentKeepingWorld(&clean) { l in
             guard let pid = l.parentID else { return false }
             return ids.contains(l.id) != ids.contains(pid)
         }
-        if clean != project { mutate("Unlink Parents") { $0 = clean } }
-        let picked = project.layers.filter { ids.contains($0.id) }
+        let picked = clean.layers.filter { ids.contains($0.id) }
         guard let firstIndex = project.layers.firstIndex(where: { ids.contains($0.id) }) else { return }
         var comp = Project.new(name: name ?? "Precomp \(project.precomps.count + 1)", width: project.width, height: project.height,
                                fps: project.fps, duration: project.duration, background: RGBA(0, 0, 0, 0))
@@ -107,6 +112,7 @@ extension EditorState {
         }
         var newID = UUID()
         mutate("Pre-compose \(picked.count) Layers") { p in
+            p = clean
             var all = p.precomps; all.append(comp); p.precomps = all
             var pl = p.makeLayer(name: comp.name, content: .precomp(id: comp.id), size: Vec2(Double(comp.width), Double(comp.height)))
             if let cropBounds { pl.transform.position = Animated(Vec2(cropBounds.minX + Double(comp.width) / 2, cropBounds.minY + Double(comp.height) / 2)) }
@@ -120,7 +126,7 @@ extension EditorState {
         }
         selectedLayerID = newID
         multiSelection = nil; multiAnchor = nil
-        panel = .transform
+        panel = .layerHome
     }
 
     /// Mask with the top layer (AE track matte, set up in one tap): the top selected layer becomes the matte and only
