@@ -8,13 +8,14 @@ import XCTest
 final class PromptBenchmarkTests: XCTestCase {
     private struct Manifest: Decodable {
         let version: Int
-        let cases: [Sample]
+        let cases, calibration: [Sample]
     }
 
     private struct Sample: Decodable {
         let id, category: String
         let photoSize, maskSize, bounds, deep, hard: [Int]
         let negative: [Int]?
+        let split: String?
 
         func guide(for group: String) -> CutoutGuide {
             let w = Double(maskSize[0]), h = Double(maskSize[1])
@@ -41,6 +42,99 @@ final class PromptBenchmarkTests: XCTestCase {
             let box = CGRect(x: left, y: top, width: min(1, x1) - left, height: min(1, y1) - top)
             return CutoutGuide(box: box, marks: marks, partSelection: true)
         }
+    }
+
+    // Only these geometric and confidence features are available at prediction
+    // time. Annotations are read separately for scoring, never for ranking.
+    private func features(_ matte: MatteFrame, _ box: CGRect, _ score: Float) -> [Double] {
+        let w = matte.width, h = matte.height
+        var area = 0, inside = 0, edge = 0, solid = 0, loose = 0
+        var l = w, t = h, r = 0, b = 0
+        let roi = CGRect(x: box.minX * CGFloat(w), y: box.minY * CGFloat(h),
+                         width: box.width * CGFloat(w), height: box.height * CGFloat(h))
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = y*w+x, alpha = matte.bytes[i]
+                if alpha >= 230 { solid += 1 }
+                if alpha >= 26 { loose += 1 }
+                if alpha < 128 { continue }
+                area += 1
+                if roi.contains(CGPoint(x: Double(x)+0.5, y: Double(y)+0.5)) { inside += 1 }
+                if x == 0 || y == 0 || x+1 == w || y+1 == h ||
+                    matte.bytes[i-1] < 128 || matte.bytes[i+1] < 128 ||
+                    matte.bytes[i-w] < 128 || matte.bytes[i+w] < 128 { edge += 1 }
+                l = min(l,x); t = min(t,y); r = max(r,x+1); b = max(b,y+1)
+            }
+        }
+        let bounds = CGRect(x: l, y: t, width: r-l, height: b-t)
+        let common = bounds.intersection(roi)
+        let joint = common.isNull ? 0.0 : Double(common.width * common.height)
+        let target = Double(roi.width * roi.height)
+        let extent = Double(bounds.width * bounds.height)
+        return [Double(score), Double(solid)/Double(max(1,loose)), Double(inside)/Double(max(1,area)),
+                joint/max(1,target+extent-joint), Double(inside)/max(1,target),
+                Double(area)/max(1,extent), Double(edge)/Double(max(1,area))]
+    }
+
+    private struct Choice: Encodable {
+        let id, split, group: String
+        let index: Int
+        let values: [Double]
+        let iou: Double
+    }
+
+    func testCandidateSelectionOnDisjointPhotos() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "benchmark", withExtension: "json",
+                                                          subdirectory: "PromptBenchmark"))
+        let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: url))
+        let all = manifest.calibration + manifest.cases
+        XCTAssertEqual(Set(all.map(\.id)).count, 92)
+        XCTAssertEqual(all.filter { $0.split == "train" }.count, 60)
+        XCTAssertEqual(all.filter { $0.split == "holdout" }.count, 24)
+        let predictor = MobileSubjectPredictor(retainEncoder: true)
+        let dir = url.deletingLastPathComponent()
+        var rows = [Choice]()
+        for sample in all {
+            try autoreleasepool {
+                let photo = try load(dir.appendingPathComponent(sample.id + ".jpg"))
+                let mask = try load(dir.appendingPathComponent(sample.id + ".png"))
+                let fit = MobileSubjectPredictor.Fit(width: photo.width, height: photo.height)
+                let w = max(1, (fit.w+2)/4), h = max(1, (fit.h+2)/4)
+                let truth = try raster(mask, width: w, height: h)
+                for group in ["standard", "hard", "corrected"] {
+                    if group == "corrected" && sample.negative == nil { continue }
+                    let guide = sample.guide(for: group)
+                    let (logits, scores) = try predictor.decode(photo, guide: guide)
+                    let before = rows.count
+                    for k in 0..<3 {
+                        var forced = [Float](repeating: .nan, count: 3)
+                        forced[k] = scores[k]
+                        do {
+                            let matte = try MobileSubjectPredictor.select(logits: logits, scores: forced,
+                                                                          guide: guide, width: w, height: h)
+                            var hit = 0, union = 0
+                            for i in truth.indices {
+                                if matte.bytes[i] >= 128 && truth[i] >= 128 { hit += 1 }
+                                if matte.bytes[i] >= 128 || truth[i] >= 128 { union += 1 }
+                            }
+                            rows.append(Choice(id: sample.id, split: sample.split ?? "audit", group: group, index: k,
+                                               values: features(matte, guide.box, scores[k]),
+                                               iou: Double(hit)/Double(max(1,union))))
+                        } catch MobileSubjectPredictor.Failure.conflict { continue }
+                    }
+                    if rows.count == before {
+                        rows.append(Choice(id: sample.id, split: sample.split ?? "audit", group: group,
+                                           index: -1, values: [], iou: 0))
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(Set(rows.map(\.id)).count, all.count)
+        #if targetEnvironment(simulator)
+        let out = URL(fileURLWithPath: "/tmp/awi-authoring/prompt-benchmark", isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        try JSONEncoder().encode(rows).write(to: out.appendingPathComponent("candidates.json"), options: .atomic)
+        #endif
     }
 
     private struct Trial: Encodable {

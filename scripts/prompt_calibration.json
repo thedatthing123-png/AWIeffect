@@ -1,0 +1,3185 @@
+[
+ {
+  "id": "0104146c74de8719",
+  "category": "Fox",
+  "maskFile": "0104146c74de8719_m0306r_f4e8b7ea.png",
+  "photoSHA256": "8508f0159456db76d6eaa668f8794ceb6d441ae23a8a9259bdbcd61640975119",
+  "maskSHA256": "1247f8f0fb0018a826a0c21b9fa02b93c6f1763e314ce3e8f350b7e8bfc43a4b",
+  "photoSize": [
+   1024,
+   683
+  ],
+  "maskSize": [
+   1600,
+   1066
+  ],
+  "bounds": [
+   330,
+   351,
+   1087,
+   775
+  ],
+  "deep": [
+   563,
+   497
+  ],
+  "hard": [
+   1062,
+   501
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Golden Jackal",
+   "author": "Stig Nygaard",
+   "source": "https://www.flickr.com/photos/stignygaard/2485583335"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0318f95922cc7e6c",
+  "category": "Cake",
+  "maskFile": "0318f95922cc7e6c_m0fszt_f86dc7f7.png",
+  "photoSHA256": "21b6d03b46cf0b209230d876203a11902f93cc9dd1265c3d5b02359fe596551a",
+  "maskSHA256": "5edc27e6c03f8fca63cf29e2c522607a243183059f9de0e92a9fdc088fb9638e",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   1600,
+   1200
+  ],
+  "bounds": [
+   282,
+   63,
+   1368,
+   1200
+  ],
+  "deep": [
+   785,
+   771
+  ],
+  "hard": [
+   1255,
+   437
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Tooting the horn....",
+   "author": "Luz",
+   "source": "https://www.flickr.com/photos/nieve44/1594706439"
+  },
+  "split": "train"
+ },
+ {
+  "id": "00dd0e03accfc071",
+  "category": "Human body",
+  "maskFile": "00dd0e03accfc071_m02p0tk3_fbe525ab.png",
+  "photoSHA256": "fb4d3d34959f23e442461d861a2d199b081a26d69879c757aa39b9fea8f281d3",
+  "maskSHA256": "d3d968948ccf3a17318f026d83620ca3e8c40b30502685cca8634cb8be0e03d8",
+  "photoSize": [
+   1024,
+   683
+  ],
+  "maskSize": [
+   1600,
+   1066
+  ],
+  "bounds": [
+   296,
+   0,
+   1600,
+   1066
+  ],
+  "deep": [
+   679,
+   635
+  ],
+  "hard": [
+   1547,
+   1013
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Kabutack (カブタック）",
+   "author": "Naotake Murayama",
+   "source": "https://www.flickr.com/photos/naotakem/6992052468"
+  },
+  "split": "train"
+ },
+ {
+  "id": "01c79b8cc239037d",
+  "category": "Human body",
+  "maskFile": "01c79b8cc239037d_m02p0tk3_bfa53cc1.png",
+  "photoSHA256": "e87b9bf84aa8203f37d7434ca103b309b30c9d33c26074d1bfea2fbb3daf3a8a",
+  "maskSHA256": "bea2285d69f3d470e86d71b30a87348acc02383d46235cb7ebabcbf14ecd15c5",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   1600,
+   1200
+  ],
+  "bounds": [
+   387,
+   30,
+   1600,
+   1200
+  ],
+  "deep": [
+   1321,
+   823
+  ],
+  "hard": [
+   544,
+   313
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Bride has her hair done",
+   "author": "Pete Bellis",
+   "source": "https://www.flickr.com/photos/video4net/4101183577"
+  },
+  "split": "train"
+ },
+ {
+  "id": "024af37d7e65f292",
+  "category": "Shark",
+  "maskFile": "024af37d7e65f292_m0by6g_5f535a82.png",
+  "photoSHA256": "ce208d46e1660ebe934a679c2874a98a9d79fe375c6dc38485c12b66ccf89a5e",
+  "maskSHA256": "8589d42d4fef508c52382a0ed8c37feb472e491ac8740bdbbb59365f0da15a51",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   1600,
+   1200
+  ],
+  "bounds": [
+   0,
+   135,
+   1261,
+   872
+  ],
+  "deep": [
+   324,
+   539
+  ],
+  "hard": [
+   1164,
+   513
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Great white shark",
+   "author": "James Mostert",
+   "source": "https://www.flickr.com/photos/djeems/4450727843"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0ddfd840b9f43875",
+  "category": "Piano",
+  "maskFile": "0ddfd840b9f43875_m05r5c_90bf87ae.png",
+  "photoSHA256": "6d30b1a1bb119c1fd47412ff0934c5076a2afc8bfbbeeb4c58291bfda86010be",
+  "maskSHA256": "34294aeba7bf9e260c57e369d23972f48f8707e1da85d607b4d288291e3b1269",
+  "photoSize": [
+   1024,
+   625
+  ],
+  "maskSize": [
+   1600,
+   977
+  ],
+  "bounds": [
+   0,
+   194,
+   1600,
+   977
+  ],
+  "deep": [
+   702,
+   698
+  ],
+  "hard": [
+   1558,
+   261
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Il suonatore di piano",
+   "author": "Nicoletta Ciunci",
+   "source": "https://www.flickr.com/photos/svaboda/4619372170"
+  },
+  "split": "train"
+ },
+ {
+  "id": "021ffae0d3d1d25b",
+  "category": "Jeans",
+  "maskFile": "021ffae0d3d1d25b_m0fly7_9ccec095.png",
+  "photoSHA256": "83766561fd7b76f5bda5d567516b868fbca86b709e267bb407b9e879f9e65583",
+  "maskSHA256": "02e308d78a75593006e33db529a08358f05a648389094194f1d1848c7180010f",
+  "photoSize": [
+   1024,
+   685
+  ],
+  "maskSize": [
+   1600,
+   1070
+  ],
+  "bounds": [
+   0,
+   1,
+   867,
+   1070
+  ],
+  "deep": [
+   432,
+   623
+  ],
+  "hard": [
+   64,
+   65
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "nikon inside",
+   "author": "Alosh Bennett",
+   "source": "https://www.flickr.com/photos/aloshbennett/3019113705/"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0622e338a23e60ac",
+  "category": "Monkey",
+  "maskFile": "0622e338a23e60ac_m08pbxl_1d4531df.png",
+  "photoSHA256": "0fc96c26d68b414f435d6637af69b44db976db2823e76e71c1fc29170df5d875",
+  "maskSHA256": "eafbb70799ad30cee28a5838a19d57df0cd33b046cd3ea3f959ca169c3656206",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   1600,
+   1200
+  ],
+  "bounds": [
+   141,
+   0,
+   1600,
+   1199
+  ],
+  "deep": [
+   730,
+   627
+  ],
+  "hard": [
+   1499,
+   1135
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Bonaire 088",
+   "author": "BrianBoardman",
+   "source": "https://www.flickr.com/photos/7546038@N03/2085267476/"
+  },
+  "split": "train"
+ },
+ {
+  "id": "078fd57f81047cf3",
+  "category": "Table tennis racket",
+  "maskFile": "078fd57f81047cf3_m05_5p_0_913b02fe.png",
+  "photoSHA256": "481b907819689b5706a2a0521bc524331900692d3423c28ad1fad95248e0f04a",
+  "maskSHA256": "6eeadf4ac96f88e20f7895a3a452eb8e54cc728d8058011a226ba383ee49a90e",
+  "photoSize": [
+   1024,
+   683
+  ],
+  "maskSize": [
+   1600,
+   1066
+  ],
+  "bounds": [
+   483,
+   575,
+   914,
+   845
+  ],
+  "deep": [
+   586,
+   669
+  ],
+  "hard": [
+   898,
+   737
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "ALTINTAS Nergiz (TUR) IMG_6650_DxO",
+   "author": "Gaël Marziou",
+   "source": "https://www.flickr.com/photos/gmarziou/14161664274"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0c19ba009c91e5bb",
+  "category": "Truck",
+  "maskFile": "0c19ba009c91e5bb_m07r04_aac37f3e.png",
+  "photoSHA256": "7650077eba0e179c7e4786286ef1627c601d9464207ac2f9c80252471a2abc3e",
+  "maskSHA256": "c385a9c39c19795af1e5499d246751ab4ed72df69e0a9fd6576b31c6e0121e40",
+  "photoSize": [
+   1024,
+   446
+  ],
+  "maskSize": [
+   1600,
+   696
+  ],
+  "bounds": [
+   40,
+   101,
+   1573,
+   692
+  ],
+  "deep": [
+   760,
+   346
+  ],
+  "hard": [
+   1513,
+   519
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Rapid City Police Vehicle",
+   "author": "Bill &amp; Vicki T",
+   "source": "https://www.flickr.com/photos/iluvcocacola/5797018657"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0a877314ca2039d9",
+  "category": "Woman",
+  "maskFile": "0a877314ca2039d9_m03bt1vf_f59c00cf.png",
+  "photoSHA256": "7bb32e60953c506bb61b318d75c76f8da9c961336c18ebceaca465ce64d79e5b",
+  "maskSHA256": "0f5b7f6800b6760a132ae370631a9391e65bbda0b5a11b1741c4f33e603a2105",
+  "photoSize": [
+   1024,
+   661
+  ],
+  "maskSize": [
+   341,
+   220
+  ],
+  "bounds": [
+   152,
+   0,
+   341,
+   219
+  ],
+  "deep": [
+   242,
+   149
+  ],
+  "hard": [
+   204,
+   10
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "DSC_6123",
+   "author": "Juliana Dacoregio",
+   "source": "https://www.flickr.com/photos/heresialoira/4775594683"
+  },
+  "split": "train"
+ },
+ {
+  "id": "02953e1c8fc9b8fa",
+  "category": "Harbor seal",
+  "maskFile": "02953e1c8fc9b8fa_m02l8p9_2db5bf0e.png",
+  "photoSHA256": "2f72b09d71d00095b447543de4cde083ef9bba4cd8011d9386f535e548292692",
+  "maskSHA256": "cdb9befb37cee83123845b60ac1dccfffb34d56bb39a1bd722601b5e89cd7eaa",
+  "photoSize": [
+   1024,
+   654
+  ],
+  "maskSize": [
+   1600,
+   1022
+  ],
+  "bounds": [
+   338,
+   260,
+   1600,
+   938
+  ],
+  "deep": [
+   1362,
+   649
+  ],
+  "hard": [
+   390,
+   345
+  ],
+  "negative": [
+   1333,
+   298
+  ],
+  "distractor": "02953e1c8fc9b8fa_m0gd36_1997777b.png",
+  "credit": {
+   "title": "Snoozing Sea Lion II, North Seymour Island, Galapagos",
+   "author": "A.Davey",
+   "source": "https://www.flickr.com/photos/adavey/4119813210"
+  },
+  "split": "train"
+ },
+ {
+  "id": "05aaa74d02f762d1",
+  "category": "Guitar",
+  "maskFile": "05aaa74d02f762d1_m0342h_760032d8.png",
+  "photoSHA256": "8648a46fc2544fae4b8e054637a2611aea4c4aa1eeeb0e2507c51e213e6c11c9",
+  "maskSHA256": "a7ee4558c1533283f67584a200212a501abb271075fcb28cd8cf5f216696527d",
+  "photoSize": [
+   446,
+   1024
+  ],
+  "maskSize": [
+   697,
+   1600
+  ],
+  "bounds": [
+   26,
+   4,
+   691,
+   1584
+  ],
+  "deep": [
+   352,
+   1255
+  ],
+  "hard": [
+   371,
+   52
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Electric Guitar",
+   "author": "eurok",
+   "source": "https://www.flickr.com/photos/21025851@N00/2169185956"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0709eb8e8c2d19fa",
+  "category": "Teddy bear",
+  "maskFile": "0709eb8e8c2d19fa_m0kmg4_362c07b3.png",
+  "photoSHA256": "0c2ad7051e680186759c1bc494a98301bc0d7b4cc568d458606d13a8a3e3a314",
+  "maskSHA256": "254ccfe04aabfff54a6dddd01de3188caff7baf906dd0bbaa90c70618b3fcf02",
+  "photoSize": [
+   768,
+   1024
+  ],
+  "maskSize": [
+   1200,
+   1600
+  ],
+  "bounds": [
+   196,
+   344,
+   924,
+   1479
+  ],
+  "deep": [
+   605,
+   827
+  ],
+  "hard": [
+   233,
+   1390
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "bandagedbear",
+   "author": "penreyes",
+   "source": "https://www.flickr.com/photos/penreyes/2953486347"
+  },
+  "split": "train"
+ },
+ {
+  "id": "08270efc890d8968",
+  "category": "Pumpkin",
+  "maskFile": "08270efc890d8968_m05zsy_28ef25ac.png",
+  "photoSHA256": "f900db4f3a1205968a8dc779ff060492e038f050af15548ecbe20391fb4992ab",
+  "maskSHA256": "d494bde4d8b5c06badab59b795ae5b6d5e1bce0d42dad3c289da1bec9f76dee7",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   1600,
+   1200
+  ],
+  "bounds": [
+   0,
+   0,
+   624,
+   1190
+  ],
+  "deep": [
+   279,
+   321
+  ],
+  "hard": [
+   41,
+   1142
+  ],
+  "negative": [
+   1049,
+   648
+  ],
+  "distractor": "08270efc890d8968_m05zsy_490f7060.png",
+  "credit": {
+   "title": "Painted Pumpkin",
+   "author": "Michael Neel",
+   "source": "https://www.flickr.com/photos/scoregasm/5133520531/"
+  },
+  "split": "train"
+ },
+ {
+  "id": "07968b46239a7bb2",
+  "category": "Shirt",
+  "maskFile": "07968b46239a7bb2_m01n4qj_2ad45865.png",
+  "photoSHA256": "99ef4a2a918e02f74bb48d40b7543f9047d923e1227388ecdc9608bc7a98802a",
+  "maskSHA256": "f86092bdc193ce85b6de17b39d96271544376b180262e28a1af6881a2a3f15e8",
+  "photoSize": [
+   768,
+   1024
+  ],
+  "maskSize": [
+   1200,
+   1599
+  ],
+  "bounds": [
+   376,
+   524,
+   875,
+   1271
+  ],
+  "deep": [
+   610,
+   831
+  ],
+  "hard": [
+   411,
+   1237
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "DSCN2140",
+   "author": "Joel Kramer",
+   "source": "https://www.flickr.com/photos/75001512@N00/14946494930"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0e708c0a75af8831",
+  "category": "Hamburger",
+  "maskFile": "0e708c0a75af8831_m0cdn1_98aaad1c.png",
+  "photoSHA256": "c00a6adc3e266ebae995337b34ccf3557aa8be6b4488306b0f3a02e738c665ec",
+  "maskSHA256": "d6b2f2205131927239c4d576ec720e428bcf035795a9d8db944213fd2c152134",
+  "photoSize": [
+   1024,
+   683
+  ],
+  "maskSize": [
+   1600,
+   1066
+  ],
+  "bounds": [
+   0,
+   74,
+   1449,
+   908
+  ],
+  "deep": [
+   918,
+   539
+  ],
+  "hard": [
+   49,
+   169
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "lunch from almondine bakery in dumbo",
+   "author": "Alexis Lamster",
+   "source": "https://www.flickr.com/photos/amlamster/5733953571"
+  },
+  "split": "train"
+ },
+ {
+  "id": "00437aa0ab4abf9d",
+  "category": "Blue jay",
+  "maskFile": "00437aa0ab4abf9d_m01f8m5_f475059c.png",
+  "photoSHA256": "18176a19880eaf41c26fd4738acfa4b5fc71c3e813e6fcc8f1e04216e86c3e02",
+  "maskSHA256": "5cca30d1ad54300f860ccc2f53846fe8911c591e2fd66281372c6f4041a926ea",
+  "photoSize": [
+   1024,
+   683
+  ],
+  "maskSize": [
+   1500,
+   1000
+  ],
+  "bounds": [
+   224,
+   230,
+   941,
+   560
+  ],
+  "deep": [
+   661,
+   429
+  ],
+  "hard": [
+   882,
+   264
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Blue Jay 12-22-14",
+   "author": "Larry Smith",
+   "source": "https://www.flickr.com/photos/lsmith2010/15462651473"
+  },
+  "split": "train"
+ },
+ {
+  "id": "02dc31437b2ec48f",
+  "category": "Train",
+  "maskFile": "02dc31437b2ec48f_m07jdr_6ee7ac53.png",
+  "photoSHA256": "3cfaab73e774a9582816f9a2d947e4aa8c7956dd1d9e6a0569d025e3608ff6e2",
+  "maskSHA256": "1f7fd87fffc478cfc520b2ad35cdda56522508d84f4e52e1d3b689ef627e7467",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   1375,
+   1031
+  ],
+  "bounds": [
+   0,
+   269,
+   1182,
+   853
+  ],
+  "deep": [
+   793,
+   515
+  ],
+  "hard": [
+   33,
+   600
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "watching a train wreck",
+   "author": "frankieleon",
+   "source": "https://www.flickr.com/photos/armydre2008/5554598390"
+  },
+  "split": "train"
+ },
+ {
+  "id": "059bbdbdb843af6a",
+  "category": "Cheese",
+  "maskFile": "059bbdbdb843af6a_m01nkt_e90485e3.png",
+  "photoSHA256": "d54e9f8b0ae2b2d2fe6b77d87229cb9c215fe2acf775cd0c95dfe1731d63054c",
+  "maskSHA256": "2e03a1e33ee2da5683a3a915078927db8e34f9720cf41906a295e75f847db5c3",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   1600,
+   1200
+  ],
+  "bounds": [
+   189,
+   188,
+   1381,
+   1032
+  ],
+  "deep": [
+   1161,
+   670
+  ],
+  "hard": [
+   206,
+   675
+  ],
+  "negative": [
+   1407,
+   722
+  ],
+  "distractor": "059bbdbdb843af6a_m0663v_b1fb4921.png",
+  "credit": {
+   "title": "IMG_20120408_181206",
+   "author": "moedusa",
+   "source": "https://www.flickr.com/photos/moedusa/7056941345"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0ac51477636a6933",
+  "category": "Dog",
+  "maskFile": "0ac51477636a6933_m0bt9lr_01f01e9d.png",
+  "photoSHA256": "0348a55c57ffef155cc755e6f4be3a188b5a64e72df4647988e0ee7bf1ba4e17",
+  "maskSHA256": "9b1ce4fc2537519f0b13d4e04729b53906afa3ad4b56eb4e2cfff1858d6e8aae",
+  "photoSize": [
+   1024,
+   685
+  ],
+  "maskSize": [
+   1600,
+   1071
+  ],
+  "bounds": [
+   376,
+   240,
+   872,
+   784
+  ],
+  "deep": [
+   731,
+   474
+  ],
+  "hard": [
+   471,
+   766
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "I Spy with my little eye - Something beginning with D",
+   "author": "Clint Budd",
+   "source": "https://www.flickr.com/photos/58827557@N06/16937644496"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0874f7dcdc6513fe",
+  "category": "Candle",
+  "maskFile": "0874f7dcdc6513fe_m0c06p_4ccb8867.png",
+  "photoSHA256": "5054e2a1dcdf9e87d4b292068716be8776fc14eb26be557a3eba96853edc4d9a",
+  "maskSHA256": "944c634eea6b39d5915d42a3e5fa68fceac2bf88c8d4a0aaac25c40b3596ce74",
+  "photoSize": [
+   683,
+   1024
+  ],
+  "maskSize": [
+   1066,
+   1600
+  ],
+  "bounds": [
+   245,
+   231,
+   789,
+   1158
+  ],
+  "deep": [
+   517,
+   492
+  ],
+  "hard": [
+   706,
+   1078
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Orange Tiki Candle",
+   "author": "Sam Howzit",
+   "source": "https://www.flickr.com/photos/aloha75/9565252943"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0efd6a0bd4c36142",
+  "category": "Fedora",
+  "maskFile": "0efd6a0bd4c36142_m02fq_6_689f98c6.png",
+  "photoSHA256": "7ef3cd70064a94f34455acbc8ab272133d533ed92715a3a66abf19ea029467ba",
+  "maskSHA256": "9979663c84a240dd0952bd47503640607153028080e247c5b398267929601a7e",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   1280,
+   960
+  ],
+  "bounds": [
+   0,
+   0,
+   1280,
+   734
+  ],
+  "deep": [
+   1018,
+   261
+  ],
+  "hard": [
+   39,
+   39
+  ],
+  "negative": [
+   600,
+   593
+  ],
+  "distractor": "0efd6a0bd4c36142_m0283dt1_ff478a0e.png",
+  "credit": {
+   "title": "Sombrero (Eva)",
+   "author": "Jan Jablunka",
+   "source": "https://www.flickr.com/photos/sjon/98155037"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0b07cb2f8452e2eb",
+  "category": "Swimwear",
+  "maskFile": "0b07cb2f8452e2eb_m01gkx__0012fc29.png",
+  "photoSHA256": "73e61708f639f2ae5a4a4d871e65938ce560f1e5ebe2cfc9bade5d63d6ddda6f",
+  "maskSHA256": "a1a6366008dbf0a65315dc446c205a17b7d1b32afa8ede3aa6157d79463a8bf4",
+  "photoSize": [
+   680,
+   1024
+  ],
+  "maskSize": [
+   531,
+   800
+  ],
+  "bounds": [
+   25,
+   629,
+   194,
+   772
+  ],
+  "deep": [
+   136,
+   677
+  ],
+  "hard": [
+   33,
+   704
+  ],
+  "negative": [
+   96,
+   444
+  ],
+  "distractor": "0b07cb2f8452e2eb_m01gkx__04aec7c2.png",
+  "credit": {
+   "title": "DSC_0170",
+   "author": "georgereyes",
+   "source": "https://www.flickr.com/photos/george_reyes/227002031"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0841203e01749bfe",
+  "category": "Canary",
+  "maskFile": "0841203e01749bfe_m0ccs93_06adac62.png",
+  "photoSHA256": "c344869945bc80eadac77a1a21ad93bc4aefbede7e98f8a7aaf415b80efc35b8",
+  "maskSHA256": "85ab0179f713b6c9d6c68d12385f7b29709a7f7a2a5f22b921a778415654798b",
+  "photoSize": [
+   826,
+   768
+  ],
+  "maskSize": [
+   800,
+   744
+  ],
+  "bounds": [
+   175,
+   180,
+   567,
+   551
+  ],
+  "deep": [
+   404,
+   335
+  ],
+  "hard": [
+   221,
+   476
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "White Plumed Honeyeater",
+   "author": "bushie",
+   "source": "https://www.flickr.com/photos/bushie/355177093"
+  },
+  "split": "train"
+ },
+ {
+  "id": "019395373d75e44a",
+  "category": "Brown bear",
+  "maskFile": "019395373d75e44a_m01dxs_d172ec52.png",
+  "photoSHA256": "105e428a6e9a2777ae0239214c97980659ebb2630bf7809af0cf36443501c763",
+  "maskSHA256": "274e4b9a54dd7dd82d5ff1b83ec1a1c750350b3c01de635b6ebb06cb75a0c645",
+  "photoSize": [
+   1024,
+   683
+  ],
+  "maskSize": [
+   1400,
+   934
+  ],
+  "bounds": [
+   302,
+   217,
+   1179,
+   793
+  ],
+  "deep": [
+   670,
+   535
+  ],
+  "hard": [
+   1143,
+   656
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Brown Bear having fun, rolling in the grass on his back with paws up",
+   "author": "Beverly &amp; Pack",
+   "source": "https://www.flickr.com/photos/walkadog/3683171688"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0854625ff379e615",
+  "category": "Muffin",
+  "maskFile": "0854625ff379e615_m01tcjp_6d5dd021.png",
+  "photoSHA256": "54fc4fa8fbd0f194c1be2faef0e1c69c7ad44393339ee532a69d348357c34813",
+  "maskSHA256": "f7dec7dec10ad50b8119bc767f41e95462b1f167aff51c70216593bff8da2bd5",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   640,
+   480
+  ],
+  "bounds": [
+   175,
+   131,
+   513,
+   433
+  ],
+  "deep": [
+   352,
+   281
+  ],
+  "hard": [
+   234,
+   388
+  ],
+  "negative": [
+   545,
+   106
+  ],
+  "distractor": "0854625ff379e615_m01tcjp_821d043c.png",
+  "credit": {
+   "title": "Buy Them By The Dozen!",
+   "author": "Clyde Robinson",
+   "source": "https://www.flickr.com/photos/crobj/5468784579"
+  },
+  "split": "train"
+ },
+ {
+  "id": "05ac515445e2b12f",
+  "category": "Cat",
+  "maskFile": "05ac515445e2b12f_m01yrx_77d4d484.png",
+  "photoSHA256": "c0f366a4f651d973d0bd263a6d813fb3b3b796e4960fe49682e7ed538eb8a997",
+  "maskSHA256": "18f1a58ae813a1e9dbd42ebeb6dca35e1fc8e23c593b322994f6a354319014bc",
+  "photoSize": [
+   908,
+   1024
+  ],
+  "maskSize": [
+   752,
+   848
+  ],
+  "bounds": [
+   0,
+   53,
+   659,
+   848
+  ],
+  "deep": [
+   319,
+   549
+  ],
+  "hard": [
+   605,
+   152
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "cat face on",
+   "author": "Screaming Bertha",
+   "source": "https://www.flickr.com/photos/46785529@N00/422908475"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0bf5bd613d68bd40",
+  "category": "Bread",
+  "maskFile": "0bf5bd613d68bd40_m09728_c9d16d9f.png",
+  "photoSHA256": "e193ff8b2701f3da213666e124215604d09c3a315442caeefdc1a66bc2d90b47",
+  "maskSHA256": "3c0925e02df1f248d90edde78ed9ef145fedf2862db25878768f67da4b841682",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   1024,
+   768
+  ],
+  "bounds": [
+   196,
+   374,
+   767,
+   623
+  ],
+  "deep": [
+   550,
+   498
+  ],
+  "hard": [
+   213,
+   515
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Challah Bread",
+   "author": "Kurt Nordstrom",
+   "source": "https://www.flickr.com/photos/afroswede/3158221"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0a638f776cc333ef",
+  "category": "Pig",
+  "maskFile": "0a638f776cc333ef_m068zj_dccb586a.png",
+  "photoSHA256": "7cc4788d7a15da8b10a6835e739da41c9d163616ae72a759962650a993dbb3d8",
+  "maskSHA256": "f212e1e86dd9b88548efcf3069db47251cae8742adef8c35f9af0ea929def1d1",
+  "photoSize": [
+   1024,
+   683
+  ],
+  "maskSize": [
+   1152,
+   768
+  ],
+  "bounds": [
+   191,
+   113,
+   963,
+   669
+  ],
+  "deep": [
+   692,
+   333
+  ],
+  "hard": [
+   260,
+   549
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Timon, where are you?  Timoooooon!",
+   "author": "Kyknoord",
+   "source": "https://www.flickr.com/photos/kyknoord/1813276926"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0932995ad7c9a0d3",
+  "category": "Toy",
+  "maskFile": "0932995ad7c9a0d3_m0138tl_c25ad50a.png",
+  "photoSHA256": "7707ba346ea2602db69306e7cc2646a4eb6e01f89fb16bdfe840fc9bb4238625",
+  "maskSHA256": "c565c708f80823ac6f477b59721614c16316179b1f3385e539f7b9eaccea4917",
+  "photoSize": [
+   605,
+   1024
+  ],
+  "maskSize": [
+   358,
+   606
+  ],
+  "bounds": [
+   0,
+   406,
+   72,
+   605
+  ],
+  "deep": [
+   48,
+   480
+  ],
+  "hard": [
+   3,
+   601
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Tony Blair, Garden Gnome",
+   "author": "John W. Schulze",
+   "source": "https://www.flickr.com/photos/gruenemann/310537834"
+  },
+  "split": "train"
+ },
+ {
+  "id": "05f402ab3e6835bd",
+  "category": "Car",
+  "maskFile": "05f402ab3e6835bd_m0k4j_c218a845.png",
+  "photoSHA256": "0b1397102ea9e12c95e0dfd7032eaf3d54ecf2a347d7a6816d34332639d5d8a9",
+  "maskSHA256": "0670e688234fd1a3f861df3affa536ba7e38c92299e274d17ec51fa7b17ffa75",
+  "photoSize": [
+   1024,
+   652
+  ],
+  "maskSize": [
+   1600,
+   1018
+  ],
+  "bounds": [
+   467,
+   262,
+   1261,
+   676
+  ],
+  "deep": [
+   900,
+   457
+  ],
+  "hard": [
+   495,
+   593
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "car",
+   "author": "Sweetie187",
+   "source": "https://www.flickr.com/photos/58782395@N03/5554406409"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0565bcccb1266f62",
+  "category": "Knife",
+  "maskFile": "0565bcccb1266f62_m04ctx_574f6884.png",
+  "photoSHA256": "5b1c2fcc5de83a6acf3c67065c0fa278316e3ef3f6e6a637ad67c723566099e1",
+  "maskSHA256": "53114afaaac0aabbf3a8affe855e7eb5645837394e219984b27927b05d77fd7f",
+  "photoSize": [
+   1024,
+   705
+  ],
+  "maskSize": [
+   1600,
+   1101
+  ],
+  "bounds": [
+   131,
+   507,
+   1529,
+   1101
+  ],
+  "deep": [
+   861,
+   890
+  ],
+  "hard": [
+   200,
+   519
+  ],
+  "negative": [
+   1520,
+   459
+  ],
+  "distractor": "0565bcccb1266f62_m04ctx_97419f46.png",
+  "credit": {
+   "title": "Knives",
+   "author": "News21 - National",
+   "source": "https://www.flickr.com/photos/news21/6221415954"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0f25b5278659caae",
+  "category": "Camera",
+  "maskFile": "0f25b5278659caae_m0dv5r_d37092c9.png",
+  "photoSHA256": "6b55cad46e54706a31442ff1b95f020f0ed7ef3929a9c0915500a093e4ffa44f",
+  "maskSHA256": "61b3487044e10ea6229529b73922e2d195356e611022439a3147fb7d3f6e9e17",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   1280,
+   960
+  ],
+  "bounds": [
+   413,
+   116,
+   1023,
+   604
+  ],
+  "deep": [
+   803,
+   357
+  ],
+  "hard": [
+   618,
+   568
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Leahpeah's Lens",
+   "author": "Joe Crawford",
+   "source": "https://www.flickr.com/photos/artlung/1079105344"
+  },
+  "split": "train"
+ },
+ {
+  "id": "039f3061d25f699a",
+  "category": "Fire hydrant",
+  "maskFile": "039f3061d25f699a_m01pns0_11dcd13a.png",
+  "photoSHA256": "72537c5de0eeff99159f86a11b9831ae2e086192e05b8c5b92376f5803a8ff60",
+  "maskSHA256": "501ffcef40e8e49dd369e4da84a7d540827205a36209bd226fc4f7abde7be50a",
+  "photoSize": [
+   670,
+   1024
+  ],
+  "maskSize": [
+   1047,
+   1600
+  ],
+  "bounds": [
+   170,
+   127,
+   908,
+   1469
+  ],
+  "deep": [
+   520,
+   874
+  ],
+  "hard": [
+   458,
+   170
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Untitled",
+   "author": "ms.akr",
+   "source": "https://www.flickr.com/photos/msakr/7145735053"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0305a25d76378afd",
+  "category": "Trousers",
+  "maskFile": "0305a25d76378afd_m07mhn_27bf5240.png",
+  "photoSHA256": "c8234b2adabf3ee12d92f73b547484590b7972b5f3943973c82876b6b9689c65",
+  "maskSHA256": "680113137ad89f9b196110e39454f4ffe8442c46c70ba8b18a48541a248e0fdf",
+  "photoSize": [
+   1024,
+   683
+  ],
+  "maskSize": [
+   1600,
+   1066
+  ],
+  "bounds": [
+   1357,
+   0,
+   1554,
+   285
+  ],
+  "deep": [
+   1437,
+   80
+  ],
+  "hard": [
+   1411,
+   272
+  ],
+  "negative": [
+   185,
+   101
+  ],
+  "distractor": "0305a25d76378afd_m07mhn_91f7a013.png",
+  "credit": {
+   "title": "Untitled",
+   "author": "Jamiecat *",
+   "source": "https://www.flickr.com/photos/jamiecat/10762047184"
+  },
+  "split": "train"
+ },
+ {
+  "id": "07f959ef19703b43",
+  "category": "Whale",
+  "maskFile": "07f959ef19703b43_m084zz_8ec0a2ed.png",
+  "photoSHA256": "08287dbdcf5bbde66ad7d0b0febc37fc051a5a093f81210c0d2d26c78b8bdd5e",
+  "maskSHA256": "d78aff106859dcad613c78bd4e6c827ebd5a100b600f066d7f087ff2a5838e21",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   1440,
+   1080
+  ],
+  "bounds": [
+   72,
+   252,
+   1440,
+   1006
+  ],
+  "deep": [
+   1157,
+   649
+  ],
+  "hard": [
+   117,
+   456
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Dugongo",
+   "author": "Nicola Sfondrini",
+   "source": "https://www.flickr.com/photos/sfondrininicola/4676700016"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0d015e83e8534047",
+  "category": "Light switch",
+  "maskFile": "0d015e83e8534047_m03jbxj_00b9e343.png",
+  "photoSHA256": "dcb4e8f60f20a2f7c0e5988a45837a6f6a821892d854b2b92e0d7a6ffb38e701",
+  "maskSHA256": "434b58126f5ac1a5b11bb96259141656429f12bb953dd5c4711bbf0a566d760c",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   1600,
+   1200
+  ],
+  "bounds": [
+   631,
+   265,
+   1265,
+   850
+  ],
+  "deep": [
+   950,
+   561
+  ],
+  "hard": [
+   1220,
+   309
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Remote controlled fan",
+   "author": "BeckyF",
+   "source": "https://www.flickr.com/photos/beckyfiedler/6430386759"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0ef79b5cdf728e01",
+  "category": "Car",
+  "maskFile": "0ef79b5cdf728e01_m0k4j_bbe14dce.png",
+  "photoSHA256": "439c6384e4ca4c35139b40bd251210fb66a849d23ac8459752d7e42e46d06840",
+  "maskSHA256": "145de3e0b4c61822175273bb8b561124046dd81478f446d133cc0735ab66dd2b",
+  "photoSize": [
+   1024,
+   769
+  ],
+  "maskSize": [
+   1600,
+   1201
+  ],
+  "bounds": [
+   328,
+   371,
+   1455,
+   1027
+  ],
+  "deep": [
+   862,
+   701
+  ],
+  "hard": [
+   1384,
+   882
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Dublin, Co. Dublin - Ireland",
+   "author": "Mic",
+   "source": "https://www.flickr.com/photos/micsworld/9701343182"
+  },
+  "split": "train"
+ },
+ {
+  "id": "02400d99c2eaf5cc",
+  "category": "Juice",
+  "maskFile": "02400d99c2eaf5cc_m01z1kdw_a84ed1d5.png",
+  "photoSHA256": "877b2d1e1055811317918a6bfa978ce971b523193219106f0424f53974279f1c",
+  "maskSHA256": "3f70aa62f7627c238c69c714957e724f2867a34e2c733dd2c3472eb64c359e65",
+  "photoSize": [
+   1024,
+   576
+  ],
+  "maskSize": [
+   1600,
+   900
+  ],
+  "bounds": [
+   515,
+   239,
+   1439,
+   899
+  ],
+  "deep": [
+   1047,
+   571
+  ],
+  "hard": [
+   662,
+   849
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "watermellon juice with lots of ice!",
+   "author": "Savio Sebastian",
+   "source": "https://www.flickr.com/photos/savioseb/5204008897"
+  },
+  "split": "train"
+ },
+ {
+  "id": "02c6ba6f361a6ff2",
+  "category": "Truck",
+  "maskFile": "02c6ba6f361a6ff2_m07r04_7ea876b0.png",
+  "photoSHA256": "04d64c4b92bd887e61b3e26f6ceca2aae6c32366e3b3703a341d69e06c8025c6",
+  "maskSHA256": "a1f4bbe18af5a1529311d35118068011ec11603d54b828c2de1368cee56e18ef",
+  "photoSize": [
+   1024,
+   746
+  ],
+  "maskSize": [
+   1600,
+   1165
+  ],
+  "bounds": [
+   110,
+   231,
+   1518,
+   1070
+  ],
+  "deep": [
+   754,
+   570
+  ],
+  "hard": [
+   1448,
+   747
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "1949 Dodge Pickup Truck, East End, Houston, Texas 0410111603",
+   "author": "Patrick Feller",
+   "source": "https://www.flickr.com/photos/nakrnsm/5617932718"
+  },
+  "split": "train"
+ },
+ {
+  "id": "09c3faff834a3d38",
+  "category": "Dog",
+  "maskFile": "09c3faff834a3d38_m0bt9lr_603de6ea.png",
+  "photoSHA256": "a143082d6e5e0b485982b101148a237b66cc029b12ae3695f63ef82e686281a3",
+  "maskSHA256": "15110edef286e5df68ec45413f08e3ef7cca7046cf24e32c6db41bb19014ef20",
+  "photoSize": [
+   1024,
+   819
+  ],
+  "maskSize": [
+   1600,
+   1279
+  ],
+  "bounds": [
+   0,
+   83,
+   1600,
+   1279
+  ],
+  "deep": [
+   839,
+   671
+  ],
+  "hard": [
+   1519,
+   1129
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Teya (Thea) is a very senior and very wise dog",
+   "author": "Jitze Couperus",
+   "source": "https://www.flickr.com/photos/jitze1942/16631331992"
+  },
+  "split": "train"
+ },
+ {
+  "id": "04b1367c2c475c5a",
+  "category": "Piano",
+  "maskFile": "04b1367c2c475c5a_m05r5c_564958a6.png",
+  "photoSHA256": "d8084ced1cf0a858fb6ac1eb25d5f0b3f961f46ce5c9069fd72c28a4b06e90e8",
+  "maskSHA256": "308efa442012a0b515b9e423d7576dea19707fc385d9704a17d39b6ea94e8788",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   1280,
+   960
+  ],
+  "bounds": [
+   42,
+   332,
+   915,
+   907
+  ],
+  "deep": [
+   706,
+   542
+  ],
+  "hard": [
+   105,
+   851
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Philippines March 2005 249",
+   "author": "Trishhhh",
+   "source": "https://www.flickr.com/photos/trishhhh/2334642009"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0013ea2087020901",
+  "category": "Girl",
+  "maskFile": "0013ea2087020901_m05r655_085e2303.png",
+  "photoSHA256": "f842afd71205dd007f4bfb2b63f43e0002feae80e514eb9fffbf406739b04cc1",
+  "maskSHA256": "cb00db81442eb201378e4e7f5744305a851219d1bf8f3ecb10b9fc30abdc9870",
+  "photoSize": [
+   732,
+   1024
+  ],
+  "maskSize": [
+   1143,
+   1600
+  ],
+  "bounds": [
+   350,
+   238,
+   796,
+   1277
+  ],
+  "deep": [
+   568,
+   637
+  ],
+  "hard": [
+   710,
+   1248
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Meire de Freitas Miranda",
+   "author": "Almir de Freitas",
+   "source": "https://www.flickr.com/photos/af2009/4386974407"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0ac2f91a7995aa8b",
+  "category": "Monkey",
+  "maskFile": "0ac2f91a7995aa8b_m08pbxl_63ac1d5a.png",
+  "photoSHA256": "15e209694b67ca0150338a095d95efa8a76dc9a6fdff2bb2ed09c50816b0caf0",
+  "maskSHA256": "c2f00a74e610ec618668804036194d39374e7cbd5e333f1d29eb36cff72f5c09",
+  "photoSize": [
+   1024,
+   934
+  ],
+  "maskSize": [
+   1600,
+   1458
+  ],
+  "bounds": [
+   16,
+   69,
+   1253,
+   1395
+  ],
+  "deep": [
+   296,
+   589
+  ],
+  "hard": [
+   1199,
+   1322
+  ],
+  "negative": [
+   978,
+   703
+  ],
+  "distractor": "0ac2f91a7995aa8b_m08pbxl_f54128ec.png",
+  "credit": {
+   "title": "Gibbons",
+   "author": "Anthony Cramp",
+   "source": "https://www.flickr.com/photos/anthonycramp/1541142913"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0cc863049519f490",
+  "category": "Teapot",
+  "maskFile": "0cc863049519f490_m01fh4r_1cb1b463.png",
+  "photoSHA256": "1b5c51dd60f8ec6289b11ba9f6c15ff7cfbc3591e81e62e92bf8b2e9d80aa8d9",
+  "maskSHA256": "ab6f6cc825237685582f1e853ccfc8d6af1278a64df4c0c7a6cdc4b9e31e4500",
+  "photoSize": [
+   1024,
+   720
+  ],
+  "maskSize": [
+   768,
+   540
+  ],
+  "bounds": [
+   102,
+   5,
+   675,
+   540
+  ],
+  "deep": [
+   384,
+   387
+  ],
+  "hard": [
+   376,
+   75
+  ],
+  "negative": [
+   672,
+   391
+  ],
+  "distractor": "0cc863049519f490_m01fh4r_6318a1b2.png",
+  "credit": {
+   "title": "Port Adelaide Football Club, best and fairest trophy",
+   "author": "Port Adelaide Enfield Local History Photos",
+   "source": "https://www.flickr.com/photos/paelocalhistory/13396023685"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0dc76550ff7054b3",
+  "category": "Trousers",
+  "maskFile": "0dc76550ff7054b3_m07mhn_b8b9e58f.png",
+  "photoSHA256": "e778678c136fbc83c8269642acb60dfd8bf5db13524dd3b147c994ca5ff16b8e",
+  "maskSHA256": "ed9da139d489202682c67fc3a543494ac3fb0ef8e8c8c49e1389b4ec3f348a00",
+  "photoSize": [
+   984,
+   1024
+  ],
+  "maskSize": [
+   865,
+   900
+  ],
+  "bounds": [
+   542,
+   277,
+   719,
+   604
+  ],
+  "deep": [
+   593,
+   469
+  ],
+  "hard": [
+   664,
+   281
+  ],
+  "negative": [
+   339,
+   731
+  ],
+  "distractor": "0dc76550ff7054b3_m07mhn_ee4e5310.png",
+  "credit": {
+   "title": "Snoot_Boo",
+   "author": "Bonnie",
+   "source": "https://www.flickr.com/photos/senkiwboo/4455156226"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0210f9c01e31f873",
+  "category": "Car",
+  "maskFile": "0210f9c01e31f873_m0k4j_aed8e88f.png",
+  "photoSHA256": "4ddebf6463ac3362d42b44c18622751c8393f7aa4eb31a0c467d6e956355ec70",
+  "maskSHA256": "4f69ce7bad47e3f5ae29d1085968a9d6a6c02ff8f8eb63428734f59b74a864bf",
+  "photoSize": [
+   1024,
+   685
+  ],
+  "maskSize": [
+   1600,
+   1069
+  ],
+  "bounds": [
+   1214,
+   347,
+   1600,
+   1068
+  ],
+  "deep": [
+   1431,
+   899
+  ],
+  "hard": [
+   1574,
+   492
+  ],
+  "negative": [
+   834,
+   857
+  ],
+  "distractor": "0210f9c01e31f873_m01jfm__86b6b8f8.png",
+  "credit": {
+   "title": "1995 Aston Martin DB7",
+   "author": "Niels de Wit",
+   "source": "https://www.flickr.com/photos/nielsautos/9014218921/"
+  },
+  "split": "train"
+ },
+ {
+  "id": "018d4a117c1d7e16",
+  "category": "Hat",
+  "maskFile": "018d4a117c1d7e16_m02dl1y_89a91556.png",
+  "photoSHA256": "0d342c03d49719b8a9d67c0ecc9d35e6308883d4520ec81bdb56cb117536d53d",
+  "maskSHA256": "3f2b299371c899631406322c58b89bc48a55c56229cfede44242a83cda058a8c",
+  "photoSize": [
+   1024,
+   682
+  ],
+  "maskSize": [
+   1600,
+   1064
+  ],
+  "bounds": [
+   255,
+   206,
+   549,
+   403
+  ],
+  "deep": [
+   368,
+   277
+  ],
+  "hard": [
+   276,
+   386
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "150514-D-FW736-041",
+   "author": "DoD News Features",
+   "source": "https://www.flickr.com/photos/dodnewsfeatures/17673994928"
+  },
+  "split": "train"
+ },
+ {
+  "id": "04728d00324ff2af",
+  "category": "Tortoise",
+  "maskFile": "04728d00324ff2af_m011k07_b61920f6.png",
+  "photoSHA256": "6681a971887122a791a9e1d7666e52014da455d8ea452f4c5054b9ad2056719a",
+  "maskSHA256": "bf0e4f6b3f539a3c21b48d5897edce3ce132a0f1d00a774f96f1fb66d532e549",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   1600,
+   1200
+  ],
+  "bounds": [
+   4,
+   450,
+   1086,
+   973
+  ],
+  "deep": [
+   693,
+   645
+  ],
+  "hard": [
+   145,
+   939
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Verde",
+   "author": "Daniel Filgueiras",
+   "source": "https://www.flickr.com/photos/drfilgueiras/5580315381"
+  },
+  "split": "train"
+ },
+ {
+  "id": "00ecc67a6c3a048c",
+  "category": "Dog",
+  "maskFile": "00ecc67a6c3a048c_m0bt9lr_df22b733.png",
+  "photoSHA256": "a1475f88f6a793a6bf432d5b8b131b0f8932b4f2c925a3dbddea83d8c06b5937",
+  "maskSHA256": "f3734d33cbc3767e37262d9be4fbc45d9df52c3879470f567c77c1b5fde5130b",
+  "photoSize": [
+   1024,
+   683
+  ],
+  "maskSize": [
+   1600,
+   1066
+  ],
+  "bounds": [
+   129,
+   273,
+   1399,
+   1065
+  ],
+  "deep": [
+   973,
+   610
+  ],
+  "hard": [
+   170,
+   529
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Dog Park",
+   "author": "dave.see",
+   "source": "https://www.flickr.com/photos/dave_see/5652496789"
+  },
+  "split": "train"
+ },
+ {
+  "id": "04074e1fe2f511b2",
+  "category": "Falcon",
+  "maskFile": "04074e1fe2f511b2_m0f6wt_23c187ff.png",
+  "photoSHA256": "fa47b983c2ba8ef68895b37d96a26254388f9420630b6b8172aecfe637d3fdf1",
+  "maskSHA256": "f28b0ef7a4cb6f89e934d8b05af2ed63b297a7257ff87ae94822ad218e6fe99e",
+  "photoSize": [
+   1024,
+   683
+  ],
+  "maskSize": [
+   1600,
+   1066
+  ],
+  "bounds": [
+   303,
+   53,
+   801,
+   1018
+  ],
+  "deep": [
+   521,
+   643
+  ],
+  "hard": [
+   320,
+   71
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Libre",
+   "author": "Felipe Gabaldón",
+   "source": "https://www.flickr.com/photos/felipe_gabaldon/4019033830"
+  },
+  "split": "train"
+ },
+ {
+  "id": "06e90333a82a8361",
+  "category": "Suitcase",
+  "maskFile": "06e90333a82a8361_m01s55n_fdd1e610.png",
+  "photoSHA256": "4dfe6598b6aaafe7c53a6ecdace0969ce8eb943fe12e2238604ab9090ae3c9be",
+  "maskSHA256": "66633a1ce74f36d4860af4072c491e4e9943d38763cbd9a7b9d296da88eefbfc",
+  "photoSize": [
+   1024,
+   683
+  ],
+  "maskSize": [
+   1600,
+   1066
+  ],
+  "bounds": [
+   24,
+   81,
+   1440,
+   1066
+  ],
+  "deep": [
+   1017,
+   573
+  ],
+  "hard": [
+   95,
+   424
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Alan's Box #3",
+   "author": "Alan Levine",
+   "source": "https://www.flickr.com/photos/cogdog/6129200964"
+  },
+  "split": "train"
+ },
+ {
+  "id": "08d5936efaa457f9",
+  "category": "Dress",
+  "maskFile": "08d5936efaa457f9_m01d40f_6987aef0.png",
+  "photoSHA256": "dd848e1627bae8c4a7ddeee31cb74a9ea0b800124952e13ba93a4903c7781b1b",
+  "maskSHA256": "58c5d52ea0c041bbcc740aaa747691f1fa5df5204db1a3137da531b7fd6455aa",
+  "photoSize": [
+   1024,
+   1024
+  ],
+  "maskSize": [
+   640,
+   640
+  ],
+  "bounds": [
+   433,
+   117,
+   578,
+   616
+  ],
+  "deep": [
+   505,
+   532
+  ],
+  "hard": [
+   494,
+   147
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Two favorites from the new collection by Alessandra For @shopplanetblue #nobrarevolution",
+   "author": "Fashionby He",
+   "source": "https://www.flickr.com/photos/fashionbyhe/13276866055"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0256e00527830a41",
+  "category": "Man",
+  "maskFile": "0256e00527830a41_m04yx4_4728ba6a.png",
+  "photoSHA256": "90268d29e3a72c06ce7f0569e573f3781023a37a385a66cd86858ef71ee058f5",
+  "maskSHA256": "132e0e5ef6fc75b4d68cd93d7095ef2458060199bc7d7b2e67a2a8b5132b6a49",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   1600,
+   1200
+  ],
+  "bounds": [
+   29,
+   461,
+   385,
+   915
+  ],
+  "deep": [
+   222,
+   739
+  ],
+  "hard": [
+   208,
+   479
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Garth Nix",
+   "author": "Docking Bay 93",
+   "source": "https://www.flickr.com/photos/dockingbay93/15324795487"
+  },
+  "split": "train"
+ },
+ {
+  "id": "00c6c3288773471d",
+  "category": "Pastry",
+  "maskFile": "00c6c3288773471d_m0hnyx_2dce9060.png",
+  "photoSHA256": "0d3890c433caa23546c0a60dc384069d6eb529592f09b711981958dd26f7a5d1",
+  "maskSHA256": "acc5a5a299a1396a2ce4213114bcb5a8c09eac7275d6cf7c6332526a27163b89",
+  "photoSize": [
+   768,
+   768
+  ],
+  "maskSize": [
+   1600,
+   1600
+  ],
+  "bounds": [
+   101,
+   557,
+   580,
+   1026
+  ],
+  "deep": [
+   318,
+   779
+  ],
+  "hard": [
+   534,
+   601
+  ],
+  "negative": [
+   1290,
+   1279
+  ],
+  "distractor": "00c6c3288773471d_m0hnyx_35201904.png",
+  "credit": {
+   "title": "Making caramel apple cinnamon rolls",
+   "author": "Joy",
+   "source": "https://www.flickr.com/photos/joyosity/15519385738"
+  },
+  "split": "train"
+ },
+ {
+  "id": "084cd20cb7facf84",
+  "category": "High heels",
+  "maskFile": "084cd20cb7facf84_m06k2mb_1c8dd3eb.png",
+  "photoSHA256": "960d50e9dc81435b18b126b839ba96f20b22b4b456e3c241f969122b974d40da",
+  "maskSHA256": "2d4f30a8f71216333c74eb363cbb6275bd26205f088033addc4d63763ae07093",
+  "photoSize": [
+   1024,
+   1024
+  ],
+  "maskSize": [
+   500,
+   500
+  ],
+  "bounds": [
+   37,
+   50,
+   455,
+   464
+  ],
+  "deep": [
+   335,
+   400
+  ],
+  "hard": [
+   125,
+   66
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Seduce-117 B",
+   "author": "Haydn Curtis",
+   "source": "https://www.flickr.com/photos/fotosbyflick/2810190396"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0673b967f8c68eec",
+  "category": "Vehicle registration plate",
+  "maskFile": "0673b967f8c68eec_m01jfm__92246f41.png",
+  "photoSHA256": "9fdff05d1f17dd125404a8a4788ded667273d99006cf55bd674960cbca3bf452",
+  "maskSHA256": "db05a42f4aa2b97a3080d58141dce47a20fa5666ef790b3566eb00b7c7b211ee",
+  "photoSize": [
+   1024,
+   742
+  ],
+  "maskSize": [
+   1254,
+   909
+  ],
+  "bounds": [
+   266,
+   651,
+   586,
+   773
+  ],
+  "deep": [
+   531,
+   727
+  ],
+  "hard": [
+   271,
+   657
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "5imple Object Access Protocol",
+   "author": "Gareth Simpson",
+   "source": "https://www.flickr.com/photos/xurble/100784627"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0a3cd4df0071a0bb",
+  "category": "Dog",
+  "maskFile": "0a3cd4df0071a0bb_m0bt9lr_047e91ec.png",
+  "photoSHA256": "8bd92ef994255733e8e5a399e4d3dda3d94c7863701e3b3de8f7b936a962c4a7",
+  "maskSHA256": "e4f92e01c44a746d521b8b8a12cc5f3d7f7fc0e8ead610bd3bf733f6077a9deb",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   1600,
+   1200
+  ],
+  "bounds": [
+   0,
+   0,
+   1139,
+   1155
+  ],
+  "deep": [
+   377,
+   486
+  ],
+  "hard": [
+   288,
+   1100
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Spending time with Chloe Darling.......",
+   "author": "Faylyne",
+   "source": "https://www.flickr.com/photos/bellafaye8/14988910900"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0d310470e38bcc92",
+  "category": "Airplane",
+  "maskFile": "0d310470e38bcc92_m0cmf2_7b579731.png",
+  "photoSHA256": "309406a3d507f04cfce0e90cce3a7b19832d141c1469c6fb254bc416a872a04a",
+  "maskSHA256": "0f70af0822c30af952caa4f8936acc0482ab937bb3fd6cd0177b8610af3ae755",
+  "photoSize": [
+   1024,
+   683
+  ],
+  "maskSize": [
+   640,
+   427
+  ],
+  "bounds": [
+   225,
+   125,
+   564,
+   256
+  ],
+  "deep": [
+   398,
+   197
+  ],
+  "hard": [
+   236,
+   245
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "IMG_8029",
+   "author": "U.S. Army Alaska (USARAK)",
+   "source": "https://www.flickr.com/photos/usarak/4463052808/"
+  },
+  "split": "train"
+ },
+ {
+  "id": "0ffdcf14a5a31e38",
+  "category": "Airplane",
+  "maskFile": "0ffdcf14a5a31e38_m0cmf2_9dea2969.png",
+  "photoSHA256": "a34b3cce9a2b096088b2dcb1733189e4fa051fa500d2b9a10b3579a4a58209dc",
+  "maskSHA256": "79ed5ec5e8ff7fcebc092251d9f76bfbeecfdfac129019b34431118ef0c7c022",
+  "photoSize": [
+   1024,
+   683
+  ],
+  "maskSize": [
+   1600,
+   1066
+  ],
+  "bounds": [
+   215,
+   353,
+   1549,
+   751
+  ],
+  "deep": [
+   849,
+   641
+  ],
+  "hard": [
+   1337,
+   370
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "VirginBlue Melbourne Airport 17.11.11.",
+   "author": "latedeparture",
+   "source": "https://www.flickr.com/photos/latedeparture/6374450603"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "00141571d986d241",
+  "category": "Trousers",
+  "maskFile": "00141571d986d241_m07mhn_36866b91.png",
+  "photoSHA256": "70613edc8e72a8f58ac0b135e835ec924227efd80c6b23a585096918ce5817a1",
+  "maskSHA256": "c0bdb1f8be0385a449f59d8b5f1085cf42ebd9e5759d21a4e12e93eedbcfcfb1",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   1600,
+   1200
+  ],
+  "bounds": [
+   248,
+   544,
+   746,
+   1043
+  ],
+  "deep": [
+   625,
+   904
+  ],
+  "hard": [
+   585,
+   585
+  ],
+  "negative": [
+   31,
+   964
+  ],
+  "distractor": "00141571d986d241_m07mhn_f85eb7fe.png",
+  "credit": {
+   "title": "Aikido Premantura",
+   "author": "Darij &amp; Ana",
+   "source": "https://www.flickr.com/photos/darij/3692981083"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "00bdb008eb688497",
+  "category": "Cat",
+  "maskFile": "00bdb008eb688497_m01yrx_fcb80776.png",
+  "photoSHA256": "ab92d7f05b62b6467ce7000b28ed72698c582108f8a3a763d6f52b5aa3cfb1ee",
+  "maskSHA256": "4db40818aad888d51626d80eb38bad64ebbb7375e3d5fc0daba61fec4cb42181",
+  "photoSize": [
+   1024,
+   805
+  ],
+  "maskSize": [
+   500,
+   393
+  ],
+  "bounds": [
+   1,
+   25,
+   488,
+   382
+  ],
+  "deep": [
+   258,
+   152
+  ],
+  "hard": [
+   300,
+   357
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "macy",
+   "author": "Brandon Morse",
+   "source": "https://www.flickr.com/photos/ebmorse/3174018"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "0b7e19effcd30556",
+  "category": "Boy",
+  "maskFile": "0b7e19effcd30556_m01bl7v_6885ab54.png",
+  "photoSHA256": "b84cca01d2be4c9dad193456c6d709f45fc3139e7e9db08a34b2c5754fb6e250",
+  "maskSHA256": "5929c6500ba487d52297f8a545dc14f7a3963d2f04317b84b5effb96630285ec",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   1600,
+   1200
+  ],
+  "bounds": [
+   52,
+   0,
+   458,
+   1200
+  ],
+  "deep": [
+   169,
+   977
+  ],
+  "hard": [
+   372,
+   14
+  ],
+  "negative": [
+   646,
+   799
+  ],
+  "distractor": "0b7e19effcd30556_m01bl7v_e67c9a36.png",
+  "credit": {
+   "title": "Caratê - Astekas",
+   "author": "Paulo Marcos",
+   "source": "https://www.flickr.com/photos/nacangaia/5075673917"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "0c0b04fe609249d6",
+  "category": "Dress",
+  "maskFile": "0c0b04fe609249d6_m01d40f_7ce56bc8.png",
+  "photoSHA256": "f9a3a393d801808ae20f921145d6bbd59402cf62e3552a26b4830c45be9ca9f1",
+  "maskSHA256": "5d6abe26882e1d32d2fa7bd5846ba1859c13f4de645ff47ed1f2afc66da520ce",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   1600,
+   1200
+  ],
+  "bounds": [
+   186,
+   148,
+   912,
+   879
+  ],
+  "deep": [
+   597,
+   622
+  ],
+  "hard": [
+   482,
+   187
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Tell me More...Tell me More",
+   "author": "Ana Patícia Almeida",
+   "source": "https://www.flickr.com/photos/anap/3682541405"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "04052a2470d09108",
+  "category": "Shark",
+  "maskFile": "04052a2470d09108_m0by6g_3034687e.png",
+  "photoSHA256": "de1cce1b1bd166606b48856d996361b46117e866b51f66475a54e3f0c150150e",
+  "maskSHA256": "f0e23ce42c44ef55620aff6f8f51575510d7359fac8f1f109eac64a24fe9982f",
+  "photoSize": [
+   1024,
+   685
+  ],
+  "maskSize": [
+   1600,
+   1071
+  ],
+  "bounds": [
+   543,
+   683,
+   1541,
+   1047
+  ],
+  "deep": [
+   986,
+   829
+  ],
+  "hard": [
+   1523,
+   764
+  ],
+  "negative": [
+   603,
+   302
+  ],
+  "distractor": "04052a2470d09108_m0by6g_c70d65df.png",
+  "credit": {
+   "title": "DSC09813",
+   "author": "Luis David Alcaraz",
+   "source": "https://www.flickr.com/photos/10536337@N06/6159460680/"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "08cd15d3912ca157",
+  "category": "Orange",
+  "maskFile": "08cd15d3912ca157_m0cyhj__4d1ba87a.png",
+  "photoSHA256": "1f1ce91532f2ff3bfcaf72547b29aa4851830b4ccebddb260c450ffbaccd9485",
+  "maskSHA256": "159cd4525f63acc5836d010edf75d55b187672c7407c38ee38d86165d282fdbd",
+  "photoSize": [
+   1024,
+   683
+  ],
+  "maskSize": [
+   1600,
+   1066
+  ],
+  "bounds": [
+   0,
+   165,
+   679,
+   1003
+  ],
+  "deep": [
+   277,
+   481
+  ],
+  "hard": [
+   44,
+   947
+  ],
+  "negative": [
+   866,
+   788
+  ],
+  "distractor": "08cd15d3912ca157_m0cyhj__7e910b24.png",
+  "credit": {
+   "title": "Oranges",
+   "author": "Prem Sichanugrist",
+   "source": "https://www.flickr.com/photos/sikachu/4783694624"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "00714f9e7d062900",
+  "category": "Piano",
+  "maskFile": "00714f9e7d062900_m05r5c_83ac2983.png",
+  "photoSHA256": "25d3823c8bc2e97e870777cec93047758b1975c73e114694f74d7b6aa9ea2d59",
+  "maskSHA256": "fcbb5367fd13f98e0b46345ebd9ceeda689f8a47103b36209876d98c56e25023",
+  "photoSize": [
+   768,
+   1024
+  ],
+  "maskSize": [
+   600,
+   800
+  ],
+  "bounds": [
+   0,
+   24,
+   546,
+   800
+  ],
+  "deep": [
+   309,
+   495
+  ],
+  "hard": [
+   399,
+   58
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "IMG_0369.JPG",
+   "author": "Mark Barry",
+   "source": "https://www.flickr.com/photos/markart/151489511"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "0c7b07eba9d3a56b",
+  "category": "Toy",
+  "maskFile": "0c7b07eba9d3a56b_m0138tl_f27f8f1b.png",
+  "photoSHA256": "270feb4cba0d26dd8b8d79f38302d86f118955eb2921b5c91f3fe4c4957c4692",
+  "maskSHA256": "46b78e159d49b0029793960d4a871a938cbcb9605eec1dea316ae0148c7c07a4",
+  "photoSize": [
+   1024,
+   683
+  ],
+  "maskSize": [
+   1600,
+   1066
+  ],
+  "bounds": [
+   1275,
+   269,
+   1569,
+   708
+  ],
+  "deep": [
+   1433,
+   469
+  ],
+  "hard": [
+   1506,
+   691
+  ],
+  "negative": [
+   1564,
+   696
+  ],
+  "distractor": "0c7b07eba9d3a56b_m0138tl_22490c5e.png",
+  "credit": {
+   "title": "Celebration of Lights 2013",
+   "author": "Visit El Paso",
+   "source": "https://www.flickr.com/photos/visitelpaso/11304101746"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "0505436ccd901a82",
+  "category": "Boot",
+  "maskFile": "0505436ccd901a82_m01b638_a71938be.png",
+  "photoSHA256": "21aafc812bc57b40d1e3082f97d0e2f6102c0fa9cad2ed113c9d34f290982ed2",
+  "maskSHA256": "b20bf87c0a04ebac814baef182cf10ff33b5561a9923d899eab6467cf704ac4c",
+  "photoSize": [
+   768,
+   1024
+  ],
+  "maskSize": [
+   1200,
+   1600
+  ],
+  "bounds": [
+   276,
+   408,
+   593,
+   1373
+  ],
+  "deep": [
+   458,
+   585
+  ],
+  "hard": [
+   328,
+   1355
+  ],
+  "negative": [
+   873,
+   541
+  ],
+  "distractor": "0505436ccd901a82_m01b638_e5f6cc1c.png",
+  "credit": {
+   "title": "Tall riding boots",
+   "author": "Thomas Quine",
+   "source": "https://www.flickr.com/photos/quinet/17131334055"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "0f4bda9f31b2c979",
+  "category": "Otter",
+  "maskFile": "0f4bda9f31b2c979_m0cn6p_759c0ff4.png",
+  "photoSHA256": "147bd5e6bf6b2501055b39692d65a5981470477cebb1774b614c43a79b893c9a",
+  "maskSHA256": "e9076e8fe4b4011a708beb7d916c765020e6213ab63776955223679bd447d8f1",
+  "photoSize": [
+   1024,
+   632
+  ],
+  "maskSize": [
+   1600,
+   988
+  ],
+  "bounds": [
+   356,
+   267,
+   1366,
+   564
+  ],
+  "deep": [
+   566,
+   407
+  ],
+  "hard": [
+   1319,
+   468
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Otter and Pup",
+   "author": "Teddy Llovet",
+   "source": "https://www.flickr.com/photos/teddyllovet/2497991455"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "003e1e6baff436f7",
+  "category": "Flowerpot",
+  "maskFile": "003e1e6baff436f7_m0fm3zh_8ab77d5f.png",
+  "photoSHA256": "b3d90d4ebb80d9cff85dc2866f18dc2f483154147eba9e3a28718149629975e4",
+  "maskSHA256": "a9b4ed7b0b6af5c6ffef5b443599c3611ed20440109a204bc9ac9f69ab34cfda",
+  "photoSize": [
+   768,
+   1024
+  ],
+  "maskSize": [
+   600,
+   800
+  ],
+  "bounds": [
+   92,
+   393,
+   588,
+   612
+  ],
+  "deep": [
+   288,
+   506
+  ],
+  "hard": [
+   573,
+   407
+  ],
+  "negative": [
+   22,
+   401
+  ],
+  "distractor": "003e1e6baff436f7_m0fm3zh_072829a9.png",
+  "credit": {
+   "title": "IMG_1823.JPG",
+   "author": "Mark Anderson",
+   "source": "https://www.flickr.com/photos/75545090@N00/226649143"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "0e9135fa9d27282f",
+  "category": "Lemon",
+  "maskFile": "0e9135fa9d27282f_m09k_b_5b72ebc4.png",
+  "photoSHA256": "b675f818ac0070cb477990e06f7445638a411ed08df0d0c894c006017bb8239e",
+  "maskSHA256": "1f3249ca90ec5cf283c1a9e000c32ba0a8c6e31ddf9a8cba78f5db91aeba5532",
+  "photoSize": [
+   1024,
+   679
+  ],
+  "maskSize": [
+   1544,
+   1024
+  ],
+  "bounds": [
+   931,
+   203,
+   1136,
+   428
+  ],
+  "deep": [
+   996,
+   296
+  ],
+  "hard": [
+   1049,
+   414
+  ],
+  "negative": [
+   506,
+   501
+  ],
+  "distractor": "0e9135fa9d27282f_m09k_b_5e12a2a4.png",
+  "credit": {
+   "title": "Kumquats",
+   "author": "Logan Ingalls",
+   "source": "https://www.flickr.com/photos/plutor/72128178"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "0e72ed08c6f28d38",
+  "category": "Drink",
+  "maskFile": "0e72ed08c6f28d38_m0271t_27bb6633.png",
+  "photoSHA256": "b846bcda8df69fc7f145925c1eed752b5c85bea70bdc635adc65de9c7087a40a",
+  "maskSHA256": "610a4c9da2e63a146c87e1a6e772f0672ab3053c79272b8750a5374f39921b48",
+  "photoSize": [
+   768,
+   1024
+  ],
+  "maskSize": [
+   1200,
+   1600
+  ],
+  "bounds": [
+   275,
+   606,
+   875,
+   855
+  ],
+  "deep": [
+   514,
+   730
+  ],
+  "hard": [
+   856,
+   699
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Strawberry Surf Rider",
+   "author": "Bill Sullivan",
+   "source": "https://www.flickr.com/photos/enkrates/2267898090"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "08d93bc304913ef5",
+  "category": "Miniskirt",
+  "maskFile": "08d93bc304913ef5_m01cmb2_01769a5b.png",
+  "photoSHA256": "ecf975d238f72728b68a7525670ca353c1c91b5a017185da5804c59d93d04aed",
+  "maskSHA256": "51d3c1de4fc74e6eadb15c189dffeac421cc7921acc1bcce2d41a1d3bae41a82",
+  "photoSize": [
+   1024,
+   685
+  ],
+  "maskSize": [
+   1530,
+   1024
+  ],
+  "bounds": [
+   955,
+   350,
+   1530,
+   808
+  ],
+  "deep": [
+   1375,
+   650
+  ],
+  "hard": [
+   1026,
+   482
+  ],
+  "negative": [
+   303,
+   692
+  ],
+  "distractor": "08d93bc304913ef5_m01cmb2_c43edd3b.png",
+  "credit": {
+   "title": "20110613_225",
+   "author": "ZoAmichi Kai",
+   "source": "https://www.flickr.com/photos/zoamichi/5829923957/"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "06e83fd457ccb4c0",
+  "category": "Sculpture",
+  "maskFile": "06e83fd457ccb4c0_m06msq_d67ed043.png",
+  "photoSHA256": "a7c4a6a86ca53c1ee56f422b6a4088cd0d8fd928902bd074cce1dc0a321f2d84",
+  "maskSHA256": "6083bb25308bc4f24074e55e7ee93f9de39348c491cb208ab7fe68261f8b2953",
+  "photoSize": [
+   586,
+   1024
+  ],
+  "maskSize": [
+   916,
+   1600
+  ],
+  "bounds": [
+   289,
+   38,
+   648,
+   1577
+  ],
+  "deep": [
+   466,
+   665
+  ],
+  "hard": [
+   520,
+   1546
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Ídolo cicládico",
+   "author": "ANA BELÉN CANTERO PAZ",
+   "source": "https://www.flickr.com/photos/belencantero/4571508440"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "01b4f093f795747b",
+  "category": "Human body",
+  "maskFile": "01b4f093f795747b_m02p0tk3_2c752f61.png",
+  "photoSHA256": "5770acc337348fc07c6de42ee05d757883934dd8888b511862be1c6c38a4091f",
+  "maskSHA256": "5d410cc002fb8ba2e1611bce7f38164164061eb5488845badc32273d15f55582",
+  "photoSize": [
+   684,
+   1024
+  ],
+  "maskSize": [
+   668,
+   1000
+  ],
+  "bounds": [
+   361,
+   64,
+   640,
+   600
+  ],
+  "deep": [
+   444,
+   238
+  ],
+  "hard": [
+   621,
+   580
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "gbungy03",
+   "author": "Doctor Who Spoilers",
+   "source": "https://www.flickr.com/photos/doctorwhospoilers/7742706992"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "0ffce68c15a7b1ef",
+  "category": "Dolphin",
+  "maskFile": "0ffce68c15a7b1ef_m02hj4_a1a429be.png",
+  "photoSHA256": "5e8a0c11e1d2574b1b8bc0f1424706f87d2e95a0dcd01b64915e5ee7e2c34a2e",
+  "maskSHA256": "40299368842c1fe7b78d03e7f1b08d6e2f63aee95f76a562166f9192b395798b",
+  "photoSize": [
+   1024,
+   683
+  ],
+  "maskSize": [
+   1600,
+   1066
+  ],
+  "bounds": [
+   445,
+   211,
+   1406,
+   628
+  ],
+  "deep": [
+   861,
+   489
+  ],
+  "hard": [
+   1363,
+   290
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Hola Amigo",
+   "author": "RD_Elsie",
+   "source": "https://www.flickr.com/photos/25168691@N06/17285544984"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "00e0a53e14bf2447",
+  "category": "Coffee cup",
+  "maskFile": "00e0a53e14bf2447_m02p5f1q_d556bd6a.png",
+  "photoSHA256": "65c34e3649820363fffe1d6dc1c17dd9e736846e5393395cee8ea49d3a0e5267",
+  "maskSHA256": "c2ae3dc82fb7bfcd7f0cb0ec87b1315238ca7a13f756f742f47b8b6b728ba14c",
+  "photoSize": [
+   1024,
+   768
+  ],
+  "maskSize": [
+   1600,
+   1200
+  ],
+  "bounds": [
+   678,
+   0,
+   1060,
+   290
+  ],
+  "deep": [
+   857,
+   134
+  ],
+  "hard": [
+   1033,
+   20
+  ],
+  "negative": [
+   1272,
+   71
+  ],
+  "distractor": "00e0a53e14bf2447_m02p5f1q_e6840c43.png",
+  "credit": {
+   "title": "今日のランチ",
+   "author": "Nori Norisa",
+   "source": "https://www.flickr.com/photos/norisa/16810904778"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "004a30a1ca460088",
+  "category": "Oyster",
+  "maskFile": "004a30a1ca460088_m0_cp5_18ee4b1c.png",
+  "photoSHA256": "926dd7882e0473eca98ff302fe2ac8e36dfdb89b465d8b5b1f6ace5de0a44ed7",
+  "maskSHA256": "6b66a5d30b3e7031ac4f92d0ffa50dc64edaf1ac6d08d5d6f9e9494041c019d4",
+  "photoSize": [
+   1024,
+   680
+  ],
+  "maskSize": [
+   1600,
+   1062
+  ],
+  "bounds": [
+   352,
+   128,
+   1402,
+   868
+  ],
+  "deep": [
+   686,
+   500
+  ],
+  "hard": [
+   1280,
+   649
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Ostatni dzwonek dla Klimatu",
+   "author": "Polska Zielona Sieć",
+   "source": "https://www.flickr.com/photos/zielonasiec/3730497876"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "0a9f73b3c2557150",
+  "category": "Bronze sculpture",
+  "maskFile": "0a9f73b3c2557150_m01yx86_1bae883a.png",
+  "photoSHA256": "c01a21a99a49856d42e9038897193ed0eafdd4e70c662062f7224c786c5493a5",
+  "maskSHA256": "5c12dc7d1dba5ae435105036d4c3b86dbee7f6ae4059d5b19454b70ad68a1ed6",
+  "photoSize": [
+   768,
+   1024
+  ],
+  "maskSize": [
+   1200,
+   1600
+  ],
+  "bounds": [
+   0,
+   0,
+   850,
+   1599
+  ],
+  "deep": [
+   403,
+   806
+  ],
+  "hard": [
+   60,
+   1538
+  ],
+  "negative": [
+   782,
+   502
+  ],
+  "distractor": "0a9f73b3c2557150_m06msq_33347725.png",
+  "credit": {
+   "title": "In Grate Detail",
+   "author": "Matt Gibson",
+   "source": "https://www.flickr.com/photos/matt_gibson/442557726"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "0ad7632a3a459549",
+  "category": "Sparrow",
+  "maskFile": "0ad7632a3a459549_m0h23m_e3bb4e2e.png",
+  "photoSHA256": "f1ffc67bd93dcc21b9909d96c5529781a9bb85839b91624ea1567e69390bf3d2",
+  "maskSHA256": "3b5dfb8af78db88ec922587481e9140290f6461bf9f79e7ddd9ce1b87c388508",
+  "photoSize": [
+   1024,
+   763
+  ],
+  "maskSize": [
+   1600,
+   1192
+  ],
+  "bounds": [
+   156,
+   440,
+   977,
+   1055
+  ],
+  "deep": [
+   733,
+   687
+  ],
+  "hard": [
+   408,
+   786
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Bisbita o Titet d'hivern",
+   "author": "David  Talens",
+   "source": "https://www.flickr.com/photos/tapeda88/16609613535"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "04ce0bea454a0696",
+  "category": "Cattle",
+  "maskFile": "04ce0bea454a0696_m01xq0k1_2ef30bbf.png",
+  "photoSHA256": "d62e8a699c23a554a50b66a977d70eb3f7f3e9417a64271492cfb84cb186a947",
+  "maskSHA256": "6560a6f82fbc11fdcf47cd028a9363d9ec5933637449c7d50dfb9fe4e892c165",
+  "photoSize": [
+   1024,
+   935
+  ],
+  "maskSize": [
+   1600,
+   1461
+  ],
+  "bounds": [
+   286,
+   261,
+   1598,
+   1401
+  ],
+  "deep": [
+   882,
+   475
+  ],
+  "hard": [
+   317,
+   1377
+  ],
+  "negative": [
+   784,
+   1016
+  ],
+  "distractor": "04ce0bea454a0696_m01xq0k1_62729251.png",
+  "credit": {
+   "title": "“I never saw a Purple Cow; I never hope to See One; But I can Tell you, Anyhow, I'd rather See than Be One” Frank Gelett Burgess",
+   "author": "Kate Ter Haar",
+   "source": "https://www.flickr.com/photos/katerha/15047437635"
+  },
+  "split": "holdout"
+ },
+ {
+  "id": "0b024751069e970c",
+  "category": "Door handle",
+  "maskFile": "0b024751069e970c_m03c7gz_ebed701a.png",
+  "photoSHA256": "0bc15e9afaf2bd1db0ee39e8f63bd07475fdb9da5c0859ae7464d3c8bc59b0bb",
+  "maskSHA256": "9cad0252bcd0ab2893cdd780b5b2f873e1e41e44d207c90324f66a4764564c6d",
+  "photoSize": [
+   680,
+   1024
+  ],
+  "maskSize": [
+   510,
+   768
+  ],
+  "bounds": [
+   42,
+   55,
+   353,
+   768
+  ],
+  "deep": [
+   176,
+   318
+  ],
+  "hard": [
+   276,
+   748
+  ],
+  "negative": null,
+  "distractor": null,
+  "credit": {
+   "title": "Door handle of the House I grew up in",
+   "author": "Chris Evans",
+   "source": "https://www.flickr.com/photos/drumminhands/6193936008"
+  },
+  "split": "holdout"
+ }
+]

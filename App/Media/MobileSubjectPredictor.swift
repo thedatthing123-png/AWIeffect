@@ -38,6 +38,13 @@ final class MobileSubjectPredictor {
     }
 
     func predict(_ image: CGImage, guide: CutoutGuide) throws -> MatteFrame {
+        let (logits, scores) = try decode(image, guide: guide)
+        return try Self.select(logits: logits, scores: scores, guide: guide, width: image.width, height: image.height)
+    }
+
+    /// The benchmark compares all three predictions from a single inference.
+    /// Core ML owns the buffers until the returned multi-array is released.
+    func decode(_ image: CGImage, guide: CutoutGuide) throws -> (MLMultiArray, [Float]) {
         try Task.checkCancellation()
         guard image.width > 0, image.height > 0, max(image.width, image.height) <= 2048,
               guide.box.width > 0, guide.box.height > 0,
@@ -97,8 +104,7 @@ final class MobileSubjectPredictor {
               logits.shape.map({ $0.intValue }) == [1, 3, 256, 256],
               scores.shape.map({ $0.intValue }) == [1, 3],
               logits.dataType == .float32 else { throw Failure.invalid }
-        return try Self.select(logits: logits, scores: (0..<3).map { scores[$0].floatValue },
-                               guide: guide, width: image.width, height: image.height)
+        return (logits, (0..<3).map { scores[$0].floatValue })
     }
 
     private static func rgb(_ image: CGImage, fit: Fit) throws -> MLMultiArray {

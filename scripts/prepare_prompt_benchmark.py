@@ -104,10 +104,18 @@ def prepare(check):
     shard = fetch(SHARD, SHARD_SHA, 4_000_000)
     transferred = len(shard)
     assets = {}
-    with ZipFile(io.BytesIO(shard)) as masks:
-        for row in CASES:
+    from concurrent.futures import ThreadPoolExecutor
+    extra = json.loads(Path(__file__).with_name("prompt_calibration.json").read_text(encoding="utf-8"))
+    rows = CASES + extra
+    if len(set(r["id"] for r in rows)) != len(rows):
+        raise ValueError("Photo overlap across selection splits")
+
+    def download(row):
+        return fetch(PHOTOS + row["id"] + ".jpg", row["photoSHA256"], 2_000_000)
+
+    with ZipFile(io.BytesIO(shard)) as masks, ThreadPoolExecutor(max_workers=4) as pool:
+        for row, photo in zip(rows, pool.map(download, rows)):
             name = row["id"]
-            photo = fetch(PHOTOS + name + ".jpg", row["photoSHA256"], 2_000_000)
             transferred += len(photo)
             mask = masks.read(row["maskFile"])
             verify(mask, row["maskSHA256"], row["maskFile"])
@@ -123,7 +131,7 @@ def prepare(check):
             assets[name + ".jpg"] = photo
             assets[name + ".png"] = mask
 
-    manifest = dict(version=1, cases=CASES, photoBaseURL=PHOTOS, annotationArchive=SHARD,
+    manifest = dict(version=1, cases=CASES, calibration=extra, photoBaseURL=PHOTOS, annotationArchive=SHARD,
                     annotationSHA256=SHARD_SHA, annotationCredit="Google Open Images",
                     photoLicense="https://creativecommons.org/licenses/by/2.0/",
                     annotationLicense="https://creativecommons.org/licenses/by/4.0/")
@@ -133,7 +141,7 @@ def prepare(check):
         for name, data in assets.items():
             (OUTPUT / name).write_bytes(data)
     mode = "Verified in memory" if check else f"Prepared {OUTPUT}"
-    print(f"{mode}: {len(CASES)} photos, {transferred} source bytes, {sum(map(len, assets.values()))} fixture bytes")
+    print(f"{mode}: {len(rows)} photos, {transferred} source bytes, {sum(map(len, assets.values()))} fixture bytes")
 
 
 if __name__ == "__main__":
