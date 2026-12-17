@@ -261,7 +261,7 @@ final class EffectGPU {
     private let failures = NSMapTable<AnyObject, NSString>(keyOptions: [.weakMemory, .objectPointerPersonality],
                                                           valueOptions: .strongMemory)
 
-    static let kernels: Set<String> = Set([
+    static let kernels: Set<String> = [
         "fxAMBoxPairs", "fxCopy", "fxClear", "fxLandmarkMorph", "fxGaussian", "fxDirectional", "fxRadial",
         "fxColor", "fxGlowThreshold", "fxGlowCombine", "fxFractalNoise", "fxChromaKey", "fxRGBSplit",
         "fxAdjustMix", "fxBackdropMix", "fxBackdropMask", "fxBackdropTransform", "fxWarp", "fxStylize",
@@ -292,10 +292,11 @@ final class EffectGPU {
         "fxCleanPlateKey", "fxShadowExtract", "fxFringeRebuild", "fxMatteRepair",
         "fxSpatialContourSeed", "fxSpatialContourJump", "fxSpatialContourRetreat", "fxSpatialStandingWave", "fxSpatialMobius",
         "fxSourceCurves", "fxSourceHueRanges", "fxSourceStreak", "fxSourceScatter", "fxSourceSetMatte", "fxSourceScreenKey", "fxSourceTwitch", "fxSourceMotionCurves", "fxSourceBCCFastLensBlur", "fxSourceWipe", "fxSourceRampAndBlocks", "fxSourceExtrema", "fxSourceTurbulence", "fxSourceAEGradient", "fxSourceXML",
+        "fxGlassLabFissure", "fxGlassLabDove", "fxGlassLabCalcite", "fxGlassLabEmitters", "fxGlassLabAxicon", "fxGlassLabComa",
+        "fxSignalPredictor", "fxSignalBayer", "fxSignalInterleave", "fxSignalBandStop", "fxSignalBitplane",
+        "fxCompLabDualBacking", "fxCompLabIDCoverage", "fxCompLabGuideFit", "fxCompLabGuideResolve", "fxCompLabUndoOver", "fxCompLabZebras",
         "fxContourRedraw", "fxRisingFilaments"
-    ]).union(EffectRegistry.compLabKernels)
-      .union(EffectRegistry.signalLabKernels)
-      .union(EffectRegistry.glassLabKernels)
+    ]
 
     init(device: MTLDevice, library: MTLLibrary) throws {
         self.device = device
