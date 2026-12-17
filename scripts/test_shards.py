@@ -22,6 +22,10 @@ RENDERS = {'ReferenceFragmentAuditTests', 'ReferenceTransitionTests', 'Expansion
 TEXT = {'TextPremadeTests', 'CraftPresets33Tests', 'TextPresetLibraryTests', 'TextStudioTests',
         'TextStudioEngineTests', 'Text3DTests', 'TextTests'}
 SCOPES = {
+    'native-review': ['LandmarkMorphTests', 'NestedAudioTests', 'VideoEnhanceRetimingTests',
+                      'CharacterPerformanceTests', 'PreviewPerformanceTests', 'RenderPreviewTests',
+                      'EditScenarioTests', 'RelightStudioTests', 'Model3DSceneTests', 'ExportTests',
+                      'EffectTests', 'EditorPolishUITests', 'HomeLibraryUITests'],
     'editor-review': ['EffectTests', 'EditorPolishUITests', 'HomeLibraryUITests', 'CutoutArtHandoffTests',
                       'MobileSubjectTests', 'PartTrackerTests', 'DrawnInkRepairTests'],
     'export': ['ExportTests', 'LongMixTests', 'NestedAudioTests', 'EditScenarioTests', 'Model3DSceneTests'],
@@ -154,8 +158,8 @@ def selectors(scope, shard):
     else:
         assert scope in SCOPES, scope
         chosen = [test for test in tests if test[1] in SCOPES[scope]]
-        if scope == 'editor-review':
-            # Recheck the four integration fixes along with mask/part handoff.
+        if scope in {'editor-review', 'native-review'}:
+            # Both reviews include the affected browser and UI checks.
             focused = {
                 'EffectTests': {'testContourStudyRetainsVisibleInkAtLoopReversal',
                                 'testThumbnailOverridesStayOutOfTheAppliedEffect'},
