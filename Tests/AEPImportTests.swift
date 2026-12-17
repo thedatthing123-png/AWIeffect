@@ -919,6 +919,55 @@ final class AEPImportTests: XCTestCase {
         XCTAssertEqual(spot.light?.pointOfInterest?.keyframeTimes, [1, 3])
     }
 
+    func testShapeTrackPairsLayerPixelsAndNormalizedMasksWithSourceTiming() throws {
+        func chunk(_ name: String, _ data: Data = Data(), _ children: [RIFXChunk] = []) -> RIFXChunk {
+            RIFXChunk(id: children.isEmpty ? name : "LIST", listType: children.isEmpty ? nil : name,
+                      data: data, children: children)
+        }
+        func shape(_ x: Float) -> RIFXChunk {
+            var bounds = Data([0, 0, 0, 8]) // open path
+            for v in [x, 0, x + 0.25, 1] {
+                withUnsafeBytes(of: v.bitPattern.bigEndian) { bounds.append(contentsOf: $0) }
+            }
+            var points = Data()
+            for v: Float in [0, 0, 0.25, 0, 0.75, 1, 1, 1, 1, 1, 0, 0] {
+                withUnsafeBytes(of: v.bitPattern.bigEndian) { points.append(contentsOf: $0) }
+            }
+            return chunk("shap", Data(), [chunk("shph", bounds), chunk("list", Data(), [chunk("ldat", points)])])
+        }
+        var header = Data(count: 20), meta = Data(count: 124)
+        meta[15] = 24
+        header[11] = 2
+        header[19] = 64
+        func block(_ mode: UInt8, truncate: Bool = false) -> RIFXChunk {
+            var data = Data(count: 128)
+            data[4] = 1
+            data[5] = mode
+            data[67] = 48
+            data[68] = mode == 2 ? 2 : 1
+            data[69] = 1
+            for (index, v) in [(48, 0.9), (96, 0.2)] {
+                withUnsafeBytes(of: v.bitPattern.bigEndian) { data.replaceSubrange(index..<(index + 8), with: $0) }
+            }
+            if truncate { data.removeLast() }
+            let list = chunk("list", Data(), [chunk("lhd3", header), chunk("ldat", data)])
+            let stream = chunk("tdbs", Data(), [chunk("tdb4", meta), list])
+            return chunk("om-s", Data(), [stream, chunk("omks", Data(), [shape(0), shape(0.5)])])
+        }
+        let masks = try XCTUnwrap(AEPImporter.pathTrack(block(1), timebase: 60, start: -1,
+                                                       scale: Vec2(400, 300), offset: Vec2(200, 150)))
+        XCTAssertEqual(masks.keyframes.map(\.time), [-1, 1])
+        XCTAssertEqual(masks.value(at: 0).vertices.first?.point, Vec2(-100, -150))
+        XCTAssertEqual(masks.value(at: 0).vertices.first?.outTangent, Vec2(25, 0))
+        XCTAssertFalse(masks.staticValue.closed)
+        let held = try XCTUnwrap(AEPImporter.pathTrack(block(3), timebase: 60, start: 0))
+        XCTAssertEqual(held.value(at: 1.99).vertices.first?.point, .zero)
+        XCTAssertEqual(held.value(at: 2).vertices.first?.point, Vec2(0.5, 0))
+        let eased = try XCTUnwrap(AEPImporter.pathTrack(block(2), timebase: 60, start: 0))
+        XCTAssertLessThan(try XCTUnwrap(eased.value(at: 1).vertices.first).point.x, 0.25)
+        XCTAssertNil(AEPImporter.pathTrack(block(1, truncate: true), timebase: 60, start: 0))
+    }
+
     func testRejectsNonAEP() {
         XCTAssertThrowsError(try AEPImporter.importData(Data("hello world, not a project".utf8)))
     }

@@ -114,9 +114,9 @@ extension AEPImporter {
                 inner.pathOffset = point(p, "Star Position")
             case "ADBE Vector Shape - Group":
                 guard case .other(let chunk)? = p.find("ADBE Vector Shape")?.kind,
-                      let path = parseShapePath(chunk) else { continue }
+                      let path = pathTrack(chunk, timebase: timebase, start: start) else { continue }
                 c.kind = .path
-                c.path = Animated(path)
+                c.path = path
             default: continue
             }
             if spaces.isEmpty { spaces.append(inner) } else { spaces[0] = inner }

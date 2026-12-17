@@ -299,7 +299,7 @@ enum AEPImporter {
             // Masks put an `mkif` info chunk between the match name and the mask's property group: step over it.
             if c.id == "mkif" { continue }
             switch c.key {
-            case "tdgp": out.append(AEProp(matchName: name, kind: .group(walkGroup(c)), sourceChunk: name.hasPrefix("ADBE Vector") ? c : nil))
+            case "tdgp": out.append(AEProp(matchName: name, kind: .group(walkGroup(c)), sourceChunk: name.hasPrefix("ADBE Vector") || name.hasPrefix("ADBE Mask ") ? c : nil))
             case "tdbs": out.append(AEProp(matchName: name, kind: .value(c)))
             case "sspc":
                 // Effect instance: params live in the nested tdgp.
@@ -794,14 +794,21 @@ enum AEPImporter {
         }
         // Masks (AE "ADBE Mask Parade"): path, mode, inverted, feather, opacity, expansion.
         if let parade = tree.first(where: { $0.matchName == "ADBE Mask Parade" }) {
-            let half = vectors == nil ? Vec2(size.x / 2, size.y / 2) : Vec2.zero
-            let infos = lc.allMkif   // one per mask, in order
+            // Text and vector masks already use layer-space pixels. Footage and
+            // solid masks store normalized coordinates relative to the top left.
+            let inPixels = layerType == 3 || layerType == 4
+            let half = inPixels ? Vec2.zero : Vec2(size.x / 2, size.y / 2)
+            let infos = parade.sourceChunk?.children("mkif") ?? lc.allMkif
             for (mi, atom) in parade.children.filter({ $0.matchName == "ADBE Mask Atom" }).enumerated() {
-                guard case .other(let shapeChunk)? = atom.find("ADBE Mask Shape")?.kind,
-                      var path = parseShapePath(shapeChunk, scale: size) else { continue }
-                for i in path.vertices.indices { path.vertices[i].point = path.vertices[i].point - half }
-                path.closed = true
-                var m = LayerMask(name: "Mask \(layer.masks.count + 1)", path: Animated(path))
+                guard case .other(let shapeChunk)? = atom.find("ADBE Mask Shape")?.kind else { continue }
+                guard let path = pathTrack(shapeChunk, timebase: comp.timebase, start: start,
+                                           scale: inPixels ? nil : size, offset: half) else {
+                    report.add(name, "Mask \(mi + 1)", .missing, "Unreadable mask path or inconsistent timing data.")
+                    continue
+                }
+                let title = atom.sourceChunk?.child("tdsn")?.child("Utf8")?.string ?? ""
+                let maskName = title.isEmpty || title == "-_0_/-" ? "Mask \(mi + 1)" : title
+                var m = LayerMask(name: maskName, path: path)
                 func num(_ mn: String) -> AEValue? {
                     if case .value(let c)? = atom.find(mn)?.kind { return readValue(c, timebase: comp.timebase, layerStart: start) }
                     return nil
@@ -816,8 +823,13 @@ enum AEPImporter {
                     let raw = Int(info.u16(6))
                     if raw < modes.count { m.mode = modes[raw] }
                 }
+                // Open AE masks are editable paths, never an implicit closing edge.
+                if !path.staticValue.closed && !path.keyframes.contains(where: { $0.value.closed }) { m.mode = .none }
                 layer.masks.append(m)
-                report.add(name, m.name, .native, "\(path.vertices.count)-point mask, \(m.mode.title)")
+                let mixed = path.keyframes.contains { $0.value.vertices.count != path.staticValue.vertices.count }
+                report.add(name, m.name, mixed ? .approximate : .native,
+                           "\(path.staticValue.vertices.count)-point mask, \(m.mode.title), \(path.keyframes.count) keys"
+                           + (mixed ? ". Vertex count changes between keys." : ""))
             }
         }
         clock.apply(to: &layer, tree: tree, timebase: comp.timebase)
@@ -1041,7 +1053,8 @@ enum AEPImporter {
             return nil
         }
         guard let shap = findShap(chunk), let shph = shap.child("shph"),
-              let list = shap.child("list"), let ldat = list.child("ldat") else { return nil }
+              shph.data.count >= 20, let list = shap.child("list"), let ldat = list.child("ldat"),
+              ldat.data.count % 24 == 0 else { return nil }
         let open = (shph.u8(3) & 0x08) != 0
         let x0 = Double(shph.f32(4)), y0 = Double(shph.f32(8)), x1 = Double(shph.f32(12)), y1 = Double(shph.f32(16))
         let w = x1 - x0, h = y1 - y0
