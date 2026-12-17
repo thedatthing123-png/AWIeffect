@@ -234,10 +234,22 @@ final class AWIeffectUITests: XCTestCase {
         tap("3D Scene")
         sleep(1)
         snap("new-3d-scene")
-        tap("Deselect Layer")
+        // Scene settings do not select a layer. Scroll the actual Add
+        // inspector to materialize the last row of the lazy tools grid.
         tap("Add")
-        tap("Particles")
-        sleep(2)
+        let addPanel = app.scrollViews["add-panel-scroll"].firstMatch
+        guard addPanel.waitForExistence(timeout: 8) else { return XCTFail("Add did not open") }
+        let particles = addPanel.buttons["Particles"].firstMatch
+        for _ in 0..<4 {
+            if particles.exists, particles.isHittable,
+               addPanel.frame.contains(CGPoint(x: particles.frame.midX, y: particles.frame.midY)) { break }
+            addPanel.swipeUp()
+        }
+        guard particles.exists, particles.isHittable else { return XCTFail("Particles is unreachable in Add") }
+        particles.tap()
+        guard app.buttons["Add Effect"].firstMatch.waitForExistence(timeout: 10) else {
+            return XCTFail("Adding particles did not open the effect controls")
+        }
         snap("new-particles")
 
         // Art Studio Select tool.

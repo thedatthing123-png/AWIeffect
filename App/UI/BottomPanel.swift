@@ -209,6 +209,7 @@ struct AddPanel: View {
                     layerGrid
                 }.padding(.horizontal, 12).padding(.bottom, 14)
             }
+            .accessibilityIdentifier("add-panel-scroll")
         }
     }
 

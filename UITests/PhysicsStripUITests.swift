@@ -16,20 +16,27 @@ final class PhysicsStripUITests: XCTestCase {
         let strip = app.scrollViews["editor-tool-strip"].firstMatch
         let button = strip.buttons[name].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 5), name)
-        for _ in 0..<8 {
+        for _ in 0..<12 {
             let frame = strip.frame
-            let wanted = atRight ? frame.maxX - 26 : frame.minX + 26
-            let amount = wanted - (atRight ? button.frame.minX : button.frame.maxX)
-            if abs(amount) < 4 { break }
-            let length = min(frame.width * 0.55, abs(amount))
+            let item = button.frame
+            let visible = frame.intersection(item)
+            let cut = atRight ? item.maxX - frame.maxX : frame.minX - item.minX
+            // Do not continue dragging once the required edge is clipped.
+            // A redundant 10 pt gesture can turn into a tap or a long coast.
+            if visible.width > 10, cut > 2 { break }
+            let wanted = atRight ? frame.maxX - 28 : frame.minX + 28
+            let amount = wanted - (atRight ? item.minX : item.maxX)
+            let length = min(frame.width * 0.55, max(16, abs(amount)))
             let a = strip.coordinate(withNormalizedOffset: CGVector(dx: amount < 0 ? 0.85 : 0.15, dy: 0.5))
             a.press(forDuration: 0.05,
                     thenDragTo: a.withOffset(CGVector(dx: amount < 0 ? -length : length, dy: 0)),
                     withVelocity: .slow, thenHoldForDuration: 0.2)
-            if length < 12 { break }
         }
         let hit = strip.frame.intersection(button.frame)
-        XCTAssertGreaterThan(hit.width, 10, name)
+        XCTAssertGreaterThan(hit.width, 10, name + " item " + String(describing: button.frame)
+                             + " strip " + String(describing: strip.frame))
+        if atRight { XCTAssertGreaterThan(button.frame.maxX, strip.frame.maxX + 2) }
+        else { XCTAssertLessThan(button.frame.minX, strip.frame.minX - 2) }
         XCTAssertLessThan(hit.width, button.frame.width - 2, name)
         strip.coordinate(withNormalizedOffset: CGVector(dx: (hit.midX - strip.frame.minX) / strip.frame.width, dy: 0.5)).tap()
         let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: button)
