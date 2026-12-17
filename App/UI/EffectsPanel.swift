@@ -184,6 +184,18 @@ final class EffectThumbnails {
         case "awi.normalSelector": demo = ("azimuth", -130, 130)
         case "awi.velocityBlur": demo = ("shutter", 0, 350)
         case "awi.coordinateRemap", "awi.channelSplice", "awi.frequencyGraft", "awi.blendRanges": demo = ("amount", 0, 100)
+        case "awi.photographicTone": demo = ("white", 1, 5)
+        case "awi.bradfordBalance": demo = ("adapt", 0, 120)
+        case "awi.hueHarmony": demo = ("axis", 0, 120)
+        case "awi.gamutShoulder": demo = ("threshold", 30, 96)
+        case "awi.negativePrint": demo = ("density", 0.8, 2.1)
+        case "awi.exposureZone": demo = ("center", -4, 2)
+        case "awi.chromaRepair": demo = ("amount", 0, 100)
+        case "awi.typeEnvelope": demo = ("bow", -42, 42)
+        case "awi.broadNib": demo = ("angle", -68, 105)
+        case "awi.inlineLettering": demo = ("inset", 1.5, 12)
+        case "awi.counterFill": demo = ("amount", 0, 100)
+        case "awi.stencilBridges": demo = ("position", 35, 65)
         case "awi.paniniProjection": demo = ("compression", 0, 150)
         case "awi.stereoAnaglyph": demo = ("convergence", -14, 14)
         case "awi.fieldAstigmatism": demo = ("focus", -100, 100)
@@ -243,6 +255,8 @@ final class EffectThumbnails {
     static func previewProject(effect: EffectInstance?) -> Project {
         if let effect, let demo = EffectPlates.example(effect) { return demo }
         if let effect, let demo = EffectRegistry.matteProcessPreview(effect) { return demo }
+        if let effect, let demo = EffectRegistry.colorBenchPreview(effect) { return demo }
+        if let effect, let demo = EffectRegistry.typeBenchPreview(effect) { return demo }
         if let effect, let demo = EffectRegistry.spatialBenchPreview(effect) { return demo }
         if let effect, let demo = EffectRegistry.mapBenchPreview(effect) { return demo }
         if let effect, let demo = EffectRegistry.opticalBenchPreview(effect) { return demo }

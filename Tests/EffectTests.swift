@@ -275,7 +275,8 @@ final class EffectTests: XCTestCase {
                    "awi.photoelasticStress", "awi.diffractionGrating", "awi.rollingShutter"]
         for family in [EffectRegistry.glassLab, EffectRegistry.signalLab, EffectRegistry.compLab,
                        EffectRegistry.inkBench, EffectRegistry.transitionBench, EffectRegistry.opticalBench,
-                       EffectRegistry.spatialBench, EffectRegistry.mapBench] {
+                       EffectRegistry.spatialBench, EffectRegistry.mapBench,
+                       EffectRegistry.colorBench, EffectRegistry.typeBench] {
             ids.append(contentsOf: family.map(\.id))
         }
         for id in ids {
@@ -535,6 +536,7 @@ final class EffectTests: XCTestCase {
         switch id {
         case "awi.inkSeparate", "awi.inkAdaptive", "awi.inkDescreen", "awi.inkBridge":
             return InkBenchFixtures.study(id, effect)
+        case "awi.chromaRepair": return ColorBenchFixtures.chromaChart(effect)
         case "awi.zebraMonitor": return CompLabFixtures.exposureRamp(effect)
         case "awi.fringeRebuild", "awi.matteRepair": return MatteProcessFixtures.damagedCutout(effect)
         case MotionTrail.id: return motionPlate(effect)

@@ -294,6 +294,8 @@ final class EffectGPU {
         "fxSourceCurves", "fxSourceHueRanges", "fxSourceStreak", "fxSourceScatter", "fxSourceSetMatte", "fxSourceScreenKey", "fxSourceTwitch", "fxSourceMotionCurves", "fxSourceBCCFastLensBlur", "fxSourceToner", "fxSourceJaws", "fxSourceSphere", "fxSourceColorRamp", "fxSourceUnmult", "fxSourceFinishing", "fxSourceWipe", "fxSourceRampAndBlocks", "fxSourceExtrema", "fxSourceTurbulence", "fxSourceAEGradient", "fxSourceXML",
         "fxSpatialBenchHoldout", "fxSpatialBenchDefocus", "fxSpatialBenchParallax", "fxSpatialBenchNormals", "fxSpatialBenchVelocity",
         "fxMapBenchCoordinates", "fxMapBenchSplice", "fxMapBenchGraft", "fxMapBenchRanges",
+        "fxColorBenchTone", "fxColorBenchAdapt", "fxColorBenchHarmony", "fxColorBenchGamut", "fxColorBenchNegative", "fxColorBenchZone", "fxColorBenchChroma",
+        "fxTypeBenchEnvelope", "fxTypeBenchNib", "fxTypeBenchInline", "fxTypeBenchExterior", "fxTypeBenchCounters", "fxTypeBenchBridges",
         "fxOpticalBenchPanini", "fxOpticalBenchStereo", "fxOpticalBenchAstigmatism", "fxOpticalBenchBreathing",
         "fxBenchFocusHandoff", "fxBenchFilmPulldown", "fxBenchDyeWashout", "fxBenchVortexWake",
         "fxInkBenchSeparate", "fxInkBenchMoments", "fxInkBenchAdaptive", "fxInkBenchDescreen", "fxInkBenchBridge",
@@ -481,7 +483,7 @@ enum EffectRegistry {
             batchAM35, referenceTransitions, reviewedReferenceEffects, ghostEffects, motionFinishEffects, remadeEffects,
             elementalEffects, [deskCRT], opticalProcesses, revealProcesses, [contourRedraw], temporalOptics,
             matteProcesses, spatialTransitions, glassLab, signalLab, compLab, opticalBench,
-            transitionBench, inkBench, spatialBench, mapBench,
+            transitionBench, inkBench, spatialBench, mapBench, colorBench, typeBench,
         ]
         return families.flatMap { $0 }
     }()
