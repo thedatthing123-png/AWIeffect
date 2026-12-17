@@ -628,16 +628,21 @@ struct SelectorEditor: View {
     }
 
     @ViewBuilder private func rangeValues(_ s: TextSelector, _ k: Int) -> some View {
-        number("Start", s.start, -100...200, unit: "%", k) { $0.start }
-        number("End", s.end, -100...200, unit: "%", k) { $0.end }
-        number("Offset", s.offset, -200...200, unit: "%", k) { $0.offset }
+        let units = s.indexUnits == true ? " index" : "%"
+        number("Start", s.start, -100...200, unit: units, k) { $0.start }
+        number("End", s.end, -100...200, unit: units, k) { $0.end }
+        number("Offset", s.offset, -200...200, unit: units, k) { $0.offset }
         timingGraphButton(s, k)
         TSMenuRow(title: "Shape", options: SelectorShape.allCases.map { ($0, $0.title) }, selection: s.shape) { v in
             ed.edit("Selector Shape") { $0.setSelector(k) { $0.shape = v } }
         }
         if s.shape == .square {
-            optional("Overlap (%)", s.unitOverlap?.value(at: state.currentTime) ?? 0,
-                     s.unitOverlap, 0...10_000, k, anim: \.unitOverlap) { $0.unitOverlap = Animated($1) }
+            optional("Smoothness (%)", s.edgeSmoothness?.value(at: state.currentTime) ?? 100,
+                     s.edgeSmoothness, 0...100, k, anim: \.edgeSmoothness) { $0.edgeSmoothness = Animated($1) }
+            if s.indexUnits != true {
+                optional("Overlap (%)", s.unitOverlap?.value(at: state.currentTime) ?? 0,
+                         s.unitOverlap, 0...10_000, k, anim: \.unitOverlap) { $0.unitOverlap = Animated($1) }
+            }
         }
         optional("Ease High", s.easeHighValue(at: state.currentTime), s.easeHighAnim, -100...100, k, anim: \.easeHighAnim) { $0.easeHigh = $1 }
         optional("Ease Low", s.easeLowValue(at: state.currentTime), s.easeLowAnim, -100...100, k, anim: \.easeLowAnim) { $0.easeLow = $1 }

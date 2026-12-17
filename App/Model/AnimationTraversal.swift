@@ -269,6 +269,7 @@ extension TextSelector {
         visit.apply(&frequency)
         visit.apply(&spread)
         visit.apply(&unitOverlap)
+        visit.apply(&edgeSmoothness)
         visit.apply(&easeHighAnim)
         visit.apply(&easeLowAnim)
         visit.apply(&minAmountAnim)

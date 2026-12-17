@@ -99,8 +99,11 @@ enum TextAnimatorImport {
 
     private static func selector(_ sel: AEProp, _ tb: Double, _ s: Double) -> TextSelector {
         var t = TextSelector()
+        func bounded(_ n: Double) -> Int {
+            n.isFinite ? Int(min(2_147_483_647, max(-2_147_483_648, n))) : 0
+        }
         if let v = value(deep(sel, "ADBE Text Selector Mode"), tb, s), let k = v.staticValue.first {
-            t.mode = [SelectorMode.add, .add, .subtract, .intersect, .min, .max, .difference][max(0, min(6, Int(k)))]
+            t.mode = [SelectorMode.add, .add, .subtract, .intersect, .min, .max, .difference][max(0, min(6, bounded(k)))]
         }
         if sel.matchName == "ADBE Text Wiggly Selector" {
             t.kind = .wiggly
@@ -113,21 +116,31 @@ enum TextAnimatorImport {
                 t.minAmount = t.minAmountAnim?.staticValue ?? -100
             }
             if let v = value(deep(sel, "ADBE Text Temporal Freq"), tb, s) { t.frequency = AEPImporter.animated(v, fallback: 2.0) }
-            if let v = value(deep(sel, "ADBE Text Random Seed"), tb, s), let k = v.staticValue.first { t.seed = Int(k) }
+            if let v = value(deep(sel, "ADBE Text Random Seed"), tb, s), let k = v.staticValue.first { t.seed = bounded(k) }
             if let v = value(deep(sel, "ADBE Text Range Type2"), tb, s), let k = v.staticValue.first {
-                t.basedOn = [.characters, .charactersExcludingSpaces, .words, .lines][max(0, min(3, Int(k) - 1))]
+                t.basedOn = [.characters, .charactersExcludingSpaces, .words, .lines][max(0, min(3, bounded(k) - 1))]
             }
             return t
         }
-        if let v = value(deep(sel, "ADBE Text Percent Start"), tb, s) { t.start = AEPImporter.animated(v, fallback: 0.0) }
-        if let v = value(deep(sel, "ADBE Text Percent End"), tb, s) { t.end = AEPImporter.animated(v, fallback: 100.0) }
-        if let v = value(deep(sel, "ADBE Text Percent Offset"), tb, s) { t.offset = AEPImporter.animated(v, fallback: 0.0) }
+        // A saved animator can contain both the active and the dormant
+        // range tracks. Keep index values in their original units on text edits.
+        let mode = value(deep(sel, "ADBE Text Range Units"), tb, s)?.staticValue.first
+        let indexNames = ["ADBE Text Index Start", "ADBE Text Index End", "ADBE Text Index Offset"]
+        let indexed = mode.map { $0 == 2 } ?? indexNames.contains { deep(sel, $0) != nil }
+        let prefix = indexed ? "ADBE Text Index " : "ADBE Text Percent "
+        if indexed { t.indexUnits = true }
+        if let v = value(deep(sel, prefix + "Start"), tb, s) { t.start = AEPImporter.animated(v, fallback: 0.0) }
+        if let v = value(deep(sel, prefix + "End"), tb, s) { t.end = AEPImporter.animated(v, fallback: 100.0) }
+        if let v = value(deep(sel, prefix + "Offset"), tb, s) { t.offset = AEPImporter.animated(v, fallback: 0.0) }
+        if let v = value(deep(sel, "ADBE Text Selector Smoothness"), tb, s) {
+            t.edgeSmoothness = AEPImporter.animated(v, fallback: 100.0)
+        }
         if let v = value(deep(sel, "ADBE Text Selector Max Amount"), tb, s) { t.amount = AEPImporter.animated(v, fallback: 100.0) }
         if let v = value(deep(sel, "ADBE Text Range Shape"), tb, s), let k = v.staticValue.first {
-            t.shape = [.square, .rampUp, .rampDown, .triangle, .round, .smooth][max(0, min(5, Int(k) - 1))]
+            t.shape = [.square, .rampUp, .rampDown, .triangle, .round, .smooth][max(0, min(5, bounded(k) - 1))]
         }
         if let v = value(deep(sel, "ADBE Text Range Type2"), tb, s), let k = v.staticValue.first {
-            t.basedOn = [.characters, .charactersExcludingSpaces, .words, .lines][max(0, min(3, Int(k) - 1))]
+            t.basedOn = [.characters, .charactersExcludingSpaces, .words, .lines][max(0, min(3, bounded(k) - 1))]
         }
         if let v = value(deep(sel, "ADBE Text Levels Max Ease"), tb, s) {
             t.easeHighAnim = AEPImporter.animated(v, fallback: 0.0)
@@ -138,7 +151,7 @@ enum TextAnimatorImport {
             t.easeLow = t.easeLowAnim?.staticValue ?? 0
         }
         if let v = value(deep(sel, "ADBE Text Randomize Order"), tb, s), let k = v.staticValue.first { t.randomize = k > 0.5 }
-        if let v = value(deep(sel, "ADBE Text Random Seed"), tb, s), let k = v.staticValue.first { t.seed = Int(k) }
+        if let v = value(deep(sel, "ADBE Text Random Seed"), tb, s), let k = v.staticValue.first { t.seed = bounded(k) }
         return t
     }
 }

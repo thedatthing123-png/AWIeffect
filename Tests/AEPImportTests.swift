@@ -584,6 +584,37 @@ final class AEPImportTests: XCTestCase {
         XCTAssertTrue(sharpened.allSatisfy { $0.number("creativeSat", 0) == 99 && $0.number("temperature", 0) == 0 })
     }
 
+    func testIndexRangeFollowsLettersAfterRewriteAndSmoothnessIsEditable() throws {
+        func scalar(_ name: String, _ value: Double) -> AEProp {
+            var header = Data(count: 124)
+            header[3] = 1
+            var data = Data(count: 40)
+            withUnsafeBytes(of: value.bitPattern.bigEndian) { data.replaceSubrange(0..<8, with: $0) }
+            return AEProp(matchName: "ADBE Text " + name, kind: .value(RIFXChunk(
+                id: "LIST", listType: "tdbs", data: Data(), children: [
+                    RIFXChunk(id: "tdb4", listType: nil, data: header, children: []),
+                    RIFXChunk(id: "cdat", listType: nil, data: data, children: [])])))
+        }
+        let range = AEProp(matchName: "ADBE Text Selector", kind: .group([
+            scalar("Range Units", 2), scalar("Index Start", 1), scalar("Index End", 3.25),
+            scalar("Index Offset", 1), scalar("Percent End", 100), scalar("Selector Smoothness", 0)
+        ]))
+        let properties = AEProp(matchName: "ADBE Text Animator Properties", kind: .group([scalar("Opacity", 0)]))
+        let group = AEProp(matchName: "ADBE Text Animator", kind: .group([properties, range]))
+        let animator = try XCTUnwrap(TextAnimatorImport.animator(group, timebase: 24, layerStart: 0))
+        let saved = try JSONEncoder().encode(animator.selector)
+        var s = try JSONDecoder().decode(TextSelector.self, from: saved)
+        XCTAssertEqual(s.indexUnits, true)
+        for count in [5, 17, 100] {
+            let amounts = (0..<count).map { SelectorMath.amount(s, index: $0, count: count, time: 0) }
+            XCTAssertEqual(amounts.indices.filter { amounts[$0] > 0 }, [2, 3])
+        }
+        s.edgeSmoothness = Animated(100)
+        XCTAssertEqual(SelectorMath.amount(s, index: 4, count: 17, time: 0), 0.25, accuracy: 0.0001)
+        s.edgeSmoothness = Animated(50)
+        XCTAssertEqual(SelectorMath.amount(s, index: 4, count: 17, time: 0), 0, accuracy: 0.0001)
+    }
+
     func testSetMatteResolvesForwardLinkWithoutMovingOrRevealingSource() throws {
         guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
         var project = Project.new(name: "Stencil", width: 96, height: 96, fps: 30, duration: 2,

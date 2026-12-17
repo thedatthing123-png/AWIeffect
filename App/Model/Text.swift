@@ -277,6 +277,9 @@ struct TextSelector: Codable, Equatable {
     /// Extra spacing of the selector front, in percent of one character,
     /// word or line. nil keeps legacy square selectors byte-for-byte compatible.
     var unitOverlap: Animated<Double>? = nil
+    /// An index boundary stays attached to the same unit when a title is rewritten.
+    var indexUnits: Bool? = nil
+    var edgeSmoothness: Animated<Double>? = nil
     var easeHighAnim: Animated<Double>? = nil
     var easeLowAnim: Animated<Double>? = nil
     var minAmountAnim: Animated<Double>? = nil
@@ -478,14 +481,17 @@ enum SelectorMath {
 
     /// AE range selector coverage for one unit, with shape and ease.
     static func rangeCoverage(_ s: TextSelector, unit: Int, count: Int, time: Double) -> Double {
+        guard count > 0 else { return 0 }
         let off = s.offset.value(at: time)
-        var a = s.start.value(at: time) + off
-        var b = s.end.value(at: time) + off
+        let scale = s.indexUnits == true ? 100.0 / Double(count) : 1
+        var a = (s.start.value(at: time) + off) * scale
+        var b = (s.end.value(at: time) + off) * scale
         if a > b { swap(&a, &b) }
         let u0 = Double(unit) / Double(count) * 100, u1 = Double(unit + 1) / Double(count) * 100
         let uc = (u0 + u1) / 2
         switch s.shape {
         case .square:
+            let coverage: Double
             if let curve = s.unitOverlap {
                 // Extend the sweep by the same amount as the front so that
                 // zero and 100% are still exact for a single glyph or a full title.
@@ -498,11 +504,15 @@ enum SelectorMath {
                     if local >= 1 { return 1 }
                     return ease(local, high: high, low: low)
                 }
-                return max(0, crossed(b) - crossed(a))
+                coverage = max(0, crossed(b) - crossed(a))
+            } else {
+                let overlap = max(0, min(b, u1) - max(a, u0))
+                coverage = overlap / max(u1 - u0, 1e-9)
             }
-            // Fraction of the unit's span inside [a, b].
-            let overlap = max(0, min(b, u1) - max(a, u0))
-            return overlap / max(u1 - u0, 1e-9)
+            guard let curve = s.edgeSmoothness else { return coverage }
+            let width = min(1, max(0, curve.value(at: time) / 100))
+            if width <= 1e-6 { return coverage >= 0.5 ? 1 : 0 }
+            return min(1, max(0, (coverage - 0.5) / width + 0.5))
         case .rampUp, .rampDown, .triangle, .round, .smooth:
             let span = max(b - a, 1e-9)
             let t = (uc - a) / span
