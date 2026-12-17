@@ -102,5 +102,5 @@ kernel void fxSourceRampAndBlocks(texture2d<half, access::read> src [[texture(0)
     float dither = p.b.w * (aeCellOrder(floor(xy)) - 0.5f);
     float t = saturate((distanceAlong + dither) / extent);
     float3 color = mix(p.b.rgb, p.d.rgb, t);
-    dst.write(half4(mix(color * pixel.a, pixel.rgb, p.d.w), pixel.a), gid);
+    dst.write(half4(float4(mix(color * pixel.a, pixel.rgb, p.d.w), pixel.a)), gid);
 }
