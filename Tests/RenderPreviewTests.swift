@@ -412,6 +412,31 @@ final class RenderPreviewTests: XCTestCase {
         XCTAssertNil(cache.texture(at: 4))
     }
 
+    @MainActor func testPlayingSeekPreemptsUnrelatedPrefetchAndWarmsAcrossLoop() async throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("Metal unavailable") }
+        let p = Project.new(name: "Loop", width: 96, height: 64, fps: 30, duration: 1)
+        let cache = RenderPreviewCache(key: key(p, range: 2..<28), renderer: renderer)
+        defer { cache.stop() }
+        await prepare(cache, p)
+        XCTAssertEqual(cache.residentFrames, IndexSet(2..<14))
+        let sought = expectation(description: "Display requested playhead")
+        cache.redraw = {
+            XCTAssertTrue(cache.residentFrames.contains(27))
+            sought.fulfill()
+        }
+        XCTAssertNotNil(cache.texture(at: 3)) // starts prefetching frame 14
+        XCTAssertEqual(cache.pendingReadIndex, 14)
+        XCTAssertNil(cache.texture(at: 16))
+        XCTAssertEqual(cache.pendingReadIndex, 16)
+        XCTAssertNil(cache.texture(at: 27))
+        XCTAssertEqual(cache.pendingReadIndex, 27)
+        await fulfillment(of: [sought], timeout: 10)
+        XCTAssertNotNil(cache.texture(at: 27))
+        XCTAssertEqual(RenderPreviewCache.window(from: 27, range: 2..<28, limit: 3), [27, 2, 3])
+        XCTAssertFalse(cache.residentFrames.contains(16))
+        XCTAssertLessThanOrEqual(cache.residentFrames.count, 12)
+    }
+
     @MainActor func testDenseAWIAEPAndXMLUseSameColdAndWarmPath() async throws {
         guard let renderer = Renderer.shared else { throw XCTSkip("Metal unavailable") }
         var native = Project.new(name: "Dense", width: 320, height: 240, fps: 60, duration: 1)

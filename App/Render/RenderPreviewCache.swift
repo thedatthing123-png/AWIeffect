@@ -58,6 +58,7 @@ final class RenderPreviewCache {
     private var didStart = false
     private var preparing: Int?
     private var reading: (index: Int, ticket: DispatchWorkItem)?
+    var pendingReadIndex: Int? { reading?.index }
     private var cursor: Int
     private var textures: [Int: MTLTexture] = [:]
     private var windowSize: Int
@@ -269,7 +270,10 @@ final class RenderPreviewCache {
         // paused read, including one queued behind a large frame write.
         trim(to: window)
         if let reading {
-            if reading.index == cursor || run?.cancelled == false { return }
+            // A playhead jump can leave an unrelated read queued. Keep it
+            // only if it still belongs to the new window and the requested
+            // frame is resident. Otherwise fetch the playhead first.
+            if reading.index == cursor || (textures[cursor] != nil && window.contains(reading.index)) { return }
             cancelRead()
         }
         guard let index = window.first(where: { frames.contains($0) && textures[$0] == nil }) else {
