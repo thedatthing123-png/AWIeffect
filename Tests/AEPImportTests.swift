@@ -703,6 +703,26 @@ final class AEPImportTests: XCTestCase {
         }
     }
 
+    func testOrientationUsesShortArcUntilAnAxisIsEditedIndependently() {
+        func ramp(_ end: Double) -> Animated<Double> {
+            var a = Animated(0.0)
+            a.keyframes = [Keyframe(time: 0, value: 0), Keyframe(time: 2, value: end)]
+            return a
+        }
+        var tr = LayerTransform(position: Animated(.zero))
+        tr.sourceOrientation = SourceOrientation(x: ramp(90), y: ramp(90), z: ramp(0))
+        // Rx(90) Ry(90) is a 120-degree turn about (1,1,1).
+        // The halfway pose is 60 degrees about that same diagonal.
+        let halfway = CameraState.layerRotation(tr, at: 1)
+        XCTAssertEqual(halfway[0].x, 2.0 / 3.0, accuracy: 1e-8)
+        XCTAssertEqual(halfway[0].y, 2.0 / 3.0, accuracy: 1e-8)
+        XCTAssertEqual(halfway[0].z, -1.0 / 3.0, accuracy: 1e-8)
+        tr.sourceOrientation?.y.keyframes[0].interpolation = .hold
+        let edited = CameraState.layerRotation(tr, at: 1)
+        XCTAssertEqual(edited[0].x, 1, accuracy: 1e-8)
+        XCTAssertEqual(edited[1].z, sqrt(0.5), accuracy: 1e-8)
+    }
+
     func testOrientationWrapAndRetime() throws {
         func chunk(_ name: String, _ payload: Data = Data(), _ children: [RIFXChunk] = []) -> RIFXChunk {
             RIFXChunk(id: children.isEmpty ? name : "LIST", listType: children.isEmpty ? nil : name,

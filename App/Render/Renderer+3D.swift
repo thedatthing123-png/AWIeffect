@@ -66,11 +66,53 @@ struct CameraState {
 
     static func composedRotation(_ source: SourceOrientation?, at time: Double, angles r: SIMD3<Double>) -> simd_double4x4 {
         guard let basis = source else { return rotation(x: r.x, y: r.y, z: r.z) }
-        let rx = basis.x.value(at: time), ry = basis.y.value(at: time), rz = basis.z.value(at: time)
         // Transposing a rotation with negated angles reverses its factor order.
         let turn = rotation(x: -r.x, y: -r.y, z: -r.z).transpose
+        if let pose = orientationArc(basis, at: time) { return pose * turn }
+        let rx = basis.x.value(at: time), ry = basis.y.value(at: time), rz = basis.z.value(at: time)
         if rx == 0 && ry == 0 && rz == 0 { return turn }
         return rotation(x: -rx, y: -ry, z: -rz).transpose * turn
+    }
+
+    /// AE Orientation describes a destination. Synchronized channels take
+    /// one shortest arc. Independent graph edits revert to per-axis motion.
+    private static func orientationArc(_ basis: SourceOrientation, at time: Double) -> simd_double4x4? {
+        let x = basis.x.keyframes, y = basis.y.keyframes, z = basis.z.keyframes
+        guard x.count > 1, x.count == y.count, x.count == z.count,
+              time > x[0].time, time < x[x.count - 1].time,
+              basis.x.sceneSmoothing == 0, basis.y.sceneSmoothing == 0, basis.z.sceneSmoothing == 0 else { return nil }
+        var lo = 0, hi = x.count - 1
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2
+            if x[mid].time <= time { lo = mid } else { hi = mid }
+        }
+        let a = x[lo], b = x[hi]
+        func follows(_ axis: [Keyframe<Double>]) -> Bool {
+            let start = axis[lo], end = axis[hi]
+            return start.time == a.time && end.time == b.time && start.interpolation == a.interpolation
+                && start.curve == a.curve && start.reversedSegment == a.reversedSegment
+                && start.easeOut == a.easeOut && end.easeIn == b.easeIn
+        }
+        guard time > a.time, b.time > a.time, a.interpolation != .hold, follows(y), follows(z) else { return nil }
+        let from = SIMD3(a.value, y[lo].value, z[lo].value)
+        let to = SIMD3(b.value, y[hi].value, z[hi].value)
+        let delta = to - from
+        // Single-axis turns are exact in scalar form. Preserve intentional
+        // extra revolutions introduced by editing any of the graph lanes.
+        guard abs(delta.x) <= 180, abs(delta.y) <= 180, abs(delta.z) <= 180,
+              (delta.x != 0 && delta.y != 0) || (delta.z != 0 && (delta.x != 0 || delta.y != 0)) else { return nil }
+        let fraction = (time - a.time) / (b.time - a.time)
+        let progress: Double
+        if a.interpolation == .linear { progress = fraction }
+        else if let curve = a.curve {
+            progress = a.reversedSegment == true ? 1 - curve.progress(1 - fraction) : curve.progress(fraction)
+        } else {
+            progress = BezierTiming.progress(x: fraction, p1: a.easeOut, p2: b.easeIn)
+        }
+        guard progress.isFinite else { return nil }
+        let first = simd_quatd(rotation(x: -from.x, y: -from.y, z: -from.z).transpose)
+        let last = simd_quatd(rotation(x: -to.x, y: -to.y, z: -to.z).transpose)
+        return simd_double4x4(simd_slerp(first, last, progress))
     }
 }
 
