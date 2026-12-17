@@ -22,7 +22,9 @@ TEXT = {'TextPremadeTests', 'CraftPresets33Tests', 'TextPresetLibraryTests', 'Te
 SCOPES = {
     'export': ['ExportTests'],
     'import-art': ['AEPImportTests', 'AMImportTests', 'SourceProjectImportTests', 'PrecompMaskImportTests',
-                   'DrawStudioTests', 'CutoutStudioTests', 'ArtStudioRenewTests', 'ExportTests'],
+                   'DrawStudioTests', 'CutoutStudioTests', 'ArtStudioRenewTests', 'ExportTests',
+                   'VideoEnhanceRetimingTests', 'EditScenarioTests', 'PreviewPerformanceTests',
+                   'RenderPreviewTests', 'RelightStudioTests', 'Model3DSceneTests'],
     'effect-polish': ['EffectTests','ResponsivePreviewTests','GlowLightRemakeTests',
                       'DistortTransitionRemakeTests','RenewColorEffectsTests','ExportTests'],
     'text-premades': ['TextPremadeTests', 'TextPresetLibraryTests', 'Text3DTests', 'TextWorkspaceUITests', 'AnimationTimingTests'],
