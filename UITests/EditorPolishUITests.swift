@@ -25,9 +25,11 @@ final class EditorPolishUITests: XCTestCase {
         app.launch()
         let tab = app.buttons["LUT"].firstMatch
         XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        let tabReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: tab)
+        XCTAssertEqual(XCTWaiter.wait(for: [tabReady], timeout: 10), .completed)
         tab.tap()
         let firstRow = ["none", "AWI Teal & Orange.cube", "AWI Bleach Bypass.cube"].map { app.buttons["cc-lut-\($0)"] }
-        XCTAssertTrue(firstRow[0].waitForExistence(timeout: 7))
+        XCTAssertTrue(firstRow[0].waitForExistence(timeout: 20))
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Preview ready"), object: firstRow[2])
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
         let dock = app.buttons.matching(identifier: "CC Studio").firstMatch

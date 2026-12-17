@@ -388,8 +388,7 @@ struct CCStudioPanel: View {
         .buttonStyle(.plain)
         .contentShape(Rectangle())
         .transaction { $0.animation = nil }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(name.map { ($0 as NSString).deletingPathExtension } ?? "None")
+        .accessibilityAddTraits(.isButton)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("cc-lut-\(name ?? "none")")
         .accessibilityValue(preview == nil ? "Preview loading" : "Preview ready")
