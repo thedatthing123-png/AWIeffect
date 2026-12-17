@@ -395,9 +395,18 @@ enum AMImporter {
     // MARK: Scene
 
     static func blend(_ s: String?) -> BlendMode {
-        switch s ?? "" {
+        let token = (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased().replacingOccurrences(of: "_", with: "-")
+        switch token {
         case "screen", "lighten-add": return .screen
-        case "add", "linear-dodge": return .add
+        case "add": return .add
+        case "linear-dodge": return .linearDodge
+        case "lighter-color": return .lighterColor
+        case "darker-color": return .darkerColor
+        case "linear-light": return .linearLight
+        case "vivid-light": return .vividLight
+        case "pin-light": return .pinLight
+        case "hard-mix": return .hardMix
         case "multiply": return .multiply
         case "overlay", "soft-overlay": return .overlay
         case "soft-light": return .softLight

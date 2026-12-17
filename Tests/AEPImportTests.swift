@@ -80,6 +80,22 @@ final class AEPImportTests: XCTestCase {
         XCTAssertEqual(try load("blendingMode").project.layers[0].blendMode, .add)
     }
 
+    func testExtendedTransferModesInLayerRecord() throws {
+        let bytes = try Data(contentsOf: fixture("blendingMode"))
+        let record = try XCTUnwrap(bytes.range(of: Data("ldta".utf8)))
+        let offset = record.upperBound + 4 + 99
+        XCTAssertEqual(bytes[offset], 4)
+        let expected: [BlendMode] = [.exclusion, .difference, .colorDodge, .colorBurn,
+                                     .linearDodge, .linearBurn, .linearLight, .vividLight, .pinLight,
+                                     .hardMix, .lighterColor, .darkerColor, .subtract, .divide]
+        for (index, mode) in expected.enumerated() {
+            var variant = bytes
+            variant[offset] = UInt8(25 + index)
+            let result = try AEPImporter.importData(variant)
+            XCTAssertEqual(result.project.layers.first?.blendMode, mode, "Binary transfer mode \(25 + index)")
+        }
+    }
+
     func testLayerStartTimeImports() throws {
         XCTAssertEqual(try load("layer_timing").project.layers[0].inPoint, 5, accuracy: 0.001)
     }

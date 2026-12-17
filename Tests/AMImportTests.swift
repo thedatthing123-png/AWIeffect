@@ -66,6 +66,14 @@ final class AMImportTests: XCTestCase {
         XCTAssertTrue(lifts.contains { $0.size.value(at: 1) == Vec2(200, 200) })
     }
 
+    func testExtendedBlendModesStayEditable() {
+        let expected: [String: BlendMode] = ["lighter-color": .lighterColor, "darker-color": .darkerColor,
+            "linear-dodge": .linearDodge, "linear-light": .linearLight, "vivid-light": .vividLight,
+            "pin-light": .pinLight, "hard-mix": .hardMix, "HARD_MIX": .hardMix, "add": .add]
+        for (token, mode) in expected { XCTAssertEqual(AMImporter.blend(token), mode) }
+        XCTAssertEqual(AMImporter.blend(nil), .normal)
+    }
+
     func testShakeEditImports() throws {
         let r = try load("am_shakes")
         XCTAssertEqual(r.project.width, 1080); XCTAssertEqual(r.project.height, 1350)

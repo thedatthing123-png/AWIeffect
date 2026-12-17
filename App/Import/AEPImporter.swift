@@ -497,7 +497,23 @@ enum AEPImporter {
         case 16: return (.luminosity, true)
         case 10: return (.darken, true)
         case 11: return (.lighten, true)
-        case 12: return (.difference, true)
+        case 12: return (.difference, false) // Classic Difference
+        case 23: return (.colorDodge, false)
+        case 24: return (.colorBurn, false)
+        case 25: return (.exclusion, true)
+        case 26: return (.difference, true)
+        case 27: return (.colorDodge, true)
+        case 28: return (.colorBurn, true)
+        case 29: return (.linearDodge, true)
+        case 30: return (.linearBurn, true)
+        case 31: return (.linearLight, true)
+        case 32: return (.vividLight, true)
+        case 33: return (.pinLight, true)
+        case 34: return (.hardMix, true)
+        case 35: return (.lighterColor, true)
+        case 36: return (.darkerColor, true)
+        case 37: return (.subtract, true)
+        case 38: return (.divide, true)
         default: return (.normal, false)
         }
     }
@@ -677,7 +693,7 @@ enum AEPImporter {
         layer.fill = Animated(fill)
         let bm = blendMode(ldta.u8(99))
         layer.blendMode = bm.0
-        if !bm.1 { report.add(name, "Blend mode", .approximate, "Blend mode #\(ldta.u8(99)) mapped to Normal.") }
+        if !bm.1 { report.add(name, "Blend mode", .approximate, "Blend mode #\(ldta.u8(99)) mapped to \(bm.0.title).") }
         if content == .text {
             var t = TextData(string: textString ?? name, fontSize: textDocument?.size ?? 100)
             // Use the project's font when iOS has it (Arial, Helvetica, Futura...), else keep the default.
