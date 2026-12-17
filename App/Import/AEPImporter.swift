@@ -116,9 +116,10 @@ enum AEPImporter {
         report.compositions = comps.map { ImportReport.Composition(id: $0.id, name: $0.name, width: $0.width, height: $0.height, fps: $0.fps) }
         guard !comps.isEmpty else { throw RIFXError.notAEP }
 
-        // Pick the requested comp, else the one with the most layers (usually the main edit).
+        // A finished edit can be a handful of sections, with hundreds of layers
+        // in one nested section. Always honor the composition picker's choice.
         let comp = compositionID.flatMap { compByID[$0] } ?? comps.first { $0.name == compName }
-            ?? comps.max { $0.chunk.children("Layr").count < $1.chunk.children("Layr").count }!
+            ?? defaultComposition(comps)
         guard (1...8192).contains(comp.width), (1...8192).contains(comp.height), (1...240).contains(comp.fps) else {
             throw NSError(domain: "AEP", code: 2, userInfo: [NSLocalizedDescriptionKey: "This composition has unsupported dimensions or frame rate."])
         }
@@ -136,23 +137,119 @@ enum AEPImporter {
         for c in comps {
             for lc in c.chunk.children("Layr") {
                 guard let tdgp = lc.child("tdgp") else { continue }
-                let tree = walkGroup(tdgp)
-                if let parade = tree.first(where: { $0.matchName == "ADBE Effect Parade" }) {
-                    for e in parade.children { report.effectUsage[e.matchName, default: 0] += 1 }
+                // Count the parade without constructing every shape, mask and
+                // effect parameter tree a second time on large imports.
+                var inParade = false
+                for child in tdgp.children {
+                    if child.id == "tdmn" { inParade = child.string == "ADBE Effect Parade"; continue }
+                    guard inParade, child.key == "tdgp" else { continue }
+                    var match: String?
+                    for field in child.children {
+                        if field.id == "tdmn" {
+                            match = field.string
+                            if match == "ADBE Group End" { break }
+                        } else if field.key == "sspc", let id = match {
+                            report.effectUsage[id, default: 0] += 1
+                            match = nil
+                        }
+                    }
+                    break
                 }
             }
         }
 
         var cache: [UInt32: Project] = [:]
-        project.layers = buildLayers(comp, footage: footage, comps: compByID, report: &report, cache: &cache, ancestors: [comp.id])
-        project.precomps = Array(cache.values)
+        // Decode leaves first. A 9-level cut no longer loses whole editable
+        // sections at depth five, or recurses through importer stack frames.
+        let order = nestedOrder(root: comp, byID: compByID)
+        for id in order {
+            guard let c = compByID[id] else { continue }
+            var nested = Project.new(name: c.name, width: c.width, height: c.height, fps: c.fps,
+                                     duration: max(c.duration, 1 / c.fps), background: c.background)
+            nested.importedFormat = .afterEffects
+            nested.autoLength = false
+            nested.smoothMotion = false
+            nested.layers = buildLayers(c, footage: footage, comps: compByID, report: &report, cache: cache)
+            cache[id] = nested
+        }
+        project.layers = buildLayers(comp, footage: footage, comps: compByID, report: &report, cache: cache)
+        project.precomps = order.compactMap { cache[$0] }
         project.identifyFootageSources()
         return AEPImportResult(project: project, report: report)
     }
 
+    /// A reference to an unfinished ancestor is a cycle. It stays out of
+    /// the cache during layer decoding, unlike a shared finished composition.
+    private static func nestedOrder(root: Comp, byID: [UInt32: Comp]) -> [UInt32] {
+        var pending: [(UInt32, Bool)] = [(root.id, false)]
+        var visited = Set<UInt32>()
+        var result = [UInt32]()
+        while let (id, finish) = pending.popLast() {
+            if finish {
+                if id != root.id { result.append(id) }
+                continue
+            }
+            guard visited.insert(id).inserted, let comp = byID[id],
+                  (1...8192).contains(comp.width), (1...8192).contains(comp.height),
+                  (1...240).contains(comp.fps) else { continue }
+            pending.append((id, true))
+            for layer in comp.chunk.children("Layr").reversed() {
+                guard let data = layer.child("ldta"), data.data.count >= 44 else { continue }
+                let child = data.u32(40)
+                if byID[child] != nil && !visited.contains(child) { pending.append((child, false)) }
+            }
+        }
+        return result
+    }
+
+    /// Score top-level timelines by the work assembled under them. Each layer
+    /// contributes once, shared sections split their weight between parents.
+    /// Leaf-to-root propagation avoids recursive traversal of reused sections.
+    static func defaultComposition(_ comps: [Comp]) -> Comp {
+        let ids = Set(comps.map(\.id))
+        var owners: [UInt32: [UInt32]] = [:]
+        var remaining: [UInt32: Int] = [:]
+        var score: [UInt32: Double] = [:]
+        var queue: [UInt32] = []
+        for comp in comps where remaining[comp.id] == nil {
+            let layers = comp.chunk.children("Layr")
+            var linked = Set<UInt32>()
+            for layer in layers {
+                guard let data = layer.child("ldta"), data.data.count >= 44 else { continue }
+                let id = data.u32(40)
+                if id != comp.id && ids.contains(id) && linked.insert(id).inserted {
+                    owners[id, default: []].append(comp.id)
+                }
+            }
+            score[comp.id] = Double(layers.count)
+            remaining[comp.id] = linked.count
+            if linked.isEmpty { queue.append(comp.id) }
+        }
+        var cursor = 0
+        while cursor < queue.count {
+            let id = queue[cursor]
+            cursor += 1
+            guard let parents = owners[id], !parents.isEmpty else { continue }
+            let contribution = score[id, default: 0] / Double(parents.count)
+            for parent in parents {
+                score[parent, default: 0] += contribution
+                remaining[parent, default: 0] -= 1
+                if remaining[parent] == 0 { queue.append(parent) }
+            }
+        }
+        let valid = comps.filter {
+            (1...8192).contains($0.width) && (1...8192).contains($0.height) && (1...240).contains($0.fps)
+        }
+        let roots = valid.filter { owners[$0.id] == nil }
+        // Corrupt cyclic graphs may have no root. The layer decoder guards cycles.
+        return (roots.isEmpty ? valid : roots).max {
+            (score[$0.id] ?? 0) < (score[$1.id] ?? 0)
+        } ?? comps[0]
+    }
+
     /// Imports a comp's layers (AE order = top to bottom, same as AWIeffect), importing nested comps into `cache`.
     private static func buildLayers(_ comp: Comp, footage: [UInt32: Footage], comps: [UInt32: Comp], report: inout ImportReport,
-                                    cache: inout [UInt32: Project], ancestors: Set<UInt32>) -> [Layer] {
+                                    cache: [UInt32: Project]) -> [Layer] {
         var layers: [Layer] = []
         var idMap: [UInt32: Int] = [:]
         var parentIDs: [UInt32] = []
@@ -161,7 +258,7 @@ enum AEPImporter {
         var slots: [Int: UUID] = [:]
         for (slot, lc) in comp.chunk.children("Layr").enumerated() {
             if let data = lc.child("ldta"),
-               let l = importLayer(lc, comp: comp, footage: footage, comps: comps, report: &report, cache: &cache, ancestors: ancestors) {
+               let l = importLayer(lc, comp: comp, footage: footage, comps: comps, report: &report, cache: cache) {
                 let sourceID = data.u32(0)
                 if sourceID != 0 { idMap[sourceID] = layers.count }
                 slots[slot + 1] = l.id
@@ -542,7 +639,7 @@ enum AEPImporter {
     }
 
     private static func importLayer(_ lc: RIFXChunk, comp: Comp, footage: [UInt32: Footage], comps: [UInt32: Comp],
-                                    report: inout ImportReport, cache: inout [UInt32: Project], ancestors: Set<UInt32>) -> Layer? {
+                                    report: inout ImportReport, cache: [UInt32: Project]) -> Layer? {
         guard let ldta = lc.child("ldta") else { return nil }
         let rawName = lc.children.first { $0.id == "Utf8" }?.string ?? ""
         let sourceName = footage[ldta.u32(40)]?.name ?? comps[ldta.u32(40)]?.name ?? ""
@@ -620,22 +717,7 @@ enum AEPImporter {
                 }
             } else if let c = comps[sourceID] {
                 size = Vec2(Double(c.width), Double(c.height))
-                if ancestors.count <= 5, !ancestors.contains(sourceID),
-                   (1...8192).contains(c.width), (1...8192).contains(c.height), (1...240).contains(c.fps) {
-                    let nested: Project
-                    if let cached = cache[sourceID] {
-                        nested = cached
-                    } else {
-                        var np = Project.new(name: c.name, width: c.width, height: c.height, fps: c.fps,
-                                             duration: max(c.duration, 1 / c.fps), background: RGBA(0, 0, 0, 0))
-                        np.importedFormat = .afterEffects
-                        np.autoLength = false
-                        np.smoothMotion = false
-                        np.layers = buildLayers(c, footage: footage, comps: comps, report: &report, cache: &cache,
-                                                ancestors: ancestors.union([sourceID]))
-                        cache[sourceID] = np
-                        nested = np
-                    }
+                if let nested = cache[sourceID] {
                     content = .precomp(id: nested.id)
                     report.add(name, "Pre-comp “\(c.name)”", .native, "\(nested.layers.count) layers imported as a nested comp.")
                 } else {

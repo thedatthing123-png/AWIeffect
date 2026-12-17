@@ -408,9 +408,53 @@ final class RenderSpeedTests: XCTestCase {
 
 /// A real community AE edit full of third-party plugins (Twitch, Optical Flares, BCC, Sapphire, Universe…).
 final class RealAEPTests: XCTestCase {
+    func testNineNestedSourceSectionsReachTheOutput() throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
+        func section(_ name: String) -> Project {
+            var p = Project.new(name: name, width: 48, height: 48, fps: 24, duration: 1)
+            p.importedFormat = .afterEffects
+            return p
+        }
+        var child = section("Core")
+        var mark = child.makeLayer(name: "Content", content: .solid, size: Vec2(28,28))
+        mark.fill = Animated(RGBA(0,1,0,1))
+        child.layers = [mark]
+        var library = [Project]()
+        for level in 1...9 {
+            library.append(child)
+            var outer = section("Level \(level)")
+            outer.layers = [outer.makeLayer(name: child.name, content: .precomp(id: child.id), size: Vec2(48,48))]
+            child = outer
+        }
+        child.precomps = library
+        let frame = try XCTUnwrap(renderer.renderPixels(project: child, time: 0.25, preserveAlpha: true,
+                                                        mediaURL: { URL(fileURLWithPath: $0) }))
+        let center = (24 * 48 + 24) * 4
+        XCTAssertGreaterThan(frame.rgba[center + 1], 245)
+        XCTAssertGreaterThan(frame.rgba[center + 3], 245)
+        XCTAssertLessThan(frame.rgba[3], 5)
+    }
+
     func testPluginHeavyEditImports() throws {
         guard let u = Bundle(for: Self.self).url(forResource: "yuta_edit", withExtension: "aep") else { throw XCTSkip("fixture missing") }
         let base = try AEPImporter.load(url: u)
+        XCTAssertEqual(base.report.compName, "Comp 1")
+        XCTAssertEqual(base.report.selectedCompositionID, 1)
+        XCTAssertEqual(base.project.layers.count, 6)
+        XCTAssertEqual(base.project.precomps.count, 131)
+        let names = Set(base.project.precomps.map(\.name))
+        XCTAssertTrue(names.contains("Pre-comp 819"))
+        let library = Set(base.project.precomps.map(\.id))
+        for comp in [base.project] + base.project.precomps {
+            for layer in comp.layers {
+                if case .precomp(let id) = layer.content { XCTAssertTrue(library.contains(id)) }
+            }
+        }
+        XCTAssertTrue(names.isSuperset(of: ["audio","intro","Pre-comp 904","loop"]))
+        XCTAssertEqual(base.report.effectUsage["S_BlurMoCurves"], 26)
+        XCTAssertEqual(base.report.effectUsage["BCC Fast Lens Blur"], 29)
+        let section = try AEPImporter.load(url: u, compName: "Pre-comp 904")
+        XCTAssertEqual(section.project.layers.count, 234)
         print("SKIP-INFO YUTA comps: \(base.report.comps.prefix(12)) layers=\(base.project.layers.count)")
         let swapped = base.report.entries.filter { $0.detail.contains("replaced by the built-in") }
         print("SKIP-INFO YUTA swapped \(swapped.count): \(Set(swapped.map(\.item)).sorted())")

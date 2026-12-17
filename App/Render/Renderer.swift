@@ -70,10 +70,25 @@ final class Renderer {
     private var groupCameras: [Layer] = []
     private var groupSource: Project?
 
+    /// The importer preserves a flat library even for very deep graphs. Keep
+    /// GPU evaluation bounded separately, including on small worker stacks.
+    @inline(never) private static func hasPrecompStackRoom() -> Bool {
+        let thread = pthread_self()
+        let top = UInt(bitPattern: pthread_get_stackaddr_np(thread))
+        let bytes = UInt(pthread_get_stacksize_np(thread))
+        var marker: UInt8 = 0
+        return withUnsafePointer(to: &marker) { pointer in
+            let here = UInt(bitPattern: pointer)
+            guard top >= here, top - here <= bytes else { return false }
+            return bytes - (top - here) > 256 * 1024
+        }
+    }
+
     /// Renders a nested comp at `time` (layer time -> comp time via the layer's timing), transparent background.
     private func renderPrecomp(_ id: UUID, layer: Layer, time: Double, density: Double, cb: MTLCommandBuffer,
                                mediaURL: (String) -> URL) -> MTLTexture? {
-        guard currentDepth < 6, let pool = currentPool, var comp = precompLibrary.first(where: { $0.id == id }) else { return nil }
+        guard let pool = currentPool, !pool.allocationFailed,
+              var comp = precompLibrary.first(where: { $0.id == id }) else { return nil }
         let library = precompLibrary, depth = currentDepth
         if Self.allowPrecompProxy, let proxy = comp.preRenderProxy,
            proxy.signature == PrecompRenderCache.signature(comp, library: library),
@@ -86,7 +101,14 @@ final class Renderer {
         let maxSide = Double(max(comp.width, comp.height)) * scale
         let s = maxSide > 4096 ? scale * 4096 / maxSide : scale
         let w = max(1, Int((Double(comp.width) * s).rounded())), h = max(1, Int((Double(comp.height) * s).rounded()))
+        if depth >= 6 {
+            guard depth < 12, Self.hasPrecompStackRoom() else {
+                fx.recordFailure("Nested render limit in \(comp.name). Pre-render the inner composition.", for: cb)
+                return nil
+            }
+        }
         let tex = pool.acquire(width: w, height: h)
+        guard !pool.allocationFailed else { return nil }
         comp.background.a = 0
         comp.precompList = library
         comp.precompDepth = depth + 1
