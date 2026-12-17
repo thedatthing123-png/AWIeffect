@@ -33,12 +33,15 @@ extension Renderer {
             let color = options.color.value(at: time)
             let strength = min(8, max(0, options.intensity.value(at: time) / 100))
             let radius = min(50_000, max(0, options.falloffRadius.value(at: time)))
+            let mode: Float = options.falloffProfile == .smooth ? 1 : options.falloffProfile == .inverseSquare ? 2 : 0
+            let fade = min(50_000, max(0, options.fadeDistance.value(at: time)))
             let angle = min(175, max(1, options.coneAngle.value(at: time))) * .pi / 360
             return LightGPU(posType: SIMD4(Float(p.x), Float(p.y), Float(p.z), options.type == .spot ? 1 : 0),
                             dirCone: SIMD4(Float(direction.x), Float(direction.y), Float(direction.z), Float(cos(angle))),
                             color: SIMD4(Float(color.r * strength), Float(color.g * strength), Float(color.b * strength),
                                          Float(options.coneFeather.value(at: time) / 100)),
-                            falloff: SIMD4(Float(radius), 0, Float(options.shadowBlur), 0))
+                            falloff: SIMD4(Float(radius), 0, Float(options.shadowBlur), 0),
+                            profile: SIMD4(mode, Float(fade), 0, 0))
         }
         let fill = surface.localFill ?? 0.42
         if !result.isEmpty, fill > 0 {

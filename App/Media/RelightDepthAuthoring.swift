@@ -130,7 +130,7 @@ enum RelightDepthAuthoring {
         let model: MLModel
         let input: CVPixelBuffer
         let extent: CGRect
-        private var range: (near: Float, far: Float)?
+        private var sequence = RelightDepthSequence()
 
         init(model: MLModel) throws {
             guard let spec = model.modelDescription.inputDescriptionsByName["image"]?.imageConstraint,
@@ -171,22 +171,13 @@ enum RelightDepthAuthoring {
                                    bounds: crop, format: .Rf, colorSpace: nil)
                 }
             }
-            let sorted = stride(from: 0, to: values.count, by: 17).map { values[$0] }.filter(\.isFinite).sorted()
-            guard !sorted.isEmpty else { throw Failure.output }
-            let far = sorted[sorted.count / 100], near = sorted[sorted.count - 1 - sorted.count / 100]
-            let old = range ?? (near: near, far: far)
-            let next = (near: old.near * 0.86 + near * 0.14, far: old.far * 0.86 + far * 0.14)
-            range = next
-            let scale = max(0.0001, next.near - next.far)
-            let normalized = values.map { value in
-                value.isFinite ? min(1, max(0, (value - next.far) / scale)) : 0
-            }
+            guard sequence.normalize(&values, width: width) else { throw Failure.output }
             let pixels: Data
             if highPrecision {
-                let samples = normalized.map { UInt16(($0 * 65_535).rounded()).littleEndian }
+                let samples = values.map { UInt16(($0 * 65_535).rounded()).littleEndian }
                 pixels = samples.withUnsafeBufferPointer { Data(buffer: $0) }
             } else {
-                pixels = Data(normalized.map { UInt8(($0 * 255).rounded()) })
+                pixels = Data(values.map { UInt8(($0 * 255).rounded()) })
             }
             let bits = highPrecision ? 16 : 8
             let info: CGBitmapInfo = highPrecision ? .byteOrder16Little : []

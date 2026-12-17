@@ -1,5 +1,21 @@
 import SwiftUI
 
+struct LightFalloffControl: View {
+    let current: LightFalloff
+    let set: (LightFalloff) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TSSegmented(options: [(LightFalloff.linear, "Linear"), (.smooth, "Smooth"), (.inverseSquare, "Inverse ²")],
+                        selection: current, label: "Falloff Profile", set: set)
+            Text(current == .linear ? "Fades from the light to zero at the radius." :
+                 current == .smooth ? "Full strength inside the radius, then fades over the distance below." :
+                 "Full strength inside the radius. Twice that distance gives one quarter of the light.")
+                .font(.caption).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 /// The light inspector stays below the live composition and shares the normal timeline.
 struct LightingStudio: View {
     @ObservedObject var state: EditorState
@@ -88,7 +104,11 @@ struct LightingStudio: View {
                 }
                 if radius > 0 {
                     let range = 1...max(6000, ceil(radius))
-                    reachProfile
+                    LightFalloffControl(current: light.falloffProfile ?? .linear) { profile in
+                        state.editSpatialLight(layer.id, label: "Falloff Profile") { lightLayer, _ in
+                            lightLayer.light?.falloffProfile = profile == .linear ? nil : profile
+                        }
+                    }
                     lightRow("Falloff Radius", \.falloffRadius, range, " px")
                     if light.falloffProfile == .smooth {
                         lightRow("Fade Distance", \.fadeDistance, 0...max(6000, ceil(light.fadeDistance.value(at: time))), " px")
@@ -138,30 +158,17 @@ struct LightingStudio: View {
         }
     }
 
-    private var reachProfile: some View {
-        let current = light.falloffProfile ?? .linear
-        return VStack(alignment: .leading, spacing: 6) {
-            TSSegmented(options: [(LightFalloff.linear, "Linear"), (.smooth, "Smooth"), (.inverseSquare, "Inverse ²")],
-                        selection: current, label: "Falloff Profile") { profile in
-                state.mutateLayer { $0.light?.falloffProfile = profile == .linear ? nil : profile }
-            }
-            Text(current == .linear ? "Fades from the light to zero at the radius." :
-                 current == .smooth ? "Full strength inside the radius, then fades over the distance below." :
-                 "Full strength inside the radius. Twice that distance gives one quarter of the light.")
-                .font(.caption).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
     private var receiverDistances: [Double] {
         let snapshot = state.live.project ?? state.project
-        let lightZ = layer.transform.positionZ.value(at: time) + Renderer.chainZ(layer.parentID, in: snapshot, time: time)
-        return snapshot.layers.filter {
-            $0.isActive(at: time) && EditorState.isLightingArtwork($0) && ($0.receivesLight || $0.activeRelight != nil)
-        }.map {
-            let z = $0.is3D || $0.activeRelight != nil
-                ? $0.transform.positionZ.value(at: time) + Renderer.chainZ($0.parentID, in: snapshot, time: time) : 0
-            return abs(z - lightZ)
-        }.filter(\.isFinite)
+        let posed = snapshot.layers.contains(where: { $0.parentID != nil })
+            ? Renderer.resolveParenting(snapshot, time: time) : snapshot
+        let lightZ = (posed.layers.first(where: { $0.id == layer.id }) ?? layer).transform.positionZ.value(at: time)
+        return posed.layers.compactMap { receiver in
+            guard receiver.isActive(at: time), EditorState.isLightingArtwork(receiver), receiver.receivesSceneLight else { return nil }
+            let z = receiver.is3D || receiver.activeRelight != nil ? receiver.transform.positionZ.value(at: time) : 0
+            let distance = abs(z - lightZ)
+            return distance.isFinite ? distance : nil
+        }
     }
 
     private var startingRadius: Double {
@@ -244,15 +251,15 @@ struct LightingStudio: View {
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(Theme.textDim)
                 }
-                Toggle("Receive Light", isOn: artworkToggle(artwork, "Receive Light", get: { $0.receivesLight }) {
-                    $0.receivesLightOverride = $1
+                Toggle("Receive Light", isOn: artworkToggle(artwork, "Receive Light", get: { $0.receivesSceneLight }) {
+                    $0.receivesSceneLight = $1
                 })
                 if artwork.is3D {
                     Toggle("Cast Shadow", isOn: artworkToggle(artwork, "Cast Shadow", get: { $0.castsShadows }) {
                         $0.castsShadows = $1
                     })
                 }
-                if artwork.receivesLight && artwork.content != .model && artwork.text?.text3D == nil {
+                if artwork.receivesSceneLight && artwork.content != .model && artwork.text?.text3D == nil {
                     Toggle("Receive Shadows", isOn: artworkToggle(artwork, "Receive Shadows", get: { $0.acceptsShadows }) {
                         $0.acceptsShadows = $1
                     })

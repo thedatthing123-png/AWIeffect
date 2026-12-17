@@ -90,7 +90,7 @@ struct RelightStudio: View {
                         estimateDepth()
                     }.disabled(busy || depthTask != nil || layer.isLocked)
                     Text(layer.isImage ? "Estimate distance and derive surface normals from this image."
-                                       : "Create an aligned depth pass from clips up to eight seconds.")
+                                       : "Estimate depth for clips up to eight seconds. AWI smooths small changes and resets at detected cuts.")
                         .font(.caption).foregroundStyle(Theme.textDim)
                 }
             }
@@ -269,9 +269,32 @@ struct RelightStudio: View {
         }.scrollIndicators(.hidden)
     }
 
+    private func localPoint(_ light: RelightLocalLight, aim: Bool) -> some View {
+        let key: WritableKeyPath<RelightLocalLight, Animated<Vec2>> = aim ? \.target : \.position
+        let track = light[keyPath: key]
+        let time = state.currentTime
+        let name = aim ? "Aim Local Light" : "Move Local Light"
+        func axis(_ label: String, _ component: WritableKeyPath<Vec2, Double>) -> some View {
+            NumberField(value: track.value(at: time)[keyPath: component], label: label, step: 0.1, controlHeight: 44,
+                        onDragBegin: { state.beginPanelGesture(name) }, onDragEnd: state.endPanelGesture) { number in
+                edit(light.id, name) { value in
+                    var point = value[keyPath: key].value(at: time)
+                    point[keyPath: component] = number
+                    value[keyPath: key].set(point, at: time)
+                }
+            }
+        }
+        return HStack(spacing: 6) {
+            axis(aim ? "Aim X" : "X", \.x)
+            axis(aim ? "Aim Y" : "Y", \.y)
+            TSDiamond(filled: track.hasKeyframe(at: time), animated: track.isAnimated, label: aim ? "Spot Aim" : "Light XY") {
+                edit(light.id, aim ? "Key Spot Aim" : "Key Local Light XY") { $0[keyPath: key].toggleKeyframe(at: time) }
+            }
+        }
+    }
+
     private func localLightCard(_ light: RelightLocalLight) -> some View {
         let time = state.currentTime
-        let xy = light.position.value(at: time)
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 TSSection(title: light.name)
@@ -283,27 +306,8 @@ struct RelightStudio: View {
                     state.relightLightID = material.localLights?.first(where: { $0.id != light.id })?.id
                 }
             }
-            HStack(spacing: 6) {
-                NumberField(value: xy.x, label: "X", step: 0.1,
-                            onDragBegin: { state.beginPanelGesture("Move Local Light") },
-                            onDragEnd: state.endPanelGesture) { x in
-                    edit(light.id, "Move Local Light") {
-                        let xy = $0.position.value(at: time)
-                        $0.position.set(Vec2(x, xy.y), at: time)
-                    }
-                }
-                NumberField(value: xy.y, label: "Y", step: 0.1,
-                            onDragBegin: { state.beginPanelGesture("Move Local Light") },
-                            onDragEnd: state.endPanelGesture) { y in
-                    edit(light.id, "Move Local Light") {
-                        let xy = $0.position.value(at: time)
-                        $0.position.set(Vec2(xy.x, y), at: time)
-                    }
-                }
-                TSDiamond(filled: light.position.hasKeyframe(at: time), animated: light.position.isAnimated, label: "Light XY") {
-                    edit(light.id, "Key Local Light XY") { $0.position.toggleKeyframe(at: time) }
-                }
-            }
+            localPoint(light, aim: false)
+            if light.options.type == .spot { localPoint(light, aim: true) }
             HStack {
                 AWIColorWell("Light Color", selection: Binding(get: { Color(light.options.color.value(at: time)) }, set: { color in
                     edit(light.id, "Local Light Color") { $0.options.color.set(color.rgba, at: time) }
@@ -315,18 +319,23 @@ struct RelightStudio: View {
             lightTrack("Height", light, \.elevation, -5000...5000, " px")
             lightTrack("Intensity", light, \.options.intensity, 0...600, "%")
             let radius = light.options.falloffRadius.value(at: time)
-            if radius > 0 { lightTrack("Falloff Radius", light, \.options.falloffRadius, 1...50_000, " px") }
+            if radius > 0 {
+                LightFalloffControl(current: light.options.falloffProfile ?? .linear) { profile in
+                    edit(light.id, "Local Light Falloff") { $0.options.falloffProfile = profile == .linear ? nil : profile }
+                }
+                lightTrack("Falloff Radius", light, \.options.falloffRadius, 1...50_000, " px")
+                if light.options.falloffProfile == .smooth {
+                    lightTrack("Fade Distance", light, \.options.fadeDistance, 0...50_000, " px")
+                }
+            }
             TSButton(title: radius > 0 ? "Unlimited Reach" : "Limit Reach", icon: "circle.dashed") {
                 let size = layer.size.value(at: time)
-                let next = radius > 0 ? 0 : max(10, hypot(hypot(size.x, size.y), light.elevation.value(at: time)) * 1.5)
+                let next = radius > 0 ? 0 : min(50_000, max(10, hypot(hypot(size.x, size.y), light.elevation.value(at: time)) * 1.5))
                 edit(light.id, "Local Light Reach") { $0.options.falloffRadius.set(next, at: time) }
             }
             if light.options.type == .spot {
                 lightTrack("Cone Angle", light, \.options.coneAngle, 1...175, "°")
-                lightTrack("Cone Feather", light, \.options.coneFeather, 0...100, "%")
-                TSDiamond(filled: light.target.hasKeyframe(at: time), animated: light.target.isAnimated, label: "Spot Aim") {
-                    edit(light.id, "Key Spot Aim") { $0.target.toggleKeyframe(at: time) }
-                }
+                lightTrack("Edge Hardness", light, \.options.coneFeather, 0...100, "%")
             }
             surfaceRow("Shadow Softness", light.options.shadowBlur, 0...60, " px") { value in
                 edit(light.id, "Local Shadow Softness") { $0.options.shadowBlur = value }
@@ -530,6 +539,35 @@ struct RelightStudio: View {
     }
 }
 
+/// Intersect the light's world-space reach sphere with the artwork plane. The
+/// local outline can be an ellipse when a layer or its parent is stretched.
+enum RelightReach {
+    static func outline(_ light: RelightLocalLight, layer: Layer, time: Double) -> [Vec2] {
+        let radius = light.options.reachGuide(at: time)
+        guard radius.isFinite, radius > 0 else { return [] }
+        let world = Renderer.relightWorld(layer, time: time)
+        guard abs(world.determinant) > 1e-10 else { return [] }
+        let u = SIMD3(world[0].x, world[0].y, world[0].z)
+        let v = SIMD3(world[1].x, world[1].y, world[1].z)
+        let normal = simd_normalize(simd_cross(u, v))
+        let xy = light.position.value(at: time)
+        let offset = world * SIMD4(0, 0, -light.elevation.value(at: time), 0)
+        let delta = SIMD3(offset.x, offset.y, offset.z)
+        let height = simd_dot(delta, normal)
+        guard let section = LightReachGeometry.section(radius: radius, lightZ: height, planeZ: 0) else { return [] }
+        let center = delta - normal * height
+        let x = simd_normalize(u)
+        let y = simd_cross(normal, x)
+        let inverse = world.inverse
+        return (0...36).map { sample in
+            let angle = Double(sample) * .pi / 18
+            let shift = center + (x * cos(angle) + y * sin(angle)) * section
+            let local = inverse * SIMD4(shift, 0)
+            return xy + Vec2(local.x, local.y)
+        }
+    }
+}
+
 /// Handles stay on the artwork's XY plane. Height is edited independently in the inspector.
 struct RelightCanvasControls: View {
     @ObservedObject var state: EditorState
@@ -544,31 +582,38 @@ struct RelightCanvasControls: View {
         let aim: Bool
     }
 
+    private func placement(of id: UUID) -> (matrix: simd_double3x3, layer: Layer, near: Double)? {
+        let time = state.currentTime
+        let view = state.canvasViewProject(state.live.project ?? state.project)
+        let posed = Renderer.resolveParenting(ExpressionResolver.resolve(view, time: time), time: time)
+        guard let layer = posed.layers.first(where: { $0.id == id }) else { return nil }
+        let camera = Renderer.activeCamera(posed, time: time)
+        let matrix = Renderer.placementMatrix(layer, camera: camera, time: time, renderScale: 1)
+        guard abs(matrix.determinant) > 1e-10 else { return nil }
+        return (matrix, layer, layer.is3D ? max(1, abs(camera.zoom) * 0.01) : 0)
+    }
+
     var body: some View {
         if let id = state.selectedLayerID,
            let layer = (state.live.project ?? state.project).layers.first(where: { $0.id == id }),
            let light = layer.relight?.localLights?.first(where: { $0.id == state.relightLightID }),
-           let matrix = state.displayPlacement(of: id),
-           abs(matrix.determinant) > 1e-10, fit.width > 0 {
+           let placement = placement(of: id), fit.width > 0 {
+            let matrix = placement.matrix
             let time = state.currentTime
             let s = fit.width / CGFloat(max(state.project.width, 1))
             let xy = light.position.value(at: time)
             let aim = light.target.value(at: time)
-            let origin = point(xy, matrix: matrix, scale: s)
-            let target = light.options.type == .spot ? point(aim, matrix: matrix, scale: s) : nil
+            let origin = point(xy, matrix: matrix, scale: s, near: placement.near)
+            let target = light.options.type == .spot ? point(aim, matrix: matrix, scale: s, near: placement.near) : nil
+            let outline = RelightReach.outline(light, layer: placement.layer, time: time)
             ZStack {
                 Canvas { context, size in
                     if let origin, let target {
                         context.stroke(ViewportStroke.path([origin, target], in: size), with: .color(Theme.warning),
                                        style: StrokeStyle(lineWidth: 1.4, dash: [5, 4]))
                     }
-                    let planeRadius = LightReachGeometry.section(radius: light.options.falloffRadius.value(at: time),
-                                                                  lightZ: light.elevation.value(at: time), planeZ: 0)
-                    if let radius = planeRadius {
-                        let points = (0...36).map { sample in
-                            let angle = Double(sample) * 2 * .pi / 36
-                            return point(xy + Vec2(cos(angle), sin(angle)) * radius, matrix: matrix, scale: s)
-                        }
+                    if !outline.isEmpty {
+                        let points = outline.map { point($0, matrix: matrix, scale: s, near: placement.near) }
                         context.stroke(ViewportStroke.path(points, in: size), with: .color(Theme.playhead),
                                        style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
                     }
@@ -586,10 +631,13 @@ struct RelightCanvasControls: View {
         }
     }
 
-    private func point(_ local: Vec2, matrix: simd_double3x3, scale: CGFloat) -> CGPoint? {
-        guard let comp = LayerPlacement.projected(local, by: matrix),
-              comp.x.isFinite, comp.y.isFinite, abs(comp.x) < 1e6, abs(comp.y) < 1e6 else { return nil }
-        return CGPoint(x: fit.minX + CGFloat(comp.x) * scale, y: fit.minY + CGFloat(comp.y) * scale)
+    private func point(_ local: Vec2, matrix: simd_double3x3, scale: CGFloat, near: Double) -> CGPoint? {
+        let q = matrix * SIMD3(local.x, local.y, 1)
+        guard q.z.isFinite, q.z > near else { return nil }
+        let x = fit.minX + CGFloat(q.x / q.z) * scale
+        let y = fit.minY + CGFloat(q.y / q.z) * scale
+        guard x.isFinite, y.isFinite, abs(x) < 1e6, abs(y) < 1e6 else { return nil }
+        return CGPoint(x: x, y: y)
     }
 
     private func handle(isAim: Bool, position: CGPoint, value: Vec2, layer: Layer, light: RelightLocalLight,
@@ -611,13 +659,15 @@ struct RelightCanvasControls: View {
                     }
                     if drag == nil {
                         let inverse = matrix.inverse
-                        guard let start = LayerPlacement.projected(comp(input.startLocation), by: inverse) else { return }
+                        guard let start = LayerPlacement.projected(comp(input.startLocation), by: inverse),
+                              start.x.isFinite, start.y.isFinite else { return }
                         drag = Drag(offset: value - start, inverse: inverse, light: light.id, aim: isAim)
                         state.beginPanelGesture(isAim ? "Aim Local Light" : "Move Local Light")
                     }
                     guard let drag, drag.light == light.id, drag.aim == isAim,
                           let point = LayerPlacement.projected(comp(input.location), by: drag.inverse) else { return }
                     let next = point + drag.offset
+                    guard next.x.isFinite, next.y.isFinite, abs(next.x) <= 1e7, abs(next.y) <= 1e7 else { return }
                     state.editRelightLight(layer.id, light.id, label: isAim ? "Aim Local Light" : "Move Local Light") {
                         if isAim { $0.target.set(next, at: state.currentTime) }
                         else { $0.position.set(next, at: state.currentTime) }

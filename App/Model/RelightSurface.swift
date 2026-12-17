@@ -111,4 +111,14 @@ extension Layer {
         guard supportsRelight, let surface = relight, surface.enabled, surface.hasSurface else { return nil }
         return surface
     }
+
+    /// Both lighting inspectors edit the switch that actually routes the scene lights.
+    /// Bypassing Relight restores the original layer preference.
+    var receivesSceneLight: Bool {
+        get { activeRelight?.usesSceneLights ?? receivesLight }
+        set {
+            if activeRelight != nil { relight?.sceneLights = newValue }
+            else { receivesLightOverride = newValue }
+        }
+    }
 }

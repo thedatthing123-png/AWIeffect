@@ -116,6 +116,61 @@ final class Model3DSceneTests: XCTestCase {
         XCTAssertTrue(s.project.layers[0].camera?.depthOfField == true)
     }
 
+    @MainActor func testFocusPullUsesSelectedCameraAndMovingParentAtLandingFrame() throws {
+        var project = scene(cameraX: 120)
+        let otherCamera = project.layers[0]
+        var camera = otherCamera
+        camera.id = UUID()
+        camera.transform.positionZ = Animated(-500)
+        camera.transform.positionZ.insertKeyframe(Keyframe(time: 0, value: -500))
+        camera.transform.positionZ.insertKeyframe(Keyframe(time: 0.5, value: -450))
+        camera.camera?.focusDistance = Animated(240)
+        var parent = project.makeLayer(name: "Moving rig", content: .solid, size: Vec2(1, 1))
+        parent.isNull = true
+        parent.transform.positionZ.insertKeyframe(Keyframe(time: 0, value: 20))
+        parent.transform.positionZ.insertKeyframe(Keyframe(time: 0.5, value: 100))
+        var subject = project.layers[1]
+        subject.parentID = parent.id
+        subject.transform.positionZ = Animated(30)
+        project.layers = [otherCamera, camera, subject, parent]
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let editor = EditorState(project: project, store: ProjectStore(root: root))
+        editor.selectedLayerID = camera.id
+        XCTAssertTrue(editor.focusCamera(on: subject.id))
+        XCTAssertEqual(editor.selectedLayer?.camera?.focusDistance.staticValue, 550)
+        editor.undo()
+        XCTAssertTrue(editor.focusCamera(on: subject.id, pullDuration: 0.49))
+        let reopened = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(editor.project))
+        let focus = try XCTUnwrap(reopened.layers[1].camera?.focusDistance)
+        XCTAssertEqual(focus.keyframeTimes, [0, 0.5])
+        XCTAssertEqual(focus.value(at: 0), 240)
+        XCTAssertEqual(focus.value(at: 0.5), 580, accuracy: 0.001)
+        XCTAssertGreaterThan(focus.value(at: 0.25), 240)
+        XCTAssertLessThan(focus.value(at: 0.25), 580)
+        XCTAssertEqual(reopened.layers[0].camera, otherCamera.camera)
+        XCTAssertEqual(reopened.layers[1].transform, camera.transform)
+        editor.undo()
+        XCTAssertEqual(editor.selectedLayer?.camera, camera.camera)
+    }
+
+    @MainActor func testFocusPullProtectsExistingKeysAndRejectsInvalidSubjects() {
+        var project = scene(cameraX: 120)
+        let cameraID = project.layers[0].id, subjectID = project.layers[1].id
+        project.layers[0].camera?.focusDistance.insertKeyframe(Keyframe(time: 0.4, value: 300))
+        project.layers[1].transform.positionZ = Animated(-900)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let editor = EditorState(project: project, store: ProjectStore(root: root))
+        editor.selectedLayerID = cameraID
+        XCTAssertNil(editor.focusPullEnd(for: project.layers[0], duration: 0.5))
+        XCTAssertFalse(editor.focusCamera(on: subjectID, pullDuration: 0.25))
+        XCTAssertFalse(editor.focusCamera(on: subjectID, pullDuration: .infinity))
+        XCTAssertFalse(editor.focusCamera(on: subjectID, pullDuration: 1))
+        XCTAssertFalse(editor.canUndo)
+        XCTAssertEqual(editor.selectedLayer?.camera, project.layers[0].camera)
+    }
+
     func testImportedMaterialsStayUnlessOverridden() {
         var o = Model3DOptions()
         XCTAssertNil(o.overrideMaterial)

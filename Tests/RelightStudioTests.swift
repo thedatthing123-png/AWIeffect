@@ -7,6 +7,46 @@ final class RelightStudioTests: XCTestCase {
     private let width = 160
     private let height = 112
 
+    func testEstimatedDepthDampsFlickerWithoutTrailingMovingEdges() {
+        var sequence = RelightDepthSequence()
+        var frame: [Float] = (0..<1024).map { Float($0 % 32) / 31 }
+        frame[300] = 0.5
+        frame[301] = 0.9
+        XCTAssertTrue(sequence.normalize(&frame, width: 32))
+        var energy: Float = 0
+        var last = frame[300]
+        for step in 0..<10 {
+            frame[300] = step.isMultiple(of: 2) ? 0.51 : 0.49
+            frame[301] = step.isMultiple(of: 2) ? 0.1 : 0.9
+            let edge = frame[301]
+            XCTAssertTrue(sequence.normalize(&frame, width: 32))
+            XCTAssertEqual(frame[301], edge, accuracy: 0.0001)
+            energy += abs(frame[300] - last)
+            last = frame[300]
+        }
+        XCTAssertLessThan(energy, 0.10, "Unfiltered stationary-pixel energy is 0.19")
+    }
+
+    func testEstimatedDepthResetsOnCutAndRejectsInvalidSamples() {
+        var sequence = RelightDepthSequence()
+        var ramp: [Float] = (0..<1024).map { Float($0 % 32) / 31 }
+        XCTAssertTrue(sequence.normalize(&ramp, width: 32))
+        var shot = ramp.map { 100 + $0 * 5 }
+        XCTAssertTrue(sequence.normalize(&shot, width: 32))
+        XCTAssertEqual(shot[8], ramp[8], accuracy: 0.0001)
+        XCTAssertEqual(shot[31], 1)
+        var reverse = ramp.map { 105 - $0 * 5 }
+        reverse[300] = 100 + (shot[300] + 0.01) * 5
+        reverse[301] = .nan
+        XCTAssertTrue(sequence.normalize(&reverse, width: 32))
+        XCTAssertEqual(reverse[300], shot[300] + 0.01, accuracy: 0.0001,
+                       "A same-range cut must also discard pixel history")
+        XCTAssertEqual(reverse[301], 0)
+        XCTAssertTrue(reverse.allSatisfy { $0.isFinite && (0...1).contains($0) })
+        var invalid = [Float](repeating: .nan, count: 64)
+        XCTAssertFalse(sequence.normalize(&invalid, width: 8))
+    }
+
     @MainActor func testLocalLightRendersOnlyOnItsOwnerAndKeepsAnimationOnReopen() throws {
         guard let renderer = Renderer.shared else { throw XCTSkip("Metal unavailable") }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -283,6 +323,71 @@ final class RelightStudioTests: XCTestCase {
         XCTAssertNil(LightReachGeometry.section(radius: 0, lightZ: -60, planeZ: 0))
         XCTAssertNil(LightReachGeometry.section(radius: 59, lightZ: -60, planeZ: 0))
         XCTAssertEqual(LightReachGeometry.section(radius: 100, lightZ: -60, planeZ: 0) ?? 0, 80, accuracy: 0.01)
+    }
+
+    func testLocalLightReachTracksScaleAndAnimatedFadeAfterReopening() throws {
+        var project = Project.new(name: "Studio", width: 300, height: 200, fps: 30)
+        let size = Vec2(100, 80)
+        var layer = project.makeLayer(name: "Card", content: .image(fileName: "a.png", pixelWidth: 100, pixelHeight: 80), size: size)
+        layer.is3D = true
+        layer.transform.scale = Animated(Vec2(200, 50))
+        layer.transform.rotationY = Animated(34)
+        var spot = RelightLocalLight.starter(type: .spot, size: size, number: 1)
+        spot.position = Animated(.zero)
+        spot.elevation = Animated(60)
+        spot.options.falloffProfile = .smooth
+        spot.options.falloffRadius = Animated(50)
+        spot.options.fadeDistance.insertKeyframe(Keyframe(time: 0, value: 5))
+        spot.options.fadeDistance.insertKeyframe(Keyframe(time: 1, value: 50))
+        var surface = RelightSurface()
+        surface.generated = GeneratedRelief()
+        surface.localLights = [spot]
+        layer.relight = surface
+        let saved = try JSONDecoder().decode(Layer.self, from: JSONEncoder().encode(layer))
+        let light = try XCTUnwrap(saved.relight?.localLights?.first)
+        XCTAssertTrue(RelightReach.outline(light, layer: saved, time: 0).isEmpty)
+        let ring = RelightReach.outline(light, layer: saved, time: 1)
+        XCTAssertEqual(ring.count, 37)
+        XCTAssertEqual(try XCTUnwrap(ring.first).x, 40, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(ring.dropFirst(9).first).y, 160, accuracy: 0.0001)
+        let gpu = try XCTUnwrap(Renderer.relightLights(for: saved, scene: [], time: 1).first)
+        XCTAssertEqual(gpu.profile.x, 1)
+        XCTAssertEqual(gpu.profile.y, 50)
+        XCTAssertEqual(gpu.falloff.x, 50)
+        layer.transform.scale = Animated(Vec2(0, 100))
+        XCTAssertTrue(RelightReach.outline(light, layer: layer, time: 1).isEmpty)
+    }
+
+    func testLightingStudioRoutesOnlySceneLightsAndPreservesBypassedPreference() throws {
+        var project = Project.new(name: "Studio", width: 200, height: 200, fps: 30)
+        let size = Vec2(100, 100)
+        var layer = project.makeLayer(name: "Relief", content: .image(fileName: "a.png", pixelWidth: 100, pixelHeight: 100), size: size)
+        layer.receivesLightOverride = false
+        var local = RelightLocalLight.starter(type: .point, size: size, number: 1)
+        local.options.falloffProfile = .inverseSquare
+        local.options.falloffRadius = Animated(100)
+        var surface = RelightSurface()
+        surface.generated = GeneratedRelief()
+        surface.localLights = [local]
+        surface.localFill = 0
+        layer.relight = surface
+        var sun = project.makeLayer(name: "Sun", content: .light, size: Vec2(1, 1))
+        sun.light = LightOptions(type: .parallel)
+        project.layers = [sun, layer]
+        let scene = Renderer.lightsGPU(project, time: 0)
+        XCTAssertFalse(layer.receivesSceneLight)
+        layer.receivesSceneLight = true
+        let combined = Renderer.relightLights(for: layer, scene: scene, time: 0)
+        XCTAssertEqual(combined.map { $0.posType.w }, [0, 2])
+        XCTAssertEqual(try XCTUnwrap(combined.first).profile.x, 2)
+        XCTAssertEqual(layer.receivesLightOverride, false)
+        layer.receivesSceneLight = false
+        XCTAssertEqual(Renderer.relightLights(for: layer, scene: scene, time: 0).map { $0.posType.w }, [0])
+        layer.relight?.enabled = false
+        layer.receivesSceneLight = true
+        XCTAssertTrue(layer.receivesLight)
+        layer.relight?.enabled = true
+        XCTAssertFalse(layer.receivesSceneLight)
     }
 
     func testPointLightFiniteRadiusGoesDarkAndRecoversWithoutChangingAlpha() throws {

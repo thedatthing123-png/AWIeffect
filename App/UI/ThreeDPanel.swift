@@ -55,19 +55,55 @@ extension EditorState {
     nonisolated static func zoom(forFocalLength mm: Double, compWidth: Int) -> Double { Double(compWidth) * mm / 36 }
     nonisolated static func focalLength(zoom: Double, compWidth: Int) -> Double { zoom * 36 / Double(max(1, compWidth)) }
 
-    /// Sets the selected camera's focus distance to how far the layer is from it right now.
-    func focusCamera(on id: UUID) {
-        guard let ci = selectedIndex, project.layers[ci].content == .camera, let target = project.layers.first(where: { $0.id == id }) else { return }
-        let t = currentTime
-        let resolved = Renderer.resolveParenting(project, time: t)
-        let camera = Renderer.activeCamera(resolved, time: t)
-        let at = resolved.layers.first { $0.id == id } ?? target
-        let d = Renderer.layerDepth(at, camera: camera, time: t)
-        guard d.isFinite, d > 1 else { return }
-        mutate("Focus on \(target.name)") { p in
-            p.layers[ci].camera?.depthOfField = true
-            p.layers[ci].camera?.focusDistance.set(d, at: t)
+    /// Never replace intervening keys or change the outgoing timing of a held frame.
+    func focusPullEnd(for layer: Layer, duration: Double) -> Double? {
+        let start = currentTime
+        guard let track = layer.camera?.focusDistance, !track.hasActiveExpression, !layer.isLocked,
+              layer.isActive(at: start), Self.cameraIs3D(layer), project.fps.isFinite, project.fps > 0,
+              duration.isFinite, duration > 0 else { return nil }
+        let end = project.snapToFrame(start + max(project.frameDuration, duration))
+        guard end > start, layer.isActive(at: end), end < project.duration,
+              !track.keyframes.contains(where: { $0.time > start + keyframeTimeEpsilon && $0.time < end - keyframeTimeEpsilon })
+        else { return nil }
+        if let index = track.keyframeIndex(at: start), track.keyframes[index].interpolation == .hold { return nil }
+        return end
+    }
+
+    /// Resolve the camera and subject at the landing frame. A different camera may be
+    /// on top in the timeline, and both the selected lens and its subject can be moving.
+    @discardableResult
+    func focusCamera(on id: UUID, pullDuration: Double = 0) -> Bool {
+        let start = currentTime
+        guard let ci = selectedIndex, let selected = selectedLayer, selected.content == .camera,
+              !selected.isLocked, var options = selected.camera, selected.isActive(at: start),
+              pullDuration.isFinite, pullDuration >= 0 else { return false }
+        let end: Double
+        if pullDuration > 0 {
+            guard let landing = focusPullEnd(for: selected, duration: pullDuration) else { return false }
+            end = landing
+        } else {
+            end = start
         }
+        let scoped = SmoothScene.applying(to: project, at: end)
+        var resolved = Renderer.resolveParenting(ExpressionResolver.resolve(scoped, time: end), time: end)
+        guard let target = resolved.layers.first(where: { $0.id == id }), target.isActive(at: end),
+              Self.isSceneArtwork(target), pullDuration == 0 || target.is3D,
+              let lens = resolved.layers.first(where: { $0.id == selected.id }) else { return false }
+        // Keep the entire scene for parenting, then isolate this camera for projection.
+        resolved.layers = [lens]
+        let camera = Renderer.activeCamera(resolved, time: end)
+        let distance = Renderer.layerDepth(target, camera: camera, time: end)
+        guard distance.isFinite, distance > max(1, abs(camera.zoom) * 0.01) else { return false }
+        if pullDuration > 0 && !options.focusDistance.hasKeyframe(at: start) {
+            let original = options.focusDistance.value(at: start)
+            guard original.isFinite else { return false }
+            options.focusDistance.insertKeyframe(Keyframe(time: start, value: original, interpolation: .bezier))
+        }
+        options.depthOfField = true
+        options.focusDistance.set(distance, at: end)
+        let label = pullDuration > 0 ? "Pull Focus to" : "Focus on"
+        mutate("\(label) \(target.name)") { $0.layers[ci].camera = options }
+        return true
     }
 }
 
@@ -197,12 +233,16 @@ struct ThreeDPanel: View {
                                         .frame(maxWidth: .infinity, minHeight: 44).background(RoundedRectangle(cornerRadius: 9).fill(Theme.raised)).foregroundStyle(Theme.text)
                                 }
                                 .buttonStyle(.plain)
-                        row("Aperture", c.aperture.value(at: t), 0...400, anim: c.aperture,
+                                .disabled(l.isLocked || !l.isActive(at: t))
+                                row("Aperture", c.aperture.value(at: t), 0...400, anim: c.aperture,
                                     set: { v in state.mutateLayer { $0.camera?.aperture.set(v, at: t) } },
                                     keyed: { state.mutateLayer { $0.camera?.aperture.toggleKeyframe(at: t) } })
                                 row("Blur Level", c.blurLevel.value(at: t), 0...300, anim: c.blurLevel,
                                     set: { v in state.mutateLayer { $0.camera?.blurLevel.set(v, at: t) } },
                                     keyed: { state.mutateLayer { $0.camera?.blurLevel.toggleKeyframe(at: t) } })
+                                if !c.affects2D {
+                                    CameraFocusPull(state: state, camera: l).id(l.id)
+                                }
                             }
                             Text("Move the camera with Position (X/Y) and Z, turn it with the rotations. 3D layers sort by depth automatically.")
                                 .font(.caption).foregroundStyle(Theme.textDim)
@@ -233,6 +273,57 @@ struct ThreeDPanel: View {
             Text(title).font(.system(size: 12)).foregroundStyle(Theme.text).frame(width: 92, alignment: .leading)
             ValueScrubber(value: v, range: r, step: precisionTravel == nil ? 0 : 0.1, onBegin: { state.beginEdit(title) }, onChange: set, onEnd: { state.endEdit() }, allowBeyond: true, precisionTravel: precisionTravel)
         }
+    }
+}
+
+private struct CameraFocusPull: View {
+    @ObservedObject var state: EditorState
+    let camera: Layer
+    @State private var duration = 0.5
+    @State private var failedTarget: String?
+
+    var body: some View {
+        let end = state.focusPullEnd(for: camera, duration: duration)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Pull Focus").font(.subheadline.weight(.semibold))
+                ValueScrubber(value: duration, range: 0.01...10, step: 0.01, unit: " s",
+                              onChange: { duration = $0; failedTarget = nil }, controlHeight: 44)
+                    .accessibilityLabel("Focus Pull Duration")
+            }
+            if let end {
+                let targets = state.project.layers.filter { $0.is3D && EditorState.isSceneArtwork($0) && $0.isActive(at: end) }
+                Text(targets.isEmpty ? "No 3D layers are visible at the end of the pull." :
+                        String(format: "Tap a layer to key focus from here to its depth at %.2f s.", end))
+                    .font(.caption).foregroundStyle(Theme.textDim)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 6) {
+                        ForEach(targets) { target in
+                            Button {
+                                failedTarget = state.focusCamera(on: target.id, pullDuration: duration) ? nil : target.name
+                            } label: {
+                                Label(target.name, systemImage: "scope").lineLimit(1)
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 12).frame(minHeight: 44)
+                                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: 8))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }.frame(height: 44)
+                if let failedTarget {
+                    Text("Check that \(failedTarget) is in front of this camera at the end of the pull.")
+                        .font(.caption).foregroundStyle(Theme.warning)
+                }
+            } else {
+                Text(camera.camera?.focusDistance.hasActiveExpression == true ?
+                     "Disable the Focus Distance expression to key a pull." :
+                     "Use an unlocked, active camera. End before the camera cuts and avoid crossing focus keys or starting on a hold.")
+                    .font(.caption).foregroundStyle(Theme.textDim)
+            }
+        }
+        .foregroundStyle(Theme.text)
+        .onChange(of: state.currentTime) { _, _ in failedTarget = nil }
     }
 }
 
