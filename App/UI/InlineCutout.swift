@@ -77,28 +77,33 @@ struct InlineCutoutControls: View {
             }
             Text(model.tool == .none ? "Tap Auto Remove Background. Use Keep, Cut or Auto Box only when you want to refine the result." : model.tool == .box ? "Drag a box around the subject. Video adapts across frames and keeps your manual fixes." : "Paint to \(model.keepBrush ? "keep" : "remove"). The canvas shows the cut result as you work.")
                 .font(.caption).foregroundStyle(Theme.textDim)
-            edge("Choke / Grow", model.settings.choke, -20...20) { $0.choke = $1 }
-            edge("Edge Feather", model.settings.feather, 0...20) { $0.feather = $1 }
-            edge("Edge Contrast", model.settings.edgeContrast, 0...100) { $0.edgeContrast = $1 }
-            Toggle("Hair-safe Edge", isOn: Binding(get: { model.settings.edgeContrast <= 5 }, set: { on in
-                model.edge("Hair-safe Edge") { $0.edgeContrast = on ? 0 : 40; if on { $0.feather = max(1, $0.feather) } }
-            })).frame(minHeight: 44)
-            Toggle("Invert", isOn: Binding(get: { model.settings.invert }, set: { value in model.edge("Invert Cutout") { $0.invert = value } })).frame(minHeight: 44)
-            if model.isVideo {
-                edge("Stability", model.settings.stability, 0...100) { $0.stability = $1 }
-                FrameMarks(last: model.lastFrame, baked: model.bakedFrames, manual: model.manualFrames, current: model.frame).frame(height: 10)
-                HStack {
-                    Button { model.state.stepFrame(-1); model.followPlayhead() } label: { Label("Frame", systemImage: "chevron.left").frame(maxWidth: .infinity, minHeight: 44) }
-                        .accessibilityLabel("Previous Cutout Frame")
-                    Text("\(model.frame + 1) / \(model.lastFrame + 1)").font(.caption.monospacedDigit()).frame(maxWidth: .infinity)
-                    Button { model.state.stepFrame(1); model.followPlayhead() } label: { Label("Frame", systemImage: "chevron.right").frame(maxWidth: .infinity, minHeight: 44) }
-                        .accessibilityLabel("Next Cutout Frame")
+            Group {
+                edge("Choke / Grow", model.settings.choke, -20...20) { $0.choke = $1 }
+                edge("Edge Feather", model.settings.feather, 0...20) { $0.feather = $1 }
+                edge("Edge Contrast", model.settings.edgeContrast, 0...100) { $0.edgeContrast = $1 }
+                Toggle("Hair-safe Edge", isOn: Binding(get: { model.settings.edgeContrast <= 5 }, set: { on in
+                    model.edge("Hair-safe Edge") { $0.edgeContrast = on ? 0 : 40; if on { $0.feather = max(1, $0.feather) } }
+                })).frame(minHeight: 44)
+                Toggle("Invert", isOn: Binding(get: { model.settings.invert }, set: { value in model.edge("Invert Cutout") { $0.invert = value } })).frame(minHeight: 44)
+                if model.isVideo {
+                    edge("Stability", model.settings.stability, 0...100) { $0.stability = $1 }
+                    FrameMarks(last: model.lastFrame, baked: model.bakedFrames, manual: model.manualFrames, current: model.frame).frame(height: 10)
+                    HStack {
+                        Button { model.state.stepFrame(-1); model.followPlayhead() } label: { Label("Frame", systemImage: "chevron.left").frame(maxWidth: .infinity, minHeight: 44) }
+                            .accessibilityLabel("Previous Cutout Frame")
+                        Text("\(model.frame + 1) / \(model.lastFrame + 1)").font(.caption.monospacedDigit()).frame(maxWidth: .infinity)
+                        Button { model.state.stepFrame(1); model.followPlayhead() } label: { Label("Frame", systemImage: "chevron.right").frame(maxWidth: .infinity, minHeight: 44) }
+                            .accessibilityLabel("Next Cutout Frame")
+                    }
+                    Menu("Frame Actions") {
+                        Button("Copy Previous Matte") { model.copyAdjacent(-1) }
+                            .disabled(model.frameLoading || !model.bakedFrames.contains(model.frame - 1))
+                        Button("Copy Next Matte") { model.copyAdjacent(1) }
+                            .disabled(model.frameLoading || !model.bakedFrames.contains(model.frame + 1))
+                        Button("Reset to Automatic") { model.resetFrame() }
+                    }.frame(minHeight: 44)
                 }
-                Menu("Frame Actions") {
-                    Button("Copy Previous Matte") { model.copyPrevious() }.disabled(model.frame == 0)
-                    Button("Reset to Automatic") { model.resetFrame() }
-                }.frame(minHeight: 44)
-            }
+            }.disabled(model.autoProgress != nil)
         }.foregroundStyle(Theme.text).tint(Theme.accent).disabled(model.autoProgress != nil && model.tool == .box)
             .accessibilityIdentifier("remove-bg-tools")
             .onDisappear {

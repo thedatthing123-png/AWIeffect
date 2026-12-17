@@ -84,6 +84,11 @@ struct CutoutSettings: Codable, Equatable {
     var bakeRevision: Int? = nil
     var manualFramesStore: [Int]? = nil
     var manualFrames: [Int] { get { manualFramesStore ?? [] } set { manualFramesStore = newValue.isEmpty ? nil : newValue } }
+
+    /// A reset is local even when the rest of the clip was painted by hand.
+    func usesLiveMask(at frame: Int) -> Bool {
+        manualOnly != true || bakeOverrides?[String(frame)] == ""
+    }
 }
 
 extension VideoSources {
@@ -156,7 +161,10 @@ final class CutoutEngine {
     func matte(for layer: Layer, sourceTime: Double, mediaURL: (String) -> URL, device: MTLDevice) -> MTLTexture? {
         guard let s = layer.cutout, let file = layer.mediaFile else { return nil }
         if let baked = bakedMatte(s, layer: layer, sourceTime: sourceTime, mediaURL: mediaURL, device: device) { return baked }
-        if s.manualOnly == true { return nil }
+        if s.manualOnly == true {
+            let index = MatteTiming.index(sourceTime, fps: s.bakeRate ?? 30)
+            guard s.usesLiveMask(at: index) else { return nil }
+        }
         let clock = timing(layer, url: mediaURL(file))
         let frameKey = clock?.frame(at: sourceTime) ?? 0
         let stab = clock == nil ? 0 : min(100, max(0, s.stability)) / 100

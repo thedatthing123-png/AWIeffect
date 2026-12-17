@@ -12,12 +12,33 @@ struct MatteFrame: Equatable {
 
     static func filled(_ w: Int, _ h: Int, _ v: UInt8) -> MatteFrame { MatteFrame(width: w, height: h, bytes: [UInt8](repeating: v, count: w * h)) }
 
+    /// Binary coverage matches the subject threshold used by the edge refiner.
+    /// A failed segmentation can return a valid buffer filled with background.
+    func containsSubject(inverted: Bool = false) -> Bool {
+        inverted ? bytes.contains(where: { $0 < 128 }) : bytes.contains(where: { $0 >= 128 })
+    }
+
     /// Keep = the selection joins the cutout, cut = it leaves.
     mutating func apply(selection: [UInt8], keep: Bool) {
         guard selection.count == bytes.count else { return }
         for i in bytes.indices {
             bytes[i] = keep ? max(bytes[i], selection[i]) : min(bytes[i], 255 - selection[i])
         }
+    }
+
+    /// Keep and Cut describe what the artist sees. Invert acts after the
+    /// stored matte, so the operation on its bytes is reversed in that mode.
+    /// Return nil for a destructive Smart Cut, including during the preview.
+    func corrected(_ stroke: CutoutStroke, source: [UInt8]?, inverted: Bool, protectSubject: Bool) -> MatteFrame? {
+        var candidate = self
+        // The brush has different reach for Keep and Cut. Work in display
+        // coverage so both the direction and radius remain identical.
+        if inverted { for i in candidate.bytes.indices { candidate.bytes[i] = 255 - candidate.bytes[i] } }
+        CutoutEngine.applyCorrections([stroke], source: source, into: &candidate.bytes, w: width, h: height)
+        if inverted { for i in candidate.bytes.indices { candidate.bytes[i] = 255 - candidate.bytes[i] } }
+        if protectSubject, stroke.subtract, !candidate.containsSubject(inverted: inverted),
+           containsSubject(inverted: inverted) { return nil }
+        return candidate
     }
 
     /// Alpha image for showing a matte or selection over the frame.
@@ -277,7 +298,7 @@ enum CutoutBake {
         var written = Set<Int>()
 
         func emit(_ index: Int, _ m: MatteFrame) {
-            guard !Task.isCancelled, !job.locked.contains(index) else { return }
+            guard !Task.isCancelled, !job.locked.contains(index), m.containsSubject() else { return }
             if (try? save(m, to: job.folder(fileName(job.bakeID, frame: index)))) != nil { written.insert(index); job.didWrite?(index) }
         }
 
@@ -308,8 +329,12 @@ enum CutoutBake {
                     if job.edgeMode != .original { bytes = IllustrationEdgeModel.refine(bytes, image: cg, width: w, height: h, preserveSoft: job.edgeMode == .soft) }
                     var m = MatteFrame(width: w, height: h, bytes: bytes)
                     isolate(&m, box: box.insetBy(dx: -box.width * 0.2, dy: -box.height * 0.2), singleInstance: job.mode != .realistic)
-                    lastThumb = thumb
-                    matte = m
+                    // A miss must break the temporal window. Never reuse it as
+                    // a held frame or let it vote on adjacent good samples.
+                    if m.containsSubject() {
+                        lastThumb = thumb
+                        matte = m
+                    }
                 }
             }
             guard let matte else { lastThumb = []; lastMatte = nil; return }

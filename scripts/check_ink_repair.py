@@ -72,6 +72,9 @@ for (shape,probe) in probes.enumerated() {
    if offsets && paired && shape == 2 && gap == 6 {
        precondition(fp < 650 && miss < 310, "A short slanted cut joined independent outlines or erased the ends")
    }
+   if offsets && paired && shape == 1 && gap == 4 {
+       precondition(fp < 540 && miss <= 122, "A round cut extended a fading outline into the paper")
+   }
    print("pairs",paired,"gap",2*gap+1,"cases",n,"hits",hits,"false",fp,"missed",miss,"F1",score)
   }
  }

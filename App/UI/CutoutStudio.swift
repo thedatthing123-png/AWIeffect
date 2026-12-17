@@ -125,7 +125,13 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         if autoProgress != nil { state.cutoutPreview = (layer.id, settings) }
     }
     func sync(_ value: CutoutSettings?) {
-        guard autoProgress == nil else { return }
+        // Undo or another edit during an automatic pass takes precedence over
+        // its unpublished preview, including callbacks already on the main queue.
+        if autoProgress != nil {
+            guard committedSettings != value else { return }
+            autoTask?.cancel(); autoTask = nil; autoGeneration += 1; autoProgress = nil
+            state.cutoutPreview = nil
+        }
         let previous = committedSettings
         committedSettings = value
         let missing = value == nil
@@ -159,6 +165,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         state.cutoutPreview = nil
     }
     func edge(_ label: String, _ change: (inout CutoutSettings) -> Void) {
+        guard autoProgress == nil else { return }
         change(&settings)
         guard active, state.project.layers.first(where: { $0.id == layer.id })?.cutout != nil else { return }
         let value = settings
@@ -218,19 +225,31 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
     private func paintedFrame(_ points: [CGPoint], radius: CGFloat, snap: Bool) -> MatteFrame? {
         guard active, !frameLoading, loadedFrame == frame, autoProgress == nil,
               let cg = pictureCG, var m = matte, !points.isEmpty, radius.isFinite, radius > 0 else { return nil }
-        if keepBrush, !bakedFrames.contains(frame), state.selectedLayer?.cutout == nil {
-            m = .filled(m.width, m.height, 0)
+        if !bakedFrames.contains(frame), !settings.usesLiveMask(at: frame) {
+            // Each untouched manual frame starts independently. A Keep starts
+            // empty, a Cut starts full, also when the displayed mask is inverted.
+            let startsOpaque = !keepBrush
+            m = .filled(m.width, m.height, startsOpaque != settings.invert ? 255 : 0)
         }
         let stroke = CutoutStroke(points: points.map { Vec2(Double($0.x), Double($0.y)) },
                                   radius: Double(radius), subtract: !keepBrush, smart: snap, localReach: true)
         let source = snap ? CutoutBake.pixels(of: cg, width: m.width, height: m.height) : nil
-        CutoutEngine.applyCorrections([stroke], source: source, into: &m.bytes, w: m.width, h: m.height)
-        return m
+        guard let edited = m.corrected(stroke, source: source, inverted: settings.invert, protectSubject: snapEdges) else {
+            if snap {
+                state.recoveryNotice = "Smart Cut would remove the whole subject. Use a smaller brush or turn off Smart Edges to erase it."
+            }
+            return nil
+        }
+        return edited
     }
 
     func previewStroke(_ points: [CGPoint], radius: CGFloat) {
         let now = Date.timeIntervalSinceReferenceDate
-        guard now - previewTime > 0.05, let m = paintedFrame(points, radius: radius, snap: false) else { return }
+        guard now - previewTime > 0.05 else { return }
+        guard let m = paintedFrame(points, radius: radius, snap: false) else {
+            if state.cutoutPreview?.layer == layer.id, autoProgress == nil { state.cutoutPreview = nil }
+            return
+        }
         previewTime = now
         var s = settings
         s.draft = CutoutDraft(frame: frame, matte: m)
@@ -266,18 +285,22 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         guard active else { return }; state.undo(); sync(state.selectedLayer?.cutout)
     }
 
-    /// Starts this frame from the previous one's matte.
-    func copyPrevious() {
-        guard frame > 0, let m = CutoutBake.load(path(frame - 1)) else { return }
-        store(m, label: "Copy Previous Matte")
+    /// A missed frame can be repaired from either side of an occlusion.
+    func copyAdjacent(_ offset: Int) {
+        guard active, autoProgress == nil, !frameLoading, offset == -1 || offset == 1,
+              bakedFrames.contains(frame + offset) else { return }
+        guard let m = CutoutBake.load(path(frame + offset)) else {
+            state.recoveryNotice = "The adjacent matte could not be read. This frame is unchanged."
+            return
+        }
+        store(m, label: offset < 0 ? "Copy Previous Matte" : "Copy Next Matte")
     }
 
     /// Back to automatic for this frame.
     func resetFrame() {
-        guard active else { return }
+        guard active, autoProgress == nil else { return }
         if settings.bakeOverrides == nil { settings.bakeOverrides = [:] }
         settings.bakeOverrides?[String(frame)] = ""
-        settings.manualOnly = false
         bakedFrames.remove(frame); settings.manualFrames.removeAll { $0 == frame }
         settings.bakeRevision = (settings.bakeRevision ?? 0) + 1
         publish("Reset Cutout Frame"); load()
@@ -309,7 +332,12 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard let self, self.active, self.autoGeneration == generation else { return }
-                    self.autoProgress = nil; self.autoTask = nil; self.store(matte, label: "Auto Cutout")
+                    self.autoProgress = nil; self.autoTask = nil
+                    guard matte.containsSubject() else {
+                        self.state.recoveryNotice = "No subject found in this box. Try a wider box or use the Keep brush."
+                        return
+                    }
+                    self.store(matte, label: "Auto Cutout")
                 }
             }
             return
@@ -333,7 +361,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         autoTask = Task.detached(priority: .userInitiated) { [weak self] in
             let written = CutoutBake.runAuto(job) { p in
                 Task { @MainActor in
-                    guard let self, self.active, self.autoGeneration == generation else { return }
+                    guard let self, self.active, self.autoGeneration == generation, self.autoProgress != nil else { return }
                     self.autoProgress = p
                 }
             }
@@ -345,6 +373,12 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
                 self.settings.bakeRevision = (self.settings.bakeRevision ?? 0) + 1
                 self.autoProgress = nil; self.autoTask = nil
                 if !written.isEmpty { self.publish("Auto Cutout Clip") }
+                let locked = self.manualFrames.filter { (0...self.lastFrame).contains($0) }
+                let missing = self.lastFrame + 1 - locked.count - written.count
+                if missing > 0 {
+                    let count = missing == 1 ? "one frame" : "\(missing) frames"
+                    self.state.recoveryNotice = "Auto Box left \(count) unchanged. Use Frame Actions to copy a nearby matte or paint a fix."
+                }
                 self.load()
             }
         }

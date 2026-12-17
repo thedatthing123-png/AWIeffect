@@ -5,6 +5,77 @@ import Metal
 final class CutoutStudioTests: XCTestCase {
     private func tempFile() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) }
 
+    func testSmartCutProtectsLastVisiblePartButAllowsDeliberateManualErase() throws {
+        let n = 32
+        var part = MatteFrame.filled(n, n, 0)
+        for y in 14...17 { for x in 14...17 { part.bytes[y*n+x] = 255 } }
+        let paper = [UInt8](repeating: 255, count: n*n*4)
+        let cut = CutoutStroke(points: [Vec2(0.5,0.5)], radius: 0.2, subtract: true, smart: true, localReach: true)
+        for inverted in [false,true] {
+            var source = part
+            if inverted { source.bytes = source.bytes.map { 255 - $0 } }
+            XCTAssertNil(source.corrected(cut, source: paper, inverted: inverted, protectSubject: true))
+            XCTAssertNil(source.corrected(cut, source: nil, inverted: inverted, protectSubject: true))
+            let erased = try XCTUnwrap(source.corrected(cut, source: nil, inverted: inverted, protectSubject: false))
+            XCTAssertFalse(erased.containsSubject(inverted: inverted))
+            XCTAssertTrue(source.containsSubject(inverted: inverted))
+        }
+    }
+
+    func testInvertedKeepAndCutMatchDisplayedBrushFootprint() throws {
+        let n = 64
+        let color = [UInt8](repeating: 80, count: n*n*4)
+        for subtract in [false,true] {
+            let stroke = CutoutStroke(points: [Vec2(0.45,0.3)], radius: 0.09, subtract: subtract, smart: true, localReach: true)
+            let normal = MatteFrame.filled(n, n, subtract ? 255 : 0)
+            let negative = MatteFrame.filled(n, n, subtract ? 0 : 255)
+            let a = try XCTUnwrap(normal.corrected(stroke, source: color, inverted: false, protectSubject: true))
+            let b = try XCTUnwrap(negative.corrected(stroke, source: color, inverted: true, protectSubject: true))
+            XCTAssertNotEqual(a.bytes, normal.bytes)
+            XCTAssertEqual(a.bytes, b.bytes.map { 255 - $0 })
+        }
+    }
+
+    func testManualClipResetsOnlyExplicitFramesAfterReopen() throws {
+        var s = CutoutSettings(mode: .drawn)
+        s.manualOnly = true
+        s.bakeOverrides = ["6":"fixed", "7":""]
+        let reopened = try JSONDecoder().decode(CutoutSettings.self, from: JSONEncoder().encode(s))
+        XCTAssertFalse(reopened.usesLiveMask(at: 6))
+        XCTAssertTrue(reopened.usesLiveMask(at: 7))
+        XCTAssertFalse(reopened.usesLiveMask(at: 8))
+        XCTAssertTrue(CutoutSettings().usesLiveMask(at: 8))
+    }
+
+    @MainActor func testResetDoesNotEnableAutomaticForEntireManualClipAndUndoRetainsEdits() throws {
+        let root = tempFile()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var p = Project.new(name: "Frame fix", width: 64, height: 64, fps: 30, duration: 1)
+        var layer = p.makeLayer(name: "Video", content: .video(fileName: "missing.mov", pixelWidth: 64,
+                                                               pixelHeight: 64, hasAudio: false), size: Vec2(64, 64))
+        var saved = CutoutSettings(mode: .object)
+        saved.bakeID = "base"; saved.bakeRate = 30; saved.manualOnly = true
+        saved.manualFrames = [0, 1]; saved.bakeOverrides = ["0":"first", "1":"second"]
+        layer.cutout = saved
+        p.layers = [layer]
+        let state = EditorState(project: p, store: ProjectStore(root: root))
+        state.select(layer.id)
+        let model = CutoutStudioModel(state: state, layer: layer, url: state.mediaURL("missing.mov"))
+        defer { model.finish() }
+        model.autoProgress = 0.5
+        model.resetFrame()
+        XCTAssertEqual(state.selectedLayer?.cutout, saved)
+        model.autoProgress = nil
+        model.resetFrame()
+        let current = try XCTUnwrap(state.selectedLayer?.cutout)
+        XCTAssertEqual(current.manualFrames, [1])
+        XCTAssertEqual(current.bakeOverrides, ["0":"", "1":"second"])
+        XCTAssertTrue(current.usesLiveMask(at: 0))
+        XCTAssertFalse(current.usesLiveMask(at: 2))
+        model.undoLast()
+        XCTAssertEqual(state.selectedLayer?.cutout, saved)
+    }
+
     func testSmartRemoveFollowsCurvedStrokeAndRespectsEditOrder() {
         let w = 100, h = 80
         let paper = [UInt8](repeating: 255, count: w*h*4)

@@ -72,7 +72,18 @@ enum InkRepair {
                             guard cost < best[index] else { continue }
                             best[index] = cost
                             let m = Int(mask[index])
-                            let nearTip = offset == 1 || offset == n - 1
+                            var nearTip = offset == 1 || offset == n - 1
+                            if nearTip, first != a {
+                                // A fading outline just grazed the selection. If
+                                // both ends already have confirmed paper beyond
+                                // them, don't extend this fringe into the gap.
+                                let outside = offset == 1 ? left - stride : i + stride
+                                let tip = offset == 1 ? a : b
+                                if mask[outside] == 0, source[outside*4+3] == 255,
+                                   Int(source[outside*4+1]) + 15 <= Int(source[tip+1]) {
+                                    nearTip = false
+                                }
+                            }
                             let start = nearTip ? a : first, end = nearTip ? b : last
                             for c in 0..<3 {
                                 let u = Int(source[start+c]) * (n - offset) + Int(source[end+c]) * offset
