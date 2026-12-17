@@ -1089,6 +1089,13 @@ final class EffectTests: XCTestCase {
                 func compare(_ low: Double, _ high: Double) {
                     a.params[pd.id] = .number(Animated(low)); b.params[pd.id] = .number(Animated(high))
                 }
+                if d.id == "awi.shadowPlane", pd.id == "ground" {
+                    // Below 60% an opaque stand hides its own floor shadow.
+                    // Move contact through the base and out to the bottom edge.
+                    both("lean", 0)
+                    both("length", 55)
+                    compare(64, 100)
+                }
                 if d.id == "awi.inlineLettering", pd.id == "gap" {
                     // A single rule has no gap. Enable its partner on both samples.
                     both("second", 3)
@@ -1187,6 +1194,15 @@ final class EffectTests: XCTestCase {
                 // The CRT explicitly filters scanlines out below 350 pixels.
                 func controlPlate(_ effect: EffectInstance) -> Project {
                     switch (d.id, pd.id) {
+                    case ("awi.shadowPlane", "ground"):
+                        // A downcast shadow needs visible floor beyond the foot.
+                        // Keep the entire projection on a uniform light receiver.
+                        var floor = Project.new(name: "Contact", width: 160, height: 160, fps: 30, duration: 2, background: .white)
+                        var stand = floor.makeLayer(name: "Stand", content: .solid, size: Vec2(64, 80))
+                        stand.transform.position = Animated(Vec2(72, 56))
+                        stand.effects = [effect]
+                        floor.layers = [stand]
+                        return floor
                     case ("awi.inlineLettering", "gap"), ("awi.coverageSplit", "solid"),
                          ("awi.counterFill", "threshold"), ("awi.stencilBridges", "threshold"):
                         return ruleAndCounterPlate(effect)

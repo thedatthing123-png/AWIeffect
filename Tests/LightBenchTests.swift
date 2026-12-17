@@ -152,6 +152,14 @@ final class LightBenchTests: XCTestCase {
         check(read(straight, 55, 24), read(src, 55, 24))
         check(read(straight, 55, 52), SIMD4(0, 0, 0, 1))
         check(read(straight, 55, 75), .zero)
+        // Moving contact down ten pixels moves the reflected silhouette by
+        // twenty. A source pixel at y=24 stays untouched in both versions.
+        e.params["ground"] = .number(Animated(62.5))
+        let lowered = try apply(e, src)
+        check(read(lowered, 55, 24), read(src, 55, 24))
+        check(read(lowered, 55, 52), .zero)
+        check(read(lowered, 55, 75), SIMD4(0, 0, 0, 1))
+        e.params["ground"] = .number(Animated(50))
         e.params["lean"] = .number(Animated(50))
         e.params["mode"] = .choice(1)
         let lean = try apply(e, src)
