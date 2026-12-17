@@ -9,6 +9,10 @@ final class MobileSubjectPredictor {
     private static let gate = NSLock()
     private var recent: (CGImage, MLMultiArray)?
     private var decoder: MLModel?
+    private var videoEncoder: MLModel?
+    private let retainEncoder: Bool
+
+    init(retainEncoder: Bool = false) { self.retainEncoder = retainEncoder }
     private var weights: Weights?
     private static var folder: URL? {
         Bundle.main.resourceURL?.appendingPathComponent("MobileSubject", isDirectory: true)
@@ -60,10 +64,11 @@ final class MobileSubjectPredictor {
         guard let weights else { throw Failure.missing }
         if recent?.0 !== image {
             recent = nil
-            decoder = nil
+            if !retainEncoder { decoder = nil }
             let embedding = try autoreleasepool {
-                let encoder = try MLModel(contentsOf: folder.appendingPathComponent("mobile_sam_encoder.mlmodelc"),
-                                          configuration: cfg)
+                let encoder = try videoEncoder ?? MLModel(contentsOf: folder.appendingPathComponent("mobile_sam_encoder.mlmodelc"),
+                                                          configuration: cfg)
+                if retainEncoder { videoEncoder = encoder }
                 let input = try Self.rgb(image, fit: fit)
                 try Task.checkCancellation()
                 let features = try MLDictionaryFeatureProvider(dictionary: ["image": input])

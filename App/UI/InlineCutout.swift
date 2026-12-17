@@ -66,7 +66,7 @@ struct InlineCutoutControls: View {
             }
             if let progress = model.autoProgress {
                 HStack {
-                    if model.tool == .guide {
+                    if model.tool == .guide && !model.trackingPart {
                         ProgressView("Finding subject").tint(Theme.accent)
                     } else {
                         ProgressView(value: progress).tint(Theme.accent)
@@ -169,7 +169,7 @@ struct InlineCutoutControls: View {
                 else { model.beginRetarget() }
             }.frame(minHeight: 44)
             Text(model.retargeting ? "Original visible. Redraw the box to keep only taps inside it. Preview before applying."
-                 : model.guide == nil ? "Draw a box, then tap the subject. Only this frame can change."
+                 : model.guide == nil ? "Draw a box and tap the subject to preview this frame."
                  : "Tap + on the subject or − on a different object. A new box clears the taps.")
                 .font(.caption).foregroundStyle(Theme.textDim)
             if let guide = model.guide {
@@ -188,6 +188,22 @@ struct InlineCutoutControls: View {
                     .font(.caption).foregroundStyle(Theme.textDim)
                 TSSegmented(options: [(false, "+ Subject"), (true, "− Exclude")],
                             selection: model.excluding) { model.excluding = $0 }
+                if model.canTrackSavedPart {
+                    Text("Track Part · source time").font(.caption.weight(.semibold))
+                    TSSegmented(options: [(0.5, "½ sec"), (1.0, "1 sec"), (2.0, "2 sec")],
+                                selection: model.trackSeconds, label: "Range") { model.trackSeconds = $0 }
+                    HStack {
+                        Button { model.trackPart(forward: false) } label: {
+                            Label("Earlier", systemImage: "arrow.backward")
+                        }.disabled(model.frame == 0)
+                        Spacer()
+                        Button { model.trackPart(forward: true) } label: {
+                            Label("Later", systemImage: "arrow.forward")
+                        }.disabled(model.frame >= model.lastFrame)
+                    }.frame(minHeight: 44)
+                    Text("Replaces automatic masks. Stops at a hand edit or two missed frames. Undo restores the previous masks.")
+                        .font(.caption).foregroundStyle(Theme.textDim)
+                }
                 if model.guidePreview != nil {
                     Text("Apply replaces this frame’s saved matte, including brush edits.")
                         .font(.caption).foregroundStyle(Theme.textDim)

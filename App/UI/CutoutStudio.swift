@@ -73,6 +73,8 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
     @Published var snapEdges = true
     @Published var keepBrush = true
     @Published var autoProgress: Double?
+    @Published private(set) var trackingPart = false
+    @Published var trackSeconds = 0.5
     @Published var bakedFrames: Set<Int> = []
     private var matte: MatteFrame?
     private var autoTask: Task<Void, Never>?
@@ -378,6 +380,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
     }
 
     private func reloadGuide() {
+        trackingPart = false
         if autoTask != nil, autoProgress != nil {
             autoTask?.cancel(); autoTask = nil; autoGeneration += 1; autoProgress = nil
         }
@@ -456,6 +459,68 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         else { runAuto(box: guide.box, prompts: guide) }
     }
 
+    var canTrackSavedPart: Bool {
+        isVideo && tool == .guide && !retargeting && guidePreview == nil &&
+        guide?.partSelection == true && guide == settings.guides?[String(frame)] &&
+        manualFrames.contains(frame) && bakedFrames.contains(frame)
+    }
+
+    /// The range is in source seconds, just like the frame strip. No partial
+    /// result becomes visible while the model is running.
+    func trackPart(forward: Bool) {
+        guard active, canTrackSavedPart, let guide, let matte, loadedFrame == frame,
+              !frameLoading, !state.isPlaying, autoTask == nil, rate > 0, rate <= 60 else { return }
+        let count = max(1, Int((rate * min(2, max(0.1, trackSeconds))).rounded()))
+        let target = forward ? frame + min(lastFrame-frame, count) : max(0, frame-count)
+        guard target != frame else { return }
+        let folder = state.store.mediaFolder(for: state.rootProject.id)
+        let job = PartTracker(source: url, destination: folder, seed: guide, anchor: matte,
+                              rate: rate, start: frame, end: target, edges: settings.edgeMode,
+                              locked: manualFrames)
+        autoGeneration += 1
+        let generation = autoGeneration
+        partPredictor = nil
+        trackingPart = true
+        autoProgress = 0
+        autoTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let result = try? job.run { fraction in
+                Task { @MainActor in
+                    guard let self, self.autoGeneration == generation, self.trackingPart else { return }
+                    self.autoProgress = fraction
+                }
+            }
+            await MainActor.run {
+                guard let self, self.active, self.autoGeneration == generation else { return }
+                self.autoTask = nil
+                self.trackingPart = false
+                self.autoProgress = nil
+                guard let result, !result.storageFailed else {
+                    self.state.recoveryNotice = result?.storageFailed == true
+                        ? "Couldn’t save tracking. Check free space. No frames changed."
+                        : "Tracking couldn’t start from this box. No frames changed."
+                    return
+                }
+                guard !result.written.isEmpty || !result.skipped.isEmpty else {
+                    self.state.recoveryNotice = "The next frame has a hand edit. Start a new track there."
+                    return
+                }
+                if self.settings.bakeOverrides == nil { self.settings.bakeOverrides = [:] }
+                for f in result.written {
+                    self.settings.bakeOverrides?[String(f)] = result.id
+                    self.settings.setReview(nil, at: f)
+                }
+                for f in result.skipped { self.settings.setReview(.skipped, at: f) }
+                self.bakedFrames.formUnion(result.written)
+                self.settings.bakeRevision = (self.settings.bakeRevision ?? 0) + 1
+                result.adopt()
+                self.publish("Track Part")
+                let count = result.written.count
+                let summary = count == 1 ? "Tracked one frame." : "Tracked \(count) frames."
+                self.state.recoveryNotice = result.skipped.isEmpty ? summary : summary + " Review flagged frames before continuing."
+            }
+        }
+    }
+
     private func previewPart(_ guide: CutoutGuide) {
         guard active, autoTask == nil, let cg = pictureCG else { return }
         guard guide.marks.contains(where: { !$0.exclude }) else {
@@ -518,6 +583,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         let generation = autoGeneration, namespace = UUID().uuidString
         let edges = settings.edgeMode
         if prompts == nil { tool = .brush }
+        trackingPart = false
         autoProgress = 0
         if !isVideo || prompts != nil {
             guard let cg = pictureCG else { autoProgress = nil; return }
@@ -624,6 +690,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
     }
 
     func cancelAuto() {
+        trackingPart = false
         guard autoTask != nil else { return }
         autoTask?.cancel(); autoTask = nil; autoGeneration += 1; autoProgress = nil
         if settings.bakeOverrides != committedSettings?.bakeOverrides { publish("Stop Automatic Cutout") }

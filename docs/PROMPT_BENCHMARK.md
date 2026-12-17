@@ -1,0 +1,37 @@
+# Guided Box photo benchmark
+
+Run `python3 scripts/prepare_prompt_benchmark.py` before XcodeGen on a clean checkout. The standard-library script fetches about 6.21 MB, checks the SHA-256 digests, retries failed requests up to three times and writes about 2.50 MB to `Tests/Fixtures/PromptBenchmark`. Use `--check` to verify downloads in memory without writing files. Keep this folder in the test target only, as a folder reference named `PromptBenchmark`. The app target needs the models from `scripts/prepare_mobile_subject.py`.
+
+Run `-only-testing:AWIeffectTests/PromptBenchmarkTests/testGuidedBoxOnHeldOutPhotos` on the iOS simulator. The test logs a JSON line prefixed with `PROMPT_BENCHMARK` and saves the same report to `/tmp/awi-authoring/prompt-benchmark/metrics.json` before applying the quality checks. Archive the report without the photos. Missing fixtures, missing models and inference errors fail the test. A prompt conflict counts as a zero-IoU result.
+
+## Coverage
+
+Eight Open Images validation photos cover a bird on a wire, a guitar, two polar bears, a camera, a thin aircraft, a bus behind an obstruction, a cat and elephants. The first image is processed cold. Each new photo requires a fresh image embedding. Subsequent prompts on that same image use the predictor's normal cache. Milliseconds cover the synchronous prediction call, excluding image loading and scoring. Compare timings only under similar hardware and build settings.
+
+| Group | Calls | Prompt |
+| --- | ---: | --- |
+| Standard | 8 | Tight subject box expanded by 5% of its width and height on each side, with one deep positive tap |
+| Hard | 8 | 20% padding and one peripheral positive tap. On the three multi-instance scenes, enlarge the box to include the other instance's tap with a 3% image margin |
+| Corrected | 3 | Same hard box and positive tap, plus a negative tap on the other bear, bus or elephant |
+
+The version 1 prompts are frozen independently of model output. Boxes use half-open mask bounds clipped to the photo. Taps use pixel centers in the original top-left mask grid. The deep point maximizes Euclidean distance to background with a one-pixel background border. The peripheral point maximizes distance from the deep point in normalized image coordinates while keeping at least four mask pixels or 15% of the peak depth, whichever is greater. The negative point uses the deepest pixel in the neighboring instance after excluding the target. Ties use row-major order. The manifest names the neighboring masks for audit.
+
+The test resizes the binary truth to the photo dimensions using nearest-neighbor sampling, checks tap labels and compares full-frame alpha at 128. Per-case scores include foreground intersection over union (IoU), precision, recall and a baseline that fills the input rectangle. Group means weight each photo equally. Corrected results include the signed change in IoU from the matching hard prompt. Keep these pairs together when comparing model revisions.
+
+An in-memory check of the Swift scoring and prompt code with independently decoded masks yielded mean box-fill IoUs of 0.471 standard, 0.322 hard and 0.324 corrected. Perfect masks scored 1 and abstentions scored 0 on all 19 prompts. These are scorer checks. The first Core ML run supplies the model results.
+
+The initial smoke checks require standard mean IoU at least 0.05 above box fill, four standard cases at or above 0.50, hard mean at least 0.30 and corrected mean at least 0.20. Inspect paired changes separately. Three negative taps cannot establish a general improvement. This small, deliberately varied set was held out of local training. Pretraining overlap is unknown. The annotation-derived prompts measure prompted object masks only. They cannot establish freehand accuracy, part selection, hair transparency or temporal consistency.
+
+## Sources and credits
+
+[Open Images validation annotations and photo metadata](https://storage.googleapis.com/openimages/web/download_v7.html) provide the instance labels and source credits. The [dataset license notes](https://storage.googleapis.com/openimages/web/factsfigures_v7.html) identify Google LLC's annotations as [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and list the photos under [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/). The generated manifest records each original title, photographer and source link from the [validation metadata](https://storage.googleapis.com/openimages/2018_04/validation/validation-images-with-rotation.csv), plus the two license URLs. The test copies the downloaded JPEG and PNG bytes unchanged and derives prompts from the masks. Keep the photos and masks out of the repository, app and published artifacts.
+
+## Using the model
+
+In Remove BG choose Object or Anime, then Guided Box. Drag around a detail and select Part · SAM. Tap + inside the detail. Tap − on an unwanted area inside the box. Preview compares all three candidates against every tap. A conflicting prediction leaves the current matte unchanged. The chosen Whole, Margin or Box Only boundary and edge settings still apply. Apply Frame saves the matte and locks that frame. Subject keeps the earlier Vision workflow.
+
+In Art Studio use Select → Rect → Find Part. Choose Canvas or This Layer, then drag with the desired part near the center. The model gets a padded crop to preserve detail on a large page. Combine selections with Add, Subtract or Intersect. Only the selection changes. Use To New Layer to lift the selected artwork.
+
+On video a confirmed Part guide enables Earlier and Later in source time. Track up to half a second, one second or two seconds in one pass. Inspect the result before extending. The tracker moves the prompts in box coordinates. It compares each new mask with both the initial and the last accepted silhouette. A manual correction stops the pass. Two consecutive misses stop it and mark gaps for review. Stop or close before completion to drop the staged files. Tracking uses Vision and a new prediction on each accepted image. It is not real-time video segmentation.
+
+The [MobileSAM project](https://github.com/ChaoningZhang/MobileSAM) provides the model design. The [Core ML conversion](https://huggingface.co/mlboydaisuke/MobileSAM-CoreML) by Daisuke Majima supplies the image encoder, decoder and prompt weights. The build uses a pinned 20,143,994-byte archive. Preview caches one image embedding for corrections. Model loading is local and on demand. The earlier EfficientSAM experiments used another model. Their metrics do not describe this one.
