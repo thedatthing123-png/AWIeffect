@@ -1033,6 +1033,12 @@ enum AEPImporter {
             detail = "Approximate Basic, Creative adjustments and Vignette. LUTs, curves, wheels, split toning, HDR and secondary keys are stored only."
         case "PEDG":
             detail = "Approximate multiscale glow. Radius, exposure, threshold, softness, tint and source opacity are editable. External masks and advanced style settings are stored only."
+        case "S_DropShadow":
+            detail = "Approximate alpha shadow inside the layer bounds. Separate background and matte inputs, expansion and compositing switches are stored only."
+        case "S_Vignette":
+            detail = "Approximate shaped vignette, color and selective blur. Mocha and alternate modes are stored only."
+        case "S_Invert", "S_EdgeDetect":
+            detail = "Approximate channel processing. External masks and Mocha controls are stored only."
         case "S_BlurMoCurves":
             detail = "Approximate curve-based motion exposure. Shift, zoom, rotation, pivot, shutter, bias and wrapping are editable. Mocha, crop and quality options are stored only."
         case "BCC Fast Lens Blur":

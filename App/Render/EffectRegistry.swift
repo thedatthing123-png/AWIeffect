@@ -291,7 +291,7 @@ final class EffectGPU {
         "fxTemporalGrating", "fxTemporalShutter", "fxTemporalStress", "fxTemporalBokeh",
         "fxCleanPlateKey", "fxShadowExtract", "fxFringeRebuild", "fxMatteRepair",
         "fxSpatialContourSeed", "fxSpatialContourJump", "fxSpatialContourRetreat", "fxSpatialStandingWave", "fxSpatialMobius",
-        "fxSourceCurves", "fxSourceHueRanges", "fxSourceStreak", "fxSourceScatter", "fxSourceSetMatte", "fxSourceScreenKey", "fxSourceTwitch", "fxSourceMotionCurves", "fxSourceBCCFastLensBlur", "fxSourceWipe", "fxSourceRampAndBlocks", "fxSourceExtrema", "fxSourceTurbulence", "fxSourceAEGradient", "fxSourceXML",
+        "fxSourceCurves", "fxSourceHueRanges", "fxSourceStreak", "fxSourceScatter", "fxSourceSetMatte", "fxSourceScreenKey", "fxSourceTwitch", "fxSourceMotionCurves", "fxSourceBCCFastLensBlur", "fxSourceFinishing", "fxSourceWipe", "fxSourceRampAndBlocks", "fxSourceExtrema", "fxSourceTurbulence", "fxSourceAEGradient", "fxSourceXML",
         "fxGlassLabFissure", "fxGlassLabDove", "fxGlassLabCalcite", "fxGlassLabEmitters", "fxGlassLabAxicon", "fxGlassLabComa",
         "fxSignalPredictor", "fxSignalBayer", "fxSignalInterleave", "fxSignalBandStop", "fxSignalBitplane",
         "fxCompLabDualBacking", "fxCompLabIDCoverage", "fxCompLabGuideFit", "fxCompLabGuideResolve", "fxCompLabUndoOver", "fxCompLabZebras",

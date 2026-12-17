@@ -859,7 +859,8 @@ final class AEPImportTests: XCTestCase {
         let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
         var effects = [EffectInstance]()
         var report = ImportReport()
-        let ids: Set<String> = ["BCC3Directional Blur", "PEDG", "S_BlurMoCurves"]
+        let ids: Set<String> = ["BCC3Directional Blur", "PEDG", "S_BlurMoCurves",
+                                "S_DropShadow", "S_Invert", "S_EdgeDetect", "S_Vignette"]
         func visit(_ chunk: RIFXChunk) {
             if chunk.key == "tdgp", chunk.children("tdmn").contains(where: { ids.contains($0.string) }) {
                 for prop in AEPImporter.walkGroup(chunk) where ids.contains(prop.matchName) {
@@ -870,9 +871,26 @@ final class AEPImportTests: XCTestCase {
             for child in chunk.children { visit(child) }
         }
         visit(root)
-        XCTAssertEqual(effects.count, 139)
+        XCTAssertEqual(effects.count, 165)
         let saved = try JSONDecoder().decode([EffectInstance].self, from: JSONEncoder().encode(effects))
         XCTAssertEqual(saved, effects)
+        let shadows = saved.filter { $0.typeID == "source.ae.v2.S_DropShadow" }
+        XCTAssertEqual(shadows.count, 11)
+        XCTAssertTrue(shadows.contains { abs($0.number("opacity", 0) - 0.56) < 0.001 && $0.number("blur", 0) == 75 })
+        let vignettes = saved.filter { $0.typeID == "source.ae.v2.S_Vignette" }
+        XCTAssertEqual(vignettes.count, 5)
+        XCTAssertTrue(vignettes.contains {
+            if case .number(let radius)? = $0.params["radius"] { return !radius.keyframes.isEmpty }
+            return false
+        })
+        XCTAssertTrue(vignettes.contains { abs($0.number("width", 0) - 0.84) < 0.001 })
+        let edges = saved.filter { $0.typeID == "source.ae.v2.S_EdgeDetect" }
+        XCTAssertEqual(edges.count, 6)
+        XCTAssertTrue(edges.contains { $0.choice("mode") == 2 && abs($0.number("threshold", 0) - 0.03) < 0.001 })
+        let negatives = saved.filter { $0.typeID == "source.ae.v2.S_Invert" }
+        XCTAssertEqual(negatives.count, 4)
+        XCTAssertTrue(negatives.allSatisfy { $0.bool("luma") && $0.bool("chroma") })
+        XCTAssertTrue(saved.allSatisfy { $0.imported?.support == .approximation })
         let moves = saved.filter { $0.typeID == "source.ae.v2.S_BlurMoCurves" }
         XCTAssertEqual(moves.count, 26)
         for effect in moves {
@@ -1052,6 +1070,54 @@ final class AEPImportTests: XCTestCase {
             fx.params["progress"] = .number(Animated(100))
             XCTAssertTrue(try pixels(fx).allSatisfy { $0 == 0 })
         }
+    }
+
+    func testSourceFinishingRespectsOpacityCenterAndMode() throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
+        var project = Project.new(name: "Finishing", width: 96, height: 96, fps: 30, duration: 1,
+                                  background: RGBA(0, 0, 0, 0))
+        var layer = project.makeLayer(name: "Plate", content: .solid, size: Vec2(96, 96))
+        layer.fill = Animated(.white)
+        func pixels(_ effect: EffectInstance) throws -> [UInt8] {
+            layer.effects = [effect]
+            project.layers = [layer]
+            return try XCTUnwrap(renderer.renderPixels(project: project, time: 0.5, preserveAlpha: true,
+                                                        mediaURL: { URL(fileURLWithPath: $0) })).rgba
+        }
+        let center = (48 * 96 + 48) * 4
+        var vignette = ImportedEffectRenderers.sourceVignette.makeInstance()
+        vignette.params["soft"] = .number(Animated(0.1))
+        vignette.params["radius"] = .number(Animated(0.3))
+        let v = try pixels(vignette)
+        XCTAssertGreaterThan(v[center], 240)
+        XCTAssertLessThan(v[0], 10)
+        XCTAssertEqual(v[3], 255)
+        var negative = ImportedEffectRenderers.sourceNegative.makeInstance()
+        let n = try pixels(negative)
+        XCTAssertLessThan(n[center], 5)
+        negative.params["red"] = .toggle(true)
+        let r = try pixels(negative)
+        XCTAssertGreaterThan(r[center], 245)
+        XCTAssertLessThan(r[center + 1], 5)
+        var shadow = ImportedEffectRenderers.sourceShadow.makeInstance()
+        shadow.params["x"] = .number(Animated(24))
+        shadow.params["y"] = .number(Animated(0))
+        shadow.params["blur"] = .number(Animated(0))
+        shadow.params["opacity"] = .number(Animated(0.5))
+        shadow.params["fg"] = .number(Animated(0))
+        let s = try pixels(shadow)
+        XCTAssertLessThan(s[3], 5)
+        XCTAssertTrue((125...130).contains(Int(s[center + 3])))
+        var edges = ImportedEffectRenderers.sourceEdges.makeInstance()
+        edges.params["smooth"] = .number(Animated(0))
+        edges.params["mode"] = .choice(2)
+        let flat = try pixels(edges)
+        XCTAssertLessThan(flat[center], 5)
+        layer = project.makeLayer(name: "Shape", content: .shape(.star), size: Vec2(64, 64))
+        layer.fill = Animated(.white)
+        edges.params["opacity"] = .choice(0)
+        let lines = try pixels(edges)
+        XCTAssertTrue(stride(from: 0, to: lines.count, by: 4).contains { lines[$0] > 30 })
     }
 
     func testSourceStreakAxesAndGlowCoverage() throws {
