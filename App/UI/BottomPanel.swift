@@ -187,7 +187,7 @@ struct AddPanel: View {
                             }
                             .accessibilityIdentifier("add-panel-media")
                             ToolTile(icon: "music.note", title: "Audio") { mediaLauncher.pickAudio = true }
-                            ToolTile(icon: "sun.haze", title: "Overlays") { state.panel = .overlays }
+                            ToolTile(icon: "square.stack.3d.up", title: "Library") { state.panel = .overlays }
                             ToolTile(icon: "paintbrush.pointed.fill", title: "Draw Studio") { drawLauncher.open(nil) }
                         }
                         .padding(.vertical, 3)

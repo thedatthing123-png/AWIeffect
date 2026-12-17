@@ -16,6 +16,12 @@ struct MyLibrarySection: View {
     @State private var draft = ""
     @State private var naming: NameAction?
     @State private var moving: UserLibrary.Item?
+    @StateObject private var audition = SoundAudition()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var sounds = false
+    @State private var search = ""
+    @State private var inMix = false
+    @State private var placement: Task<Void, Never>?
 
     private enum NameAction {
         case newFolder, folder(UUID), item(UserLibrary.Item)
@@ -24,17 +30,32 @@ struct MyLibrarySection: View {
             switch self {
             case .newFolder: return "New Folder"
             case .folder: return "Rename Folder"
-            case .item: return "Rename Overlay"
+            case .item(let item): return item.sound ? "Rename Sound" : "Rename Overlay"
             }
         }
     }
 
     private var currentFolder: UserLibrary.Folder? { library.folders.first { $0.id == location } }
+    private var folders: [UserLibrary.Folder] { library.folders.filter { ($0.sounds == true) == sounds } }
+    private var visibleItems: [UserLibrary.Item] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return library.items.filter {
+            $0.sound == sounds && (location == nil || $0.folder == location) &&
+            (!sounds || query.isEmpty || $0.name.localizedCaseInsensitiveContains(query))
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            TSSegmented(options: [(false, "Overlays"), (true, "Sounds")], selection: sounds) { value in
+                guard value != sounds else { return }
+                audition.stop()
+                search = ""; location = nil; sounds = value
+            }
+            .disabled(importing || adding)
             toolbar
-            if let status = pack.status {
+            if sounds { soundControls }
+            else if let status = pack.status {
                 HStack {
                     ProgressView()
                     Text(status).font(.caption).foregroundStyle(Theme.textDim)
@@ -57,28 +78,40 @@ struct MyLibrarySection: View {
                 }
                 .buttonStyle(.plain)
             }
-            ForEach(library.folders.filter { $0.parent == location }.sorted {
+            ForEach(folders.filter { $0.parent == location && (!sounds || search.isEmpty) }.sorted {
                 $0.name.localizedStandardCompare($1.name) == .orderedAscending
             }) { folder in
                 folderRow(folder)
             }
-            let items = library.items.filter { location == nil || $0.folder == location }
-            if items.isEmpty, !library.folders.contains(where: { $0.parent == location }) {
-                Text("Import photos or videos into \(currentFolder?.name ?? "your library").")
+            let items = visibleItems
+            if items.isEmpty, !folders.contains(where: { $0.parent == location }) || !search.isEmpty {
+                Text(sounds ? (search.isEmpty ? "Use + to import audio files or a folder of sounds." : "No sounds match this search.")
+                     : "Import photos or videos into \(currentFolder?.name ?? "your library").")
                     .font(.caption).foregroundStyle(Theme.textDim).padding(.vertical, 8)
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 106), spacing: 8)], spacing: 10) {
-                ForEach(items) { item in
-                    tile(item)
+            if sounds {
+                LazyVStack(spacing: 6) {
+                    ForEach(items) { item in soundRow(item) }
+                }
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 106), spacing: 8)], spacing: 10) {
+                    ForEach(items) { item in tile(item) }
                 }
             }
         }
         .foregroundStyle(Theme.text)
         .onAppear(perform: reload)
+        .onDisappear { audition.stop(); placement?.cancel() }
+        .onChange(of: location) { _, _ in audition.stop(); search = "" }
+        .onChange(of: search) { _, _ in if audition.active != nil { audition.stop() } }
+        .onChange(of: state.currentTime) { _, t in if let start = audition.playhead, start != t { audition.stop() } }
+        .onChange(of: state.isPlaying) { _, playing in if playing { audition.stop() } }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { audition.stop() } }
+        .onChange(of: audition.error) { _, message in if let message { error = message } }
         .onChange(of: pack.finished) { _, complete in
             if complete {
                 reload()
-                location = library.installedPack
+                if !sounds { location = library.installedPack }
             }
         }
         .onChange(of: pack.error) { _, message in error = message }
@@ -86,7 +119,7 @@ struct MyLibrarySection: View {
             MediaPickerView(state: state, isPresented: $showPhotos, libraryOnly: true, libraryFolder: location)
                 .onDisappear(perform: reload)
         }
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.image, .movie, .folder], allowsMultipleSelection: true) {
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: sounds ? [.audio, .folder] : [.image, .movie, .folder], allowsMultipleSelection: true) {
             switch $0 {
             case .success(let urls): importFiles(urls)
             case .failure(let failure): error = failure.localizedDescription
@@ -101,11 +134,11 @@ struct MyLibrarySection: View {
             NavigationStack {
                 List {
                     Button("Unfiled") { move(item, to: nil) }
-                    ForEach(library.folders.sorted { folderPath($0) < folderPath($1) }) { folder in
+                    ForEach(folders.sorted { folderPath($0) < folderPath($1) }) { folder in
                         Button(folderPath(folder)) { move(item, to: folder.id) }
                     }
                 }
-                .navigationTitle("Move Overlay")
+                .navigationTitle(item.sound ? "Move Sound" : "Move Overlay")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { moving = nil } } }
             }
@@ -124,7 +157,7 @@ struct MyLibrarySection: View {
                 .accessibilityLabel("Parent Folder")
                 Text(currentFolder.name).font(.subheadline.weight(.semibold)).lineLimit(1)
             } else {
-                Text("All Overlays").font(.subheadline.weight(.semibold))
+                Text(sounds ? "All Sounds" : "All Overlays").font(.subheadline.weight(.semibold))
             }
             Spacer(minLength: 2)
             Button {
@@ -135,8 +168,8 @@ struct MyLibrarySection: View {
             }
             .accessibilityLabel("New Folder")
             Menu {
-                Button("Files", systemImage: "folder") { showFiles = true }
-                Button("Photos", systemImage: "photo.on.rectangle") { showPhotos = true }
+                Button(sounds ? "Audio Files or Folders" : "Files", systemImage: "folder") { audition.stop(); showFiles = true }
+                if !sounds { Button("Photos", systemImage: "photo.on.rectangle") { showPhotos = true } }
             } label: {
                 if importing || adding { ProgressView().frame(width: 44, height: 44) }
                 else { Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle()) }
@@ -145,6 +178,77 @@ struct MyLibrarySection: View {
             .disabled(importing || adding)
         }
         .buttonStyle(.plain)
+    }
+
+    private var soundControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TextField("Search sounds", text: $search)
+                .textFieldStyle(.roundedBorder).autocorrectionDisabled()
+            HStack {
+                TSSegmented(options: [(false, "Solo"), (true, "In Mix")], selection: inMix) { value in
+                    audition.stop(); inMix = value
+                }
+                Text(formatTimecode(state.currentTime, fps: state.project.fps)).font(.caption.monospacedDigit())
+            }
+            Text("Preview the cue alone or with the soundtrack at the playhead. Tap + to place it on a new audio layer.")
+                .font(.caption).foregroundStyle(Theme.textDim)
+            if let layer = state.selectedLayer, layer.isAudioOnly {
+                Button {
+                    audition.stop()
+                    state.panel = .clip
+                } label: {
+                    Label("Edit \(layer.name)", systemImage: "waveform").font(.subheadline)
+                        .lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }.buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func soundRow(_ item: UserLibrary.Item) -> some View {
+        let playing = audition.active == item.id
+        return HStack(spacing: 0) {
+            Button { audition.toggle(item, state: state, inMix: inMix) } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: playing ? "stop.fill" : "play.fill")
+                        .foregroundStyle(playing ? Theme.accentGlow : Theme.text).frame(width: 36)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name).lineLimit(2).font(.subheadline.weight(.medium))
+                        Text(playing ? (audition.loading ? "Preparing…" : "Stop preview") : item.url.pathExtension.uppercased())
+                            .font(.caption2).foregroundStyle(Theme.textDim)
+                    }
+                    Spacer(minLength: 2)
+                }.frame(minHeight: 48).contentShape(Rectangle())
+            }
+            .accessibilityLabel((playing ? "Stop " : "Preview ") + item.name)
+            Button { place(item) } label: {
+                Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel("Place \(item.name) at playhead")
+            Menu {
+                if let layer = state.selectedLayer, layer.isAudioOnly,
+                   let target = MediaReplacement(state, layerID: layer.id) {
+                    Button("Replace \(layer.name)", systemImage: "arrow.triangle.2.circlepath") { place(item, replacing: target) }
+                }
+                Button("Rename", systemImage: "pencil") { audition.stop(); draft = item.name; naming = .item(item) }
+                Button("Move to Folder", systemImage: "folder") { audition.stop(); moving = item }
+                Button(role: .destructive) {
+                    audition.stop()
+                    perform { try UserLibrary.remove(item) }
+                } label: { Label("Remove from Library", systemImage: "trash") }
+            } label: {
+                Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel("Manage \(item.name)")
+        }.buttonStyle(.plain).disabled(adding).glass(radius: 8)
+    }
+
+    private func place(_ item: UserLibrary.Item, replacing target: MediaReplacement? = nil) {
+        guard !adding else { return }
+        audition.stop()
+        adding = true
+        placement = Task {
+            defer { adding = false; placement = nil }
+            do { try await state.placeSound(item, replacing: target) }
+            catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
     }
 
     private func folderRow(_ folder: UserLibrary.Folder) -> some View {
@@ -205,7 +309,7 @@ struct MyLibrarySection: View {
         let name = draft
         perform {
             switch action {
-            case .newFolder: location = try UserLibrary.createFolder(name, parent: location).id
+            case .newFolder: location = try UserLibrary.createFolder(name, parent: location, sounds: sounds).id
             case .folder(let id): try UserLibrary.renameFolder(id, to: name)
             case .item(let item): try UserLibrary.organize(item, name: name, folder: item.folder)
             }
@@ -229,11 +333,11 @@ struct MyLibrarySection: View {
 
     private func importFiles(_ urls: [URL]) {
         guard !importing, !urls.isEmpty else { return }
-        let destination = location
+        let destination = location, importingSounds = sounds
         importing = true
         Task {
             let failed = await Task.detached(priority: .utility) {
-                UserLibrary.importSelection(urls, to: destination)
+                UserLibrary.importSelection(urls, to: destination, sounds: importingSounds)
             }.value
             importing = false
             reload()

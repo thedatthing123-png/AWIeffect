@@ -7,13 +7,23 @@ enum UserLibrary {
         var id = UUID()
         var name: String
         var parent: UUID? = nil
+        /// Absent on original libraries and installed overlay packs.
+        var sounds: Bool? = nil
     }
 
     struct Item: Identifiable, Sendable {
         let url: URL
         let name: String
         let folder: UUID?
+        let sound: Bool
         var id: String { url.lastPathComponent }
+
+        init(url: URL, name: String, folder: UUID?) {
+            self.url = url
+            self.name = name
+            self.folder = folder
+            self.sound = UserLibrary.isSound(url)
+        }
     }
 
     struct Index: Codable, Sendable {
@@ -62,7 +72,7 @@ enum UserLibrary {
             let index = try readIndex(in: root)
             guard fm.fileExists(atPath: root.path) else { return Snapshot() }
             let files = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: .skipsHiddenFiles)
-            let items = files.filter { supported($0) && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }.map { url in
+            let items = files.filter { (supported($0) || isSound($0)) && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }.map { url in
                 let details = index.details[url.lastPathComponent]
                 return Item(url: url, name: details?.name ?? legacyName(url), folder: details?.folder)
             }
@@ -76,7 +86,7 @@ enum UserLibrary {
         let base = url.deletingPathExtension().lastPathComponent
         let parts = base.split(separator: "-", maxSplits: 1)
         if parts.count == 2, parts[0].count == 13, UUID(uuidString: String(parts[1])) != nil {
-            return (isVideo(url) ? "Imported Clip " : "Imported Image ") + parts[1].prefix(4)
+            return (isSound(url) ? "Imported Sound " : isVideo(url) ? "Imported Clip " : "Imported Image ") + parts[1].prefix(4)
         }
         return base
     }
@@ -85,12 +95,16 @@ enum UserLibrary {
         videoExtensions.contains(url.pathExtension.lowercased())
     }
 
+    static func isSound(_ url: URL) -> Bool {
+        UTType(filenameExtension: url.pathExtension.lowercased())?.conforms(to: .audio) == true
+    }
+
     private static func supported(_ url: URL) -> Bool {
         isVideo(url) || UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
     }
 
-    static func createFolder(_ name: String, parent: UUID?, in root: URL = folder) throws -> Folder {
-        let created = Folder(name: try cleanName(name), parent: parent)
+    static func createFolder(_ name: String, parent: UUID?, sounds: Bool = false, in root: URL = folder) throws -> Folder {
+        let created = Folder(name: try cleanName(name), parent: parent, sounds: sounds ? true : nil)
         try update(in: root) { $0.folders.append(created) }
         return created
     }
@@ -133,7 +147,7 @@ enum UserLibrary {
     }
 
     /// Imports a Files selection under the current folder, retaining any selected directory structure.
-    static func importSelection(_ urls: [URL], to target: UUID?) -> Int {
+    static func importSelection(_ urls: [URL], to target: UUID?, sounds: Bool = false, in root: URL = folder) -> Int {
         var failures = 0
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
         func copy(_ url: URL, to destination: UUID?) {
@@ -142,10 +156,10 @@ enum UserLibrary {
                 guard properties.isSymbolicLink != true else { return }
                 if properties.isDirectory == true {
                     let children = try fm.contentsOfDirectory(at: url, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
-                    let group = try createFolder(url.lastPathComponent, parent: destination)
+                    let group = try createFolder(url.lastPathComponent, parent: destination, sounds: sounds, in: root)
                     for child in children { copy(child, to: group.id) }
-                } else if properties.isRegularFile == true, supported(url) {
-                    try save(file: url, to: destination)
+                } else if properties.isRegularFile == true, sounds ? isSound(url) : supported(url) {
+                    try save(file: url, to: destination, in: root)
                 }
             } catch {
                 failures += 1

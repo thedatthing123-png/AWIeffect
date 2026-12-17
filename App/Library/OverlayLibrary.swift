@@ -300,7 +300,7 @@ struct OverlaysPanel: View {
     @ObservedObject var state: EditorState
     var body: some View {
         VStack(spacing: 0) {
-            PanelHeader(state: state, title: "My Overlays", showKeyNav: false)
+            PanelHeader(state: state, title: "My Library", showKeyNav: false)
             ScrollView {
                 MyLibrarySection(state: state).padding(.horizontal, 12).padding(.bottom, 8)
             }
