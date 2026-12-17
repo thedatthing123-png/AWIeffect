@@ -8,8 +8,9 @@ struct RelightDepthSequence {
 
     mutating func normalize(_ values: inout [Float], width: Int) -> Bool {
         guard width > 0, !values.isEmpty, values.count.isMultiple(of: width) else { return false }
-        // Avoid locking a sampling stride to the same columns on narrow or cropped shots.
-        let step = width < 17 ? 1 : (width.isMultiple(of: 17) ? 13 : 17)
+        // Prime steps cover every column when coprime to the crop width. Both
+        // 17 and 13 lock to stripes on a 221 or 442 pixel crop, so check each.
+        let step = width < 17 ? 1 : ([17, 13, 19].first { !width.isMultiple(of: $0) } ?? 1)
         let indices = stride(from: 0, to: values.count, by: step)
         let sorted = indices.compactMap { values[$0].isFinite ? values[$0] : nil }.sorted()
         guard !sorted.isEmpty else { return false }

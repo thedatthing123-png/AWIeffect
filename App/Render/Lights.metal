@@ -93,6 +93,31 @@ kernel void fxGenerateRelief(texture2d<half, access::sample> source [[texture(0)
     result.write(half4(half3(depth), 1), gid);
 }
 
+// A single linear depth fetch has already mixed the two sides of a matte.
+// Near a contour, weight the four source texels *before* interpolating.
+float2 reliefMaskedCenter(texture2d<half, access::sample> map, texture2d<half, access::sample> guide,
+                          float2 uv, float4 guideRect, float2 fallback) {
+    constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
+    const float2 size = float2(map.get_width(), map.get_height());
+    const float2 position = uv * size - 0.5;
+    const float2 f = fract(position);
+    const float2 base = floor(position) + 0.5;
+    float depth = 0.0, coverage = 0.0, low = 1.0, high = 0.0;
+    for (int y = 0; y <= 1; ++y) {
+        for (int x = 0; x <= 1; ++x) {
+            const float2 at = clamp(base + float2(x, y), float2(0.5), size - 0.5) / size;
+            const float alpha = saturate(float(guide.sample(s, guideRect.xy + at * guideRect.zw).a));
+            const float w = (x == 0 ? 1.0 - f.x : f.x) * (y == 0 ? 1.0 - f.y : f.y) * alpha;
+            low = min(low, alpha);
+            high = max(high, alpha);
+            depth += w * float(map.sample(s, at).r);
+            coverage += w;
+        }
+    }
+    const float visible = coverage > 0.001 ? depth / coverage : fallback.x;
+    return float2(mix(fallback.x, visible, smoothstep(0.01, 0.2, high - low)), min(coverage, fallback.y));
+}
+
 // Coverage and chroma protect boundaries. Image luminance never becomes a height signal.
 kernel void fxCleanEstimatedRelief(texture2d<half, access::sample> map [[texture(0)]],
                                     texture2d<half, access::write> output [[texture(1)]],
@@ -105,10 +130,15 @@ kernel void fxCleanEstimatedRelief(texture2d<half, access::sample> map [[texture
     const float2 step = mix(1.0, 2.8, params.b.x) / float2(map.get_width(), map.get_height());
     const float center = float(map.sample(s, uv).r);
     const float4 g = float4(guide.sample(s, params.a.xy + uv * params.a.zw));
+    if (g.a <= 0.001) {
+        output.write(half4(center, 0.0, center, 0.0), gid);
+        return;
+    }
     const float3 raw = g.rgb / max(g.a, 0.001);
     const float2 color = float2(raw.r - raw.g, raw.b - raw.g);
     float sum = center * 2.0;
     float weights = 2.0;
+    float coverageChange = 0.0;
     for (int y = -2; y <= 2; ++y) {
         for (int x = -2; x <= 2; ++x) {
             const int dist = x * x + y * y;
@@ -120,29 +150,62 @@ kernel void fxCleanEstimatedRelief(texture2d<half, access::sample> map [[texture
             const float2 chroma = color - float2(straight.r - straight.g, straight.b - straight.g);
             const float dd = depth - center;
             const float alpha = q.a - g.a;
-            const float weight = exp(-(float(dist) * 0.30 + dd * dd * 96.0 +
-                                      dot(chroma, chroma) * 7.0 + alpha * alpha * 16.0));
+            coverageChange = max(coverageChange, abs(alpha));
+            const float weight = (1.0 - smoothstep(0.0, 0.075, abs(alpha))) *
+                                 exp(-(float(dist) * 0.30 + dd * dd * 96.0 + dot(chroma, chroma) * 7.0));
             sum += weight * depth;
             weights += weight;
         }
     }
     const float result = mix(center, sum / weights, params.b.x);
-    output.write(half4(half3(result), 1), gid);
+    // R remains the depth pass. Store a coverage-weighted copy for derivatives
+    // so bilinear sampling across a matte cannot pull in hidden background Z.
+    float2 tap = float2(result, saturate(g.a));
+    if (coverageChange > 0.01) {
+        tap = reliefMaskedCenter(map, guide, uv, params.a, tap);
+    }
+    output.write(half4(tap.x, tap.x * tap.y, tap.x, tap.y), gid);
 }
 
-float reliefDepth(texture2d<half, access::sample> depth, float2 uv, uint flags, float range) {
-    constexpr sampler sampleMap(coord::normalized, address::clamp_to_edge, filter::linear);
-    const float d = saturate(float(depth.sample(sampleMap, uv).r));
+float reliefValue(float d, uint flags, float range) {
     return saturate(((flags & 1u) != 0 ? 1 - d : d) * range + (1 - range) * 0.5);
+}
+
+// A raw estimated image/movie is opaque. Only the cleanup pass writes a
+// coverage channel. Imported maps and tonal relief keep their red-channel data.
+float2 reliefTap(texture2d<half, access::sample> map, float2 uv, uint flags, float range) {
+    constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
+    const float4 tap = float4(map.sample(s, uv));
+    const float coverage = (flags & 8u) != 0 ? saturate(tap.a) : 1.0;
+    const float depth = coverage < 1.0 && coverage > 0.001 ? tap.g / coverage : tap.r;
+    return float2(reliefValue(saturate(depth), flags, range), coverage);
+}
+
+float reliefDepth(texture2d<half, access::sample> map, float2 uv, uint flags, float range) {
+    return reliefTap(map, uv, flags, range).x;
+}
+
+// Use the visible side of an edge to estimate its tangent. Normalizing by
+// center coverage keeps a translucent layer's slope independent of opacity.
+float reliefDifference(float2 minusTap, float2 center, float2 plusTap) {
+    const float2 coverage = float2(minusTap.y, plusTap.y);
+    if (center.y <= 0.001) return 0.0;
+    if (all(coverage == 1.0)) return plusTap.x - minusTap.x;
+    const float2 weight = smoothstep(float2(0.05), float2(0.95), coverage / max(center.y, 0.001));
+    const float2 difference = float2(center.x - minusTap.x, plusTap.x - center.x);
+    return 2.0 * dot(difference, weight) / max(1.0, weight.x + weight.y);
 }
 
 // Relative inverse-depth maps have arbitrary amplitude. Calibrate their normal slope
 // against the layer size while keeping the actual surface displacement in authored pixels.
-float2 reliefSlope(texture2d<half, access::sample> map, float2 uv, uint flags, float2 layerSize, float height, float4 shape) {
+float2 reliefSlope(texture2d<half, access::sample> map, float2 uv, uint flags, float2 layerSize,
+                   float height, float4 shape, float2 center) {
     const float2 texel = 1.0 / float2(map.get_width(), map.get_height());
     const float2 step = ((flags & 8u) != 0 ? max(texel * 3.0, float2(0.008)) : texel) * (1.0 + shape.z * 4.0);
-    const float dx = reliefDepth(map, uv + float2(step.x, 0), flags, shape.x) - reliefDepth(map, uv - float2(step.x, 0), flags, shape.x);
-    const float dy = reliefDepth(map, uv + float2(0, step.y), flags, shape.x) - reliefDepth(map, uv - float2(0, step.y), flags, shape.x);
+    const float dx = reliefDifference(reliefTap(map, uv - float2(step.x, 0), flags, shape.x), center,
+                                      reliefTap(map, uv + float2(step.x, 0), flags, shape.x));
+    const float dy = reliefDifference(reliefTap(map, uv - float2(0, step.y), flags, shape.x), center,
+                                      reliefTap(map, uv + float2(0, step.y), flags, shape.x));
     const float2 surfaceHeight = (flags & 8u) != 0 ? layerSize * (height / 120.0) : float2(height);
     float2 slope = float2(dx, dy) * surfaceHeight / max(2 * step * layerSize, float2(0.01));
     if ((flags & 8u) != 0) {
@@ -200,7 +263,8 @@ kernel void applyLights(texture2d<half, access::sample> src [[texture(0)]],
                 if ((flags & 2u) != 0) direction.y = -direction.y;
                 appearance = normalize(float3(direction.xy * lp.surface.y * edge, max(0.05, direction.z))) * 0.5 + 0.5;
             } else if (hasDepthMap) {
-                const float2 slope = reliefSlope(depthMap, uv, flags, mapSize, lp.surface.x, lp.reliefShape) * lp.surface.y * edge;
+                const float2 center = reliefTap(depthMap, uv, flags, lp.reliefShape.x);
+                const float2 slope = reliefSlope(depthMap, uv, flags, mapSize, lp.surface.x, lp.reliefShape, center) * lp.surface.y * edge;
                 appearance = normalize(float3(-slope.x, slope.y, 1)) * 0.5 + 0.5;
             } else {
                 appearance = float3(0.5, 0.5, 1);
@@ -215,8 +279,10 @@ kernel void applyLights(texture2d<half, access::sample> src [[texture(0)]],
         return;
     }
     float height = 0;
+    float2 centerDepth = float2(0.5, 1.0);
     if (hasDepth) {
-        height = (reliefDepth(depthMap, uv, flags, lp.reliefShape.x) - 0.5) * lp.surface.x;
+        centerDepth = reliefTap(depthMap, uv, flags, lp.reliefShape.x);
+        height = (centerDepth.x - 0.5) * lp.surface.x;
         P += faceNormal * height;
     }
     if (hasNormal) {
@@ -225,7 +291,7 @@ kernel void applyLights(texture2d<half, access::sample> src [[texture(0)]],
         N = normalize(faceNormal * max(0.05, direction.z) + (direction.x * tangent + y * down) * lp.surface.y * edge);
         if (lp.surface.y == 0) N = faceNormal;
     } else if (hasDepth) {
-        const float2 slope = reliefSlope(depthMap, uv, flags, mapSize, lp.surface.x, lp.reliefShape);
+        const float2 slope = reliefSlope(depthMap, uv, flags, mapSize, lp.surface.x, lp.reliefShape, centerDepth);
         N = normalize(faceNormal - (slope.x * tangent + slope.y * down) * lp.surface.y * edge);
     }
     float3 V = normalize(lp.camPos.xyz - P);

@@ -27,6 +27,26 @@ final class RelightStudioTests: XCTestCase {
         XCTAssertLessThan(energy, 0.10, "Unfiltered stationary-pixel energy is 0.19")
     }
 
+    func testCroppedDepthVideoDoesNotPulseAsACombMovesOnePixel() {
+        for width in [221, 442] {
+            var sequence = RelightDepthSequence()
+            for frame in 0..<6 {
+                let stripe = frame % 2
+                // The stationary ramp should survive even if the depth estimator
+                // returns a narrow moving foreground strand every 13 columns.
+                let row: [Float] = (0..<width).map { x in
+                    let column = x % 13
+                    return column == stripe ? 1 : Float(max(0, column - 1)) / 11
+                }
+                var depth = Array(repeating: row, count: 48).flatMap { $0 }
+                XCTAssertTrue(sequence.normalize(&depth, width: width))
+                XCTAssertEqual(depth[6], Float(5) / 11, accuracy: 0.0001)
+                XCTAssertEqual(depth[1 - stripe], 0, accuracy: 0.0001)
+                XCTAssertEqual(depth[stripe], 1, accuracy: 0.0001)
+            }
+        }
+    }
+
     func testEstimatedDepthResetsOnCutAndRejectsInvalidSamples() {
         var sequence = RelightDepthSequence()
         var ramp: [Float] = (0..<1024).map { Float($0 % 32) / 31 }
@@ -141,7 +161,7 @@ final class RelightStudioTests: XCTestCase {
         XCTAssertEqual(editor.projectComparingRelight(project), project)
     }
 
-    private func fixture(in folder: URL) throws -> Project {
+    private func fixture(in folder: URL, comb: Bool = false) throws -> Project {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         func write(_ name: String, pixel: (Double, Double) -> SIMD3<Double>) throws {
             var data: [UInt8] = []
@@ -182,6 +202,17 @@ final class RelightStudioTests: XCTestCase {
         try write("alpha.png") { x, y in SIMD3(repeating: min(1, field(x, y) * 55)) }
         try write("depth.png") { x, y in SIMD3(repeating: field(x, y)) }
         try write("stepped.png") { x, _ in SIMD3(repeating: floor(x * 18) / 18) }
+        if comb {
+            // Eight narrow teeth, with a real slope across each visible surface.
+            // Only the depth behind the transparent gaps changes between maps.
+            func tooth(_ x: Double) -> Bool { (4..<16).contains(Int(x * Double(width)) % 20) }
+            try write("comb-alpha.png") { x, _ in SIMD3(repeating: tooth(x) ? 1 : 0) }
+            for (name, background) in [("comb-far.png", 0.0), ("comb-near.png", 1.0)] {
+                try write(name) { x, y in
+                    SIMD3(repeating: tooth(x) ? 0.25 + 0.32 * x + 0.16 * y : background)
+                }
+            }
+        }
         try write("normal.png") { x, y in
             let d = 0.004
             let nx = (field(x - d, y) - field(x + d, y)) * 35
@@ -275,6 +306,58 @@ final class RelightStudioTests: XCTestCase {
         XCTAssertNil(editor.project.layers[2].relight?.preview)
         let roundTrip = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(scene))
         XCTAssertEqual(roundTrip.layers[2].relight, scene.layers[2].relight)
+    }
+
+    @MainActor func testEstimatedNormalsIgnoreDepthBehindMatteTeethWithoutFlatteningTheirFaces() throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("Metal unavailable") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var scene = try fixture(in: root, comb: true)
+        var surface = try XCTUnwrap(scene.layers[2].relight)
+        surface.maps[.alpha] = RelightMedia(file: "comb-alpha.png", name: "Matte", isVideo: false)
+        surface.maps[.normal] = nil
+        surface.depth = 45
+        surface.depthCleanup = 0.72
+        surface.reliefSoftness = 0.5
+        surface.reliefShadows = false
+        func render(_ map: String, preview: RelightPreview?, strength: Double) throws -> [UInt8] {
+            surface.maps[.depth] = RelightMedia(file: map, name: "Depth", isVideo: false, estimatedDepth: true)
+            surface.preview = preview
+            surface.normalStrength = strength
+            scene.layers[2].relight = surface
+            return try XCTUnwrap(renderer.renderPixels(project: scene, time: 0, preserveAlpha: true,
+                                                        mediaURL: { root.appendingPathComponent($0) })).rgba
+        }
+        let far = try render("comb-far.png", preview: .normals, strength: 180)
+        let near = try render("comb-near.png", preview: .normals, strength: 180)
+        let flat = try render("comb-far.png", preview: .normals, strength: 0)
+        let litFar = try render("comb-far.png", preview: nil, strength: 180)
+        let litNear = try render("comb-near.png", preview: nil, strength: 180)
+        XCTAssertTrue(stride(from: 3, to: far.count, by: 4).allSatisfy {
+            far[$0] == near[$0] && far[$0] == flat[$0] && far[$0] == litFar[$0] && far[$0] == litNear[$0]
+        })
+        var noise = 0, lightNoise = 0, relief = 0, count = 0
+        for y in stride(from: 40, through: 100, by: 10) {
+            for tooth in 0..<8 {
+                let start = (y * scene.width + 20 + tooth * 20) * 4
+                XCTAssertEqual(far[start + 3], 0)
+                // Check both subpixel edge taps and interiors. The derivative
+                // reaches 4.5 source pixels each way, across the gap.
+                for x in 4..<16 {
+                    let i = start + x * 4
+                    XCTAssertGreaterThan(far[i + 3], 245)
+                    for channel in i..<(i + 3) {
+                        noise += abs(Int(far[channel]) - Int(near[channel]))
+                        lightNoise += abs(Int(litFar[channel]) - Int(litNear[channel]))
+                    }
+                    relief += abs(Int(far[i]) - Int(flat[i]))
+                    count += 1
+                }
+            }
+        }
+        XCTAssertLessThan(noise, count * 6, "Hidden depth must not emboss a matte comb in the normals preview")
+        XCTAssertLessThan(lightNoise, count * 8, "The light must see the same protected slopes as the preview")
+        XCTAssertGreaterThan(relief, count * 6, "A one-sided gradient should retain the visible X slope")
     }
 
     @MainActor func testEstimatedDepthChangesLightWrapAtSameLightPosition() throws {
