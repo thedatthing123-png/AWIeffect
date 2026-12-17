@@ -347,7 +347,29 @@ final class RenderPreviewTests: XCTestCase {
         XCTAssertEqual(budgets.last, 2 * stride)
         XCTAssertEqual(restarted, IndexSet(integer: 1))
         XCTAssertEqual(cache.frames, IndexSet(0..<2))
+        // Explicit teardown is a pause, not invalidation of live playback.
+        // Discarding a live run reports a viewport failure after ready.
+        cache.stop()
         cache.discard()
+    }
+
+    @MainActor func testDiscardingActivePlaybackReportsViewportAfterReadyOnce() async throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("Metal unavailable") }
+        let p = Project.new(name: "Active discard", width: 64, height: 64, fps: 24, duration: 1)
+        let cache = RenderPreviewCache(key: key(p, range: 0..<2), renderer: renderer)
+        let run = RenderPreviewRun()
+        let ready = expectation(description: "Ready to play")
+        let failed = expectation(description: "Playback invalidated")
+        run.ready = { ready.fulfill() }
+        run.failed = { reason in XCTAssertEqual(reason, .viewport); failed.fulfill() }
+        cache.prepare(run, project: p, mediaURL: { URL(fileURLWithPath: $0) })
+        await fulfillment(of: [ready], timeout: 30)
+        cache.discard()
+        cache.discard()
+        await fulfillment(of: [failed], timeout: 5)
+        XCTAssertTrue(run.cancelled)
+        XCTAssertTrue(cache.frames.isEmpty)
+        XCTAssertTrue(cache.residentFrames.isEmpty)
     }
 
     @MainActor func testPausedSeeksKeepOnlyLatestTextureAndInvalidationCancelsQueuedReads() async throws {
