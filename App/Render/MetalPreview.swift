@@ -53,6 +53,49 @@ final class PreviewCacheMonitor: ObservableObject {
     }
 }
 
+/// Shared by frames of the same scene and viewport, including different playhead times.
+/// Only the coordinator replaces this object. Workers read their captured lifetime.
+final class PreviewLifetime: @unchecked Sendable {
+    private let lock = NSLock()
+    private var active = true
+
+    var isCurrent: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return active
+    }
+
+    func invalidate() {
+        lock.lock()
+        active = false
+        lock.unlock()
+    }
+
+    /// Never hold the lock during a potentially long composition.
+    func encodeIfCurrent(_ encode: () -> Void) -> Bool {
+        guard isCurrent else { return false }
+        encode()
+        return isCurrent
+    }
+
+    /// Serialize just the decision to enqueue presentation with viewport changes.
+    func presentIfCurrent(_ present: () -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        if active { present() }
+    }
+
+    /// Even an abandoned frame may already own GPU work and completion callbacks.
+    /// Keep the two rotating scratch slots in submission order, including empty buffers.
+    static func drain(_ buffer: MTLCommandBuffer, slot: DispatchSemaphore, completion: @escaping () -> Void) {
+        buffer.addCompletedHandler { _ in
+            slot.signal()
+            completion()
+        }
+        buffer.commit()
+    }
+}
+
 /// Live Metal preview of the composition. Renders at a proxy resolution matched to the on-screen size.
 struct MetalPreview: UIViewRepresentable {
     let project: Project
@@ -61,6 +104,7 @@ struct MetalPreview: UIViewRepresentable {
     /// Editor-owned revision avoids deep comparison of every layer on each playback tick.
     var contentRevision: UInt64? = nil
     var isFreeView = false
+    var isOrbitView = false
     let mediaURL: (String) -> URL
     var viewZoom: CGFloat = 1
     var viewPan: CGSize = .zero
@@ -99,7 +143,8 @@ struct MetalPreview: UIViewRepresentable {
 
     func updateUIView(_ v: MTKView, context: Context) {
         let coordinator = context.coordinator
-        coordinator.updateProject(project, redrawToken: redrawToken, contentRevision: contentRevision, isFreeView: isFreeView)
+        coordinator.updateProject(project, redrawToken: redrawToken, contentRevision: contentRevision,
+                                  isFreeView: isFreeView, isOrbitView: isOrbitView)
         coordinator.mediaURL = mediaURL
         coordinator.setSuspended(suspended)
         coordinator.configureRenderPreview(area: renderArea, clearID: clearID, run: previewRun)
@@ -125,6 +170,7 @@ struct MetalPreview: UIViewRepresentable {
         private var lastRedrawToken: Int?
         private var lastContentRevision: UInt64?
         private var lastFreeView = false
+        private var lastOrbitView = false
         private var displayedRevision: Int?
         private var allowsLookahead = false
         private var memoryObserver: NSObjectProtocol?
@@ -187,7 +233,8 @@ struct MetalPreview: UIViewRepresentable {
             rendition = nil
         }
 
-        func updateProject(_ next: Project, redrawToken: Int, contentRevision: UInt64? = nil, isFreeView: Bool = false) {
+        func updateProject(_ next: Project, redrawToken: Int, contentRevision: UInt64? = nil,
+                           isFreeView: Bool = false, isOrbitView: Bool = false) {
             let changed:Bool
             if let contentRevision {
                 changed = project?.id != next.id || lastContentRevision != contentRevision || lastRedrawToken != redrawToken
@@ -195,7 +242,11 @@ struct MetalPreview: UIViewRepresentable {
                 // Derived camera/cutout/mesh views without a revision keep the safe comparison.
                 changed = project != next || lastRedrawToken != redrawToken || lastContentRevision != nil
             }
-            if changed || lastFreeView != isFreeView {
+            // Invalidate the cache on every edit, but keep presenting while a gesture
+            // continuously changes the scene or the pan/zoom between GPU completions.
+            let switchedView = lastOrbitView != isOrbitView || (!isOrbitView && lastFreeView != isFreeView)
+            if switchedView || project?.id != next.id { invalidateLiveFrames() }
+            if changed || switchedView {
                 renderRevision += 1
                 capacity = nil
                 proxyFrame = nil
@@ -210,6 +261,7 @@ struct MetalPreview: UIViewRepresentable {
             lastRedrawToken = redrawToken
             lastContentRevision = contentRevision
             lastFreeView = isFreeView
+            lastOrbitView = isOrbitView
         }
         static func canPrerender(_ project: Project) -> Bool {
             guard (1...12).contains(project.layers.count) else { return false }
@@ -270,6 +322,14 @@ struct MetalPreview: UIViewRepresentable {
         var cacheEnabled = true
         private var suspended = false
         private var requestGeneration: UInt64 = 0
+        private(set) var liveLifetime = PreviewLifetime()
+        private var lastDrawableSize: CGSize?
+
+        private func invalidateLiveFrames() {
+            liveLifetime.invalidate()
+            liveLifetime = PreviewLifetime()
+        }
+
         /// The preview retains two scratch sets, matching its maximum number of frames in flight.
         private var pools: [TexturePool] = []
         private func preparePools(_ renderer: Renderer) {
@@ -308,6 +368,7 @@ struct MetalPreview: UIViewRepresentable {
                                                                       object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
                 self.rendition?.memoryWarning()
+                self.invalidateLiveFrames()
                 self.releasePreviewResources(keepDisk: true)
                 self.suppressFullUntil = ProcessInfo.processInfo.systemUptime + 10
                 self.quality = min(self.quality, 0.5)
@@ -315,14 +376,22 @@ struct MetalPreview: UIViewRepresentable {
         }
 
         deinit {
+            liveLifetime.invalidate()
             if let memoryObserver { NotificationCenter.default.removeObserver(memoryObserver) }
         }
 
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+            updateDrawableSize(size)
+            view.setNeedsDisplay()
+        }
+
+        func updateDrawableSize(_ size: CGSize) {
+            guard lastDrawableSize != size else { return }
+            if lastDrawableSize != nil { invalidateLiveFrames() }
+            lastDrawableSize = size
             capacity = nil
             if let rendition, rendition.key.viewport != size { discardRendition() }
             cancelDeferredRendering()
-            view.setNeedsDisplay()
         }
 
         func setSuspended(_ value: Bool) {
@@ -332,6 +401,7 @@ struct MetalPreview: UIViewRepresentable {
             if value {
                 measureID = nil
                 measurementChecked = false
+                invalidateLiveFrames()
                 releasePreviewResources()
             }
         }
@@ -460,6 +530,7 @@ struct MetalPreview: UIViewRepresentable {
             prerenderPool = pool
             prerenderInFlight = true
             let frameIndex = index
+            let lifetime = liveLifetime
             buffer.addCompletedHandler { [weak self] buffer in
                 // A command buffer can succeed even if a source pass had to
                 // fall back or an intermediate texture failed to allocate.
@@ -473,7 +544,7 @@ struct MetalPreview: UIViewRepresentable {
                         self.pendingRedraw = false
                         self.previewView?.setNeedsDisplay()
                     }
-                    guard completed, self.requestGeneration == generation else { return }
+                    guard completed, lifetime.isCurrent, self.requestGeneration == generation else { return }
                     self.remember(texture, frame: frameIndex)
                     self.enqueuePrerender(from: frameIndex + 1, through: last, size: size, scale: scale,
                                           generation: generation, delay: 0.012)
@@ -481,8 +552,12 @@ struct MetalPreview: UIViewRepresentable {
             }
             Renderer.submitPreview {
                 pool.recycle()
-                renderer.encode(project: project, time: Double(frameIndex) / max(project.fps, 1), renderScale: scale,
-                                into: texture, commandBuffer: buffer, pool: pool, mediaURL: mediaURL, previewSamples: 12)
+                _ = lifetime.encodeIfCurrent {
+                    let mark = pool.beginEncodingScope()
+                    defer { pool.endEncodingScope(mark) }
+                    renderer.encode(project: project, time: Double(frameIndex) / max(project.fps, 1), renderScale: scale,
+                                    into: texture, commandBuffer: buffer, pool: pool, mediaURL: mediaURL, previewSamples: 12)
+                }
                 buffer.commit()
             }
         }
@@ -493,6 +568,7 @@ struct MetalPreview: UIViewRepresentable {
             guard !suspended, let r = Renderer.shared, let project, let mediaURL else { return }
             previewView = view
             let ds = view.drawableSize
+            updateDrawableSize(ds)
             guard project.width > 0, project.height > 0, ds.width > 0, ds.height > 0 else { return }
             guard ds.width.isFinite, ds.height.isFinite, viewZoom.isFinite, viewZoom > 0,
                   viewPan.width.isFinite, viewPan.height.isFinite, time.isFinite,
@@ -621,6 +697,8 @@ struct MetalPreview: UIViewRepresentable {
                 if let openingID { CrashReporter.editorStage("Queued first preview composition", projectID: openingID) }
                 compositePass = {
                     pool.recycle()
+                    let mark = pool.beginEncodingScope()
+                    defer { pool.endEncodingScope(mark) }
                     r.encode(project: project, time: frameTime, renderScale: scale, into: target, commandBuffer: cb,
                              pool: pool, mediaURL: mediaURL, previewSamples: previewSamples)
                     if pool.allocationFailed { return "Could not allocate preview textures" }
@@ -637,18 +715,28 @@ struct MetalPreview: UIViewRepresentable {
             if playing { prerenderWork?.cancel() }
             guard let texture = shown else { sem.signal(); return }
             #if !targetEnvironment(simulator)
-            if playing, let token = measureID {
-                let fromCache = !rendered
-                AWIObservePresentation(drawable) { time in
-                    PlaybackMeasurement.shared.record(token,frame:frameIdx,time:time,fromCache:fromCache)
-                }
-            }
+            let playbackToken = playing ? measureID : nil
             #endif
+            let lifetime = liveLifetime
             if let openingID { CrashReporter.editorStage("Queued first preview presentation", projectID: openingID) }
             // The worker owns encoding and submission order. The UI only hands it a bounded snapshot.
             Renderer.submitPreview { [weak self, weak view, compositePass, rendered, cacheCandidate] in
+                func discardFrame() {
+                    PreviewLifetime.drain(cb, slot: sem) { [weak self, weak view] in
+                        DispatchQueue.main.async {
+                            guard let self, self.pendingRedraw, !self.suspended else { return }
+                            self.pendingRedraw = false
+                            view?.setNeedsDisplay()
+                        }
+                    }
+                }
                 let cpuStarted = ProcessInfo.processInfo.systemUptime
-                let encodingFailure = compositePass?()
+                var failure: String?
+                guard lifetime.encodeIfCurrent({ failure = compositePass?() }) else {
+                    discardFrame()
+                    return
+                }
+                let encodingFailure = failure
                 let cpuTime = ProcessInfo.processInfo.systemUptime - cpuStarted
                 let pass = MTLRenderPassDescriptor()
                 pass.colorAttachments[0].texture = drawable.texture
@@ -656,15 +744,7 @@ struct MetalPreview: UIViewRepresentable {
                 pass.colorAttachments[0].storeAction = .store
                 pass.colorAttachments[0].clearColor = clearColor
                 guard let encoder = cb.makeRenderCommandEncoder(descriptor: pass) else {
-                    cb.addCompletedHandler { _ in
-                        sem.signal()
-                        DispatchQueue.main.async {
-                            guard let self, self.pendingRedraw, !self.suspended else { return }
-                            self.pendingRedraw = false
-                            view?.setNeedsDisplay()
-                        }
-                    }
-                    cb.commit()
+                    discardFrame()
                     return
                 }
                 encoder.setViewport(MTLViewport(originX: Double(fit.minX), originY: Double(fit.minY),
@@ -680,6 +760,8 @@ struct MetalPreview: UIViewRepresentable {
                     let frameCost=max(gpu,cpuTime)
                     DispatchQueue.main.async {
                         guard let self, !self.suspended else { return }
+                        if self.pendingRedraw { self.pendingRedraw = false; view?.setNeedsDisplay() }
+                        guard lifetime.isCurrent else { return }
                         if let openingID, self.startupProjectID == openingID {
                             if completed {
                                 CrashReporter.editorFirstFrame(projectID: openingID)
@@ -710,7 +792,6 @@ struct MetalPreview: UIViewRepresentable {
                             if self.heavyRun >= 3 || frameCost > 0.05 { self.quality = max(floor, self.quality * (frameCost > 0.04 ? 0.7 : 0.85)); self.heavyRun = 0 }
                             else if self.lightRun >= 12 && !playing && self.cacheEnabled { self.quality = min(1, self.quality * 1.15); self.lightRun = 0 }
                         }
-                        if self.pendingRedraw { self.pendingRedraw = false; view?.setNeedsDisplay() }
                         // Settle: when nothing changes for a moment, show this frame at full quality.
                         if rendered && !full && !playing && self.cacheEnabled && self.requestGeneration == generation
                             && ProcessInfo.processInfo.systemUptime >= self.suppressFullUntil {
@@ -725,7 +806,16 @@ struct MetalPreview: UIViewRepresentable {
                         }
                     }
                 }
-                cb.present(drawable)
+                lifetime.presentIfCurrent {
+                    #if !targetEnvironment(simulator)
+                    if let token = playbackToken {
+                        AWIObservePresentation(drawable) { time in
+                            PlaybackMeasurement.shared.record(token, frame: frameIdx, time: time, fromCache: !rendered)
+                        }
+                    }
+                    #endif
+                    cb.present(drawable)
+                }
                 cb.commit()
             }
         }

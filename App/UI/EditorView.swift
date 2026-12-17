@@ -621,7 +621,7 @@ struct EditorView: View {
                                  time: t, redrawToken: state.redrawToken,
                                  contentRevision: !orbiting && state.cutoutPreview == nil && state.cutoutPeekOriginal == nil && state.rigRestArtworkID == nil && state.relightComparisonLayer == nil && state.relightPreview == nil
                                     ? state.geometryRevision &+ state.live.revision : nil,
-                                 isFreeView: !state.cameraView, mediaURL: { mediaFolder.appendingPathComponent($0) },
+                                 isFreeView: !state.cameraView, isOrbitView: orbiting, mediaURL: { mediaFolder.appendingPathComponent($0) },
                                  viewZoom: state.canvasMode == .comp ? viewZoom : 1, viewPan: state.canvasMode == .comp ? viewPan : .zero,
                                  qualityCap: state.previewQuality.rawValue, isPlaying: state.isPlaying,
                                  // No RAM-cache writes mid-gesture: every frame changes, caching only churned memory.
