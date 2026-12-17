@@ -1,6 +1,6 @@
 # Guided Box photo benchmark
 
-Run `python3 scripts/prepare_prompt_benchmark.py` before XcodeGen on a clean checkout. The standard-library script fetches about 6.21 MB, checks the SHA-256 digests, retries failed requests up to three times and writes about 2.50 MB to `Tests/Fixtures/PromptBenchmark`. Use `--check` to verify downloads in memory without writing files. Keep this folder in the test target only, as a folder reference named `PromptBenchmark`. The app target needs the models from `scripts/prepare_mobile_subject.py`.
+Run `python3 scripts/prepare_prompt_benchmark.py` before XcodeGen on a clean checkout. The standard-library script fetches about 32 MB for both tests, checks the SHA-256 digests, retries failed requests up to three times and writes about 29 MB to `Tests/Fixtures/PromptBenchmark`. Use `--check` to verify downloads in memory without writing files. Keep this folder in the test target only, as a folder reference named `PromptBenchmark`. The app target needs the models from `scripts/prepare_mobile_subject.py`.
 
 Run `-only-testing:AWIeffectTests/PromptBenchmarkTests/testGuidedBoxOnHeldOutPhotos` on the iOS simulator. The test logs a JSON line prefixed with `PROMPT_BENCHMARK` and saves the same report to `/tmp/awi-authoring/prompt-benchmark/metrics.json` before applying the quality checks. Archive the report without the photos. Missing fixtures, missing models and inference errors fail the test. A prompt conflict counts as a zero-IoU result.
 
@@ -47,3 +47,28 @@ The [MobileSAM project](https://github.com/ChaoningZhang/MobileSAM) provides the
 | Corrected subset | 3 | 0.7176 | 0.3243 | 2 |
 
 Compare corrections against their own hard prompts. Polar bear gained 0.0065 and bus gained 0.0727, while elephant lost 0.0572. The average gain was only 0.0073. The hardest misses were aircraft at 0.0792, guitar at 0.1138 and bus at 0.3125. Keep the original candidate available. During the model pass inspect these failures and rescore on fresh scenes before changing defaults. The corrected subset and whole hard group have different denominators.
+
+## Choosing between masks
+
+Choose **Object / Figure** or **Anime / Drawn**, draw a Guided Box and select **Part · SAM**. Place a positive tap and preview. If several different answers survive the taps and clipping, use **Mask 1**, **Mask 2** or **Mask 3**. Each one previews against the same frame. Discard leaves the saved matte alone. Apply commits the current mask. For a separate still, use **Copy Preview to Art Studio** before applying. On video, Track Part compares the chosen silhouette to the predictions on each new frame. A mask number has meaning only on the frame being viewed.
+
+The preview retains one 3 × 256 × 256 float array and reconstructs one chosen full-size mask at a time. Alternative order follows the original model score. At a maximum 192 × 192 sample grid, a difference of at most 1% of the union after bounds clipping counts as a duplicate. Tracking samples a separate 48 × 48 box-relative grid and keeps both post-refinement overlap checks. See [Part tracking](PART_TRACKING.md) for scene changes and its limitations.
+
+## Candidate training and holdout
+
+The additional [photo manifest](../scripts/prompt_calibration.json) freezes 60 training photos and 24 held-out photos for this ranker, separate from the original eight audit images. Each additional photo has a distinct credited author. This is a split of Open Images validation data for a local experiment. The photo IDs are independent across this model's partitions. Earlier unrelated experiments also used Open Images. Photographs and source credits come from the [validation metadata](https://storage.googleapis.com/openimages/2018_04/validation/validation-images-with-rotation.csv). The recorded license is CC BY 2.0 for photos and CC BY 4.0 for [annotations](https://storage.googleapis.com/openimages/web/factsfigures_v7.html). The repository stores coordinates, credits and digests. The files prepared for the simulator are test resources only.
+
+The comparison fits differences of IoU within a prompt, with ridge regularization toward MobileSAM's existing score. Inputs cover confidence, stability, box extent and coverage, mask density and boundary fraction. A change needs at least 0.03 predicted improvement. All prompts from one photograph remain together in five-fold validation. The eight original cases retain their independent full-size Core ML benchmark. Candidate comparisons below use a long side of 256 pixels.
+
+Run the ONNX comparison with the dependencies in [Part edges](PART_EDGES.md) on one CPU thread. To compare the actual bundled decoder, use the simulator report from PromptBenchmarkTests instead.
+
+    python -B scripts/collect_part_choices.py | python -B scripts/train_part_choices.py
+    python -B scripts/train_part_choices.py < candidates.json
+
+| ONNX comparison | Prompts | Default mean IoU | Fitted mean IoU | Best available given ground truth |
+| --- | ---: | ---: | ---: | ---: |
+| Training, out of fold | 133 | 0.8451 | 0.8426 | 0.8830 |
+| Held out | 60 | 0.7685 | 0.7354 | 0.8097 |
+| Original audit | 19 | 0.7524 | 0.7524 | 0.8483 |
+
+The fit improved one held-out selection and worsened six, including two that started above 0.90. **Rejected for automatic use.** On 13 held-out prompts a different raw candidate had at least 0.05 higher IoU. This represents an opportunity for manual comparison, not guaranteed user improvement. The upper bound uses annotations unavailable to the editor. No trained ranker weights ship in the app.

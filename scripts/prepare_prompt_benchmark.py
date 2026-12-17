@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import struct
+import sys
 import time
 import urllib.request
 from zipfile import ZipFile
@@ -96,7 +97,7 @@ def fetch(url, digest, limit):
         except (http.client.HTTPException, OSError, ValueError) as exc:
             if attempt == 3:
                 raise
-            print(f"Retrying {url} after {exc}", flush=True)
+            print(f"Retrying {url} after {exc}", file=sys.stderr, flush=True)
             time.sleep(2 ** attempt)
 
 
