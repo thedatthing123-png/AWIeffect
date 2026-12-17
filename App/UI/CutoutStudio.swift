@@ -65,6 +65,9 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
     @Published private(set) var guidePreview: MatteFrame?
     @Published private(set) var retargeting = false
     private var partPredictor: MobileSubjectPredictor?
+    private var partChoices: MobileSubjectPredictor.Choices?
+    @Published private(set) var selectedPartChoice = 0
+    var partChoiceCount: Int { partChoices?.order.count ?? 0 }
     private var guideBeforeRetarget: CutoutGuide?
     private var excludingBeforeRetarget = false
     @Published var excluding = false
@@ -376,6 +379,8 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
 
     func clearGuidePreview() {
         if guidePreview != nil, state.cutoutPreview?.layer == layer.id { state.cutoutPreview = nil }
+        partChoices = nil
+        selectedPartChoice = 0
         guidePreview = nil
     }
 
@@ -521,7 +526,14 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         }
     }
 
-    private func previewPart(_ guide: CutoutGuide) {
+    func comparePart(_ index: Int) {
+        guard tool == .guide, guidePreview != nil, let guide, guide.partSelection == true,
+              let choices = partChoices, choices.guide == guide, choices.order.indices.contains(index),
+              selectedPartChoice != index, !frameLoading, loadedFrame == frame, !state.isPlaying else { return }
+        previewPart(guide, cached: choices, index: index)
+    }
+
+    private func previewPart(_ guide: CutoutGuide, cached: MobileSubjectPredictor.Choices? = nil, index: Int = 0) {
         guard active, autoTask == nil, let cg = pictureCG else { return }
         guard guide.marks.contains(where: { !$0.exclude }) else {
             state.recoveryNotice = "Add a + tap inside the part you want to keep."
@@ -534,7 +546,15 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         autoProgress = 0
         autoTask = Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                var matte = try engine.predict(cg, guide: guide)
+                let choices: MobileSubjectPredictor.Choices
+                if let cached {
+                    choices = cached
+                } else {
+                    let (logits, scores) = try engine.decode(cg, guide: guide)
+                    choices = try MobileSubjectPredictor.Choices(logits: logits, scores: scores, guide: guide,
+                                                                 width: cg.width, height: cg.height).distinct()
+                }
+                var matte = try choices.matte(at: index)
                 if edges != .original {
                     matte.bytes = IllustrationEdgeModel.refine(matte.bytes, image: cg, width: matte.width,
                                                                 height: matte.height, preserveSoft: edges == .soft)
@@ -547,6 +567,8 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
                     self.autoProgress = nil
                     self.autoTask = nil
                     guard self.guide == guide, self.tool == .guide, !self.state.isPlaying else { return }
+                    self.partChoices = choices.order.count > 1 ? choices : nil
+                    self.selectedPartChoice = index
                     self.guidePreview = draft
                     self.showDraft(draft)
                 }
@@ -575,6 +597,67 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         guard tool == .guide, autoProgress == nil, let guide, let guidePreview,
               loadedFrame == frame, !state.isPlaying else { return }
         store(guidePreview, label: "Guided Cutout Frame", prompts: guide)
+    }
+
+    var canCopyArtwork: Bool {
+        guard active, !state.isPlaying, !frameLoading, autoProgress == nil, !retargeting,
+              state.cutoutPeekOriginal == nil, let source = state.selectedLayer,
+              source.isActive(at: state.currentTime) else { return false }
+        if isVideo, MatteTiming.index(source.sourceTime(at: state.currentTime), fps: rate) != frame { return false }
+        if tool == .guide, guidePreview != nil { return loadedFrame == frame }
+        // A transient brush drag or unapplied tap edit is not the saved matte.
+        return state.cutoutPreview == nil && source.cutout != nil && bakedFrames.contains(frame) &&
+            (tool != .guide || guide == settings.guides?[String(frame)])
+    }
+
+    /// Capture a transparent still, including the current guided preview if present.
+    /// The independent session cannot reopen an older redraw draft or write back to the source.
+    func artworkCopy() async -> DrawLauncher.Session? {
+        guard canCopyArtwork, let source = state.selectedLayer, let renderer = Renderer.shared,
+              let index = state.selectedIndex else { return nil }
+        let time = state.currentTime, revision = state.geometryRevision, f = frame
+        let preview = guidePreview, saved = path(f), config = settings
+        let folder = saved.deletingLastPathComponent()
+        let project = state.project
+        let w = project.width, h = project.height
+        guard w > 0, h > 0, max(w, h) <= 8192, w * h <= 12_000_000 else {
+            state.recoveryNotice = "Use a canvas up to 12 MP and 8192 pixels per side for an Art Studio copy."
+            return nil
+        }
+        let pixels = await Task.detached(priority: .userInitiated) { () -> [UInt8]? in
+            guard let mask = preview ?? CutoutBake.load(saved) else { return nil }
+            var solo = project, cutout = config
+            cutout.draft = CutoutDraft(frame: f, matte: mask)
+            solo.layers[index].cutout = cutout
+            solo.background = RGBA(0, 0, 0, 0)
+            // Solo the whole path through nested groups. The renderer still needs
+            // the original hierarchy, masks and other layer inputs for placement.
+            var path = Set([source.id])
+            var group = source.groupID
+            while let id = group, path.insert(id).inserted {
+                group = solo.layers.first(where: { $0.id == id })?.groupID
+            }
+            for i in solo.layers.indices {
+                let layer = solo.layers[i]
+                solo.layers[i].isSolo = path.contains(layer.id)
+                // The new 2D artwork will pass through this camera on the timeline.
+                if layer.camera?.affects2D == true { solo.layers[i].isVisible = false }
+            }
+            guard let image = renderer.renderInspectorImage(project: solo, time: time, renderScale: 1,
+                         mediaURL: { folder.appendingPathComponent($0) })?.cgImage else { return nil }
+            let bytes = CutoutBake.pixels(of: image, width: w, height: h)
+            guard stride(from: 3, to: bytes.count, by: 4).contains(where: { bytes[$0] > 0 }) else { return nil }
+            return bytes
+        }.value
+        guard !Task.isCancelled, canCopyArtwork, frame == f, state.currentTime == time,
+              state.geometryRevision == revision, guidePreview == preview, settings == config else { return nil }
+        guard let pixels, let engine = DrawEngine(width: w, height: h), let art = engine.activeLayer else {
+            state.recoveryNotice = "Couldn’t copy visible cutout pixels. Check the saved mask and source frame."
+            return nil
+        }
+        art.name = source.name + " · Cutout"
+        engine.setBytes(pixels, of: art)
+        return DrawLauncher.Session(engine: engine, layerID: nil)
     }
 
     func runAuto(box: CGRect, prompts: CutoutGuide? = nil) {

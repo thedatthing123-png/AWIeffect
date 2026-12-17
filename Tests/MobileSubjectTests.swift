@@ -46,6 +46,28 @@ final class MobileSubjectTests: XCTestCase {
         XCTAssertEqual(placed.filter { $0 > 127 }.count, 50*15)
     }
 
+    func testChoicesHonorEveryTapAndRemoveDuplicatesAfterClipping() throws {
+        var guide = CutoutGuide(box: CGRect(x: 0, y: 0, width: 1, height: 1),
+                                marks: [.init(x: 0.1, y: 0.1, exclude: false)], target: .whole)
+        let logits = try inputs()
+        func choices() throws -> MobileSubjectPredictor.Choices {
+            try MobileSubjectPredictor.Choices(logits: logits, scores: [1, 0.3, 0.9], guide: guide,
+                                               width: 256, height: 256).distinct()
+        }
+        let all = try choices()
+        XCTAssertEqual(all.order, [0, 2, 1])
+        XCTAssertEqual(try all.matte(at: 1).bytes[10*256+200], 255)
+        XCTAssertEqual(try all.matte(at: 2).bytes[10*256+200], 0)
+        XCTAssertThrowsError(try all.matte(at: 3))
+        guide.marks.append(.init(x: 0.8, y: 0.8, exclude: true))
+        XCTAssertEqual(try choices().order, [2, 1])
+        guide.marks.removeLast()
+        guide.box = CGRect(x: 0, y: 0, width: 0.2, height: 0.2)
+        guide.target = .inside
+        XCTAssertEqual(try choices().order, [0])
+        XCTAssertEqual(try all.matte(at: 0).bytes.last, 255)
+    }
+
     func testWidePlateAndContradictoryPrompts() throws {
         var guide = CutoutGuide(box: CGRect(x: 0, y: 0, width: 1, height: 1),
                                 marks: [.init(x: 0.8, y: 0.4, exclude: false), .init(x: 0.8, y: 0.7, exclude: true)])

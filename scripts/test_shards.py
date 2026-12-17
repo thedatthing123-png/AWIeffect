@@ -62,7 +62,7 @@ SCOPES = {
     'reference-repairs': ['EffectTests', 'ReviewedReferenceEffectsTests', 'ContainerInteractionTests', 'LayerSelectionResponseTests', 'ContainerInteractionUITests', 'EditorPolishUITests', 'ReviewedReferenceEffectsUITests'],
     'motion-blur': ['EditorPolishUITests', 'MotionBlurTests'],
     'segmentation': ['CutoutStudioTests', 'ArtStudioRenewTests', 'DrawnInkRepairTests',
-                     'MobileSubjectTests', 'PromptBenchmarkTests', 'PartTrackerTests'],
+                     'MobileSubjectTests', 'PromptBenchmarkTests', 'PartTrackerTests', 'CutoutArtHandoffTests'],
     'audit': ['AuditRegressionTests', 'AuditRenderRegressionTests', 'PrecompMaskImportTests',
               'EssentialRegressionTests', 'DrawStudioTests', 'VisionTests', 'VideoDecodeTests',
               'EditorPolishRegressionTests', 'EditorPolishUITests'],

@@ -1396,8 +1396,9 @@ extension EditorState {
 
     /// Every Art Studio layer becomes its own image layer, cropped tight and placed exactly where it was drawn
     /// (pivot at the part's center), ready to rotate / bend / wave — no exporting parts one by one.
-    func finishDrawingParts(_ parts: [DrawEngine.PartPNG]) throws {
+    func finishDrawingParts(_ parts: [DrawEngine.PartPNG], canvas: CGSize? = nil) throws {
         guard !parts.isEmpty else { throw DrawingOutputError.empty }
+        let canvas = canvas ?? CGSize(width: project.width, height: project.height)
         let made = try parts.map { part in
             (part.name, try store.importMedia(data: part.png, ext: "png", into: rootProject.id), part.rect)
         }
@@ -1409,8 +1410,10 @@ extension EditorState {
                 var l = p.makeLayer(name: title, content: .image(fileName: file, pixelWidth: Int(r.width), pixelHeight: Int(r.height)),
                                     size: Vec2(Double(r.width), Double(r.height)))
                 l.fill = Animated(.white)
-                // Canvas == comp size, so the crop's center is where the part sits in the comp.
-                l.transform.position = Animated(Vec2(Double(r.midX), Double(r.midY)))
+                // An older draft may have a different canvas after a project resize.
+                // Keep every crop aligned with the centered full-size drawing.
+                l.transform.position = Animated(Vec2(Double(r.midX) + (Double(p.width) - Double(canvas.width)) / 2,
+                                                     Double(r.midY) + (Double(p.height) - Double(canvas.height)) / 2))
                 l.tag = .teal
                 insert.append(l)
                 if firstID == nil { firstID = l.id }
@@ -1458,12 +1461,13 @@ extension EditorState {
     }
 
     func finishDrawing(_ engine: DrawEngine, editing existing: UUID?, output: DrawingOutput) throws {
+        let canvas = CGSize(width: engine.width, height: engine.height)
         switch output {
         case .frames: try finishDrawingFrames(engine); return
-        case .parts: try finishDrawingParts(engine.partPNGs()); return
+        case .parts: try finishDrawingParts(engine.partPNGs(), canvas: canvas); return
         case .selected(let id):
             guard let part = engine.partPNG(for: id) else { throw DrawingOutputError.empty }
-            try finishDrawingParts([part]); return
+            try finishDrawingParts([part], canvas: canvas); return
         case .flattened: break
         }
         let docID = existing.flatMap { id in project.layers.first { $0.id == id }?.drawingID } ?? UUID()
@@ -1476,7 +1480,8 @@ extension EditorState {
         let w = engine.width, h = engine.height
         if let id = existing, let i = project.layers.firstIndex(where: { $0.id == id }), project.layers[i].drawingID != nil {
             mutate("Edit Drawing") { $0.layers[i].content = .image(fileName: file, pixelWidth: w, pixelHeight: h) }
-        } else if let id = existing, let i = project.layers.firstIndex(where: { $0.id == id }), case .image = project.layers[i].content {
+        } else if let id = existing, let i = project.layers.firstIndex(where: { $0.id == id }),
+                  case .image = project.layers[i].content, project.layers[i].cutout == nil {
             // A redrawn photo: becomes an editable drawing at canvas (= comp) placement.
             mutate("Redraw Image") { p in
                 p.layers[i].content = .image(fileName: file, pixelWidth: w, pixelHeight: h)
@@ -1486,6 +1491,8 @@ extension EditorState {
                 p.layers[i].parentID = nil
             }
         } else {
+            // A redrawn cutout already contains the rendered mask and effects.
+            // Keep the source and its links intact and send a clean drawing above it.
             mutate("Add Drawing") { p in
                 var l = p.makeLayer(name: "Drawing \(p.layers.count + 1)", content: .image(fileName: file, pixelWidth: w, pixelHeight: h),
                                     size: Vec2(Double(w), Double(h)))

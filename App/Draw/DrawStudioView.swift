@@ -1188,11 +1188,15 @@ struct DrawStudioView: View {
                         Text("Use Ink for broken outlines and Texture for repeating patterns. Smooth blends gentle shading up to 128 × 128 px. Edge follows one clear color boundary up to 24 × 24 px and blends softly when the direction is unclear. Both need opaque paint around the selection. Each repair adds an editable layer above the original.")
                     }
             }
-            chip("To New Layer", "square.on.square") { engine.liftSelectionToLayer() }
+            chip("Copy to New Layer", "square.on.square") { engine.liftSelectionToLayer() }
+                .disabled(!engine.hasSelection || engine.isSelectingSubject)
+                .accessibilityHint("Keep the original pixels and create an aligned part.")
             chip("Cut", "scissors") { engine.cutSelection() }
+                .disabled(!engine.hasSelection || engine.isSelectingSubject)
             chip("Copy", "doc.on.doc") { engine.copySelection() }
             chip("Paste", "doc.on.clipboard") { engine.paste() }
             chip("Delete", "trash") { engine.deleteSelection() }
+                .disabled(!engine.hasSelection || engine.isSelectingSubject)
             chip("Invert", "circle.lefthalf.filled") { engine.invertSelection() }
             if engine.isSelectingSubject {
                 ProgressView().tint(Theme.accentGlow)
@@ -1531,10 +1535,12 @@ struct SelectionRefineSheet: View {
     private var output: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Output").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textDim)
-            Button("To New Layer (cutout)") { session.engine.liftSelectionToLayer(); dismiss() }.frame(minHeight: 44)
+            Button("Copy Cutout to New Layer") { session.engine.liftSelectionToLayer(); dismiss() }
+                .frame(minHeight: 44).disabled(!session.engine.hasSelection || session.engine.isSelectingSubject)
             Button("Remove Background on This Layer") { session.engine.deleteOutsideSelection(); dismiss() }.frame(minHeight: 44)
             Button("Invert Selection") { session.engine.invertSelection() }.frame(minHeight: 44)
             Button("Delete Selected", role: .destructive) { session.engine.deleteSelection(); dismiss() }.frame(minHeight: 44)
+                .disabled(!session.engine.hasSelection || session.engine.isSelectingSubject)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10).glass()

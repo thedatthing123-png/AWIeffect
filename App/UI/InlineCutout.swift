@@ -25,6 +25,8 @@ private struct CutoutPeekStyle: ButtonStyle {
 
 struct InlineCutoutControls: View {
     @ObservedObject var model: CutoutStudioModel
+    @EnvironmentObject private var drawLauncher: DrawLauncher
+    @State private var copyingArtwork = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -63,6 +65,9 @@ struct InlineCutoutControls: View {
                     model.followPlayhead()
                 }
                 if model.tool == .guide { guideControls }
+            }
+            if model.guidePreview != nil || model.bakedFrames.contains(model.frame) {
+                artworkCopy
             }
             if let progress = model.autoProgress {
                 HStack {
@@ -131,6 +136,29 @@ struct InlineCutoutControls: View {
             }
     }
 
+    private var artworkCopy: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { copyingArtwork = true } label: {
+                if copyingArtwork {
+                    ProgressView("Copying frame")
+                } else {
+                    Label(model.guidePreview == nil ? "Copy Cutout to Art Studio" : "Copy Preview to Art Studio",
+                          systemImage: "paintbrush.pointed")
+                }
+            }
+            .frame(minHeight: 44)
+            .disabled(!model.canCopyArtwork || copyingArtwork)
+            .accessibilityIdentifier("cutout-copy-artwork")
+            .task(id: copyingArtwork) {
+                guard copyingArtwork else { return }
+                defer { copyingArtwork = false }
+                if let copy = await model.artworkCopy(), !Task.isCancelled { drawLauncher.session = copy }
+            }
+            Text("Edit this frame as a separate still. The source layer and its saved mask stay unchanged.")
+                .font(.caption).foregroundStyle(Theme.textDim)
+        }
+    }
+
     private func reviewControls(_ review: CutoutReview) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
@@ -177,8 +205,14 @@ struct InlineCutoutControls: View {
                 TSSegmented(options: [(false, "Subject"), (true, "Part · SAM")],
                             selection: guide.partSelection == true, label: "Select") { model.setPartSelection($0) }
                 if guide.partSelection == true {
-                    Text("Box a detail like a sleeve. Tap + inside it and − on anything to leave out. Preview checks this frame only.")
-                        .font(.caption).foregroundStyle(Theme.textDim)
+                    if model.guidePreview != nil && model.partChoiceCount > 1 {
+                        TSSegmented(options: (0..<model.partChoiceCount).map { ($0, "Mask \($0 + 1)") },
+                                    selection: model.selectedPartChoice, label: "Compare masks") { model.comparePart($0) }
+                            .disabled(model.autoProgress != nil)
+                    } else if model.guidePreview == nil {
+                        Text("Box a detail like a sleeve. Tap + inside it and − on anything to leave out. Preview checks this frame only.")
+                            .font(.caption).foregroundStyle(Theme.textDim)
+                    }
                 }
                 TSSegmented(options: [(CutoutGuide.Target.whole, "Whole"), (.margin, "Margin"), (.inside, "Box Only")],
                             selection: target, label: "Keep") { model.setGuideTarget($0) }

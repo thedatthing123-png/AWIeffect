@@ -159,53 +159,117 @@ final class MobileSubjectPredictor {
         return (sparse, dense)
     }
 
-    /// Select only a hypothesis that agrees with all user taps. A high score
-    /// cannot override an exclusion. Soft alpha comes from bilinear logits in
-    /// the unpadded crop, before thresholding.
+    /// Hold one decoder result only while the editor compares alternatives.
+    /// The frame tracker and ordinary prediction avoid the comparison pass.
+    struct Choices {
+        let logits: MLMultiArray
+        let scores: [Float]
+        let guide: CutoutGuide
+        let width, height: Int
+        private(set) var order: [Int] = []
+
+        init(logits: MLMultiArray, scores: [Float], guide: CutoutGuide, width: Int, height: Int) throws {
+            guard scores.count == 3, logits.dataType == .float32,
+                  logits.shape.map({ $0.intValue }) == [1,3,256,256],
+                  width > 0, height > 0, width <= 2048, height <= 2048,
+                  guide.marks.allSatisfy({ (0...1).contains($0.x) && (0...1).contains($0.y) })
+            else { throw Failure.invalid }
+            self.logits = logits
+            self.scores = scores
+            self.guide = guide
+            self.width = width
+            self.height = height
+            order = try withSampler { sample in
+                let valid = scores.indices.filter { k in
+                    scores[k].isFinite && guide.marks.allSatisfy { mark in
+                        let value = sample(k, Float(mark.x), Float(mark.y))
+                        return value.isFinite && (mark.exclude ? value < 0 : value > 0)
+                    }
+                }
+                guard !valid.isEmpty else { throw Failure.conflict }
+                return valid.sorted { scores[$0] == scores[$1] ? $0 < $1 : scores[$0] > scores[$1] }
+            }
+        }
+
+        private func withSampler<T>(_ body: ((Int, Float, Float) -> Float) throws -> T) rethrows -> T {
+            let size = Fit(width: width, height: height)
+            let strides = logits.strides.map { $0.intValue }
+            let raw = logits.dataPointer.assumingMemoryBound(to: Float.self)
+            defer { withExtendedLifetime(logits) {} }
+            let scaleX = Float(size.w) * 0.25, scaleY = Float(size.h) * 0.25
+            func sample(_ k: Int, _ x: Float, _ y: Float) -> Float {
+                let px = min(255, max(0, x * scaleX - 0.5)), py = min(255, max(0, y * scaleY - 0.5))
+                let ix = Int(px), iy = Int(py)
+                let u = px - Float(ix), v = py - Float(iy)
+                let a = k*strides[1] + iy*strides[2] + ix*strides[3]
+                let dx = ix < 255 ? strides[3] : 0, dy = iy < 255 ? strides[2] : 0
+                let top = raw[a] + u * (raw[a+dx] - raw[a])
+                let bottom = raw[a+dy] + u * (raw[a+dy+dx] - raw[a+dy])
+                return top + v * (bottom-top)
+            }
+            return try body(sample)
+        }
+
+        /// Collapse nearly identical silhouettes after clipping. Keep the
+        /// original winner first, even for details thinner than the grid.
+        func distinct() throws -> Self {
+            if order.count < 2 { return self }
+            var result = self
+            let gridW = max(1, min(192, width))
+            let gridH = max(1, min(192, height))
+            try withSampler { sample in
+                var masks: [[UInt8]] = []
+                var kept: [Int] = []
+                for k in order {
+                    try Task.checkCancellation()
+                    var small = MatteFrame.filled(gridW, gridH, 0)
+                    for y in 0..<gridH {
+                        let v = (Float(y)+0.5) / Float(gridH)
+                        for x in 0..<gridW {
+                            let u = (Float(x)+0.5) / Float(gridW)
+                            if sample(k, u, v) > 0 { small.bytes[y*gridW+x] = 255 }
+                        }
+                    }
+                    let valid = guide.applyBounds(to: &small)
+                    guard kept.isEmpty || valid else { continue }
+                    let duplicate = masks.contains { mask in
+                        var difference = 0, union = 0
+                        for i in mask.indices {
+                            if mask[i] != small.bytes[i] { difference += 1 }
+                            if mask[i] != 0 || small.bytes[i] != 0 { union += 1 }
+                        }
+                        return difference * 100 <= union
+                    }
+                    if !duplicate { kept.append(k); masks.append(small.bytes) }
+                }
+                result.order = kept
+            }
+            return result
+        }
+
+        func matte(at index: Int) throws -> MatteFrame {
+            guard order.indices.contains(index) else { throw Failure.invalid }
+            let best = order[index]
+            return try withSampler { sample in
+                var matte = MatteFrame.filled(width, height, 0)
+                for y in 0..<height {
+                    if y % 32 == 0 { try Task.checkCancellation() }
+                    let v = (Float(y) + 0.5) / Float(height)
+                    for x in 0..<width {
+                        let value = sample(best, (Float(x) + 0.5) / Float(width), v)
+                        guard value.isFinite else { throw Failure.invalid }
+                        let coverage = min(1, max(0, 0.5 + value * 0.4))
+                        matte.bytes[y*width+x] = UInt8((coverage * 255).rounded())
+                    }
+                }
+                guard matte.containsSubject(in: guide.box) else { throw Failure.conflict }
+                return matte
+            }
+        }
+    }
+
     static func select(logits: MLMultiArray, scores: [Float], guide: CutoutGuide,
                        width: Int, height: Int) throws -> MatteFrame {
-        guard scores.count == 3, logits.dataType == .float32,
-              logits.shape.map({ $0.intValue }) == [1,3,256,256],
-              width > 0, height > 0, width <= 2048, height <= 2048 else { throw Failure.invalid }
-        let size = Fit(width: width, height: height)
-        let strides = logits.strides.map { $0.intValue }
-        let raw = logits.dataPointer.assumingMemoryBound(to: Float.self)
-        defer { withExtendedLifetime(logits) {} }
-        let scaleX = Float(size.w) * 0.25, scaleY = Float(size.h) * 0.25
-        func sample(_ k: Int, _ x: Float, _ y: Float) -> Float {
-            let px = min(255, max(0, x * scaleX - 0.5)), py = min(255, max(0, y * scaleY - 0.5))
-            let ix = Int(px), iy = Int(py)
-            let u = px - Float(ix), v = py - Float(iy)
-            let a = k*strides[1] + iy*strides[2] + ix*strides[3]
-            let dx = ix < 255 ? strides[3] : 0, dy = iy < 255 ? strides[2] : 0
-            let top = raw[a] + u * (raw[a+dx] - raw[a])
-            let bottom = raw[a+dy] + u * (raw[a+dy+dx] - raw[a+dy])
-            return top + v * (bottom-top)
-        }
-        var best: Int?
-        var score = -Float.infinity
-        for k in 0..<3 where scores[k].isFinite && scores[k] > score {
-            if guide.marks.allSatisfy({ mark in
-                let value = sample(k, Float(mark.x), Float(mark.y))
-                return value.isFinite && (mark.exclude ? value < 0 : value > 0)
-            }) {
-                best = k
-                score = scores[k]
-            }
-        }
-        guard let best else { throw Failure.conflict }
-        var matte = MatteFrame.filled(width, height, 0)
-        for y in 0..<height {
-            if y % 32 == 0 { try Task.checkCancellation() }
-            let v = (Float(y) + 0.5) / Float(height)
-            for x in 0..<width {
-                let value = sample(best, (Float(x) + 0.5) / Float(width), v)
-                guard value.isFinite else { throw Failure.invalid }
-                let coverage = min(1, max(0, 0.5 + value * 0.4))
-                matte.bytes[y*width+x] = UInt8((coverage * 255).rounded())
-            }
-        }
-        guard matte.containsSubject(in: guide.box) else { throw Failure.conflict }
-        return matte
+        try Choices(logits: logits, scores: scores, guide: guide, width: width, height: height).matte(at: 0)
     }
 }

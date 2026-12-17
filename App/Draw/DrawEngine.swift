@@ -1160,7 +1160,9 @@ final class DrawEngine: ObservableObject {
     }
 
     func deleteSelection() {
-        guard let l = activeLayer else { return }
+        // With no selection the paint mask is all-white. Treating that as an
+        // explicit selection here would erase the entire layer.
+        guard hasSelection, !isSelectingSubject, let l = activeLayer else { return }
         pushUndo(l)
         var px = bytes(of: l)
         let sel = selectionBytes()
@@ -1172,7 +1174,11 @@ final class DrawEngine: ObservableObject {
         revision += 1
     }
 
-    func cutSelection() { copySelection(); deleteSelection() }
+    func cutSelection() {
+        guard hasSelection, !isSelectingSubject else { return }
+        copySelection()
+        deleteSelection()
+    }
 
     var hasClipboard: Bool { clipboard != nil }
 
@@ -1963,10 +1969,37 @@ final class DrawEngine: ObservableObject {
         selection.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: selBuf, bytesPerRow: width)
     }
 
-    /// Selection → its own layer (the subject lifted off its background, ready to redraw around).
+    /// Copy a selected part in place. Leave both the source and clipboard alone,
+    /// and record the stack and mask together only after allocation succeeds.
     func liftSelectionToLayer() {
-        copySelection()
-        paste()
+        guard hasSelection, !isSelectingSubject, !isFloating, let layer = activeLayer,
+              layer.visible, layer.opacity.isFinite, layer.opacity > 0 else { return }
+        let mask = selectionBytes()
+        var pixels = bytes(of: layer)
+        var visible = false
+        for i in mask.indices {
+            let weight = UInt16(mask[i])
+            for c in 0..<4 {
+                let k = i * 4 + c
+                pixels[k] = UInt8((UInt16(pixels[k]) * weight + 127) / 255)
+            }
+            if pixels[i * 4 + 3] != 0 { visible = true }
+        }
+        guard visible else {
+            selectionMessage = "Select painted pixels on the active layer."
+            return
+        }
+        guard let texture = Self.makeTexture(device, width, height, .rgba8Unorm) else {
+            selectionMessage = "Couldn’t create a part layer. Selection unchanged."
+            return
+        }
+        texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
+                        withBytes: pixels, bytesPerRow: width * 4)
+        record(UndoState(layer: nil, selection: mask, structure: layers, activeIndex: activeIndex))
+        let part = insertLayer(texture, name: layer.name + " · Part", at: nil)
+        part.opacity = layer.opacity
+        selectionMessage = nil
+        clearSelection()
     }
 
     /// Flattened drawing as PNG (transparent background).
