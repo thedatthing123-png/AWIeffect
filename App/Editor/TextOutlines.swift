@@ -118,7 +118,11 @@ extension EditorState {
         pause()
         mutate("Create Letter Outlines") { p in
             guard let index = p.layers.firstIndex(where: { $0.id == l.id }) else { return }
-            p.layers[index].outlineText = l.text
+            // Give a fresh title the same stable letter identifiers it will
+            // have after a save, including targets for color spans and styles.
+            var source = l.text
+            if source?.counter == nil { source?.migrateToCharIDs() }
+            p.layers[index].outlineText = source
             p.layers[index].text = nil
             p.layers[index].content = .shape(.path)
             p.layers[index].shapeContents = items

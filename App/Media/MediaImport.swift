@@ -344,9 +344,23 @@ final class AudioPreview {
             guard first.isFinite, end.isFinite, end > first,
                   let slice = placement.slice(retimed: retimed || warp != nil, available: first..<end) else { continue }
             let srcStart = CMTime(seconds: slice.source, preferredTimescale: 48000)
-            let srcDur = CMTime(seconds: slice.length, preferredTimescale: 48000)
-            let at = CMTime(seconds: slice.start, preferredTimescale: 48000)
-            let duration = CMTime(seconds: slice.length / slice.speed, preferredTimescale: 48000)
+            let srcDur: CMTime, at: CMTime, duration: CMTime
+            if let warp {
+                // Use the very same rounded endpoints as the scratch PCM. A
+                // root found by bisection can be just below an integer sample.
+                // Converting those seconds again shifts a cut one sample early.
+                guard let firstSample = Int64(exactly: warp.first),
+                      let frameCount = Int64(exactly: warp.end - warp.first) else {
+                    throw ExportError.writer("Audio placement exceeds the supported timeline.")
+                }
+                at = CMTime(value: firstSample, timescale: 48000)
+                srcDur = CMTime(value: frameCount, timescale: 48000)
+                duration = srcDur
+            } else {
+                srcDur = CMTime(seconds: slice.length, preferredTimescale: 48000)
+                at = CMTime(seconds: slice.start, preferredTimescale: 48000)
+                duration = CMTime(seconds: slice.length / slice.speed, preferredTimescale: 48000)
+            }
             guard srcDur > .zero, duration > .zero else { continue }
             guard let dst = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else {
                 throw ExportError.writer("Cannot create an audio track for \(l.name).")
