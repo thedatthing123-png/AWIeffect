@@ -1,4 +1,5 @@
 import XCTest
+import simd
 @testable import AWIeffect
 
 /// Imports real After Effects projects (py-aep fixtures, MIT) and checks what comes through.
@@ -670,11 +671,72 @@ final class AEPImportTests: XCTestCase {
         let cameras = try report.compositions.flatMap { comp in
             try AEPImporter.importData(data, compositionID: comp.id).project.layers.filter { $0.content == .camera }
         }
-        XCTAssertTrue(cameras.contains { $0.name == "cam1" })
+        let camera = try XCTUnwrap(cameras.first { $0.name == "cam1" })
+        let orientation = try XCTUnwrap(camera.transform.sourceOrientation)
+        XCTAssertEqual(orientation.x.staticValue, 5)
+        XCTAssertEqual(orientation.y.staticValue, 15)
+        XCTAssertEqual(orientation.z.staticValue, 0)
+        let saved = try JSONEncoder().encode(camera.transform)
+        XCTAssertEqual(try JSONDecoder().decode(LayerTransform.self, from: saved), camera.transform)
         XCTAssertTrue(cameras.allSatisfy { $0.is3D && ($0.camera?.zoom.staticValue ?? 0) > 0 })
         let twoNode = try XCTUnwrap(cameras.first { $0.name == "cam2" })
         XCTAssertEqual(twoNode.camera?.pointOfInterest?.staticValue, Vec2(700, 450))
         XCTAssertEqual(twoNode.camera?.pointOfInterestZ?.staticValue, 100)
+    }
+
+    func testLocalOrientationAndRotationUseDistinctAxes() {
+        var tr = LayerTransform(position: Animated(.zero))
+        tr.rotationX = Animated(15)
+        tr.rotationY = Animated(-10)
+        tr.rotation = Animated(5)
+        let native = CameraState.rotation(x: 15, y: -10, z: 5)
+        let original = CameraState.layerRotation(tr, at: 0)
+        for c in 0..<4 { XCTAssertEqual(original[c], native[c]) }
+        tr.sourceOrientation = SourceOrientation(x: Animated(10), y: Animated(20), z: Animated(30))
+        let actual = CameraState.layerRotation(tr, at: 0)
+        // Unit vectors turned about Z, Y, X in the two nested coordinate systems.
+        let expected = [[0.8447305661, 0.5350357567, -0.0129232228],
+                        [-0.4406151523, 0.7089573311, 0.5506703099],
+                        [0.3037903195, -0.4594738748, 0.8346227891]]
+        for c in 0..<3 {
+            for r in 0..<3 { XCTAssertEqual(actual[c][r], expected[c][r], accuracy: 1e-8) }
+        }
+    }
+
+    func testOrientationWrapAndRetime() throws {
+        func chunk(_ name: String, _ payload: Data = Data(), _ children: [RIFXChunk] = []) -> RIFXChunk {
+            RIFXChunk(id: children.isEmpty ? name : "LIST", listType: children.isEmpty ? nil : name,
+                      data: payload, children: children)
+        }
+        func sample(_ x: Double) -> RIFXChunk {
+            var bytes = Data(count: 24)
+            withUnsafeBytes(of: x.bitPattern.bigEndian) { bytes.replaceSubrange(0..<8, with: $0) }
+            return chunk("otda", bytes)
+        }
+        var metadata = Data(count: 124), header = Data(count: 20), data = Data(count: 160)
+        metadata[15] = 24
+        header[11] = 2
+        header[19] = 80
+        data[83] = 48
+        data[4] = 1
+        data[5] = 1
+        data[84] = 1
+        data[85] = 1
+        let list = chunk("list", Data(), [chunk("lhd3", header), chunk("ldat", data)])
+        let stream = chunk("tdbs", Data(), [chunk("tdb4", metadata), list])
+        let keys = chunk("otky", Data(), [sample(350), sample(10)])
+        let block = chunk("otst", Data(), [stream, keys])
+        let angles = try XCTUnwrap(AEPImporter.orientation(block, timebase: 60, start: 1))
+        XCTAssertEqual(angles.x.value(at: 2), 360, accuracy: 0.001)
+        var p = Project.new(name: "Orbit", width: 100, height: 100, fps: 24, duration: 10)
+        var layer = p.makeLayer(name: "Camera", content: .camera, size: Vec2(1, 1))
+        layer.transform.sourceOrientation = angles
+        var shift = AnimationTraversal(operation: .shift(2))
+        layer.traverseAnimations(&shift)
+        let lane = try XCTUnwrap(layer.propertyLanes().first { $0.id == "3d.orientationX" })
+        XCTAssertEqual(lane.times, [3, 5])
+        keys.children.removeLast()
+        XCTAssertNil(AEPImporter.orientation(block, timebase: 60, start: 1))
     }
 
     func testLightControlsUseSourceDefaultsColorsAndReach() throws {

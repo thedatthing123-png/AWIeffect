@@ -53,8 +53,24 @@ struct CameraState {
         let X = simd_double4x4(columns: (SIMD4(1, 0, 0, 0), SIMD4(0, cos(rx), sin(rx), 0), SIMD4(0, -sin(rx), cos(rx), 0), SIMD4(0, 0, 0, 1)))
         let Y = simd_double4x4(columns: (SIMD4(cos(ry), 0, -sin(ry), 0), SIMD4(0, 1, 0, 0), SIMD4(sin(ry), 0, cos(ry), 0), SIMD4(0, 0, 0, 1)))
         let Z = simd_double4x4(columns: (SIMD4(cos(rz), sin(rz), 0, 0), SIMD4(-sin(rz), cos(rz), 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 0, 0, 1)))
-        // AE applies X, then Y, then Z rotation.
+        // Native AWI projects retain their existing world-axis convention.
         return Z * Y * X
+    }
+
+    /// AEP angles turn around local axes. In column-vector convention the
+    /// two groups compose as (Ox Oy Oz) (Rx Ry Rz), after the aim basis.
+    static func layerRotation(_ tr: LayerTransform, at time: Double, roll: Double = 0) -> simd_double4x4 {
+        let r = SIMD3(tr.rotationX.value(at: time), tr.rotationY.value(at: time), tr.rotation.value(at: time) + roll)
+        return composedRotation(tr.sourceOrientation, at: time, angles: r)
+    }
+
+    static func composedRotation(_ source: SourceOrientation?, at time: Double, angles r: SIMD3<Double>) -> simd_double4x4 {
+        guard let basis = source else { return rotation(x: r.x, y: r.y, z: r.z) }
+        let rx = basis.x.value(at: time), ry = basis.y.value(at: time), rz = basis.z.value(at: time)
+        // Transposing a rotation with negated angles reverses its factor order.
+        let turn = rotation(x: -r.x, y: -r.y, z: -r.z).transpose
+        if rx == 0 && ry == 0 && rz == 0 { return turn }
+        return rotation(x: -rx, y: -ry, z: -rz).transpose * turn
     }
 }
 
@@ -72,7 +88,7 @@ extension Renderer {
         let aim = CameraState.aimBasis(origin, target: opts.pointOfInterest?.value(at: time),
                                        z: opts.pointOfInterestZ?.value(at: time) ?? 0)
         let world = CameraState.translation(origin) * aim
-            * CameraState.rotation(x: t.rotationX.value(at: time), y: t.rotationY.value(at: time), z: t.rotation.value(at: time))
+            * CameraState.layerRotation(t, at: time)
         var state = CameraState(world: world, zoom: opts.zoom.value(at: time),
                                 center: SIMD2(Double(p.width) / 2, Double(p.height) / 2), options: opts)
         // Older 2D cameras were created at Z=0, before camera depth was used.
@@ -110,7 +126,7 @@ extension Renderer {
         let raw = t.scale.value(at: time)
         let sc = Vec2(raw.x * fx.ds, raw.y * fx.sy)
         let T = CameraState.translation(SIMD3(pos.x, pos.y, t.positionZ.value(at: time) + fx.dz))
-        let R = CameraState.rotation(x: t.rotationX.value(at: time), y: t.rotationY.value(at: time), z: t.rotation.value(at: time) + fx.dr)
+        let R = CameraState.layerRotation(t, at: time, roll: fx.dr)
         let S = simd_double4x4(diagonal: SIMD4(sc.x / 100, sc.y / 100, 1, 1))
         let A = CameraState.translation(SIMD3(-anc.x, -anc.y, 0))
         return T * R * S * A

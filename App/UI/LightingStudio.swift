@@ -209,6 +209,9 @@ struct LightingStudio: View {
                 }
                 transformRow("Aim X", \.rotationX, -360...360, "°")
                 transformRow("Aim Y", \.rotationY, -360...360, "°")
+                if let angles = layer.transform.sourceOrientation {
+                    SourceOrientationRows(state: state, angles: angles)
+                }
                 TSButton(title: "Aim at Layer", icon: "scope") { state.pickLightAim() }
             }
             if light.type == .ambient {

@@ -62,7 +62,7 @@ extension EditorState {
         let end = project.snapToFrame(start + max(project.frameDuration, duration))
         guard end > start, end <= camera.outPoint - project.frameDuration + 1e-6 else { return }
         let t = camera.transform
-        let turn = CameraState.rotation(x: t.rotationX.value(at: start), y: t.rotationY.value(at: start), z: t.rotation.value(at: start))
+        let turn = CameraState.layerRotation(t, at: start)
         let zoom = camera.camera?.zoom.value(at: start) ?? CameraState.defaultZoom(project)
         let delta = turn * SIMD4(Double(project.width) * drift, -Double(project.height) * drift * 0.66, zoom * push, 0)
         let from = t.position.value(at: start)

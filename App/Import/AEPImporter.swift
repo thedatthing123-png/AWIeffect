@@ -312,6 +312,48 @@ enum AEPImporter {
         return out
     }
 
+    /// Orientation has a dedicated list. The tdbs stream carries timing,
+    /// while each otda holds three big-endian angles in degrees.
+    static func orientation(_ block: RIFXChunk, timebase: Double, start: Double) -> SourceOrientation? {
+        guard let stream = block.child("tdbs"), let metadata = stream.child("tdb4"),
+              let samples = block.child("otky")?.children("otda"), !samples.isEmpty,
+              samples.allSatisfy({ $0.data.count == 24 }) else { return nil }
+        let values = samples.map { [$0.f64(0), $0.f64(8), $0.f64(16)] }
+        guard values.allSatisfy({ $0.allSatisfy { $0.isFinite && abs($0) <= 1e7 } }) else { return nil }
+        var track = AEValue(staticValue: values[0], keys: [], expression: nil, isColor: false)
+        if let list = stream.child("list") {
+            guard let header = list.child("lhd3"), let data = list.child("ldat") else { return nil }
+            let count = Int(header.u32(8)), stride = Int(header.u32(16))
+            let stored = Double(metadata.u32(12))
+            let rate = stored > 0 ? stored : timebase
+            guard stride == 80, count == values.count, count <= data.data.count / stride,
+                  rate.isFinite, rate > 0 else { return nil }
+            for k in 0..<count {
+                let offset = k * stride
+                let tick = data.s32(offset)
+                guard tick != Int32.min else { continue }
+                var degrees = values[k]
+                if let last = track.keys.last {
+                    for axis in 0..<3 {
+                        var delta = (degrees[axis] - last.value[axis]).truncatingRemainder(dividingBy: 360)
+                        if delta > 180 { delta -= 360 }
+                        if delta < -180 { delta += 360 }
+                        degrees[axis] = last.value[axis] + delta
+                    }
+                }
+                track.keys.append(.init(time: start + Double(tick) / rate, value: degrees,
+                                        interpolationOut: Int(data.u8(offset + 5)),
+                                        inSpeed: data.f64(offset + 24), inInfluence: data.f64(offset + 32),
+                                        outSpeed: data.f64(offset + 40), outInfluence: data.f64(offset + 48),
+                                        interpolationIn: Int(data.u8(offset + 4))))
+            }
+        } else if values.count != 1 { return nil }
+        func axis(_ i: Int) -> Animated<Double> {
+            animated(track, fallback: 0) { [$0[i]] }
+        }
+        return SourceOrientation(x: axis(0), y: axis(1), z: axis(2))
+    }
+
     /// Decodes a `tdbs` property: static value, keyframes and expression.
     static func readValue(_ tdbs: RIFXChunk, timebase: Double, layerStart: Double) -> AEValue {
         let tdb4 = tdbs.child("tdb4")
@@ -709,6 +751,10 @@ enum AEPImporter {
             }
             // Scale and opacity are stored as 0-1 fractions (py-aep `_PERCENT_MATCH_NAMES`).
             if let v = val("ADBE Scale") { layer.transform.scale = scaleTrack(v) }
+            if layer.is3D || content == .camera || content == .light,
+               case .other(let block)? = tr.find("ADBE Orientation")?.kind, block.key == "otst" {
+                layer.transform.sourceOrientation = orientation(block, timebase: tb, start: start)
+            }
             if let v = val("ADBE Rotate X") { layer.transform.rotationX = animated(v, fallback: 0) }
             if let v = val("ADBE Rotate Y") { layer.transform.rotationY = animated(v, fallback: 0) }
             if let v = val("ADBE Rotate Z") { layer.transform.rotation = animated(v, fallback: 0) }

@@ -20,6 +20,11 @@ extension EditorState {
         let z: Double
         let rx: Double, ry: Double, rz: Double
         let scale: Vec2
+        var orientation: SourceOrientation? = nil
+
+        func rotation(at time: Double, x: Double? = nil, y: Double? = nil) -> simd_double4x4 {
+            CameraState.composedRotation(orientation, at: time, angles: SIMD3(x ?? rx, y ?? ry, rz))
+        }
     }
 
     func beginCameraGesture() -> CameraDragStart? {
@@ -30,7 +35,7 @@ extension EditorState {
         let t = currentTime, tr = cam.transform
         return CameraDragStart(id: cam.id, position: tr.position.value(at: t), z: tr.positionZ.value(at: t),
                                rx: tr.rotationX.value(at: t), ry: tr.rotationY.value(at: t), rz: tr.rotation.value(at: t),
-                               scale: tr.scale.value(at: t))
+                               scale: tr.scale.value(at: t), orientation: tr.sourceOrientation)
     }
 
     private func mutateCamera(_ id: UUID, _ change: (inout Layer) -> Void) {
@@ -52,9 +57,9 @@ extension EditorState {
             let zoom = cam.camera?.zoom.value(at: t) ?? CameraState.defaultZoom(project)
             let ry = s.ry + d.x * 0.25, rx = max(-89, min(89, s.rx - d.y * 0.25))
             // Orbit: keep the point `zoom` in front of the camera fixed.
-            let f0 = CameraState.rotation(x: s.rx, y: s.ry, z: s.rz) * SIMD4(0, 0, 1, 0)
+            let f0 = s.rotation(at: t) * SIMD4(0, 0, 1, 0)
             let poi = SIMD3(s.position.x, s.position.y, s.z) + SIMD3(f0.x, f0.y, f0.z) * zoom
-            let f1 = CameraState.rotation(x: rx, y: ry, z: s.rz) * SIMD4(0, 0, 1, 0)
+            let f1 = s.rotation(at: t, x: rx, y: ry) * SIMD4(0, 0, 1, 0)
             let p = poi - SIMD3(f1.x, f1.y, f1.z) * zoom
             mutateCamera(s.id) { l in
                 l.transform.rotationX.set((rx * 10).rounded() / 10, at: t)
@@ -87,7 +92,7 @@ extension EditorState {
         guard let cam = live.project?.layers.first(where: { $0.id == s.id }), k.isFinite, deg.isFinite else { return }
         if Self.cameraIs3D(cam) {
             let zoom = cam.camera?.zoom.value(at: t) ?? CameraState.defaultZoom(project)
-            let f = CameraState.rotation(x: s.rx, y: s.ry, z: s.rz) * SIMD4(0, 0, 1, 0)
+            let f = s.rotation(at: t) * SIMD4(0, 0, 1, 0)
             let move = zoom * (1 - 1 / max(k, 0.05))
             let p = SIMD3(s.position.x, s.position.y, s.z) + SIMD3(f.x, f.y, f.z) * move
             mutateCamera(s.id) { l in
@@ -233,7 +238,7 @@ extension EditorState {
     /// Two fingers dragged together on a 3D camera: slide it sideways / up-down (the scene follows the fingers).
     func updateCameraPan(_ s: CameraDragStart, delta d: Vec2) {
         let t = currentTime
-        let R = CameraState.rotation(x: s.rx, y: s.ry, z: s.rz)
+        let R = s.rotation(at: t)
         let r = R * SIMD4(1, 0, 0, 0), u = R * SIMD4(0, 1, 0, 0)
         let p = SIMD3(s.position.x, s.position.y, s.z) - SIMD3(r.x, r.y, r.z) * d.x - SIMD3(u.x, u.y, u.z) * d.y
         guard var lp = live.project, let i = lp.layers.firstIndex(where: { $0.id == s.id }) else { return }

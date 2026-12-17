@@ -57,6 +57,20 @@ extension Layer {
         add("3d.positionZ", "Position Z", "3D", scalar(\.transform.positionZ), path(\.transform.positionZ))
         add("3d.rotationX", "Rotation X", "3D", scalar(\.transform.rotationX), path(\.transform.rotationX))
         add("3d.rotationY", "Rotation Y", "3D", scalar(\.transform.rotationY), path(\.transform.rotationY))
+        if transform.sourceOrientation != nil {
+            func orientation(_ axis: String, _ key: WritableKeyPath<SourceOrientation, Animated<Double>>) {
+                let values = LaneValues.scalar(get: { $0.transform.sourceOrientation?[keyPath: key] },
+                                               set: { $0.transform.sourceOrientation?[keyPath: key] = $1 })
+                add("3d.orientation" + axis, "Orientation " + axis, "3D", values) { layer, traversal in
+                    guard var basis = layer.transform.sourceOrientation else { return }
+                    traversal.apply(&basis[keyPath: key])
+                    layer.transform.sourceOrientation = basis
+                }
+            }
+            orientation("X", \.x)
+            orientation("Y", \.y)
+            orientation("Z", \.z)
+        }
         add("3d.extrude", "Thickness", "3D", scalar(\.extrude), path(\.extrude))
         if shapeContents == nil {
         add("c.size", "Size", "Content", vector(\.size), path(\.size))

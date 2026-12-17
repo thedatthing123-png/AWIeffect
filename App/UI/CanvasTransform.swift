@@ -68,7 +68,7 @@ enum CanvasHandles {
         let p = tr.position.value(at: time), a = tr.anchor.value(at: time), sc = tr.scale.value(at: time)
         let d = SIMD4<Double>(newAnchor.x - a.x, newAnchor.y - a.y, 0, 0)
         let S = simd_double4x4(diagonal: SIMD4<Double>(sc.x / 100, sc.y / 100, 1, 1))
-        let R = is3D ? CameraState.rotation(x: tr.rotationX.value(at: time), y: tr.rotationY.value(at: time), z: tr.rotation.value(at: time))
+        let R = is3D ? CameraState.layerRotation(tr, at: time)
                      : CameraState.rotation(x: 0, y: 0, z: tr.rotation.value(at: time))
         let w = R * S * d
         return (Vec2(p.x + w.x, p.y + w.y), tr.positionZ.value(at: time) + (is3D ? w.z : 0))

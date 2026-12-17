@@ -336,7 +336,7 @@ final class Renderer {
             guard l.content == .light, l.isActive(at: time), let o = l.light else { return nil }
             let t = l.transform
             let pos = t.position.value(at: time)
-            let R = CameraState.rotation(x: t.rotationX.value(at: time), y: t.rotationY.value(at: time), z: t.rotation.value(at: time))
+            let R = CameraState.layerRotation(t, at: time)
             let dir = CameraState.lightBasis(l, at: time) * (R * SIMD4<Double>(0, 0, 1, 0))
             let c = o.color.value(at: time), k = o.intensity.value(at: time) / 100
             let type: Float = [LightType.point: 0, .spot: 1, .parallel: 2, .ambient: 3][o.type] ?? 0

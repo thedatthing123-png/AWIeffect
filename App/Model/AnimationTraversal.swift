@@ -74,6 +74,12 @@ extension Layer {
         visit.apply(&transform.positionZ)
         visit.apply(&transform.rotationX)
         visit.apply(&transform.rotationY)
+        if var angles = transform.sourceOrientation {
+            visit.apply(&angles.x)
+            visit.apply(&angles.y)
+            visit.apply(&angles.z)
+            if angles != transform.sourceOrientation { transform.sourceOrientation = angles }
+        }
         if shapeContents == nil {
             visit.apply(&size); visit.apply(&fill); visit.apply(&cornerRadius)
             visit.apply(&sides); visit.apply(&innerRatio); visit.apply(&path); stroke.traverse(&visit)

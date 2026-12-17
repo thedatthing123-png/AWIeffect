@@ -137,6 +137,9 @@ struct ThreeDPanel: View {
                             row("Y Rotation", l.transform.rotationY.value(at: t), -360...360, anim: l.transform.rotationY,
                                 set: { v in state.mutateLayer { $0.transform.rotationY.set(v, at: t) } },
                                 keyed: { state.mutateLayer { $0.transform.rotationY.toggleKeyframe(at: t) } })
+                            if let angles = l.transform.sourceOrientation {
+                                SourceOrientationRows(state: state, angles: angles)
+                            }
                         }
                         if l.content == .camera, let c = l.camera {
                             CameraModeSwitch(state: state, layer: l)
@@ -221,6 +224,36 @@ struct ThreeDPanel: View {
             }
             Text(title).font(.system(size: 12)).foregroundStyle(Theme.text).frame(width: 92, alignment: .leading)
             ValueScrubber(value: v, range: r, step: precisionTravel == nil ? 0 : 0.1, onBegin: { state.beginEdit(title) }, onChange: set, onEnd: { state.endEdit() }, allowBeyond: true, precisionTravel: precisionTravel)
+        }
+    }
+}
+
+/// Imported local orientation is independent of the ordinary rotation channels.
+struct SourceOrientationRows: View {
+    @ObservedObject var state: EditorState
+    let angles: SourceOrientation
+
+    var body: some View {
+        Group {
+            axis("Orientation X", \.x)
+            axis("Orientation Y", \.y)
+            axis("Orientation Z", \.z)
+        }
+    }
+
+    private func axis(_ title: String, _ key: WritableKeyPath<SourceOrientation, Animated<Double>>) -> some View {
+        let t = state.currentTime, track = angles[keyPath: key]
+        return HStack(spacing: 6) {
+            KeyframeDiamond(filled: track.keyframes.contains { abs($0.time - t) < 1e-4 }, animated: track.isAnimated) {
+                state.beginEdit("Keyframe \(title)")
+                state.mutateLayer { $0.transform.sourceOrientation?[keyPath: key].toggleKeyframe(at: t) }
+                state.endEdit()
+            }
+            Text(title).font(.system(size: 12)).foregroundStyle(Theme.text).frame(width: 92, alignment: .leading)
+            ValueScrubber(value: track.value(at: t), range: -360...360, step: 0,
+                          onBegin: { state.beginEdit(title) },
+                          onChange: { v in state.mutateLayer { $0.transform.sourceOrientation?[keyPath: key].set(v, at: t) } },
+                          onEnd: { state.endEdit() }, allowBeyond: true)
         }
     }
 }

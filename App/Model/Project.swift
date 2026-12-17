@@ -175,7 +175,15 @@ enum LayerContent: Codable, Equatable {
     }
 }
 
+/// AEP Orientation is a local basis, independent of the rotation controls.
+struct SourceOrientation: Codable, Equatable {
+    var x: Animated<Double>
+    var y: Animated<Double>
+    var z: Animated<Double>
+}
+
 struct LayerTransform: Codable, Equatable {
+    @StudioPayload var sourceOrientation: SourceOrientation? = nil
     /// Anchor point in layer-local pixels, relative to the layer's center.
     var anchor = Animated(Vec2.zero)
     /// Position in composition pixels.
@@ -199,7 +207,7 @@ struct LayerTransform: Codable, Equatable {
     var autoOrientStore: Bool? = nil
     var autoOrient: Bool { get { autoOrientStore ?? false } set { autoOrientStore = newValue ? true : nil } }
 
-    private enum CodingKeys: String, CodingKey { case anchor, position, scale, rotation, opacity, positionZ, rotationX, rotationY, autoOrientStore, positionFollow, motionPathSource }
+    private enum CodingKeys: String, CodingKey { case anchor, position, scale, rotation, opacity, positionZ, rotationX, rotationY, sourceOrientation, autoOrientStore, positionFollow, motionPathSource }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -211,6 +219,7 @@ struct LayerTransform: Codable, Equatable {
         positionZ = try c.decodeIfPresent(Animated<Double>.self, forKey: .positionZ) ?? Animated(0)
         rotationX = try c.decodeIfPresent(Animated<Double>.self, forKey: .rotationX) ?? Animated(0)
         rotationY = try c.decodeIfPresent(Animated<Double>.self, forKey: .rotationY) ?? Animated(0)
+        sourceOrientation = try c.decodeIfPresent(SourceOrientation.self, forKey: .sourceOrientation)
         autoOrientStore = try c.decodeIfPresent(Bool.self, forKey: .autoOrientStore)
         positionFollow = try c.decodeIfPresent(FollowMotion.self, forKey: .positionFollow)
         motionPathSource = try c.decodeIfPresent(MotionPathSource.self, forKey: .motionPathSource)
