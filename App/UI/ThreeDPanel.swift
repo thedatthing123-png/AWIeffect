@@ -195,7 +195,7 @@ struct ThreeDPanel: View {
                                 Text("Depth of field needs the 3D camera (it blurs layers by their distance).").font(.caption).foregroundStyle(Theme.textDim)
                             } else {
                                 // 3D lens: focal length. Low = wide angle (strong depth), high = telephoto.
-                                row("Lens (focal)", c.zoom.value(at: t), 100...8000, anim: c.zoom,
+                                row("Lens (focal)", c.lensZoom(at: t), 100...8000, anim: c.zoom,
                                     set: { v in state.mutateLayer { $0.camera?.zoom.set(v, at: t) } },
                                     keyed: { state.mutateLayer { $0.camera?.zoom.toggleKeyframe(at: t) } })
                                 Text("Low = wide angle, high = telephoto (zoomed in, flatter depth).").font(.caption).foregroundStyle(Theme.textDim)
@@ -209,12 +209,12 @@ struct ThreeDPanel: View {
                                     }
                                 } label: {
                                     Text("\(Int(mm)) mm").font(.system(size: 12, weight: .bold)).frame(maxWidth: .infinity, minHeight: 44)
-                                        .background(RoundedRectangle(cornerRadius: 8).fill(abs(EditorState.focalLength(zoom: c.zoom.value(at: t), compWidth: state.project.width) - mm) < 0.5 ? Theme.accent : Theme.raised))
+                                        .background(RoundedRectangle(cornerRadius: 8).fill(abs(EditorState.focalLength(zoom: c.lensZoom(at: t), compWidth: state.project.width) - mm) < 0.5 ? Theme.accent : Theme.raised))
                                         .foregroundStyle(Theme.text)
                                 }
                             }
                         }
-                        Text(String(format: "%.0f mm lens", EditorState.focalLength(zoom: c.zoom.value(at: t), compWidth: state.project.width)))
+                        Text(String(format: "%.0f mm lens", EditorState.focalLength(zoom: c.lensZoom(at: t), compWidth: state.project.width)))
                             .font(.caption).foregroundStyle(Theme.textDim)
                             }
                             Text("Effects on this camera (shake, glitch, grade…) apply to the whole shot.")

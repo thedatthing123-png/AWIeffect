@@ -212,6 +212,92 @@ final class AMImportTests: XCTestCase {
         XCTAssertEqual(SelectorMath.amount(s, index: 5, count: 10, time: 0), 1)
     }
 
+    func testSourceCamerasFrameTheirOriginalPortraitAndLandscapeCanvases() throws {
+        for (fixture, count) in [("am_effects", 10), ("am_text", 2)] {
+            let project = try load(fixture).project
+            let cameras = project.layers.filter { $0.content == .camera }
+            XCTAssertEqual(cameras.count, count)
+            for camera in cameras {
+                let lens = try XCTUnwrap(camera.camera)
+                let distance = -camera.transform.positionZ.staticValue
+                // These unzoomed 60° cameras carry independent position and focus
+                // distances in the source XML. Both must put Z=0 at 1:1 scale.
+                XCTAssertEqual(lens.zoom.staticValue, distance, accuracy: 0.001, fixture)
+                XCTAssertEqual(lens.focusDistance.staticValue, distance, accuracy: 0.001, fixture)
+            }
+        }
+    }
+
+    func testFlatLocationKeysStayPlanarWhileDollyKeysRetainDepth() throws {
+        let effects = try load("am_effects").project
+        let groups = effects.layers.filter { $0.name.hasPrefix("Group and Mask ") && $0.transform.position.isAnimated }
+        XCTAssertEqual(groups.count, 4)
+        for group in groups {
+            XCTAssertFalse(group.is3D)
+            XCTAssertFalse(group.transform.positionZ.isAnimated)
+            XCTAssertGreaterThanOrEqual(group.transform.position.keyframes.count, 2)
+        }
+        let xml = """
+        <scene width="300" height="600" totalTime="3000">
+          <shape label="Dolly" s=".rect" startTime="1000" endTime="3000">
+            <transform><location>
+              <kf t="0" v="150,300,0"/><kf t="0.5" v="150,300,90"/><kf t="1" v="150,300,0"/>
+            </location></transform>
+          </shape>
+          <camera startTime="1000" endTime="3000">
+            <transform><location value="150,300,-300"/></transform>
+            <fov><kf t="0" v="90"/><kf t="0.5" v="60" e="hold"/><kf t="1" v="90"/></fov>
+          </camera>
+        </scene>
+        """
+        let project = try AMImporter.load(data: Data(xml.utf8), fallbackName: "Dolly").project
+        let reopened = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(project))
+        let moving = try XCTUnwrap(reopened.layers.first { $0.name == "Dolly" })
+        XCTAssertTrue(moving.is3D)
+        XCTAssertEqual(moving.transform.positionZ.keyframes.map(\.value), [0, 90, 0])
+        let camera = try XCTUnwrap(reopened.layers.first { $0.content == .camera }?.camera)
+        XCTAssertEqual(camera.zoom.keyframes.map(\.time), [1, 2, 3])
+        XCTAssertEqual(camera.zoom.value(at: 2), 519.615242, accuracy: 0.001)
+        XCTAssertEqual(camera.zoom.value(at: 1.99), 300, accuracy: 0.001)
+        XCTAssertEqual(camera.zoom.value(at: 3), 300, accuracy: 0.001)
+        let at75 = 300.0 / tan(75 * Double.pi / 360)
+        XCTAssertEqual(camera.lensZoom(at: 1.99), 300, accuracy: 0.001)
+        XCTAssertEqual(camera.lensZoom(at: 2.5), at75, accuracy: 0.001)
+        XCTAssertEqual(Renderer.activeCamera(reopened, time: 2.5).zoom, at75, accuracy: 0.001)
+        var native = camera
+        native.sourceHalfGate = nil
+        XCTAssertEqual(native.lensZoom(at: 2.5), (519.615242 + 300) / 2, accuracy: 0.001)
+    }
+
+    func testPortraitCamerasKeepEdgesVisibleBeforeAndAfterCut() throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
+        let xml = """
+        <scene width="96" height="160" totalTime="2000" fps="30" bgcolor="#00000000">
+          <shape id="1" s=".rect" fillType="color">
+            <transform><location value="48,80,0"/></transform>
+            <property name="size" value="48,80"/><fillColor value="#ffff3300"/>
+          </shape>
+          <camera id="2" startTime="0" endTime="1000">
+            <transform><location value="48,80,-138.564065"/></transform>
+          </camera>
+          <camera id="3" startTime="1000" endTime="2000">
+            <transform><location value="48,80,-80"/></transform><fov value="90"/>
+          </camera>
+        </scene>
+        """
+        let project = try AMImporter.load(data: Data(xml.utf8), fallbackName: "Portrait").project
+        for t in [0.5, 1.0, 0.5] {
+            let frame = try XCTUnwrap(renderer.renderPixels(project: project, time: t, preserveAlpha: true,
+                                                            mediaURL: { URL(fileURLWithPath: $0) }))
+            XCTAssertEqual(frame.width, 96)
+            XCTAssertEqual(frame.height, 160)
+            for (x, y) in [(4, 4), (91, 4), (4, 155), (91, 155), (48, 80)] {
+                let alpha = frame.rgba[(y * frame.width + x) * 4 + 3]
+                XCTAssertGreaterThan(alpha, 245, "Lost coverage at (\(x), \(y)), t=\(t)")
+            }
+        }
+    }
+
     func testTextNullsDrawingsAndParents() throws {
         let r = try load("am_text")
         let texts = r.project.layers.filter { $0.content == .text }

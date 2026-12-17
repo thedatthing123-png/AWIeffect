@@ -164,7 +164,7 @@ extension Renderer {
                                        z: opts.pointOfInterestZ?.value(at: time) ?? 0)
         let world = t.sourceParentPose?.world ?? (CameraState.translation(origin) * aim
             * CameraState.layerRotation(t, at: time, roll: !opts.affects2D && p.importedFormat == .afterEffects ? fx.dr : 0))
-        var state = CameraState(world: world, zoom: opts.zoom.value(at: time),
+        var state = CameraState(world: world, zoom: opts.lensZoom(at: time),
                                 center: SIMD2(Double(p.width) / 2, Double(p.height) / 2), options: opts)
         // Older 2D cameras were created at Z=0, before camera depth was used.
         // Preserve their neutral view while explicit depth keys retain dolly behavior.

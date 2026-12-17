@@ -456,7 +456,10 @@ enum AMImporter {
             l.isVisible = node["hidden"] != "true"
             l.inPoint = start; l.outPoint = end
             if let loc = animated(tr?.child("location"), inPoint: start, length: length, { v in v.count >= 2 ? Vec2(v[0], v[1]) : nil }) { l.transform.position = loc }
-            if let z = animated(tr?.child("location"), inPoint: start, length: length, { v in v.count >= 3 ? v[2] : nil }), (z.isAnimated || z.staticValue != 0) {
+            // AM stores an XYZ triplet even on purely planar motion. Repeated
+            // zero Z samples must not switch XY keys onto the 3D camera path.
+            if let z = animated(tr?.child("location"), inPoint: start, length: length, { v in v.count >= 3 ? v[2] : nil }),
+               z.staticValue != 0 || z.keyframes.contains(where: { $0.value != 0 }) {
                 l.transform.positionZ = z; l.is3D = true
             }
             if let sc = animated(tr?.child("scale"), inPoint: start, length: length, { v -> Vec2? in
@@ -493,10 +496,14 @@ enum AMImporter {
             case "camera":
                 l.content = .camera
                 l.is3D = true
+                // AM measures view angle along the scene's longer dimension.
+                // https://support.alightmotion.com/hc/en-us/articles/10536993608977
+                let halfGate = max(w, h) / 2
                 let zoom = animated(node.child("fov"), inPoint: start, length: length) { values in
-                    values.first.flatMap { $0.isFinite ? w / 2 / tan(min(179, max(1, $0)) * .pi / 360) : nil }
-                } ?? Animated(w / 2 / tan(.pi / 6))
+                    values.first.map { halfGate / tan(min(179, max(1, $0)) * .pi / 360) }
+                } ?? Animated(halfGate / tan(.pi / 6))
                 var camera = CameraOptions(zoom: zoom, focusDistance: zoom)
+                if zoom.isAnimated { camera.sourceHalfGate = halfGate }
                 camera.affects2D = true
                 if let focus = node.child("focus-blur") {
                     camera.depthOfField = focus["enabled"] == "true"

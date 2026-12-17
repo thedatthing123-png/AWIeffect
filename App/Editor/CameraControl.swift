@@ -54,7 +54,7 @@ extension EditorState {
         let t = currentTime
         guard let cam = live.project?.layers.first(where: { $0.id == s.id }) else { return }
         if Self.cameraIs3D(cam) {
-            let zoom = cam.camera?.zoom.value(at: t) ?? CameraState.defaultZoom(project)
+            let zoom = cam.camera?.lensZoom(at: t) ?? CameraState.defaultZoom(project)
             let ry = s.ry + d.x * 0.25, rx = max(-89, min(89, s.rx - d.y * 0.25))
             // Orbit: keep the point `zoom` in front of the camera fixed.
             let f0 = s.rotation(at: t) * SIMD4(0, 0, 1, 0)
@@ -91,7 +91,7 @@ extension EditorState {
         let t = currentTime
         guard let cam = live.project?.layers.first(where: { $0.id == s.id }), k.isFinite, deg.isFinite else { return }
         if Self.cameraIs3D(cam) {
-            let zoom = cam.camera?.zoom.value(at: t) ?? CameraState.defaultZoom(project)
+            let zoom = cam.camera?.lensZoom(at: t) ?? CameraState.defaultZoom(project)
             let f = s.rotation(at: t) * SIMD4(0, 0, 1, 0)
             let move = zoom * (1 - 1 / max(k, 0.05))
             let p = SIMD3(s.position.x, s.position.y, s.z) + SIMD3(f.x, f.y, f.z) * move

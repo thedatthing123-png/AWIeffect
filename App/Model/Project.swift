@@ -292,6 +292,27 @@ struct LightOptions: Codable, Equatable {
 
 struct CameraOptions: Codable, Equatable {
     var zoom = Animated(1000.0)
+    /// Alight Motion keys an angle. Keep the displayed focal pixels editable
+    /// and evaluate the segment in its original units without baking keys.
+    var sourceHalfGate: Double? = nil
+
+    func lensZoom(at time: Double) -> Double {
+        let value = zoom.value(at: time)
+        let keys = zoom.keyframes
+        guard let gate = sourceHalfGate, gate > 0, gate.isFinite, keys.count > 1,
+              time > keys[0].time, time < keys[keys.count - 1].time else { return value }
+        var l = 0, r = keys.count - 1
+        while r - l > 1 {
+            let mid = (l + r) / 2
+            if keys[mid].time <= time { l = mid } else { r = mid }
+        }
+        let a = keys[l].value, b = keys[r].value
+        guard value != a, value != b, a > 0, b > 0, abs(b - a) > 1e-10 else { return value }
+        let t = (value - a) / (b - a)
+        let halfAngle = Double.lerp(atan(gate / a), atan(gate / b), t)
+        let limited = min(179 * Double.pi / 360, max(Double.pi / 360, halfAngle))
+        return gate / tan(limited)
+    }
     var depthOfField = false
     var focusDistance = Animated(1000.0)
     var aperture = Animated(25.0)       // px
