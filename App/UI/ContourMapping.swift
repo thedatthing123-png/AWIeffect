@@ -3,19 +3,6 @@ import SwiftUI
 // All topology work is performed once, on explicit request. No per-frame matching
 // and no changes to serialized projects or their interpolation modes.
 extension BezierPath {
-    func reordered(start: Int, backwards: Bool) -> BezierPath {
-        let n = vertices.count
-        guard n > 1 else { return self }
-        var result = self
-        for i in vertices.indices {
-            let j = closed ? (start + (backwards ? n - i : i) + n) % n : (backwards ? n - 1 - i : i)
-            let v = vertices[j]
-            result.vertices[i] = backwards
-                ? PathVertex(point: v.point, inTangent: v.outTangent, outTangent: v.inTangent) : v
-        }
-        return result
-    }
-
     // Estimate arc length to place new vertices, then split the original cubics exactly.
     func subdividedForMorph(to count: Int) -> BezierPath {
         guard segmentCount > 0, count > vertices.count else { return self }
@@ -102,6 +89,7 @@ struct ContourMappingControls: View {
     let path: Animated<BezierPath>
     let time: Double
     let apply: (Animated<BezierPath>) -> Void
+    @State private var mappingIssue: String?
 
     var body: some View {
         if path.keyframes.count > 1 {
@@ -112,6 +100,10 @@ struct ContourMappingControls: View {
                         edited.matchContours()
                         apply(edited)
                     }.disabled(!path.canMatchContours)
+                    Section("Match by distance") {
+                        Button("Align start and direction") { matchByDistance(align: true) }
+                        Button("Keep chosen starts and directions") { matchByDistance(align: false) }
+                    }
                     if let i = path.keyframeIndex(at: time) {
                         Section("This key") {
                             if path.keyframes[i].value.closed {
@@ -128,13 +120,35 @@ struct ContourMappingControls: View {
                 Spacer()
                 Text(hint).font(.caption).foregroundStyle(Theme.textDim).multilineTextAlignment(.trailing)
             }
+            .alert("Couldn’t match paths", isPresented: Binding(
+                get: { mappingIssue != nil },
+                set: { if !$0 { mappingIssue = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: { Text(mappingIssue ?? "") }
         }
     }
 
     private var hint: String {
-        if !path.canMatchContours { return "Use smaller paths with matching open or closed ends." }
-        if path.keyframeIndex(at: time) == nil { return "Move to a key to adjust point order." }
-        return "Match points across keys or adjust this key."
+        if path.keyframes.contains(where: { $0.value.closed != path.keyframes.first?.value.closed }) {
+            return "Use all open or all closed paths."
+        }
+        if let i = path.keyframeIndex(at: time) {
+            return "\(path.keyframes[i].value.vertices.count) points here. Match by distance to keep corners."
+        }
+        return "Match by distance to keep corners. Move to a key to change its start."
+    }
+
+    private func matchByDistance(align: Bool) {
+        do {
+            var edited = path
+            try edited.matchContoursByDistance(align: align)
+            if edited != path { apply(edited) }
+        } catch let issue as ContourMorph.Issue {
+            mappingIssue = issue.help
+        } catch {
+            mappingIssue = "No keys changed."
+        }
     }
 
     private func adjust(_ i: Int, _ shift: Int, _ reverse: Bool) {
