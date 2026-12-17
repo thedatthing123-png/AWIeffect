@@ -355,6 +355,15 @@ enum AEPImporter {
     private static func parseFootage(id: UInt32, name: String, item: RIFXChunk) -> Footage {
         var f = Footage(id: id, name: name, kind: "", width: 0, height: 0, solidColor: nil)
         if let pin = item.child("Pin ") {
+            // AEP often leaves the project-item title blank. Keep just the
+            // alias basename for relinking, never read or retain a host path.
+            if f.name.isEmpty, let alias = pin.child("Als2")?.child("alas"),
+               alias.data.count <= 65536,
+               let info = try? JSONSerialization.jsonObject(with: alias.data) as? [String: Any],
+               let full = info["fullpath"] as? String,
+               let last = full.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last {
+                f.name = String(last.prefix(512))
+            }
             if let sspc = pin.child("sspc") {
                 f.kind = String(decoding: sspc.data.dropFirst(22).prefix(4), as: UTF8.self)
                 f.width = Int(sspc.u16(32))
@@ -711,9 +720,14 @@ enum AEPImporter {
                     fill = f.solidColor ?? fill
                     report.add(name, "Solid", .native)
                 } else {
-                    fill = RGBA(0.25, 0.2, 0.35)
-                    missingFootage = ImportedFootage(name: f.name, sourceReference: String(sourceID))
-                    report.add(name, "Footage “\(f.name)”", .missing, "Media files aren't inside .aep files. Replace this placeholder with your clip.")
+                    let ext = (f.name as NSString).pathExtension.lowercased()
+                    let sound = f.kind == "MP3A" || ["mp3","wav","aif","aiff","flac","m4a","aac","caf"].contains(ext)
+                    fill = sound ? RGBA(0,0,0,0) : RGBA(0.25, 0.2, 0.35)
+                    missingFootage = ImportedFootage(name: f.name, sourceReference: String(sourceID),
+                                                      soundOnly: sound ? true : nil)
+                    report.add(name, "Footage “\(f.name)”", .missing, sound
+                        ? "Link the original sound or a movie with audio to keep this cue in time."
+                        : "Media files aren't inside .aep files. Replace this placeholder with your clip.")
                 }
             } else if let c = comps[sourceID] {
                 size = Vec2(Double(c.width), Double(c.height))
@@ -737,7 +751,11 @@ enum AEPImporter {
         layer.inPoint = end <= 0 ? inPoint : max(0, inPoint)
         layer.importedFootage = missingFootage
         layer.shapeContents = vectors
-        layer.isVisible = visible
+        layer.isVisible = missingFootage?.soundOnly == true ? flags2 & 2 != 0 : visible
+        if flags2 & 2 == 0 {
+            if case .precomp = content { layer.volume = Animated(0) }
+            else if missingFootage != nil && missingFootage?.soundOnly != true { layer.volume = Animated(0) }
+        }
         layer.isNull = isNull
         layer.is3D = flags1 & 0x04 != 0 || content == .camera || content == .light
         if flags1 & 1 != 0 {

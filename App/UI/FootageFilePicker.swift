@@ -36,7 +36,7 @@ struct MissingFootageList: View {
                             Divider().overlay(Theme.stroke)
                             Button { launcher.relinkFileTarget = batch } label: {
                                 HStack(spacing: 8) {
-                                    Image(systemName: "link")
+                                    Image(systemName: batch.id.soundOnly ? "waveform" : "link")
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(batch.label).lineLimit(1).truncationMode(.middle).foregroundStyle(Theme.text)
                                         Text(sourceDetail(batch)).font(.caption2).foregroundStyle(Theme.textDim)
@@ -103,7 +103,7 @@ struct FootageFilePicker: View {
             pending = request
             showing = true
         }
-        .fileImporter(isPresented: $showing, allowedContentTypes: [.image, .movie]) { result in
+        .fileImporter(isPresented: $showing, allowedContentTypes: pending?.id.soundOnly == true ? [.audio, .movie] : [.image, .movie]) { result in
             defer { pending = nil }
             guard let batch = pending, case .success(let url) = result else { return }
             link(url, to: batch)
@@ -121,7 +121,10 @@ struct FootageFilePicker: View {
             defer { copying = false; job = nil }
             do {
                 let worker = Task.detached(priority: .userInitiated) {
-                    try await RelinkCopy.prepare(url, store: store, projectID: root)
+                    if batch.id.soundOnly {
+                        return try await RelinkCopy.prepareSound(url, store: store, projectID: root)
+                    }
+                    return try await RelinkCopy.prepare(url, store: store, projectID: root)
                 }
                 let copy = try await withTaskCancellationHandler(operation: { try await worker.value },
                                                                   onCancel: { worker.cancel() })

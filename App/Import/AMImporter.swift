@@ -640,8 +640,16 @@ enum AMImporter {
                     continue
                 }
             case "audio":
-                report.add(label, "Audio", .missing, "Re-add your music (AM media isn't inside the XML).")
-                continue
+                let uri = node["src"] ?? ""
+                let sourceName = media[uri]?["name"] ?? label
+                l.importedFootage = ImportedFootage(name: sourceName, sourceReference: uri, soundOnly: true)
+                if node["label"] == nil { l.name = sourceName }
+                l.fill = Animated(RGBA(0,0,0,0))
+                l.size = Animated(Vec2(1,1))
+                l.tag = .green
+                if let offset = Double(node["inTime"] ?? ""), offset.isFinite { l.sourceStart = offset / 1000 }
+                if let rate = Double(node["speed"] ?? ""), rate.isFinite { l.speed = rate }
+                report.add(label, "Audio", .missing, "Link a sound or movie to this timed audio layer. Gain keys are preserved.")
             default:
                 let sk = node["s"] ?? ""
                 if node["fillType"] == "media", let uri = node["fillVideo"] ?? node["fillImage"] {

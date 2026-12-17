@@ -13,12 +13,14 @@ struct FootageBatch: Equatable, Identifiable {
     struct Source: Hashable {
         var document: UUID?
         var reference: String
+        var soundOnly: Bool
         var legacyName: String?
         var unreferencedLayer: UUID?
 
         init(_ item: ImportedFootage, layer: UUID) {
             document = item.sourceDocument
             reference = item.sourceReference
+            soundOnly = item.soundOnly == true
             // Older AEP imports have numeric IDs without a document namespace.
             if document == nil && UInt32(reference) != nil { legacyName = item.name }
             if reference.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { unreferencedLayer = layer }
@@ -79,6 +81,11 @@ extension Project {
     /// Use only the exact placeholders the editor reviewed. Recheck their
     /// identity and locks because an asynchronous copy may finish after undo.
     mutating func relink(_ batch: FootageBatch, with media: LayerContent) -> Int {
+        switch media {
+        case .audio: guard batch.id.soundOnly else { return 0 }
+        case .video, .image: guard !batch.id.soundOnly else { return 0 }
+        default: return 0
+        }
         let ids = Set(batch.targets.map(\.comp))
         func replace(_ comp: inout Project) -> Int {
             var changed = 0
@@ -108,6 +115,22 @@ extension Project {
 }
 
 struct RelinkCopy {
+    static func prepareSound(_ url: URL, store: ProjectStore, projectID: UUID) async throws -> Self {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        let asset = AVURLAsset(url: url)
+        let duration = try await asset.load(.duration).seconds
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        guard duration.isFinite, duration > 0,
+              !tracks.isEmpty else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        try Task.checkCancellation()
+        let file = try store.importMedia(fileAt: url, ext: url.pathExtension, into: projectID)
+        return RelinkCopy(content: .audio(fileName: file, duration: duration),
+                          storedURL: store.mediaURL(file, projectID: projectID))
+    }
+
     let content: LayerContent
     let storedURL: URL
 

@@ -70,7 +70,7 @@ struct MediaReplacementPicker: View {
                 throw CocoaError(.fileReadCorruptFile)
             }
         }
-        .fileImporter(isPresented: $files, allowedContentTypes: target?.audioOnly == true ? [.audio] : [.image, .movie]) { result in
+        .fileImporter(isPresented: $files, allowedContentTypes: target?.audioOnly == true ? [.audio, .movie] : [.image, .movie]) { result in
             if case .success(let url) = result { replace(temporary: false) { url } }
         }
         .onDisappear { job?.cancel() }

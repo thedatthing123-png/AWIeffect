@@ -9,6 +9,42 @@ final class AMImportTests: XCTestCase {
         return try AMImporter.load(data: Data(contentsOf: u), fallbackName: name)
     }
 
+    func testAudioPlaceholdersRelinkIndependentlyOfSharedVideoURI() throws {
+        let xml = """
+        <scene width="1080" height="1350" totalTime="5000" fps="60">
+          <media uri="source.mp4" name="Reference.mp4"/>
+          <shape label="Film" fillType="media" fillVideo="source.mp4" startTime="0" endTime="5000"/>
+          <audio src="source.mp4" startTime="250" endTime="1250" inTime="500" speed="1.5">
+            <gain><kf t="0" v="0.1"/><kf t="1" v="0.75"/></gain>
+          </audio>
+          <audio src="source.mp4" startTime="3000" endTime="4000" inTime="1200"/>
+        </scene>
+        """
+        let p = try AMImporter.load(data: Data(xml.utf8), fallbackName: "Cues").project
+        var copy = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+        let batches = copy.missingFootageBatches(includeLibrary: true)
+        XCTAssertEqual(batches.count, 2)
+        let sound = try XCTUnwrap(batches.first { $0.id.soundOnly })
+        let video = try XCTUnwrap(batches.first { !$0.id.soundOnly })
+        XCTAssertEqual(sound.targets.count, 2)
+        XCTAssertEqual(video.targets.count, 1)
+        XCTAssertFalse(copy.layers.contains { $0.hasAudio })
+        let file = LayerContent.audio(fileName: "cue.mp4", duration: 5)
+        XCTAssertEqual(copy.relink(video, with: file), 0)
+        XCTAssertEqual(copy.relink(sound, with: .image(fileName: "bad.png", pixelWidth: 12, pixelHeight: 12)), 0)
+        XCTAssertEqual(copy.relink(sound, with: file), 2)
+        XCTAssertEqual(copy.layers.filter { $0.hasAudio }.count, 2)
+        let clip = try XCTUnwrap(copy.layers.first { $0.inPoint == 0.25 })
+        XCTAssertEqual(clip.sourceTime(at: 0.75), 1.25, accuracy: 0.0001)
+        XCTAssertEqual(clip.volume.value(at: 0.25), 10, accuracy: 0.001)
+        XCTAssertEqual(clip.volume.value(at: 1.25), 75, accuracy: 0.001)
+        XCTAssertEqual(copy.missingFootageBatches(includeLibrary: true), [video])
+        let real = try load("am_text").project
+        let track = try XCTUnwrap(real.layers.first { $0.importedFootage?.soundOnly == true })
+        XCTAssertEqual(track.volume.keyframes.count, 6)
+        XCTAssertEqual(track.fill.staticValue.a, 0)
+    }
+
     @MainActor func testOneLinkRestoresFourCutsAndUndoRetainsEverySourceOffset() throws {
         let original = try load("am_shakes").project
         let editor = EditorState(project: original)
@@ -442,6 +478,10 @@ final class RealAEPTests: XCTestCase {
         XCTAssertEqual(base.report.selectedCompositionID, 1)
         XCTAssertEqual(base.project.layers.count, 6)
         XCTAssertEqual(base.project.precomps.count, 131)
+        let sounds = base.project.missingFootageBatches(includeLibrary: true).filter { $0.id.soundOnly }
+        XCTAssertFalse(sounds.isEmpty)
+        XCTAssertTrue(sounds.contains { $0.label.lowercased().hasSuffix(".mp3") })
+        XCTAssertTrue(sounds.allSatisfy { !$0.label.contains("/") && !$0.label.contains("\\") })
         let names = Set(base.project.precomps.map(\.name))
         XCTAssertTrue(names.contains("Pre-comp 819"))
         let library = Set(base.project.precomps.map(\.id))

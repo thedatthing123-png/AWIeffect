@@ -73,4 +73,7 @@ struct ImportedFootage: Codable, Equatable {
     var sourceReference: String
     /// Numeric AEP footage IDs are only unique within their originating document.
     var sourceDocument: UUID? = nil
+    /// A missing audio track occupies time, without drawing a solid or
+    /// asking AVFoundation to open a file that hasn't been linked yet.
+    var soundOnly: Bool? = nil
 }

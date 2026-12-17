@@ -9,7 +9,10 @@ struct MediaReplacement: Equatable {
     let layerID: UUID
     let source: LayerContent
     let footage: ImportedFootage?
-    var audioOnly: Bool { if case .audio = source { return true }; return false }
+    var audioOnly: Bool {
+        if case .audio = source { return true }
+        return footage?.soundOnly == true
+    }
 
     @MainActor init?(_ state: EditorState, layerID: UUID) {
         guard let layer = state.selectedLayer, layer.id == layerID,
@@ -23,19 +26,7 @@ struct MediaReplacement: Equatable {
 
     func prepare(_ url: URL, store: ProjectStore) async throws -> RelinkCopy {
         if !audioOnly { return try await RelinkCopy.prepare(url, store: store, projectID: root) }
-        let access = url.startAccessingSecurityScopedResource()
-        defer { if access { url.stopAccessingSecurityScopedResource() } }
-        let asset = AVURLAsset(url: url)
-        let duration = try await asset.load(.duration).seconds
-        let tracks = try await asset.loadTracks(withMediaType: .audio)
-        guard duration.isFinite, duration > 0,
-              !tracks.isEmpty else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        try Task.checkCancellation()
-        let file = try store.importMedia(fileAt: url, ext: url.pathExtension, into: root)
-        return RelinkCopy(content: .audio(fileName: file, duration: duration),
-                          storedURL: store.mediaURL(file, projectID: root))
+        return try await RelinkCopy.prepareSound(url, store: store, projectID: root)
     }
 }
 

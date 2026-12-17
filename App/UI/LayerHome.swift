@@ -34,7 +34,8 @@ struct LayerHomePanel: View {
                                 mediaLauncher.relinkFileTarget = FootageBatch(missing, in: state.project.id, layer: selected.id)
                             } label: {
                                 HStack {
-                                    Label("Relink Footage", systemImage: "link")
+                                    Label(missing.soundOnly == true ? "Relink Audio" : "Relink Footage",
+                                          systemImage: missing.soundOnly == true ? "waveform" : "link")
                                     Spacer()
                                     Text(missing.name).lineLimit(1).foregroundStyle(Theme.textDim)
                                 }
