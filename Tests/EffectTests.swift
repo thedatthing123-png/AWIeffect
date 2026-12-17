@@ -294,6 +294,28 @@ final class EffectTests: XCTestCase {
         }
     }
 
+    func testContourStudyRetainsVisibleInkAtLoopReversal() throws {
+        let renderer = try renderer()
+        let effect = EffectRegistry.contourRetreat
+        var project = EffectThumbnails.previewProject(effect: EffectThumbnails.showcase(effect))
+        EffectThumbnails.animateReveal(&project, definition: effect)
+        let url = PreviewImage.url()
+        for width in [120.0, 320.0] {
+            func ink(_ t: Double) throws -> Int {
+                let result = try XCTUnwrap(renderer.renderPixels(project: project, time: t,
+                    renderScale: width / Double(project.width), mediaURL: { _ in url }))
+                var count = 0
+                for i in stride(from: 0, to: result.rgba.count, by: 4) where result.rgba[i] > 90 { count += 1 }
+                return count
+            }
+            let initial = try ink(0.1)
+            let turn = try ink(0.1 + 7.0 / 12)
+            XCTAssertGreaterThan(initial, 300)
+            XCTAssertGreaterThan(turn, initial / 10, "Lettering disappears at the turnaround")
+            XCTAssertLessThan(turn, initial * 9 / 10, "Thumbnail needs a visible change")
+        }
+    }
+
     func testThumbnailOverridesStayOutOfTheAppliedEffect() throws {
         let glass = EffectRegistry.glassFissure
         XCTAssertEqual(EffectThumbnails.showcase(glass).number("slip", 0), 24)
@@ -302,7 +324,7 @@ final class EffectTests: XCTestCase {
         var demo = EffectThumbnails.previewProject(effect: retreat.makeInstance())
         EffectThumbnails.animateReveal(&demo, definition: retreat)
         let tile = try XCTUnwrap(demo.layers.first { $0.effects.first?.typeID == retreat.id }?.effects.first)
-        XCTAssertEqual(tile.number("progress", 0.1 + 7.0 / 12), 62, accuracy: 0.01)
+        XCTAssertEqual(tile.number("progress", 0.1 + 7.0 / 12), 34, accuracy: 0.01)
         XCTAssertLessThan(tile.number("progress", 1.1), 25)
         XCTAssertEqual(retreat.makeInstance().number("progress", 0), 36)
         XCTAssertEqual(tile.number("reach", 0), 8)

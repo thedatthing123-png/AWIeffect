@@ -232,9 +232,12 @@ final class HomeLibraryUITests: XCTestCase {
     func testCenterPlusAndImportEntryPoints() {
         launch()
         button("Import AEP / XML").tap()
-        XCTAssertTrue(app.buttons["Cancel"].firstMatch.waitForExistence(timeout: 15), "Files picker did not open")
+        // Files runs out of process and can take longer on a cold simulator.
+        let cancel = app.buttons["Cancel"].firstMatch
+        guard cancel.waitForExistence(timeout: 35) else { return XCTFail("Files picker did not open") }
+        XCTAssertTrue(cancel.isHittable)
         snap("10-import-picker")
-        app.buttons["Cancel"].firstMatch.tap()
+        cancel.tap()
         XCTAssertTrue(button("Create New Project").waitForExistence(timeout: 10))
         button("Create New Project").tap()
         button("Create from scratch").tap()

@@ -264,9 +264,9 @@ final class EffectThumbnails {
         case "awi.focusBreathing": demo = ("focus", 0.32, 1.6)
         case "awi.inkSeparate", "awi.inkAdaptive", "awi.inkDescreen", "awi.inkBridge": demo = ("mix", 0, 100)
         case "awi.diffractionGrating": demo = ("axis", -28, 52)
-        // The thin ECHO study has already disappeared by about 60%.
-        // Show the edge return rather than holding on an empty thumbnail.
-        case "awi.contourRetreat": demo = ("progress", 3, 62)
+        // On the ECHO plate, the center-weighted stems disappear around
+        // 55%. Reverse while all four counters and stems are still readable.
+        case "awi.contourRetreat": demo = ("progress", 3, 34)
         case "awi.glassFissure": demo = ("progress", 0, 100)
         case "awi.dovePrism": demo = ("angle", 0, 180)
         case "awi.calciteDisplacer": demo = ("analyzer", 0, 180)
@@ -293,11 +293,6 @@ final class EffectThumbnails {
                 curve.insertKeyframe(Keyframe(time: 0.1 + Double(frame) / 12, value: sample, interpolation: .linear))
             }
             p.layers[i].effects[0].params[parameter] = .number(curve)
-            if definition.id == "awi.contourRetreat" {
-                // ECHO has narrow stems. Keep a visible contour as the
-                // demo turns around, without changing the applied distance.
-                p.layers[i].effects[0].params["reach"] = .number(Animated(8))
-            }
             return
         }
         if ["awi.projectedLight","awi.volumetricBacklight"].contains(definition.id),

@@ -309,7 +309,7 @@ struct CCStudioPanel: View {
         let builtIn = LUTLibrary.builtInFiles
         let names = builtIn + luts.filter { !builtIn.contains($0) }
         let frameTime = state.project.snapToFrame(state.currentTime)
-        let key = "\(state.project.id)|\(g.id)|\(state.project.modifiedAt.timeIntervalSince1970)|\(frameTime)|\(lutLibraryRevision)|\(state.isPlaying)"
+        let key = "\(state.project.id)|\(g.id)|\(state.project.modifiedAt.timeIntervalSince1970)|\(frameTime)|\(lutLibraryRevision)|\(state.isPlaying)|\(state.isLiveGesture)"
         let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 3)
         let current = g.text?["lut"]
         return VStack(alignment: .leading, spacing: 8) {
@@ -412,12 +412,26 @@ struct CCStudioPanel: View {
         let store = state.store
         let root = state.compStack.first?.project.id ?? project.id
         let strength = min(1, max(0, GradeR4.num(grade, "lutStrength", time) / 100))
-        lutPreviewQueue.submit(token: key) {
+        // Publish the visible first row without waiting for every user LUT.
+        // Only render the composition once. Stop a stale pass between cubes.
+        let queue = lutPreviewQueue
+        queue.submit(token: key) {
             guard let renderer = Renderer.shared,
                   let image = renderer.renderInspectorImage(project: previewProject, time: time, maxDimension: 176,
-                                                   mediaURL: { store.mediaURL($0, projectID: root) })?.cgImage else { return nil }
-            return LUTPreviewImages.make(base: image, names: names, strength: Float(strength))
-        } apply: { lutPreviews = $0; displayedLUTKey = key }
+                                                   mediaURL: { store.mediaURL($0, projectID: root) })?.cgImage,
+                  queue.latestToken == key else { return nil }
+            return LUTPreviewImages.make(base: image, names: Array(names.prefix(2)), strength: Float(strength))
+        } apply: { first in
+            lutPreviews = first
+            displayedLUTKey = key
+            guard names.count > 2, let base = first[""] else { return }
+            queue.submit(token: key) {
+                LUTPreviewImages.make(base: base, names: Array(names.dropFirst(2)), strength: Float(strength),
+                                      isCurrent: { queue.latestToken == key })
+            } apply: { rest in
+                lutPreviews.merge(rest) { _, latest in latest }
+            }
+        }
     }
 
     private func looksSection(_ g: EffectInstance) -> some View {
@@ -505,10 +519,12 @@ private enum LUTPreviewImages {
     private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
     private static let context = CIContext(options: [.workingColorSpace: colorSpace, .outputColorSpace: colorSpace])
 
-    static func make(base: CGImage, names: [String], strength: Float) -> [String: CGImage] {
+    static func make(base: CGImage, names: [String], strength: Float,
+                     isCurrent: () -> Bool = { true }) -> [String: CGImage] {
         let input = CIImage(cgImage: base)
         var previews = ["": base]
         for name in names {
+            guard isCurrent() else { break }
             if strength == 0 { previews[name] = base; continue }
             guard let (sourceSide, rgb) = LUTLibrary.shared.cube(named: name) else { continue }
             let side = sourceSide > 64 ? 33 : sourceSide

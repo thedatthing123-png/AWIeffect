@@ -4,30 +4,25 @@ struct SmoothSceneControls: View {
     @ObservedObject var state: EditorState
     let layer: Layer
 
-    private var strength: Double { min(100, max(0, layer.smoothSceneStrength ?? 0)) }
+    private var strength: Double {
+        guard let current = state.selectedLayer, current.id == layer.id else { return 0 }
+        return min(100, max(0, current.smoothSceneStrength ?? 0))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("Smooth Scene")
-                    .font(.system(size: 14, weight: .semibold))
-                    .accessibilityHidden(true)
-                Spacer()
-                Toggle("Smooth Scene", isOn: Binding(get: {
-                    guard let current = state.selectedLayer, current.id == layer.id else { return false }
-                    return (current.smoothSceneStrength ?? 0) > 0
-                }, set: { on in
-                    guard state.selectedLayer?.id == layer.id, (strength > 0) != on else { return }
-                    state.mutate("Smooth Scene") { project in
-                        guard let index = project.layers.firstIndex(where: { $0.id == layer.id }) else { return }
-                        project.layers[index].smoothSceneStrength = on ? 65 : nil
-                    }
-                }))
-                .labelsHidden()
-                .tint(Theme.accent)
-                .accessibilityIdentifier("smooth-scene-toggle")
-            }
+            Toggle("Smooth Scene", isOn: Binding(get: { strength > 0 }, set: { on in
+                guard state.selectedLayer?.id == layer.id, (strength > 0) != on else { return }
+                state.mutate("Smooth Scene") { project in
+                    guard let index = project.layers.firstIndex(where: { $0.id == layer.id }) else { return }
+                    project.layers[index].smoothSceneStrength = on ? 65 : nil
+                }
+            }))
+            .font(.system(size: 14, weight: .semibold))
+            .tint(Theme.accent)
             .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .accessibilityIdentifier("smooth-scene-toggle")
 
             if strength > 0 {
                 HStack(spacing: 8) {

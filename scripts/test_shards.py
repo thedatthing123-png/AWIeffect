@@ -22,6 +22,8 @@ RENDERS = {'ReferenceFragmentAuditTests', 'ReferenceTransitionTests', 'Expansion
 TEXT = {'TextPremadeTests', 'CraftPresets33Tests', 'TextPresetLibraryTests', 'TextStudioTests',
         'TextStudioEngineTests', 'Text3DTests', 'TextTests'}
 SCOPES = {
+    'editor-review': ['EffectTests', 'EditorPolishUITests', 'HomeLibraryUITests', 'CutoutArtHandoffTests',
+                      'MobileSubjectTests', 'PartTrackerTests', 'DrawnInkRepairTests'],
     'export': ['ExportTests', 'LongMixTests', 'NestedAudioTests', 'EditScenarioTests', 'Model3DSceneTests'],
     'import-art': ['AEPImportTests', 'AESourceLensTests', 'RealAEPTests', 'AMImportTests', 'SourceProjectImportTests', 'PrecompMaskImportTests',
                    'DrawStudioTests', 'CutoutStudioTests', 'ArtStudioRenewTests', 'ExportTests',
@@ -152,6 +154,18 @@ def selectors(scope, shard):
     else:
         assert scope in SCOPES, scope
         chosen = [test for test in tests if test[1] in SCOPES[scope]]
+        if scope == 'editor-review':
+            # Recheck the four integration fixes along with mask/part handoff.
+            focused = {
+                'EffectTests': {'testContourStudyRetainsVisibleInkAtLoopReversal',
+                                'testThumbnailOverridesStayOutOfTheAppliedEffect'},
+                'EditorPolishUITests': {'testLUTThumbnailsUseThreeColumnsAndApplyInOneTap',
+                                        'testSmoothSceneIsDirectlyOnAdjustmentAndCamera'},
+                'HomeLibraryUITests': {'testCenterPlusAndImportEntryPoints'},
+            }
+            chosen = [test for test in chosen if test[1] not in focused or test[2] in focused[test[1]]]
+            assert all({method for _, cls, method in chosen if cls == name} == wanted
+                       for name, wanted in focused.items()), 'Review selection lost a test'
         if scope == 'ui-remaster':
             # Device-confirmed control. Keep its AX-specific assertion in the full suite.
             chosen = [test for test in chosen if test[1:] != (

@@ -139,8 +139,8 @@ enum EffectPlates {
             art = canvas("Counterforms")
             title("ECHO", 180, 121, RGBA(hex: 0xFFDB9C), in: &art)
             effect.params["detail"] = .toggle(false)
-            effect.params["reach"] = .number(Animated(5))
-            effect.params["bias"] = .number(Animated(48))
+            effect.params["reach"] = .number(Animated(8))
+            effect.params["bias"] = .number(Animated(16))
             p.background = RGBA(hex: 0x30203F)
         } else if ["awi.diffractionGrating", "awi.axiconHalo", "awi.lensComa", "awi.catEyeBokeh"].contains(id) {
             art = night()
