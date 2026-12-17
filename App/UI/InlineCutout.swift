@@ -174,6 +174,12 @@ struct InlineCutoutControls: View {
                 .font(.caption).foregroundStyle(Theme.textDim)
             if let guide = model.guide {
                 let target = guide.target ?? .margin
+                TSSegmented(options: [(false, "Subject"), (true, "Part · SAM")],
+                            selection: guide.partSelection == true, label: "Select") { model.setPartSelection($0) }
+                if guide.partSelection == true {
+                    Text("Box a detail like a sleeve. Tap + inside it and − on anything to leave out. Preview checks this frame only.")
+                        .font(.caption).foregroundStyle(Theme.textDim)
+                }
                 TSSegmented(options: [(CutoutGuide.Target.whole, "Whole"), (.margin, "Margin"), (.inside, "Box Only")],
                             selection: target, label: "Keep") { model.setGuideTarget($0) }
                 Text(target == .whole ? "Keep the entire detected subject, even beyond the box."
@@ -194,7 +200,8 @@ struct InlineCutoutControls: View {
                     }
                     Spacer()
                     if model.guidePreview == nil {
-                        Button("Preview") { model.previewGuide() }.disabled(guide.marks.isEmpty)
+                        Button("Preview") { model.previewGuide() }
+                            .disabled(guide.partSelection == true ? !guide.marks.contains(where: { !$0.exclude }) : guide.marks.isEmpty)
                     } else {
                         Button("Apply Frame") { model.applyGuide() }.buttonStyle(.borderedProminent)
                     }

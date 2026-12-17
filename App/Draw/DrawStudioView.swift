@@ -118,6 +118,7 @@ final class DrawSession: ObservableObject {
     /// Select Brush: remove from the selection instead of adding; snap brushed areas to the AI-detected subject.
     @Published var selectSubtract = false
     @Published var selectSnap = SelectBrushSnap.edges
+    @Published var partBox = false
     @Published var penPath = PenPath()
     /// Lasso: freehand drag, or polygon (tap points, tap the first point to close).
     @Published var polygonLasso = false
@@ -427,7 +428,11 @@ final class DrawCanvasView: MTKView, MTKViewDelegate {
             finishLasso()
         case .quickSelect: session.engine.endQuickSelect()
         case .rectSelect, .ellipseSelect:
-            if let a = shapeStart { session.engine.selectShape(a, toCanvas(t.location(in: self)), ellipse: session.tool == .ellipseSelect) }
+            if let a = shapeStart {
+                let end = toCanvas(t.location(in: self))
+                if session.tool == .rectSelect && session.partBox { session.engine.selectPart(a, end) }
+                else { session.engine.selectShape(a, end, ellipse: session.tool == .ellipseSelect) }
+            }
             shapeStart = nil; shapeEnd = nil
             outline.path = nil
         case .move: transformDrag = nil; transformStart = nil
@@ -1020,7 +1025,22 @@ struct DrawStudioView: View {
             }
             .padding(.horizontal, 10)
         case .rectSelect, .ellipseSelect:
-            HStack { selectionModePicker; Spacer(minLength: 0) }.padding(.horizontal, 10)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    selectionModePicker
+                    if session.tool == .rectSelect {
+                        Toggle("Find Part", isOn: $session.partBox)
+                            .toggleStyle(.button).tint(Theme.accent).font(.caption.weight(.semibold))
+                            .onChange(of: session.partBox) { _, _ in engine.cancelSubjectSelection() }
+                        sourcePicker
+                    }
+                    Spacer(minLength: 0)
+                }
+                if session.tool == .rectSelect && session.partBox {
+                    Text("Center the box on the part. Only the selection inside can change in Add or Subtract.")
+                        .font(.caption).foregroundStyle(Theme.textDim)
+                }
+            }.padding(.horizontal, 10)
         case .move:
             transformBar
         case .eyedropper:

@@ -26,6 +26,8 @@ struct CutoutGuide: Codable, Equatable {
     var marks: [BoxedSubject.Mark] = []
     /// Missing in older projects, which always included a 20% margin.
     var target: Target? = nil
+    /// Stored with a confirmed matte. Older guides use Vision by default.
+    var partSelection: Bool? = nil
 
     func reframed(to replacement: CGRect) -> Self {
         var result = self

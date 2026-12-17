@@ -85,6 +85,13 @@ jobs:
       - name: Prepare on-device depth model
         run: python3 scripts/prepare_relight_model.py
 
+      - name: Prepare on-device subject and part selection
+        run: python3 scripts/prepare_mobile_subject.py
+
+      - name: Prepare held-out cutout photos for simulator tests
+        if: inputs.validation == 'segmentation' || inputs.validation == 'all' || inputs.validation == ''
+        run: python3 scripts/prepare_prompt_benchmark.py
+
       - name: Generate project
         run: xcodegen generate
 
@@ -260,6 +267,9 @@ jobs:
 
       - name: Prepare on-device depth model
         run: python3 scripts/prepare_relight_model.py
+
+      - name: Prepare on-device subject and part selection
+        run: python3 scripts/prepare_mobile_subject.py
 
       - name: Generate project
         run: xcodegen generate

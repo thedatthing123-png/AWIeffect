@@ -26,3 +26,5 @@ build_out/
 __pycache__/
 
 Resources/DepthAnythingV2SmallF16.mlmodelc/
+Resources/MobileSubject/
+Tests/Fixtures/PromptBenchmark/

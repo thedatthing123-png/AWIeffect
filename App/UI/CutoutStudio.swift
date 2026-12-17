@@ -64,6 +64,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
     @Published private(set) var guide: CutoutGuide?
     @Published private(set) var guidePreview: MatteFrame?
     @Published private(set) var retargeting = false
+    private var partPredictor: MobileSubjectPredictor?
     private var guideBeforeRetarget: CutoutGuide?
     private var excludingBeforeRetarget = false
     @Published var excluding = false
@@ -382,6 +383,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         }
         clearGuidePreview()
         endRetarget()
+        partPredictor = nil
         guide = tool == .guide ? settings.guides?[String(frame)] : nil
         excluding = false
     }
@@ -406,6 +408,13 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         if state.cutoutPeekOriginal == layer.id { state.cutoutPeekOriginal = nil }
     }
 
+    func setPartSelection(_ enabled: Bool) {
+        guard tool == .guide, autoProgress == nil, guide != nil else { return }
+        clearGuidePreview()
+        guide?.partSelection = enabled ? true : nil
+        if !enabled { partPredictor = nil }
+    }
+
     func setGuideTarget(_ target: CutoutGuide.Target) {
         guard tool == .guide, autoProgress == nil, let guide, (guide.target ?? .margin) != target else { return }
         clearGuidePreview()
@@ -419,7 +428,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         if retargeting, let existing = guide {
             guide = existing.reframed(to: box)
         } else {
-            guide = CutoutGuide(box: box, target: guide?.target)
+            guide = CutoutGuide(box: box, target: guide?.target, partSelection: guide?.partSelection)
         }
         excluding = false
     }
@@ -443,7 +452,58 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         guard tool == .guide, settings.mode != .realistic, let guide, !guide.marks.isEmpty,
               !frameLoading, loadedFrame == frame, !state.isPlaying else { return }
         endRetarget()
-        runAuto(box: guide.box, prompts: guide)
+        if guide.partSelection == true { previewPart(guide) }
+        else { runAuto(box: guide.box, prompts: guide) }
+    }
+
+    private func previewPart(_ guide: CutoutGuide) {
+        guard active, autoTask == nil, let cg = pictureCG else { return }
+        guard guide.marks.contains(where: { !$0.exclude }) else {
+            state.recoveryNotice = "Add a + tap inside the part you want to keep."
+            return
+        }
+        let engine = partPredictor ?? MobileSubjectPredictor()
+        partPredictor = engine
+        autoGeneration += 1
+        let generation = autoGeneration, edges = settings.edgeMode
+        autoProgress = 0
+        autoTask = Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                var matte = try engine.predict(cg, guide: guide)
+                if edges != .original {
+                    matte.bytes = IllustrationEdgeModel.refine(matte.bytes, image: cg, width: matte.width,
+                                                                height: matte.height, preserveSoft: edges == .soft)
+                }
+                guard guide.applyBounds(to: &matte) else { throw MobileSubjectPredictor.Failure.conflict }
+                try Task.checkCancellation()
+                let draft = matte
+                await MainActor.run {
+                    guard let self, self.active, self.autoGeneration == generation else { return }
+                    self.autoProgress = nil
+                    self.autoTask = nil
+                    guard self.guide == guide, self.tool == .guide, !self.state.isPlaying else { return }
+                    self.guidePreview = draft
+                    self.showDraft(draft)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                let message: String
+                switch error {
+                case MobileSubjectPredictor.Failure.conflict:
+                    message = "The taps disagree with all three masks. Tighten the box or move a tap farther inside."
+                case MobileSubjectPredictor.Failure.busy:
+                    message = "The previous selection is finishing. Try Preview again in a moment."
+                default:
+                    message = "Part selection couldn’t run. Try Subject or use the brush. This frame is unchanged."
+                }
+                await MainActor.run {
+                    guard let self, self.active, self.autoGeneration == generation else { return }
+                    self.autoProgress = nil
+                    self.autoTask = nil
+                    self.state.recoveryNotice = message
+                }
+            }
+        }
     }
 
     func applyGuide() {
@@ -573,6 +633,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
     /// Leaving the tool never applies draft settings, nor commits a late-running automatic operation.
     func finish() {
         closed = true; loadTask?.cancel(); autoTask?.cancel()
+        partPredictor = nil
         endRetarget()
         if state.cutoutPreview?.layer == layer.id { state.cutoutPreview = nil }
         if state.cutoutPeekOriginal == layer.id { state.cutoutPeekOriginal = nil }

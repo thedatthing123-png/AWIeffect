@@ -1,0 +1,7 @@
+MobileSAM, based on Segment Anything.
+Original project and research credits https://github.com/ChaoningZhang/MobileSAM
+Segment Anything https://github.com/facebookresearch/segment-anything
+Core ML conversion by Daisuke Majima (john-rocky)
+https://huggingface.co/mlboydaisuke/MobileSAM-CoreML
+Model files and prompt weights are supplied unchanged, compiled by Apple Core ML.
+Licensed under the Apache License, Version 2.0. Full license in DepthAnything-Apache-2.0.txt.

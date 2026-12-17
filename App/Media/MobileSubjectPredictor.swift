@@ -1,0 +1,200 @@
+import CoreML
+import CoreGraphics
+import Foundation
+
+/// One instance per Guided Box session. The editor passes only its small,
+/// orientation-corrected still frame. Playback and export read the saved matte.
+final class MobileSubjectPredictor {
+    enum Failure: Error { case missing, invalid, conflict, busy }
+    private static let gate = NSLock()
+    private var recent: (CGImage, MLMultiArray)?
+    private var decoder: MLModel?
+    private var weights: Weights?
+    private static var folder: URL? {
+        Bundle.main.resourceURL?.appendingPathComponent("MobileSubject", isDirectory: true)
+    }
+
+    struct Weights: Decodable {
+        let gaussian_matrix: [[Float]]
+        let point_embeddings: [[Float]]
+        let no_mask_embed: [Float]
+    }
+
+    /// SAM uses an origin-aligned rectangle inside a 1024 square. Never stretch
+    /// a portrait to fill that square. Both mask reconstruction and prompts use
+    /// the exact integer resize, including odd dimensions.
+    struct Fit {
+        let w: Int
+        let h: Int
+        init(width: Int, height: Int) {
+            let factor = 1024.0 / Double(max(1, max(width, height)))
+            w = max(1, Int((Double(width) * factor).rounded()))
+            h = max(1, Int((Double(height) * factor).rounded()))
+        }
+    }
+
+    func predict(_ image: CGImage, guide: CutoutGuide) throws -> MatteFrame {
+        try Task.checkCancellation()
+        guard image.width > 0, image.height > 0, max(image.width, image.height) <= 2048,
+              guide.box.width > 0, guide.box.height > 0,
+              CGRect(x: 0, y: 0, width: 1, height: 1).contains(guide.box),
+              guide.marks.count <= 8, guide.marks.contains(where: { !$0.exclude }),
+              guide.marks.allSatisfy({ $0.x.isFinite && $0.y.isFinite && (0...1).contains($0.x) && (0...1).contains($0.y) })
+        else { throw Failure.invalid }
+        // A cancelled, in-flight Core ML request can be completing when a new
+        // workspace opens. Don't overlap two image encoders.
+        guard Self.gate.try() else { throw Failure.busy }
+        defer { Self.gate.unlock() }
+        guard let folder = Self.folder else { throw Failure.missing }
+        let fit = Fit(width: image.width, height: image.height)
+        let cfg = MLModelConfiguration()
+        cfg.computeUnits = .all
+        if weights == nil {
+            let url = folder.appendingPathComponent("mobile_sam_prompt_encoder_weights.json")
+            let value = try JSONDecoder().decode(Weights.self, from: Data(contentsOf: url))
+            guard value.gaussian_matrix.count == 2, value.gaussian_matrix.allSatisfy({ $0.count == 128 }),
+                  value.point_embeddings.count == 4, value.point_embeddings.allSatisfy({ $0.count == 256 }),
+                  value.no_mask_embed.count == 256 else { throw Failure.invalid }
+            weights = value
+        }
+        guard let weights else { throw Failure.missing }
+        if recent?.0 !== image {
+            recent = nil
+            decoder = nil
+            let embedding = try autoreleasepool {
+                let encoder = try MLModel(contentsOf: folder.appendingPathComponent("mobile_sam_encoder.mlmodelc"),
+                                          configuration: cfg)
+                let input = try Self.rgb(image, fit: fit)
+                try Task.checkCancellation()
+                let features = try MLDictionaryFeatureProvider(dictionary: ["image": input])
+                let response = try encoder.prediction(from: features)
+                guard let array = response.featureValue(for: "image_embeddings")?.multiArrayValue,
+                      array.shape.map({ $0.intValue }) == [1, 256, 64, 64] else { throw Failure.invalid }
+                return array
+            }
+            try Task.checkCancellation()
+            recent = (image, embedding)
+        }
+        guard let embedding = recent?.1 else { throw Failure.invalid }
+        if decoder == nil {
+            decoder = try MLModel(contentsOf: folder.appendingPathComponent("mobile_sam_decoder.mlmodelc"),
+                                  configuration: cfg)
+        }
+        guard let decoder else { throw Failure.missing }
+        let (sparse, dense) = try Self.prompts(guide, fit: fit, weights: weights)
+        let features = try MLDictionaryFeatureProvider(dictionary: ["image_embeddings": embedding,
+            "sparse_embeddings": sparse, "dense_embeddings": dense])
+        try Task.checkCancellation()
+        let output = try decoder.prediction(from: features)
+        try Task.checkCancellation()
+        guard let logits = output.featureValue(for: "masks")?.multiArrayValue,
+              let scores = output.featureValue(for: "iou_predictions")?.multiArrayValue,
+              logits.shape.map({ $0.intValue }) == [1, 3, 256, 256],
+              scores.shape.map({ $0.intValue }) == [1, 3],
+              logits.dataType == .float32 else { throw Failure.invalid }
+        return try Self.select(logits: logits, scores: (0..<3).map { scores[$0].floatValue },
+                               guide: guide, width: image.width, height: image.height)
+    }
+
+    private static func rgb(_ image: CGImage, fit: Fit) throws -> MLMultiArray {
+        let array = try MLMultiArray(shape: [1,3,1024,1024], dataType: .float32)
+        guard array.strides.map({ $0.intValue }).suffix(3) == [1048576,1024,1] else { throw Failure.invalid }
+        let pixels = array.dataPointer.assumingMemoryBound(to: Float.self)
+        pixels.update(repeating: 0, count: array.count)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: fit.w, height: fit.h, bitsPerComponent: 8,
+                                  bytesPerRow: fit.w * 4, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+              let data = ctx.data else { throw Failure.invalid }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: fit.w, height: fit.h))
+        let src = data.assumingMemoryBound(to: UInt8.self)
+        withExtendedLifetime(ctx) {
+            for y in 0..<fit.h {
+                for x in 0..<fit.w {
+                    let i = y*1024+x, j = (y*fit.w+x)*4
+                    pixels[i] = (Float(src[j])-123.675)/58.395
+                    pixels[i+1048576] = (Float(src[j+1])-116.28)/57.12
+                    pixels[i+2097152] = (Float(src[j+2])-103.53)/57.375
+                }
+            }
+        }
+        return array
+    }
+
+    private static func prompts(_ guide: CutoutGuide, fit: Fit, weights: Weights) throws -> (MLMultiArray, MLMultiArray) {
+        var tokens = guide.marks.map { (Float($0.x), Float($0.y), $0.exclude ? 0 : 1) }
+        tokens.append((Float(guide.box.minX), Float(guide.box.minY), 2))
+        tokens.append((Float(guide.box.maxX), Float(guide.box.maxY), 3))
+        let sparse = try MLMultiArray(shape: [1, NSNumber(value: tokens.count), 256], dataType: .float32)
+        let dense = try MLMultiArray(shape: [1, 256, 64, 64], dataType: .float32)
+        guard sparse.strides[2].intValue == 1, sparse.strides[1].intValue == 256,
+              dense.strides.map({ $0.intValue }).suffix(3) == [4096,64,1] else { throw Failure.invalid }
+        let points = sparse.dataPointer.assumingMemoryBound(to: Float.self)
+        for (i, token) in tokens.enumerated() {
+            let a = ((token.0 * Float(fit.w) + 0.5)/512 - 1) * 2 * Float.pi
+            let b = ((token.1 * Float(fit.h) + 0.5)/512 - 1) * 2 * Float.pi
+            let bias = weights.point_embeddings[token.2]
+            for k in 0..<128 {
+                let phase = a * weights.gaussian_matrix[0][k] + b * weights.gaussian_matrix[1][k]
+                points[i*256+k] = sin(phase) + bias[k]
+                points[i*256+k+128] = cos(phase) + bias[k+128]
+            }
+        }
+        let prior = dense.dataPointer.assumingMemoryBound(to: Float.self)
+        for c in 0..<256 {
+            (prior + c*4096).update(repeating: weights.no_mask_embed[c], count: 4096)
+        }
+        return (sparse, dense)
+    }
+
+    /// Select only a hypothesis that agrees with all user taps. A high score
+    /// cannot override an exclusion. Soft alpha comes from bilinear logits in
+    /// the unpadded crop, before thresholding.
+    static func select(logits: MLMultiArray, scores: [Float], guide: CutoutGuide,
+                       width: Int, height: Int) throws -> MatteFrame {
+        guard scores.count == 3, logits.dataType == .float32,
+              logits.shape.map({ $0.intValue }) == [1,3,256,256],
+              width > 0, height > 0, width <= 2048, height <= 2048 else { throw Failure.invalid }
+        let size = Fit(width: width, height: height)
+        let strides = logits.strides.map { $0.intValue }
+        let raw = logits.dataPointer.assumingMemoryBound(to: Float.self)
+        defer { withExtendedLifetime(logits) {} }
+        let scaleX = Float(size.w) * 0.25, scaleY = Float(size.h) * 0.25
+        func sample(_ k: Int, _ x: Float, _ y: Float) -> Float {
+            let px = min(255, max(0, x * scaleX - 0.5)), py = min(255, max(0, y * scaleY - 0.5))
+            let ix = Int(px), iy = Int(py)
+            let u = px - Float(ix), v = py - Float(iy)
+            let a = k*strides[1] + iy*strides[2] + ix*strides[3]
+            let dx = ix < 255 ? strides[3] : 0, dy = iy < 255 ? strides[2] : 0
+            let top = raw[a] + u * (raw[a+dx] - raw[a])
+            let bottom = raw[a+dy] + u * (raw[a+dy+dx] - raw[a+dy])
+            return top + v * (bottom-top)
+        }
+        var best: Int?
+        var score = -Float.infinity
+        for k in 0..<3 where scores[k].isFinite && scores[k] > score {
+            if guide.marks.allSatisfy({ mark in
+                let value = sample(k, Float(mark.x), Float(mark.y))
+                return value.isFinite && (mark.exclude ? value < 0 : value > 0)
+            }) {
+                best = k
+                score = scores[k]
+            }
+        }
+        guard let best else { throw Failure.conflict }
+        var matte = MatteFrame.filled(width, height, 0)
+        for y in 0..<height {
+            if y % 32 == 0 { try Task.checkCancellation() }
+            let v = (Float(y) + 0.5) / Float(height)
+            for x in 0..<width {
+                let value = sample(best, (Float(x) + 0.5) / Float(width), v)
+                guard value.isFinite else { throw Failure.invalid }
+                let coverage = min(1, max(0, 0.5 + value * 0.4))
+                matte.bytes[y*width+x] = UInt8((coverage * 255).rounded())
+            }
+        }
+        guard matte.containsSubject(in: guide.box) else { throw Failure.conflict }
+        return matte
+    }
+}

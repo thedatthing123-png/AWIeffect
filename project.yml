@@ -30,6 +30,11 @@ targets:
       - path: Resources
         excludes:
           - "DepthAnythingV2SmallF16.mlmodelc"
+          - "MobileSubject"
+        buildPhase: resources
+      - path: Resources/MobileSubject
+        type: folder
+        optional: true
         buildPhase: resources
       - path: Resources/DepthAnythingV2SmallF16.mlmodelc
         type: folder
@@ -72,6 +77,10 @@ targets:
       - path: Tests
         excludes:
           - "Fixtures/**"
+      - path: Tests/Fixtures/PromptBenchmark
+        type: folder
+        optional: true
+        buildPhase: resources
       - path: Tests/Fixtures/aep
         buildPhase: resources
       - path: Tests/Fixtures/am

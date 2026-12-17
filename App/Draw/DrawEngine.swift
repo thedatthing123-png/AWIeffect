@@ -769,6 +769,39 @@ final class DrawEngine: ObservableObject {
         revision += 1
     }
 
+    /// A box constrains additions and especially subtractions to the intended
+    /// part. The result is an undoable selection, never a pixel edit.
+    func selectPart(_ a: SIMD2<Double>, _ b: SIMD2<Double>) {
+        guard let window = PartSelectionWindow(a, b, width: width, height: height),
+              let layer = activeLayer else { return }
+        cancelSubjectSelection()
+        selectionMessage = nil
+        let mode = selectionMode, sample = sampleSource
+        guard mode != .subtract && mode != .intersect || hasSelection else {
+            selectionMessage = "Select artwork before subtracting or intersecting."
+            return
+        }
+        guard let image = cgImage(samplePixels()) else { return }
+        let generation = selectionGeneration, expected = revision, id = layer.id
+        isSelectingSubject = true
+        selectionTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let result = try? window.predict(image)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self, self.selectionGeneration == generation else { return }
+                self.isSelectingSubject = false
+                self.selectionTask = nil
+                guard self.revision == expected, self.activeLayer?.id == id,
+                      self.selectionMode == mode, self.sampleSource == sample else { return }
+                guard let result else {
+                    self.selectionMessage = "No part selected. Center a tighter box on the detail or try Lasso."
+                    return
+                }
+                self.applySelection(result)
+            }
+        }
+    }
+
     /// Rectangle or ellipse selection from two canvas corners.
     func selectShape(_ a: SIMD2<Double>, _ b: SIMD2<Double>, ellipse: Bool) {
         let r = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
