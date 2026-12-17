@@ -1,0 +1,182 @@
+import AVFoundation
+import XCTest
+@testable import AWIeffect
+
+final class NestedAudioTests: XCTestCase {
+    private func scene(_ name: String, duration: Double = 4) -> Project {
+        Project.new(name: name, width: 64, height: 64, fps: 30, duration: duration)
+    }
+
+    private func audio(_ p: inout Project) -> Layer {
+        p.makeLayer(name: "Music", content: .audio(fileName: "music.wav", duration: 2), size: Vec2(1, 1))
+    }
+
+    private func instance(_ p: inout Project, _ child: Project) -> Layer {
+        p.makeLayer(name: child.name, content: .precomp(id: child.id), size: Vec2(64, 64))
+    }
+
+    private func wave(at url: URL) throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 96000))
+        buffer.frameLength = 96000
+        let samples = try XCTUnwrap(buffer.floatChannelData)
+        for i in 0..<96000 {
+            let value = Float(0.4 * sin(Double(i) * 440 * 2 * .pi / 48000))
+            samples[0][i] = value
+            samples[1][i] = value
+        }
+        try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+    }
+
+    func testTrimAndStretchComposeAcrossTheFlatLibraryWithoutRewritingSource() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try wave(at: url)
+        var root = scene("Assembly"), edit = scene("Edit"), source = scene("Sound")
+        var music = audio(&source)
+        music.inPoint = 0.25
+        music.outPoint = 1.75
+        music.sourceStart = 0.2
+        music.speed = 0.5
+        music.volume.insertKeyframe(Keyframe(time: 0.25, value: 20, interpolation: .linear))
+        music.volume.insertKeyframe(Keyframe(time: 0.75, value: 100, interpolation: .linear))
+        var fx = LayerAudioFX()
+        fx.fadeIn = 1
+        fx.fadeShape = .linear
+        music.audioFX = fx
+        source.layers = [music]
+        var inner = instance(&edit, source)
+        inner.inPoint = 1
+        inner.sourceStart = 0.25
+        inner.speed = 0.5
+        inner.volume = Animated(50)
+        edit.layers = [inner]
+        var outer = instance(&root, edit)
+        outer.inPoint = 2
+        outer.outPoint = 3.25
+        outer.sourceStart = 1.5
+        outer.speed = 2
+        outer.volume = Animated(80)
+        root.layers = [outer]
+        root.precomps = [edit, source]
+        let saved = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(root))
+        let clips = try NestedAudio.placements(saved)
+        XCTAssertTrue(NestedAudio.hasAudio(saved))
+        XCTAssertEqual(clips.count, 1)
+        let clip = try XCTUnwrap(clips.first)
+        XCTAssertEqual(clip.range, 2..<3.25)
+        XCTAssertEqual(clip.gain(at: 2), 0.06, accuracy: 0.00001)
+        XCTAssertEqual(clip.gain(at: 2.25), 0.2, accuracy: 0.00001)
+        let timeline = try XCTUnwrap(AudioPreview.buildComposition(saved, mediaURL: { _ in url }))
+        let track = try XCTUnwrap(timeline.composition.tracks(withMediaType: .audio).first)
+        let mapping = try XCTUnwrap(track.segments.first { !$0.isEmpty }?.timeMapping)
+        XCTAssertEqual(mapping.source.start.seconds, 0.325, accuracy: 1 / 48000)
+        XCTAssertEqual(mapping.source.duration.seconds, 0.625, accuracy: 1 / 48000)
+        XCTAssertEqual(mapping.target.start.seconds, 2, accuracy: 1 / 48000)
+        XCTAssertEqual(mapping.target.duration.seconds, 1.25, accuracy: 1 / 48000)
+        XCTAssertEqual(saved.precomps[1].layers.first, music)
+    }
+
+    func testRepeatedInstancesKeepIndependentGainInActualTrimmedWAV() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try wave(at: url)
+        var root = scene("Assembly", duration: 1), child = scene("Music", duration: 0.5)
+        var music = audio(&child)
+        music.volume = Animated(50)
+        var fade = LayerAudioFX()
+        fade.fadeIn = 0.2
+        fade.fadeShape = .linear
+        music.audioFX = fade
+        child.layers = [music]
+        var first = instance(&root, child)
+        first.outPoint = 0.5
+        first.volume = Animated(50)
+        var second = first // Even a duplicated layer ID must not overwrite an earlier occurrence.
+        second.inPoint = 0.5
+        second.outPoint = 1
+        second.volume = Animated(100)
+        root.layers = [first, second]
+        root.precomps = [child]
+        let timeline = try XCTUnwrap(AudioPreview.buildComposition(root, mediaURL: { _ in url }))
+        XCTAssertEqual(timeline.mix.inputParameters.count, 2)
+        let result = try await Exporter.renderAudio(project: root, start: 0.25, end: 1, mediaURL: { _ in url }, wav: true)
+        let movie = try XCTUnwrap(result)
+        defer { try? FileManager.default.removeItem(at: movie) }
+        let file = try AVAudioFile(forReading: movie, commonFormat: .pcmFormatFloat32, interleaved: false)
+        let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48000))
+        try file.read(into: pcm)
+        XCTAssertEqual(Double(pcm.frameLength) / file.processingFormat.sampleRate, 0.75, accuracy: 0.002)
+        guard pcm.frameLength >= 33600 else { return XCTFail("Incomplete sound mix") }
+        let data = try XCTUnwrap(pcm.floatChannelData)[0]
+        func peak(_ range: Range<Int>) -> Float { range.reduce(0) { max($0, abs(data[$1])) } }
+        XCTAssertEqual(peak(2400..<7200), 0.1, accuracy: 0.012)
+        XCTAssertLessThan(peak(12240..<12960), 0.04, "The second fade must restart at its own in point")
+        XCTAssertEqual(peak(26400..<33600), 0.2, accuracy: 0.012)
+    }
+
+    func testCyclesAndDuplicateDefinitionsDoNotMuteSiblingsOrPoisonTheCache() throws {
+        var root = scene("Master"), child = scene("Child")
+        var music = audio(&child)
+        music.outPoint = 1
+        var loop = instance(&child, root)
+        child.layers = [loop, music]
+        let outer = instance(&root, child)
+        root.layers = [outer]
+        var duplicate = child
+        duplicate.layers = []
+        root.precomps = [child, duplicate]
+        func key(_ p: Project) -> AudioPreviewKey {
+            AudioPreviewKey(p) { URL(fileURLWithPath: "/media/" + $0) }
+        }
+        let initial = key(root)
+        XCTAssertEqual(try NestedAudio.placements(root).count, 1)
+        root.precomps[0].layers[1].name = "Renamed"
+        root.layers[0].transform.rotation = Animated(12)
+        XCTAssertEqual(key(root), initial)
+        var changed = root
+        changed.layers[0].volume = Animated(15)
+        XCTAssertNotEqual(key(changed), initial)
+        changed = root
+        changed.precomps[0].layers[1].sourceStart = 0.1
+        XCTAssertNotEqual(key(changed), initial)
+        changed = root
+        changed.precomps[0].layers[1].content = .audio(fileName: "relinked.wav", duration: 2)
+        XCTAssertNotEqual(key(changed), initial)
+        changed = root
+        changed.layers[0].isVisible = false
+        XCTAssertFalse(NestedAudio.hasAudio(changed))
+        XCTAssertNotEqual(key(changed), initial)
+        loop.content = .precomp(id: child.id)
+        root.precomps[0].layers = [loop]
+        XCTAssertFalse(NestedAudio.hasAudio(root))
+        XCTAssertThrowsError(try NestedAudio.placements(root, isCancelled: { true }))
+    }
+
+    func testAdvancingLinearRemapOmitsHoldsAndPreservesTheFirstAudibleSample() throws {
+        var root = scene("Master"), child = scene("Child")
+        var music = audio(&child)
+        music.sourceStart = -0.25
+        child.layers = [music]
+        var outer = instance(&root, child)
+        var remap = Animated(0.0)
+        remap.insertKeyframe(Keyframe(time: 0, value: 0, interpolation: .hold))
+        remap.insertKeyframe(Keyframe(time: 1, value: 0, interpolation: .linear))
+        remap.insertKeyframe(Keyframe(time: 2, value: 2, interpolation: .linear))
+        outer.timeRemap = remap
+        root.layers = [outer]
+        root.precomps = [child]
+        let clips = try NestedAudio.placements(root)
+        XCTAssertEqual(clips.count, 1)
+        let clip = try XCTUnwrap(clips.first)
+        let slice = try XCTUnwrap(clip.slice(retimed: false, available: 0.25..<2))
+        XCTAssertEqual(slice.start, 1.25)
+        XCTAssertEqual(slice.source, 0.25)
+        XCTAssertEqual(slice.speed, 2)
+        XCTAssertEqual(slice.length, 1.5)
+        let baked = try XCTUnwrap(clip.slice(retimed: true, available: 0..<2))
+        XCTAssertEqual(baked.start, 1)
+        XCTAssertEqual(baked.source, 0)
+        XCTAssertEqual(baked.speed, 2)
+    }
+}

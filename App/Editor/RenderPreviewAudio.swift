@@ -14,7 +14,7 @@ final class RenderPreviewAudio {
 
     func prepare(_ project: Project, area: Range<Int>, media: URL,
                  ready: @escaping @MainActor () -> Void, failed: @escaping @MainActor () -> Void) {
-        guard project.layers.contains(where: { $0.isVisible && $0.hasAudio }) else { ready(); return }
+        guard NestedAudio.hasAudio(project) else { ready(); return }
         start = CMTime(seconds: Double(area.lowerBound) / project.fps, preferredTimescale: 48000)
         end = CMTime(seconds: Double(area.upperBound) / project.fps, preferredTimescale: 48000)
         building = Task.detached(priority: .userInitiated) { [weak self] in

@@ -249,21 +249,26 @@ struct AudioPreviewKey: Equatable {
         let timeFX: LayerTimeFX?
         let fx: LayerAudioFX?
         let sourceSound: [EffectInstance]
+        let range: Range<Double>
+        let envelopes: [NestedAudio.Gain]
     }
     private let id: UUID
     private let duration: Double
-    private let tracks: [Track]
+    private let tracks: [Track]?
 
     init(_ project: Project, mediaURL: (String) -> URL) {
         id = project.id
         duration = project.duration
-        tracks = project.layers.compactMap { layer in
-            guard layer.isVisible, layer.hasAudio, let file = layer.mediaFile else { return nil }
+        let placements = try? NestedAudio.placements(project)
+        tracks = placements?.compactMap { placement in
+            let layer = placement.layer
+            guard let file = layer.mediaFile else { return nil }
             return Track(id: layer.id, url: mediaURL(file), content: layer.content,
                          start: layer.inPoint, end: layer.outPoint, speed: layer.speed,
                          sourceStart: layer.sourceStart, volume: layer.volume,
                          remap: layer.timeRemap, timeFX: layer.timeFX, fx: layer.audioFX,
-                         sourceSound: SourceSoundPlan.active(layer))
+                         sourceSound: SourceSoundPlan.active(layer), range: placement.range,
+                         envelopes: placement.gains)
         }
     }
 }
@@ -282,8 +287,11 @@ final class AudioPreview {
         let comp = AVMutableComposition()
         var retainedSources: [RetimedAudio.Source] = []
         var params: [AVMutableAudioMixInputParameters] = []
-        var tracks: [UUID: (track: AVMutableCompositionTrack, param: Int, layer: Layer)] = [:]
-        for l in project.layers where l.isVisible && l.hasAudio {
+        struct Sidechain: Hashable { let scope: Int; let layerID: UUID }
+        var tracks: [(track: AVMutableCompositionTrack, placement: NestedAudio.Placement)] = []
+        var sidechains: [Sidechain: AVMutableCompositionTrack] = [:]
+        for placement in try NestedAudio.placements(project, isCancelled: isCancelled) {
+            let l = placement.layer
             guard let file = l.mediaFile else { continue }
             if isCancelled() || Task.isCancelled { throw ExportError.cancelled }
             // Tape-style speed (Keep Pitch off) resamples like a remap, so the pitch follows the speed.
@@ -309,47 +317,51 @@ final class AudioPreview {
                 retainedSources.append(processed)
                 asset = processed.asset
             }
-            guard let src = asset.tracks(withMediaType: .audio).first,
-                  let dst = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+            guard let src = asset.tracks(withMediaType: .audio).first else {
                 throw ExportError.writer("Cannot load audio for \(l.name).")
             }
-            let timelineStart = max(0, l.inPoint)
-            let compDur = min(project.duration, l.outPoint) - timelineStart
-            let sourceStart = retimed ? timelineStart - l.inPoint : l.sourceTime(at: timelineStart)
-            let speed = retimed ? 1 : l.speed
-            guard compDur.isFinite, sourceStart.isFinite, speed.isFinite, speed > 0 else { continue }
-            let available = CMTimeGetSeconds(asset.duration) - sourceStart
-            let seconds = min(compDur * speed, available)
-            guard seconds > 0 else { continue }
-            let srcStart = CMTime(seconds: max(0, sourceStart), preferredTimescale: 48000)
-            let srcDur = CMTime(seconds: seconds, preferredTimescale: 48000)
-            let at = CMTime(seconds: max(0, l.inPoint), preferredTimescale: 48000)
+            let first = src.timeRange.start.seconds, end = src.timeRange.end.seconds
+            guard first.isFinite, end.isFinite, end > first,
+                  let slice = placement.slice(retimed: retimed, available: first..<end) else { continue }
+            let srcStart = CMTime(seconds: slice.source, preferredTimescale: 48000)
+            let srcDur = CMTime(seconds: slice.length, preferredTimescale: 48000)
+            let at = CMTime(seconds: slice.start, preferredTimescale: 48000)
+            let duration = CMTime(seconds: slice.length / slice.speed, preferredTimescale: 48000)
+            guard srcDur > .zero, duration > .zero else { continue }
+            guard let dst = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+                throw ExportError.writer("Cannot create an audio track for \(l.name).")
+            }
             try dst.insertTimeRange(CMTimeRange(start: srcStart, duration: srcDur), of: src, at: at)
-            if abs(speed - 1) > 1e-3 {
-                dst.scaleTimeRange(CMTimeRange(start: at, duration: srcDur), toDuration: CMTime(seconds: seconds / speed, preferredTimescale: 48000))
+            if srcDur != duration {
+                dst.scaleTimeRange(CMTimeRange(start: at, duration: srcDur), toDuration: duration)
             }
             let p = AVMutableAudioMixInputParameters(track: dst)
-            if !l.volume.isAnimated && l.audioFX?.needsEnvelope != true {
-                p.setVolume(Float(l.volume.staticValue / 100), at: .zero)
+            if !placement.automated {
+                p.setVolume(placement.gain(at: slice.start), at: .zero)
             }
-            tracks[l.id] = (dst, params.count, l)
+            let key = Sidechain(scope: placement.scope, layerID: l.id)
+            if sidechains[key] == nil { sidechains[key] = dst }
+            tracks.append((dst, placement))
             params.append(p)
         }
         guard !params.isEmpty else { return nil }
         // Fades and ducking: the volume becomes a sampled envelope (keys × fade curve × duck gain).
-        for (_, entry) in tracks {
-            let fx = entry.layer.audioFX ?? LayerAudioFX()
-            guard fx.needsEnvelope || entry.layer.volume.isAnimated else { continue }
+        for (index, entry) in tracks.enumerated() where entry.placement.automated {
+            let layer = entry.placement.layer
+            let fx = layer.audioFX ?? LayerAudioFX()
             let end = min(project.duration, comp.duration.seconds)
             guard end > 0 else { continue }
             var gains: [Float] = []
-            if let keyID = fx.duckUnder, keyID != entry.layer.id, let key = tracks[keyID] {
-                let levels = try AudioDucking.levels(of: key.track, in: comp, until: end, isCancelled: isCancelled)
+            if let keyID = fx.duckUnder, keyID != layer.id,
+               let key = sidechains[Sidechain(scope: entry.placement.scope, layerID: keyID)] {
+                let levels = try AudioDucking.levels(of: key, in: comp, until: end, isCancelled: isCancelled)
                 gains = AudioDucking.gains(levelsDB: levels, amountDB: fx.duckAmount, release: fx.duckRelease)
             }
-            let p = AVMutableAudioMixInputParameters(track: entry.track)
-            AudioDucking.apply(gains: gains, layer: entry.layer, to: p, end: end)
-            params[entry.param] = p
+            if entry.placement.scope == 0 {
+                AudioDucking.apply(gains: gains, layer: layer, to: params[index], end: end)
+            } else {
+                try entry.placement.apply(to: params[index], duck: gains, end: end, isCancelled: isCancelled)
+            }
         }
         let mix = AVMutableAudioMix()
         mix.inputParameters = params

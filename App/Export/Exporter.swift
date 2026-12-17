@@ -232,7 +232,7 @@ final class Exporter {
         }
         let fps = settings.fps ?? project.fps
         let (w, h) = outputSize(project, scale: settings.scale)
-        let hasAudio = project.layers.contains(where: { $0.hasAudio && $0.isVisible })
+        let hasAudio = NestedAudio.hasAudio(project)
         // Pixels per second relative to 1080p30, for the fixed-quality codecs.
         let load = Double(w * h) / 2_073_600 * fps / 30
         let audio = hasAudio ? Double(audioBitrate) : 0
