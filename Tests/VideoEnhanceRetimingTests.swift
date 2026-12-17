@@ -96,9 +96,10 @@ final class VideoEnhanceRetimingTests: XCTestCase {
         }
     }
 
-    func testEnhancePreviewUsesVisibleVariableRateFrameThroughFinalHold() async throws {
+    private func variableRateMovie(ticks: [Int] = [0, 12, 30], end: Int = 40) async throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mov")
-        defer { try? FileManager.default.removeItem(at: url) }
+        var ready = false
+        defer { if !ready { try? FileManager.default.removeItem(at: url) } }
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 64,
@@ -113,7 +114,7 @@ final class VideoEnhanceRetimingTests: XCTestCase {
         let pool = try XCTUnwrap(adapter.pixelBufferPool)
         let context = CIContext()
         let rect = CGRect(x: 0, y: 0, width: 64, height: 64)
-        for tick in [0, 12, 30] {
+        for tick in ticks {
             let deadline = ProcessInfo.processInfo.systemUptime + 8
             while !input.isReadyForMoreMediaData {
                 guard writer.status == .writing, ProcessInfo.processInfo.systemUptime < deadline else { throw VideoEnhancer.Failure.stalled }
@@ -127,9 +128,17 @@ final class VideoEnhanceRetimingTests: XCTestCase {
             XCTAssertTrue(adapter.append(buffer, withPresentationTime: CMTime(value: Int64(tick), timescale: 100)))
         }
         input.markAsFinished()
-        writer.endSession(atSourceTime: CMTime(value: 40, timescale: 100))
+        writer.endSession(atSourceTime: CMTime(value: Int64(end), timescale: 100))
         await writer.finishWriting()
-        XCTAssertEqual(writer.status, .completed)
+        guard writer.status == .completed else { throw writer.error ?? VideoEnhancer.Failure.encode }
+        ready = true
+        return url
+    }
+
+    func testEnhancePreviewUsesVisibleVariableRateFrameThroughFinalHold() async throws {
+        let url = try await variableRateMovie()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let context = CIContext()
         let clip = try await VideoEnhancer.Clip.read(url)
         for (time, bright) in [(0.08, false), (0.19, true), (0.38, false)] {
             var settings = EnhanceSettings()
@@ -142,6 +151,104 @@ final class VideoEnhanceRetimingTests: XCTestCase {
                 context.render(image, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: x, y: 32, width: 1, height: 1),
                                format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
                 XCTAssertEqual(pixel[0] > 128, bright, "Wrong source frame at \(time) s")
+            }
+        }
+    }
+
+    func testLongVFRHoldDoesNotPreviewAFutureFrame() async throws {
+        let url = try await variableRateMovie(ticks: [0, 12, 115, 150], end: 175)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let clip = try await VideoEnhancer.Clip.read(url)
+        var settings = EnhanceSettings()
+        settings.originalMix = 1
+        let preview = try await VideoEnhancer.run(clip, settings: settings, previewAt: 0.94) { _ in }
+        defer { try? FileManager.default.removeItem(at: preview) }
+        let image = try XCTUnwrap(CIImage(contentsOf: preview))
+        var pixel = [UInt8](repeating: 0, count: 4)
+        CIContext().render(image, toBitmap: &pixel, rowBytes: 4,
+                           bounds: CGRect(x: 32, y: 32, width: 1, height: 1),
+                           format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+        XCTAssertGreaterThan(pixel[0], 200, "The bright frame at 0.12 s remains visible through 1.15 s")
+    }
+
+    func testComparisonUsesPictureBoundsAndDeliveryKeepsAudioTailAndPictureOffset() async throws {
+        let videoURL = try await variableRateMovie()
+        defer { try? FileManager.default.removeItem(at: videoURL) }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let wav = folder.appendingPathComponent("tone.wav")
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let samples = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 144_000))
+        samples.frameLength = samples.frameCapacity
+        let channel = try XCTUnwrap(samples.floatChannelData)[0]
+        for i in 0..<Int(samples.frameLength) {
+            channel[i] = 0.2 * sinf(Float(i) * 2 * .pi * 440 / 48_000)
+        }
+        try AVAudioFile(forWriting: wav, settings: format.settings).write(from: samples)
+
+        let videoAsset = AVURLAsset(url: videoURL), audioAsset = AVURLAsset(url: wav)
+        let videos = try await videoAsset.loadTracks(withMediaType: .video)
+        let audios = try await audioAsset.loadTracks(withMediaType: .audio)
+        let video = try XCTUnwrap(videos.first), audio = try XCTUnwrap(audios.first)
+        let source = AVMutableComposition()
+        let picture = try XCTUnwrap(source.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid))
+        let sound = try XCTUnwrap(source.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid))
+        let lead = CMTime(value: 2, timescale: 5)
+        try picture.insertTimeRange(try await video.load(.timeRange), of: video, at: lead)
+        try sound.insertTimeRange(try await audio.load(.timeRange), of: audio, at: .zero)
+        let session = try XCTUnwrap(AVAssetExportSession(asset: source, presetName: AVAssetExportPresetPassthrough))
+        let sourceURL = folder.appendingPathComponent("offset.mov")
+        try await session.export(to: sourceURL, as: .mov)
+        let clip = try await VideoEnhancer.Clip.read(sourceURL)
+        XCTAssertEqual(clip.duration, 3, accuracy: 0.02)
+        XCTAssertEqual(clip.previewLimits.lowerBound, lead.seconds, accuracy: 0.02)
+        XCTAssertLessThan(clip.previewLimits.upperBound, 1)
+        XCTAssertEqual(clip.pictureTime(-1), clip.pictureRange.start)
+        XCTAssertEqual(clip.pictureTime(clip.duration), clip.pictureRange.end)
+        XCTAssertEqual(clip.comparisonRange(at: clip.duration).start, clip.pictureRange.start)
+        var settings = EnhanceSettings()
+        settings.originalMix = 1
+        let still = try await VideoEnhancer.run(clip, settings: settings, previewAt: clip.duration,
+                                                temporaryDirectory: folder) { _ in }
+        XCTAssertNotNil(CIImage(contentsOf: still))
+        let motion = try await VideoEnhancer.run(clip, settings: settings, motionAt: clip.duration,
+                                                 temporaryDirectory: folder) { _ in }
+        let comparison = try await VideoEnhancer.Clip.read(motion)
+        XCTAssertEqual(comparison.duration, clip.pictureRange.duration.seconds, accuracy: 0.025)
+        let previewTracks = try await AVURLAsset(url: motion).loadTracks(withMediaType: .audio)
+        XCTAssertTrue(previewTracks.isEmpty)
+        let result = try await VideoEnhancer.run(clip, settings: settings, temporaryDirectory: folder) { _ in }
+        let delivered = try await VideoEnhancer.Clip.read(result)
+        XCTAssertEqual(delivered.duration, clip.duration, accuracy: 0.025)
+        XCTAssertEqual(delivered.pictureRange.start.seconds, clip.pictureRange.start.seconds, accuracy: 0.025)
+        XCTAssertEqual(delivered.pictureRange.end.seconds, clip.pictureRange.end.seconds, accuracy: 0.025)
+        let outputTracks = try await AVURLAsset(url: result).loadTracks(withMediaType: .audio)
+        let outputAudio = try XCTUnwrap(outputTracks.first)
+        let audioRange = try await outputAudio.load(.timeRange)
+        XCTAssertEqual(audioRange.start.seconds, 0, accuracy: 0.025)
+        XCTAssertEqual(audioRange.end.seconds, 3, accuracy: 0.025)
+    }
+
+    func testCancellationDuringEncodingAndFinalizationLeavesNoScratchMovies() async throws {
+        let source = try await variableRateMovie()
+        defer { try? FileManager.default.removeItem(at: source) }
+        let clip = try await VideoEnhancer.Clip.read(source)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for cutoff in [0.0, 0.97] {
+            let job = Task {
+                try await VideoEnhancer.run(clip, settings: EnhanceSettings(), temporaryDirectory: folder) { fraction in
+                    if fraction >= cutoff { withUnsafeCurrentTask { $0?.cancel() } }
+                }
+            }
+            do {
+                _ = try await job.value
+                XCTFail("A cancelled render was delivered at \(cutoff)")
+            } catch is CancellationError {
+                XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+                XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
             }
         }
     }

@@ -102,7 +102,7 @@ struct VideoEnhanceStudio: View {
                 Spacer()
                 Text(String(format: "%.2f s", seconds)).monospacedDigit()
             }
-            Slider(value: $seconds, in: 0...max(0.001, clip.duration))
+            Slider(value: $seconds, in: clip.previewLimits)
                 .onChange(of: seconds) { _, _ in if job == nil { invalidate(keepDelivery: true) } }
                 .accessibilityLabel("Preview time")
             Picker("Output size", selection: $settings.doubleSize) {
@@ -180,6 +180,7 @@ struct VideoEnhanceStudio: View {
 
     private func invalidate(keepDelivery: Bool = false) {
         player?.pause()
+        player?.replaceCurrentItem(with: nil)
         player = nil
         if let motionSample { try? FileManager.default.removeItem(at: motionSample) }
         motionSample = nil
@@ -205,7 +206,8 @@ struct VideoEnhanceStudio: View {
                     invalidate()
                     if let clip { try? FileManager.default.removeItem(at: clip.url) }
                     clip = info
-                    seconds = min(info.duration * 0.25, max(0, info.duration - 0.1))
+                    let span = info.pictureRange.duration.seconds
+                    seconds = info.pictureRange.start.seconds + min(span * 0.25, max(0, span - 0.1))
                     if !info.canDouble { settings.doubleSize = false }
                     settings.reconstruct = info.canDouble && info.hardware
                 } catch { try? FileManager.default.removeItem(at: url); throw error }
@@ -224,7 +226,9 @@ struct VideoEnhanceStudio: View {
     private func render(_ clip: VideoEnhancer.Clip, preview: Bool, motion: Bool = false) async {
         let id = UUID()
         token = id
-        player?.pause()
+        // Do not hold a decoded comparison pair or the old player's frame
+        // queue while a new decoder and encoder are working. Keep any saved export.
+        invalidate(keepDelivery: true)
         error = nil
         progress = 0
         stage = preview ? "Preparing comparison" : "Rendering"
@@ -238,9 +242,6 @@ struct VideoEnhanceStudio: View {
                 }
             }
             if Task.isCancelled { try? FileManager.default.removeItem(at: url); return }
-            player = nil
-            if let motionSample { try? FileManager.default.removeItem(at: motionSample) }
-            motionSample = nil
             if motion {
                 motionSample = url
                 player = AVPlayer(url: url)

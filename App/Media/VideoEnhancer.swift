@@ -162,6 +162,9 @@ enum VideoEnhancer {
         let width: Int
         let height: Int
         let duration: Double
+        // Asset time, including the original picture offset. Audio can start
+        // earlier or continue long after the last visible video sample.
+        let pictureRange: CMTimeRange
         let transform: CGAffineTransform
         let hardware: Bool
         // Reuse the compiled filters between scrubs, comparisons and delivery.
@@ -172,9 +175,22 @@ enum VideoEnhancer {
             let asset = AVURLAsset(url: url)
             guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.source }
             let size = try await track.load(.naturalSize)
-            let duration = try await asset.load(.duration).seconds
+            let total = try await asset.load(.duration)
+            let duration = total.seconds
             guard duration.isFinite, duration > 0, size.width > 0, size.height > 0,
                   size.width <= 4096, size.height <= 4096, size.width * size.height <= 9_000_000 else { throw Failure.size }
+            var picture = CMTimeRangeGetIntersection(try await track.load(.timeRange),
+                                                     otherRange: CMTimeRange(start: .zero, duration: total))
+            // A QuickTime edit list can include explicit empty leading and
+            // trailing segments even when the track spans the whole asset.
+            if let segments = try? await track.load(.segments),
+               let first = segments.first(where: { !$0.isEmpty }),
+               let last = segments.last(where: { !$0.isEmpty }) {
+                let span = CMTimeRange(start: first.timeMapping.target.start, end: last.timeMapping.target.end)
+                if span.isValid, !span.isEmpty { picture = CMTimeRangeGetIntersection(picture, otherRange: span) }
+            }
+            try Task.checkCancellation()
+            guard picture.start.isNumeric, picture.end.isNumeric, picture.duration > .zero else { throw Failure.source }
             let w = Int(size.width), h = Int(size.height)
             var supported = false
             #if !targetEnvironment(simulator)
@@ -183,15 +199,31 @@ enum VideoEnhancer {
                     frameWidth: w, frameHeight: h).contains(2)
             }
             #endif
-            return Clip(url: url, width: w, height: h, duration: duration,
+            return Clip(url: url, width: w, height: h, duration: duration, pictureRange: picture,
                         transform: try await track.load(.preferredTransform), hardware: supported)
         }
 
         var canDouble: Bool { max(width, height) <= 2048 && width * height <= 2_250_000 }
+        var previewLimits: ClosedRange<Double> { pictureRange.start.seconds...pictureRange.end.seconds }
+
+        func pictureTime(_ seconds: Double) -> CMTime {
+            if seconds <= pictureRange.start.seconds { return pictureRange.start }
+            if seconds >= pictureRange.end.seconds { return pictureRange.end }
+            let time = CMTime(seconds: seconds, preferredTimescale: 60_000)
+            return CMTimeMaximum(pictureRange.start, CMTimeMinimum(time, pictureRange.end))
+        }
+
+        func comparisonRange(at seconds: Double) -> CMTimeRange {
+            let length = CMTimeMinimum(CMTime(value: 2, timescale: 1), pictureRange.duration)
+            let latest = CMTimeSubtract(pictureRange.end, length)
+            let start = CMTimeMaximum(pictureRange.start, CMTimeMinimum(pictureTime(seconds), latest))
+            return CMTimeRange(start: start, duration: length)
+        }
     }
 
     // One decoder and one frame processor per job. A preview uses the identical pipeline.
     static func run(_ clip: Clip, settings: EnhanceSettings, previewAt: Double? = nil, motionAt: Double? = nil,
+                    temporaryDirectory: URL = FileManager.default.temporaryDirectory,
                     progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         try Task.checkCancellation()
         guard (previewAt == nil || motionAt == nil), previewAt?.isFinite != false, motionAt?.isFinite != false else {
@@ -202,7 +234,6 @@ enum VideoEnhancer {
         let w = clip.width * factor, h = clip.height * factor
         let asset = AVURLAsset(url: clip.url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.source }
-        let reader = try AVAssetReader(asset: asset)
         var scaler: EnhanceScaler?
         // At full original mix, use the same before image as the comparison.
         // No accelerator session, temporal history or filters are needed.
@@ -216,68 +247,89 @@ enum VideoEnhancer {
         if attrs[kCVPixelBufferPixelFormatTypeKey as String] == nil {
             attrs[kCVPixelBufferPixelFormatTypeKey as String] = kCVPixelFormatType_32BGRA
         }
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: attrs)
-        output.alwaysCopiesSampleData = false
-        guard reader.canAdd(output) else { throw Failure.source }
-        reader.add(output)
         let total = try await asset.load(.duration)
-        let motionStart = min(max(0, motionAt ?? 0), max(0, clip.duration - 2))
-        let motionRange = CMTimeRange(start: CMTime(seconds: motionStart, preferredTimescale: 60000),
-                                      end: CMTimeMinimum(total, CMTime(seconds: motionStart + 2, preferredTimescale: 60000)))
-        let target = motionAt == nil ? min(max(0, previewAt ?? 0), clip.duration) : motionStart
-        if motionAt != nil || previewAt != nil {
-            // Decode into the requested time. Seeking forward to the next timestamp
-            // skips the frame actually on screen, especially on variable-rate clips.
-            let start = max(0, target - 0.25)
-            reader.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 60000),
-                                           end: motionAt == nil ? total : motionRange.end)
+        let comparing = previewAt != nil || motionAt != nil
+        let window = motionAt.map { clip.comparisonRange(at: $0) } ?? clip.pictureRange
+        let boundary = previewAt.map { clip.pictureTime($0) } ?? window.start
+        func openReader(from start: CMTime) throws -> (AVAssetReader, AVAssetReaderTrackOutput) {
+            try Task.checkCancellation()
+            let reader = try AVAssetReader(asset: asset)
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: attrs)
+            output.alwaysCopiesSampleData = false
+            guard reader.canAdd(output) else { throw Failure.source }
+            reader.add(output)
+            reader.timeRange = CMTimeRange(start: start, end: window.end)
+            guard reader.startReading() else { throw reader.error ?? Failure.source }
+            return (reader, output)
         }
-        guard reader.startReading() else { throw reader.error ?? Failure.source }
+        var lead = CMTime(value: 1, timescale: 4)
+        var start = comparing ? CMTimeMaximum(clip.pictureRange.start, CMTimeSubtract(boundary, lead)) : window.start
+        var (reader, output) = try openReader(from: start)
         defer { reader.cancelReading() }
+        func readSample() -> CMSampleBuffer? { autoreleasepool { output.copyNextSampleBuffer() } }
+        var pending = readSample()
+        // A sparse variable-rate movie can hold a frame for longer than
+        // the usual preroll. Only retry a seek that missed the visible frame.
+        while comparing, start > clip.pictureRange.start,
+              pending.map({ CMSampleBufferGetPresentationTimeStamp($0) > boundary }) ?? true {
+            try Task.checkCancellation()
+            guard reader.status != .failed else { throw reader.error ?? Failure.source }
+            pending = nil
+            reader.cancelReading()
+            lead = CMTimeMultiply(lead, multiplier: 2)
+            start = CMTimeMaximum(clip.pictureRange.start, CMTimeSubtract(boundary, lead))
+            (reader, output) = try openReader(from: start)
+            pending = readSample()
+        }
         let context = clip.renderContext
         let rect = CGRect(x: 0, y: 0, width: w, height: h)
-        let folder = FileManager.default.temporaryDirectory
-        let result = folder.appendingPathComponent(UUID().uuidString + (previewAt == nil ? ".mov" : ".png"))
+        let result = temporaryDirectory.appendingPathComponent(UUID().uuidString + (previewAt == nil ? ".mov" : ".png"))
         var delivered = false
         defer { if !delivered { try? FileManager.default.removeItem(at: result) } }
 
         var prior: (image: CIImage, pts: CMTime, signature: [Int])?
         func images(_ frame: CVPixelBuffer, _ time: CMTime) async throws -> (CIImage, CIImage) {
-            let original = CIImage(cvPixelBuffer: frame)
-            let source = settings.doubleSize ? original.applyingFilter("CILanczosScaleTransform",
-                parameters: [kCIInputScaleKey: 2.0, kCIInputAspectRatioKey: 1.0]) : original
-            if settings.originalOnly {
-                guard source.extent.size == rect.size else { throw Failure.buffer }
-                return (source, source)
+            let accelerated: CVPixelBuffer?
+            if let scaler { accelerated = try await scaler.scale(frame, time: time) }
+            else { accelerated = nil }
+            try Task.checkCancellation()
+            // Filter construction creates autoreleased Core Image objects too.
+            // Drain them per frame even when the software path never suspends.
+            return try autoreleasepool {
+                let original = CIImage(cvPixelBuffer: frame)
+                let source = settings.doubleSize ? original.applyingFilter("CILanczosScaleTransform",
+                    parameters: [kCIInputScaleKey: 2.0, kCIInputAspectRatioKey: 1.0]) : original
+                if settings.originalOnly {
+                    guard source.extent.size == rect.size else { throw Failure.buffer }
+                    return (source, source)
+                }
+                let scaled: CIImage
+                if let accelerated {
+                    let restored = CIImage(cvPixelBuffer: accelerated)
+                    scaled = settings.doubleSize ? restored : restored.applyingFilter("CILanczosScaleTransform",
+                        parameters: [kCIInputScaleKey: 0.5, kCIInputAspectRatioKey: 1.0])
+                } else { scaled = source }
+                guard scaled.extent.size == rect.size else { throw Failure.buffer }
+                guard settings.temporal > 0 else { return (source, settings.restore(scaled, source: source)) }
+                let signature = SlowMotion.signature(frame)
+                let reference: CIImage?
+                if let prior, time > prior.pts, time.seconds - prior.pts.seconds <= 0.125,
+                   !SlowMotion.isCut(prior.signature, signature, threshold: 0.15) {
+                    reference = prior.image
+                } else { reference = nil }
+                prior = (scaled, time, signature)
+                return (source, settings.restore(settings.stabilize(scaled, previous: reference), source: source))
             }
-            let scaled: CIImage
-            if let scaler {
-                let restored = CIImage(cvPixelBuffer: try await scaler.scale(frame, time: time))
-                scaled = settings.doubleSize ? restored : restored.applyingFilter("CILanczosScaleTransform",
-                    parameters: [kCIInputScaleKey: 0.5, kCIInputAspectRatioKey: 1.0])
-            } else { scaled = source }
-            guard scaled.extent.size == rect.size else { throw Failure.buffer }
-            guard settings.temporal > 0 else { return (source, settings.restore(scaled, source: source)) }
-            let signature = SlowMotion.signature(frame)
-            let reference: CIImage?
-            if let prior, time > prior.pts, time.seconds - prior.pts.seconds <= 0.125,
-               !SlowMotion.isCut(prior.signature, signature, threshold: 0.15) {
-                reference = prior.image
-            } else { reference = nil }
-            prior = (scaled, time, signature)
-            return (source, settings.restore(settings.stabilize(scaled, previous: reference), source: source))
         }
 
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
         // Keep at most the visible frame, its temporal reference and one lookahead.
-        var pending = output.copyNextSampleBuffer()
         var lookahead: CMSampleBuffer?
-        if target > 0 {
+        if comparing {
             var previous: CMSampleBuffer?
-            let boundary = CMTime(seconds: target, preferredTimescale: 60000)
             while let sample = pending, CMSampleBufferGetPresentationTimeStamp(sample) < boundary {
                 try Task.checkCancellation()
-                guard let next = output.copyNextSampleBuffer() else { break }
+                guard let next = readSample() else { break }
                 if CMSampleBufferGetPresentationTimeStamp(next) > boundary {
                     lookahead = next
                     break
@@ -313,7 +365,7 @@ enum VideoEnhancer {
             return result
         }
 
-        let silent = folder.appendingPathComponent(UUID().uuidString + ".mov")
+        let silent = temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mov")
         defer { try? FileManager.default.removeItem(at: silent) }
         let writer = try AVAssetWriter(outputURL: silent, fileType: .mov)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
@@ -331,7 +383,7 @@ enum VideoEnhancer {
         writer.add(input)
         guard writer.startWriting() else { throw writer.error ?? Failure.encode }
         defer { if writer.status == .writing { writer.cancelWriting() } }
-        writer.startSession(atSourceTime: motionAt == nil ? .zero : motionRange.start)
+        writer.startSession(atSourceTime: motionAt == nil ? .zero : window.start)
         guard let pool = adapter.pixelBufferPool else { throw Failure.buffer }
         var last: CMTime?
         var lastProgress = -1.0
@@ -348,43 +400,49 @@ enum VideoEnhancer {
                 try await Task.sleep(nanoseconds: 3_000_000)
             }
             let (original, enhanced) = try await images(buffer, pts)
-            let image: CIImage
-            if motionAt != nil {
-                // Wipe in display coordinates so the original stays on the left in portrait too.
-                let t = clip.transform
-                let portrait = abs(t.b) > 0.5
-                let leading: CGRect
-                if portrait {
-                    leading = CGRect(x: 0, y: t.c > 0 ? rect.midY : 0, width: rect.width, height: rect.midY)
-                } else {
-                    leading = CGRect(x: t.a > 0 ? 0 : rect.midX, y: 0, width: rect.midX, height: rect.height)
-                }
-                image = original.cropped(to: leading).composited(over: enhanced)
-            } else { image = enhanced }
             try autoreleasepool {
+                let image: CIImage
+                if motionAt != nil {
+                    // Wipe in display coordinates so the original stays on the left in portrait too.
+                    let t = clip.transform
+                    let portrait = abs(t.b) > 0.5
+                    let leading: CGRect
+                    if portrait {
+                        leading = CGRect(x: 0, y: t.c > 0 ? rect.midY : 0, width: rect.width, height: rect.midY)
+                    } else {
+                        leading = CGRect(x: t.a > 0 ? 0 : rect.midX, y: 0, width: rect.midX, height: rect.height)
+                    }
+                    image = original.cropped(to: leading).composited(over: enhanced)
+                } else { image = enhanced }
                 var pixel: CVPixelBuffer?
                 CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pixel)
                 guard let pixel else { throw Failure.buffer }
                 context.render(image, to: pixel, bounds: rect, colorSpace: space)
-                let stamp = motionAt == nil ? pts : CMTimeMaximum(pts, motionRange.start)
+                let stamp = motionAt == nil ? pts : CMTimeMaximum(pts, window.start)
                 guard adapter.append(pixel, withPresentationTime: stamp) else { throw writer.error ?? Failure.encode }
             }
             last = pts
-            pending = lookahead ?? output.copyNextSampleBuffer()
-            lookahead = nil
-            let elapsed = motionAt == nil ? pts.seconds / clip.duration : (pts.seconds - motionStart) / motionRange.duration.seconds
+            let elapsed = CMTimeSubtract(pts, window.start).seconds / window.duration.seconds
             let fraction = min(0.96, max(0, elapsed * 0.96))
             if fraction - lastProgress > 0.005 { progress(fraction); lastProgress = fraction }
+            try Task.checkCancellation()
+            pending = lookahead ?? readSample()
+            lookahead = nil
         }
+        prior = nil
+        scaler?.finish()
+        scaler = nil
+        try Task.checkCancellation()
         guard reader.status == .completed, last != nil else { throw reader.error ?? Failure.source }
         input.markAsFinished()
-        writer.endSession(atSourceTime: motionAt == nil ? total : motionRange.end)
+        writer.endSession(atSourceTime: motionAt == nil ? total : window.end)
         await writer.finishWriting()
         try Task.checkCancellation()
         guard writer.status == .completed else { throw writer.error ?? Failure.encode }
         progress(0.97)
-        let tracks = try await asset.loadTracks(withMediaType: .audio)
-        if tracks.isEmpty || motionAt != nil {
+        try Task.checkCancellation()
+        let tracks = motionAt == nil ? try await asset.loadTracks(withMediaType: .audio) : []
+        if tracks.isEmpty {
             try FileManager.default.moveItem(at: silent, to: result)
         } else {
             let composition = AVMutableComposition()
@@ -392,12 +450,18 @@ enum VideoEnhancer {
             guard let video = try await movie.loadTracks(withMediaType: .video).first,
                   let dest = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
             else { throw Failure.encode }
-            try dest.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(total, try await movie.load(.duration))), of: video, at: .zero)
+            // The silent writer uses the original asset clock. Restrict the
+            // video edit to picture media and retain its offset against audio.
+            let picture = CMTimeRangeGetIntersection(try await video.load(.timeRange), otherRange: clip.pictureRange)
+            guard picture.isValid, !picture.isEmpty else { throw Failure.encode }
+            try dest.insertTimeRange(picture, of: video, at: picture.start)
             dest.preferredTransform = orientation
             for track in tracks {
-                guard let audio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw Failure.audio }
+                try Task.checkCancellation()
                 let range = CMTimeRangeGetIntersection(try await track.load(.timeRange), otherRange: CMTimeRange(start: .zero, duration: total))
-                if !range.isEmpty { try audio.insertTimeRange(range, of: track, at: range.start) }
+                guard range.isValid, !range.isEmpty else { continue }
+                guard let audio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw Failure.audio }
+                try audio.insertTimeRange(range, of: track, at: range.start)
             }
             guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else { throw Failure.audio }
             try await session.export(to: result, as: .mov)
