@@ -197,6 +197,23 @@ final class TypeBenchTests: XCTestCase {
         check(read(lines, 30, 40), .zero)
     }
 
+    func testRuleGapMovesOnlyTheSecondCut() throws {
+        var effect = EffectRegistry.inlineLettering.makeInstance()
+        for key in ["inset", "width", "second", "gap"] { effect.params[key] = .number(Animated(1)) }
+        let source = letters()
+        let close = try apply(effect, source)
+        effect.params["gap"] = .number(Animated(2))
+        let wide = try apply(effect, source)
+        for result in [close, wide] {
+            check(read(result, 11, 40), .zero)
+            check(read(result, 12, 40), read(source, 12, 40))
+        }
+        check(read(close, 13, 40), .zero)
+        check(read(close, 14, 40), read(source, 14, 40))
+        check(read(wide, 13, 40), read(source, 13, 40))
+        check(read(wide, 14, 40), .zero)
+    }
+
     func testCountersDistinguishEnclosedOpenAndAntialiasedAreas() throws {
         let source = letters()
         var effect = EffectRegistry.counterFill.makeInstance()
@@ -227,6 +244,9 @@ final class TypeBenchTests: XCTestCase {
             for y in [37, 42] { check(read(both, x, y), read(source, x, y)) }
         }
         for x in [68, 112, 115] { check(read(both, x, 40), read(source, x, 40)) }
+        var highThreshold = effect
+        highThreshold.params["threshold"] = .number(Animated(80))
+        XCTAssertEqual(try apply(highThreshold, source), source)
         effect.params["side"] = .choice(1)
         let left = try apply(effect, source)
         check(read(left, 15, 40), .zero)

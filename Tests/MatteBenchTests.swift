@@ -142,6 +142,14 @@ final class MatteBenchTests: XCTestCase {
         XCTAssertEqual(read(fringe, 40, 40).w, 0.5, accuracy: 0.001)
         XCTAssertEqual(read(core, 31, 40).w, 0)
         XCTAssertEqual(read(fringe, 72, 40).w, 0)
+        // Raising the cutoff past the translucent band sends all of it to Fringe.
+        fx.params["solid"] = .number(Animated(80))
+        let hardCore = try apply(fx, base)
+        check(read(hardCore, 40, 40), .zero)
+        check(read(hardCore, 72, 40), read(base, 72, 40))
+        fx.params["mode"] = .choice(0)
+        let softFringe = try apply(fx, base)
+        check(read(softFringe, 40, 40), read(base, 40, 40))
         for y in stride(from: 0, to: height, by: 5) {
             for x in 0..<width {
                 let a = read(fringe, x, y), b = read(core, x, y)

@@ -537,6 +537,32 @@ final class EffectTests: XCTestCase {
         return p
     }
 
+    // A squared O with a transparent counter and 32px strokes. Half-density
+    // ink lets threshold changes open the entire counter, independent of font
+    // hinting. The wide strokes also leave a flat interior after matte erosion.
+    private func ruleAndCounterPlate(_ effect: EffectInstance) -> Project {
+        var art = Project.new(name: "Block O", width: 160, height: 160, fps: 30, duration: 2,
+                              background: RGBA(0, 0, 0, 0))
+        let ink = RGBA(1, 0.9, 0.6, effect.typeID == "awi.inlineLettering" ? 1 : 0.5)
+        func stroke(_ x: Double, _ y: Double, _ w: Double, _ h: Double) {
+            var bar = art.makeLayer(name: "Stroke", content: .solid, size: Vec2(w, h))
+            bar.fill = Animated(ink)
+            bar.transform.position = Animated(Vec2(x, y))
+            art.layers.append(bar)
+        }
+        stroke(80, 32, 128, 32)
+        stroke(80, 128, 128, 32)
+        stroke(32, 80, 32, 64)
+        stroke(128, 80, 32, 64)
+        var p = Project.new(name: "Ink coverage", width: 160, height: 160, fps: 30, duration: 2,
+                            background: RGBA(0.04, 0.06, 0.12))
+        p.precomps = [art]
+        var glyph = p.makeLayer(name: "O", content: .precomp(id: art.id), size: Vec2(160, 160))
+        glyph.effects = [effect]
+        p.layers = [glyph]
+        return p
+    }
+
     // Select artwork independently of whether the tested effect is present.
     // A dark silhouette and the standard pale star differ even at zero strength.
     private func specialPlate(_ id: String, effect: EffectInstance?) -> Project? {
@@ -1063,6 +1089,14 @@ final class EffectTests: XCTestCase {
                 func compare(_ low: Double, _ high: Double) {
                     a.params[pd.id] = .number(Animated(low)); b.params[pd.id] = .number(Animated(high))
                 }
+                if d.id == "awi.inlineLettering", pd.id == "gap" {
+                    // A single rule has no gap. Enable its partner on both samples.
+                    both("second", 3)
+                }
+                if d.id == "awi.nineSlice", ["top", "bottom"].contains(pd.id) {
+                    // The default height is unchanged, so the vertical caps are bypassed.
+                    both("height", 72)
+                }
                 if d.id == "awi.bitplaneSlip", pd.id == "distance" {
                     // Keep both source positions inside the 160px plate.
                     compare(-15, 23)
@@ -1152,6 +1186,12 @@ final class EffectTests: XCTestCase {
                 let adj = !d.isTransformEffect && !Self.alphaShaped.contains(d.id)
                 // The CRT explicitly filters scanlines out below 350 pixels.
                 func controlPlate(_ effect: EffectInstance) -> Project {
+                    switch (d.id, pd.id) {
+                    case ("awi.inlineLettering", "gap"), ("awi.coverageSplit", "solid"),
+                         ("awi.counterFill", "threshold"), ("awi.stencilBridges", "threshold"):
+                        return ruleAndCounterPlate(effect)
+                    default: break
+                    }
                     var p = scene(effect: effect, onAdjustment: adj)
                     if d.id == "awi.deskCRT", pd.id == "scan" {
                         p.width = 640
