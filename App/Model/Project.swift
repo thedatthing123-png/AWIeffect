@@ -237,6 +237,8 @@ struct LightOptions: Codable, Equatable {
     var falloffRadius = Animated(0.0)     // px, 0 = no falloff
     // Old projects fade from the source all the way to the radius. For
     // smooth and inverse-square lights the radius bounds the full-power core.
+    var pointOfInterest: Animated<Vec2>? = nil
+    var pointOfInterestZ: Animated<Double>? = nil
     var falloffProfile: LightFalloff? = nil
     var fadeDistanceTrack: Animated<Double>? = nil
     var fadeDistance: Animated<Double> {
@@ -347,7 +349,7 @@ struct Layer: Codable, Equatable, Identifiable {
     /// Parent layer (position lives in the parent's space; rotation and scale follow it).
     var parentID: UUID? = nil
     /// Options for `.light` layers.
-    var light: LightOptions? = nil
+    @StudioPayload var light: LightOptions? = nil
     /// AE null object: never rendered, used as a parent / control handle.
     var isNull = false
     /// Thickness (px) given to a 3D layer: the picture is extruded into a solid slab.

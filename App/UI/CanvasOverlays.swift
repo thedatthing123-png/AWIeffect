@@ -186,9 +186,7 @@ struct AimGizmoOverlay: View {
                                 guard abs(direction.z) > 1e-6 else { return }
                                 let ray = camera.world.columns.3
                                 let target = ray + direction * (-ray.z / direction.z)
-                                if let angle = Aim.angles(from: SIMD3(position.x, position.y, lightZ),
-                                                          to: SIMD3(target.x, target.y, 0),
-                                                          rotationZ: world.transform.rotation.value(at: t)) {
+                                if let angle = Aim.lightAngles(world, at: t, toward: SIMD3(target.x, target.y, 0)) {
                                     state.editSpatialLight(l.id, label: "Aim Light") { layer, time in
                                         layer.transform.rotationX.set(angle.x, at: time)
                                         layer.transform.rotationY.set(angle.y, at: time)

@@ -100,14 +100,9 @@ extension Layer {
             visit.apply(&camera!.pointOfInterest)
             visit.apply(&camera!.pointOfInterestZ)
         }
-        if light != nil {
-            visit.apply(&light!.color)
-            visit.apply(&light!.intensity)
-            visit.apply(&light!.coneAngle)
-            visit.apply(&light!.coneFeather)
-            visit.apply(&light!.shadowSpread)
-            visit.apply(&light!.falloffRadius)
-            visit.apply(&light!.fadeDistanceTrack)
+        if var options = light {
+            options.traverseLight(&visit)
+            if case .inspect = visit.operation {} else { light = options }
         }
         if model3D != nil {
             visit.apply(&model3D!.yaw)
@@ -214,6 +209,20 @@ extension Layer {
 
 
 // MARK: - Text Studio fields (every Animated value, so keyframe tools see them)
+
+extension LightOptions {
+    mutating func traverseLight(_ visit: inout AnimationTraversal) {
+        visit.apply(&color)
+        visit.apply(&intensity)
+        visit.apply(&coneAngle)
+        visit.apply(&coneFeather)
+        visit.apply(&shadowSpread)
+        visit.apply(&falloffRadius)
+        visit.apply(&fadeDistanceTrack)
+        visit.apply(&pointOfInterest)
+        visit.apply(&pointOfInterestZ)
+    }
+}
 
 extension TextAnimator {
     mutating func traverse(_ visit: inout AnimationTraversal) {

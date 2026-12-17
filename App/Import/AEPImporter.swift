@@ -686,6 +686,11 @@ enum AEPImporter {
                       v.staticValue.count >= 3 || v.keys.contains(where: { $0.value.count >= 3 }) {
                 layer.camera?.pointOfInterest = animated(v, fallback: Vec2(Double(comp.width) / 2, Double(comp.height) / 2))
                 layer.camera?.pointOfInterestZ = animated(v, fallback: 0) { Array($0.dropFirst(2).prefix(1)) }
+            } else if content == .light, flags1 & 0x40 != 0,
+                      layer.light?.type == .spot || layer.light?.type == .parallel,
+                      let v = val("ADBE Anchor Point"), v.staticValue.count >= 3 || v.keys.contains(where: { $0.value.count >= 3 }) {
+                layer.light?.pointOfInterest = animated(v, fallback: Vec2(Double(comp.width) / 2, Double(comp.height) / 2)) { Array($0.prefix(2)) }
+                layer.light?.pointOfInterestZ = animated(v, fallback: 0) { Array($0.dropFirst(2).prefix(1)) }
             }
             let combined = val("ADBE Position")
             if let split = separatedPosition(tr, combined: combined, timebase: tb, layerStart: start) {

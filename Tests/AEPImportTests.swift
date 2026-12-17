@@ -681,6 +681,37 @@ final class AEPImportTests: XCTestCase {
         }
     }
 
+    func testLightTargetTravelsWithKeysAndAcceptsManualAimOffsets() throws {
+        var p = Project.new(name: "Look at", width: 100, height: 100, fps: 24, duration: 5)
+        var spot = p.makeLayer(name: "Targeted", content: .light, size: Vec2(1, 1))
+        spot.transform.position = Animated(.zero)
+        spot.transform.positionZ = Animated(-100)
+        var light = LightOptions(type: .spot)
+        var target = Animated(Vec2(50, 50))
+        target.keyframes = [Keyframe(time: 0, value: Vec2(50, 50)), Keyframe(time: 2, value: Vec2(0, 0))]
+        light.pointOfInterest = target
+        light.pointOfInterestZ = Animated(0)
+        spot.light = light
+        let original = spot
+        var move = AnimationTraversal(operation: .shift(1))
+        spot.traverseAnimations(&move)
+        XCTAssertEqual(original.light?.pointOfInterest?.keyframeTimes, [0, 2])
+        XCTAssertEqual(spot.light?.pointOfInterest?.keyframeTimes, [1, 3])
+        p.layers = [spot]
+        let reopened = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+        let first = try XCTUnwrap(Renderer.lightsGPU(reopened, time: 1).first)
+        XCTAssertEqual(Double(first.dirCone.x), 1 / sqrt(6.0), accuracy: 1e-5)
+        XCTAssertEqual(Double(first.dirCone.y), 1 / sqrt(6.0), accuracy: 1e-5)
+        XCTAssertEqual(try XCTUnwrap(Renderer.lightsGPU(reopened, time: 3).first).dirCone.z, 1, accuracy: 1e-5)
+        let offset = try XCTUnwrap(Aim.lightAngles(spot, at: 1, toward: SIMD3(-10, 40, 0)))
+        spot.transform.rotationX = Animated(offset.x)
+        spot.transform.rotationY = Animated(offset.y)
+        let hit = try XCTUnwrap(Aim.planeHit(spot, time: 1))
+        XCTAssertEqual(hit.x, -10, accuracy: 1e-6)
+        XCTAssertEqual(hit.y, 40, accuracy: 1e-6)
+        XCTAssertEqual(spot.light?.pointOfInterest?.keyframeTimes, [1, 3])
+    }
+
     func testRejectsNonAEP() {
         XCTAssertThrowsError(try AEPImporter.importData(Data("hello world, not a project".utf8)))
     }

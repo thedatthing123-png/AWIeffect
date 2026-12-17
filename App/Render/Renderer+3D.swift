@@ -28,6 +28,26 @@ struct CameraState {
         simd_double4x4(columns: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(t.x, t.y, t.z, 1)))
     }
 
+    static func aimBasis(_ origin: SIMD3<Double>, target: Vec2?, z: Double) -> simd_double4x4 {
+        guard let target else { return matrix_identity_double4x4 }
+        let vector = SIMD3(target.x, target.y, z) - origin
+        let length2 = simd_length_squared(vector)
+        guard length2.isFinite, length2 > 1e-10 else { return matrix_identity_double4x4 }
+        let forward = simd_normalize(vector)
+        let up = abs(forward.y) > 0.999 ? SIMD3<Double>(0, 0, -1) : SIMD3<Double>(0, 1, 0)
+        let right = simd_normalize(simd_cross(up, forward))
+        let down = simd_cross(forward, right)
+        return simd_double4x4(columns: (SIMD4(right, 0), SIMD4(down, 0), SIMD4(forward, 0), SIMD4(0, 0, 0, 1)))
+    }
+
+    static func lightBasis(_ layer: Layer, at time: Double) -> simd_double4x4 {
+        guard let o = layer.light, o.type == .spot || o.type == .parallel,
+              let target = o.pointOfInterest?.value(at: time) else { return matrix_identity_double4x4 }
+        let position = layer.transform.position.value(at: time)
+        let origin = SIMD3(position.x, position.y, layer.transform.positionZ.value(at: time))
+        return aimBasis(origin, target: target, z: o.pointOfInterestZ?.value(at: time) ?? 0)
+    }
+
     static func rotation(x: Double, y: Double, z: Double) -> simd_double4x4 {
         let rx = x * .pi / 180, ry = y * .pi / 180, rz = z * .pi / 180
         let X = simd_double4x4(columns: (SIMD4(1, 0, 0, 0), SIMD4(0, cos(rx), sin(rx), 0), SIMD4(0, -sin(rx), cos(rx), 0), SIMD4(0, 0, 0, 1)))
@@ -49,17 +69,8 @@ extension Renderer {
         let opts = cam.camera ?? CameraOptions()
         let fx = transformOffsets(cam, time: time)
         let origin = SIMD3(pos.x + fx.dx, pos.y + fx.dy, t.positionZ.value(at: time) + fx.dz)
-        var aim = matrix_identity_double4x4
-        if let target = opts.pointOfInterest?.value(at: time) {
-            let vector = SIMD3(target.x, target.y, opts.pointOfInterestZ?.value(at: time) ?? 0) - origin
-            if simd_length_squared(vector) > 1e-10 {
-                let forward = simd_normalize(vector)
-                let up = abs(forward.y) > 0.999 ? SIMD3<Double>(0, 0, -1) : SIMD3<Double>(0, 1, 0)
-                let right = simd_normalize(simd_cross(up, forward))
-                let down = simd_cross(forward, right)
-                aim = simd_double4x4(columns: (SIMD4(right, 0), SIMD4(down, 0), SIMD4(forward, 0), SIMD4(0, 0, 0, 1)))
-            }
-        }
+        let aim = CameraState.aimBasis(origin, target: opts.pointOfInterest?.value(at: time),
+                                       z: opts.pointOfInterestZ?.value(at: time) ?? 0)
         let world = CameraState.translation(origin) * aim
             * CameraState.rotation(x: t.rotationX.value(at: time), y: t.rotationY.value(at: time), z: t.rotation.value(at: time))
         var state = CameraState(world: world, zoom: opts.zoom.value(at: time),

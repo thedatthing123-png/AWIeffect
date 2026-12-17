@@ -100,10 +100,9 @@ extension EditorState {
             let posed = Renderer.resolveParenting(self.project, time: time)
             guard let light = posed.layers.first(where: { $0.id == lightID }),
                   let target = posed.layers.first(where: { $0.id == id }), EditorState.isLightingArtwork(target) else { return }
-            let from = light.transform.position.value(at: time), to = target.transform.position.value(at: time)
-            let fromZ = light.transform.positionZ.value(at: time), toZ = target.transform.positionZ.value(at: time)
-            guard let angle = Aim.angles(from: SIMD3(from.x, from.y, fromZ), to: SIMD3(to.x, to.y, toZ),
-                                         rotationZ: light.transform.rotation.value(at: time)) else { return }
+            let to = target.transform.position.value(at: time)
+            let toZ = target.transform.positionZ.value(at: time)
+            guard let angle = Aim.lightAngles(light, at: time, toward: SIMD3(to.x, to.y, toZ)) else { return }
             self.mutate("Aim Light at \(target.name)") { project in
                 guard let i = project.layers.firstIndex(where: { $0.id == lightID }), !project.layers[i].isLocked else { return }
                 project.layers[i].transform.rotationX.set(angle.x, at: time)

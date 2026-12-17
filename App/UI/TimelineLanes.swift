@@ -147,11 +147,9 @@ extension Layer {
         }
         if light != nil {
             add("light", "Light", "Light") { l, v in
-                guard l.light != nil else { return }
-                v.apply(&l.light!.color); v.apply(&l.light!.intensity); v.apply(&l.light!.coneAngle)
-                v.apply(&l.light!.coneFeather); v.apply(&l.light!.falloffRadius)
-                v.apply(&l.light!.shadowSpread)
-                v.apply(&l.light!.fadeDistanceTrack)
+                guard var options = l.light else { return }
+                options.traverseLight(&v)
+                if case .inspect = v.operation {} else { l.light = options }
             }
         }
         if model3D != nil {

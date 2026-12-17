@@ -193,6 +193,20 @@ struct LightingStudio: View {
                 transformRow("Depth (Z)", \.positionZ, -6000...6000, " px")
             }
             if light.type == .spot || light.type == .parallel {
+                if let aim = light.pointOfInterest {
+                    Text("Animated target · Aim X and Y offset its direction")
+                        .font(.caption).foregroundStyle(Theme.textDim)
+                    targetRow("Target X", aim, axis: \.x)
+                    targetRow("Target Y", aim, axis: \.y)
+                    if let z = light.pointOfInterestZ {
+                        numberRow("Target Z", z.value(at: time), -6000...6000, " px", allowBeyond: true,
+                                  animated: z.isAnimated, keyed: z.hasKeyframe(at: time), set: { value in
+                            state.mutateLayer { $0.light?.pointOfInterestZ?.set(value, at: time) }
+                        }, toggle: {
+                            state.mutateLayer { $0.light?.pointOfInterestZ?.toggleKeyframe(at: time) }
+                        })
+                    }
+                }
                 transformRow("Aim X", \.rotationX, -360...360, "°")
                 transformRow("Aim Y", \.rotationY, -360...360, "°")
                 TSButton(title: "Aim at Layer", icon: "scope") { state.pickLightAim() }
@@ -202,6 +216,19 @@ struct LightingStudio: View {
                     .font(.caption).foregroundStyle(Theme.textDim)
             }
         }
+    }
+
+    private func targetRow(_ title: String, _ aim: Animated<Vec2>, axis: WritableKeyPath<Vec2, Double>) -> some View {
+        numberRow(title, aim.value(at: time)[keyPath: axis], -6000...6000, " px", allowBeyond: true,
+                  animated: aim.isAnimated, keyed: aim.hasKeyframe(at: time), set: { value in
+            state.mutateLayer { layer in
+                guard var point = layer.light?.pointOfInterest?.value(at: time) else { return }
+                point[keyPath: axis] = value
+                layer.light?.pointOfInterest?.set(point, at: time)
+            }
+        }, toggle: {
+            state.mutateLayer { $0.light?.pointOfInterest?.toggleKeyframe(at: time) }
+        })
     }
 
     private var layerControls: some View {

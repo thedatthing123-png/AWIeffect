@@ -115,6 +115,16 @@ enum CanvasPick {
 
 /// Aiming a 3D camera / light at a point: rotation X/Y that make its +Z axis point at `target` (Z kept).
 enum Aim {
+    /// Solve in the target's frame so a manual offset does not discard
+    /// an imported animated point of interest.
+    static func lightAngles(_ light: Layer, at time: Double, toward target: SIMD3<Double>) -> (x: Double, y: Double)? {
+        let t = light.transform
+        let p = t.position.value(at: time)
+        let delta = target - SIMD3(p.x, p.y, t.positionZ.value(at: time))
+        let local = CameraState.lightBasis(light, at: time).transpose * SIMD4(delta, 0)
+        return angles(from: .zero, to: SIMD3(local.x, local.y, local.z), rotationZ: t.rotation.value(at: time))
+    }
+
     static func angles(from c: SIMD3<Double>, to target: SIMD3<Double>, rotationZ rz: Double) -> (x: Double, y: Double)? {
         var d = target - c
         let len = simd_length(d)
@@ -133,7 +143,8 @@ enum Aim {
         let tr = l.transform
         let p = tr.position.value(at: t)
         let c = SIMD3(p.x, p.y, tr.positionZ.value(at: t))
-        let dir = CameraState.rotation(x: tr.rotationX.value(at: t), y: tr.rotationY.value(at: t), z: tr.rotation.value(at: t)) * SIMD4(0, 0, 1, 0)
+        let offset = CameraState.rotation(x: tr.rotationX.value(at: t), y: tr.rotationY.value(at: t), z: tr.rotation.value(at: t))
+        let dir = CameraState.lightBasis(l, at: t) * (offset * SIMD4<Double>(0, 0, 1, 0))
         guard abs(dir.z) > 1e-6 else { return nil }
         let k = -c.z / dir.z
         guard k > 0 else { return nil }
