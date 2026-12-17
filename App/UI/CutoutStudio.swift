@@ -63,6 +63,9 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
     }
     @Published private(set) var guide: CutoutGuide?
     @Published private(set) var guidePreview: MatteFrame?
+    @Published private(set) var retargeting = false
+    private var guideBeforeRetarget: CutoutGuide?
+    private var excludingBeforeRetarget = false
     @Published var excluding = false
     @Published var show = Show.cut
     @Published var brushSize = 40.0
@@ -310,7 +313,8 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
     }
 
     var reviewAvailable: Bool {
-        active && autoProgress == nil && (tool != .guide || (guidePreview == nil && guide == settings.guides?[String(frame)]))
+        active && autoProgress == nil && !retargeting &&
+            (tool != .guide || (guidePreview == nil && guide == settings.guides?[String(frame)]))
     }
 
     func visitReview(forward: Bool) {
@@ -367,7 +371,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         publish("Reset Cutout Frame"); load()
     }
 
-    private func clearGuidePreview() {
+    func clearGuidePreview() {
         if guidePreview != nil, state.cutoutPreview?.layer == layer.id { state.cutoutPreview = nil }
         guidePreview = nil
     }
@@ -377,15 +381,46 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
             autoTask?.cancel(); autoTask = nil; autoGeneration += 1; autoProgress = nil
         }
         clearGuidePreview()
+        endRetarget()
         guide = tool == .guide ? settings.guides?[String(frame)] : nil
         excluding = false
+    }
+
+    /// A failed mask can hide the exact pixels the editor needs to tap.
+    /// Show the source during retargeting without changing the saved matte.
+    func beginRetarget() {
+        guard active, tool == .guide, autoProgress == nil, !retargeting else { return }
+        state.pause()
+        clearGuidePreview()
+        guideBeforeRetarget = guide
+        excludingBeforeRetarget = excluding
+        retargeting = true
+        state.cutoutPeekOriginal = layer.id
+    }
+
+    func endRetarget(cancel: Bool = false) {
+        guard retargeting else { return }
+        if cancel { guide = guideBeforeRetarget; excluding = excludingBeforeRetarget }
+        guideBeforeRetarget = nil
+        retargeting = false
+        if state.cutoutPeekOriginal == layer.id { state.cutoutPeekOriginal = nil }
+    }
+
+    func setGuideTarget(_ target: CutoutGuide.Target) {
+        guard tool == .guide, autoProgress == nil, let guide, (guide.target ?? .margin) != target else { return }
+        clearGuidePreview()
+        self.guide?.target = target == .margin ? nil : target
     }
 
     func drawGuide(_ box: CGRect) {
         guard tool == .guide, autoProgress == nil, box.width > 0.02, box.height > 0.02,
               CGRect(x: 0, y: 0, width: 1, height: 1).contains(box) else { return }
         clearGuidePreview()
-        guide = CutoutGuide(box: box)
+        if retargeting, let existing = guide {
+            guide = existing.reframed(to: box)
+        } else {
+            guide = CutoutGuide(box: box, target: guide?.target)
+        }
         excluding = false
     }
 
@@ -407,6 +442,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
     func previewGuide() {
         guard tool == .guide, settings.mode != .realistic, let guide, !guide.marks.isEmpty,
               !frameLoading, loadedFrame == frame, !state.isPlaying else { return }
+        endRetarget()
         runAuto(box: guide.box, prompts: guide)
     }
 
@@ -441,12 +477,18 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
                 CIContext().render(CIImage(cvPixelBuffer: pb), toBitmap: &bytes, rowBytes: w, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .L8, colorSpace: CGColorSpaceCreateDeviceGray())
                 if edges != .original { bytes = IllustrationEdgeModel.refine(bytes, image: cg, width: w, height: h, preserveSoft: edges == .soft) }
                 var matte = MatteFrame(width: w, height: h, bytes: bytes)
-                CutoutBake.isolate(&matte, box: box.insetBy(dx: -box.width * 0.2, dy: -box.height * 0.2), singleInstance: mode != .realistic)
+                let found: Bool
+                if let prompts {
+                    found = prompts.applyBounds(to: &matte)
+                } else {
+                    CutoutBake.isolate(&matte, box: box.insetBy(dx: -box.width * 0.2, dy: -box.height * 0.2), singleInstance: mode != .realistic)
+                    found = matte.containsSubject(in: box)
+                }
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard let self, self.active, self.autoGeneration == generation else { return }
                     self.autoProgress = nil; self.autoTask = nil
-                    guard matte.containsSubject(in: box) else {
+                    guard found else {
                         self.state.recoveryNotice = "No subject found in this box. Try a wider box or use the Keep brush."
                         return
                     }
@@ -531,6 +573,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
     /// Leaving the tool never applies draft settings, nor commits a late-running automatic operation.
     func finish() {
         closed = true; loadTask?.cancel(); autoTask?.cancel()
+        endRetarget()
         if state.cutoutPreview?.layer == layer.id { state.cutoutPreview = nil }
         if state.cutoutPeekOriginal == layer.id { state.cutoutPeekOriginal = nil }
     }

@@ -72,6 +72,35 @@ extension MatteFrame {
     }
 }
 
+extension CutoutGuide {
+    /// The detector has already chosen one instance. Target changes only
+    /// its extent, never the instance labels or the saved frame.
+    func applyBounds(to matte: inout MatteFrame) -> Bool {
+        guard matte.containsSubject(in: box) else { return false }
+        switch target ?? .margin {
+        case .whole:
+            return true
+        case .margin:
+            CutoutBake.isolate(&matte, box: box.insetBy(dx: -box.width * 0.2, dy: -box.height * 0.2),
+                               singleInstance: true)
+        case .inside:
+            // Keep pixels whose centers are inside the exact drawn box.
+            // The high edge is exclusive, including on integer boundaries.
+            let w = matte.width, h = matte.height
+            let left = Int(ceil(box.minX * CGFloat(w) - 0.5))
+            let right = Int(ceil(box.maxX * CGFloat(w) - 0.5))
+            let top = Int(ceil(box.minY * CGFloat(h) - 0.5))
+            let bottom = Int(ceil(box.maxY * CGFloat(h) - 0.5))
+            for y in 0..<h {
+                for x in 0..<w where x < left || x >= right || y < top || y >= bottom {
+                    matte.bytes[y*w+x] = 0
+                }
+            }
+        }
+        return matte.containsSubject(in: box)
+    }
+}
+
 /// One immutable brush sample travels with the preview project. Queued
 /// frames keep their own pixels until encoding finishes, without temp files.
 final class CutoutDraft: Equatable {

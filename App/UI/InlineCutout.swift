@@ -85,7 +85,7 @@ struct InlineCutoutControls: View {
                 Toggle("Smart Edges", isOn: $model.snapEdges).toggleStyle(.button).frame(maxWidth: .infinity, minHeight: 44)
                 compare
             }
-            } else {
+            } else if !model.retargeting {
                 compare
             }
             if model.tool != .guide {
@@ -126,6 +126,7 @@ struct InlineCutoutControls: View {
         }.foregroundStyle(Theme.text).tint(Theme.accent).disabled(model.autoProgress != nil && model.tool == .box)
             .accessibilityIdentifier("remove-bg-tools")
             .onDisappear {
+                model.endRetarget(cancel: true)
                 if model.state.cutoutPeekOriginal == model.layer.id { model.state.cutoutPeekOriginal = nil }
             }
     }
@@ -163,14 +164,34 @@ struct InlineCutoutControls: View {
 
     private var guideControls: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(model.guide == nil ? "Draw a box around the subject. This changes only the current frame."
-                 : "Tap one subject with + or a different object with −. Drag a new box to start over. Apply replaces this frame’s matte.")
+            Button(model.retargeting ? "Cancel Retarget" : "Retarget on Original") {
+                if model.retargeting { model.endRetarget(cancel: true) }
+                else { model.beginRetarget() }
+            }.frame(minHeight: 44)
+            Text(model.retargeting ? "Original visible. Redraw the box to keep only taps inside it. Preview before applying."
+                 : model.guide == nil ? "Draw a box, then tap the subject. Only this frame can change."
+                 : "Tap + on the subject or − on a different object. A new box clears the taps.")
                 .font(.caption).foregroundStyle(Theme.textDim)
             if let guide = model.guide {
+                let target = guide.target ?? .margin
+                TSSegmented(options: [(CutoutGuide.Target.whole, "Whole"), (.margin, "Margin"), (.inside, "Box Only")],
+                            selection: target, label: "Keep") { model.setGuideTarget($0) }
+                Text(target == .whole ? "Keep the entire detected subject, even beyond the box."
+                     : target == .inside ? "Crop the subject to the box. Shape a hand or sleeve with Keep and Cut."
+                     : "Keep the detected subject within the box plus a 20% margin.")
+                    .font(.caption).foregroundStyle(Theme.textDim)
                 TSSegmented(options: [(false, "+ Subject"), (true, "− Exclude")],
                             selection: model.excluding) { model.excluding = $0 }
+                if model.guidePreview != nil {
+                    Text("Apply replaces this frame’s saved matte, including brush edits.")
+                        .font(.caption).foregroundStyle(Theme.textDim)
+                }
                 HStack {
-                    Button(guide.marks.isEmpty ? "Clear Box" : "Undo Tap") { model.undoGuideMark() }
+                    if model.guidePreview != nil {
+                        Button("Discard Preview") { model.clearGuidePreview() }
+                    } else {
+                        Button(guide.marks.isEmpty ? "Clear Box" : "Undo Tap") { model.undoGuideMark() }
+                    }
                     Spacer()
                     if model.guidePreview == nil {
                         Button("Preview") { model.previewGuide() }.disabled(guide.marks.isEmpty)

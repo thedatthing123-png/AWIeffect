@@ -3,6 +3,13 @@ import simd
 @testable import AWIeffect
 
 final class DrawStudioTests: XCTestCase {
+    func testSelectBrushShowsTheActualBehaviorWhenRemovingFromAWholeSubject() {
+        XCTAssertEqual(SelectBrushSnap.subject.resolved(subtract: true), .none)
+        XCTAssertEqual(SelectBrushSnap.subject.resolved(subtract: false), .subject)
+        XCTAssertEqual(SelectBrushSnap.edges.resolved(subtract: true), .edges)
+        XCTAssertEqual(SelectBrushSnap.none.resolved(subtract: false), .none)
+    }
+
     func testPiecesKeepDiagonalInkAndRejectOversizedSplits() throws {
         var src = [UInt8](repeating: 0, count: 64)
         var mask = [UInt8](repeating: 0, count: 16)

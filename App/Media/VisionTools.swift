@@ -21,8 +21,18 @@ enum CutoutMode: String, Codable, CaseIterable, Identifiable {
 }
 
 struct CutoutGuide: Codable, Equatable {
+    enum Target: String, Codable { case whole, margin, inside }
     var box: CGRect
     var marks: [BoxedSubject.Mark] = []
+    /// Missing in older projects, which always included a 20% margin.
+    var target: Target? = nil
+
+    func reframed(to replacement: CGRect) -> Self {
+        var result = self
+        result.box = replacement
+        result.marks = marks.filter { replacement.contains(CGPoint(x: $0.x, y: $0.y)) }
+        return result
+    }
 }
 
 /// One refine-brush stroke on a cutout (AE Roto Brush style): points in source UV (0-1, top-left), radius in UV

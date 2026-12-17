@@ -28,6 +28,78 @@ final class CutoutStudioTests: XCTestCase {
         XCTAssertNil(pick(Array(repeating: tap, count: 9)))
     }
 
+    func testGuideWholeMarginAndBoxOnlyKeepTheSameInstanceAtDifferentExtents() throws {
+        let box = CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
+        var source = MatteFrame.filled(16, 8, 191)
+        source.bytes[2*16+4] = 73
+        source.bytes[4*16+7] = 0
+        let legacy = try JSONDecoder().decode(CutoutGuide.self, from: JSONEncoder().encode(CutoutGuide(box: box)))
+        XCTAssertNil(legacy.target)
+        var padded = source
+        XCTAssertTrue(legacy.applyBounds(to: &padded))
+        XCTAssertEqual(padded.bytes[3*16+3], 191)
+        XCTAssertEqual(padded.bytes[3*16+1], 0)
+        var whole = source
+        XCTAssertTrue(CutoutGuide(box: box, target: .whole).applyBounds(to: &whole))
+        XCTAssertEqual(whole, source)
+        var cropped = source
+        let guide = CutoutGuide(box: box, target: .inside)
+        XCTAssertEqual(try JSONDecoder().decode(CutoutGuide.self, from: JSONEncoder().encode(guide)), guide)
+        XCTAssertTrue(guide.applyBounds(to: &cropped))
+        for i in cropped.bytes.indices {
+            let inside = (4..<12).contains(i%16) && (2..<6).contains(i/16)
+            XCTAssertEqual(cropped.bytes[i], inside ? source.bytes[i] : 0)
+        }
+        var miss = MatteFrame.filled(16, 8, 0)
+        miss.bytes[0] = 255
+        XCTAssertFalse(CutoutGuide(box: box, target: .whole).applyBounds(to: &miss))
+    }
+
+    @MainActor func testRetargetRevealsOriginalKeepsOnlyInteriorMarksAndCanCancel() throws {
+        let root = tempFile()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let guide = CutoutGuide(box: CGRect(x: 0, y: 0, width: 1, height: 1), marks: [
+            .init(x: 0.2, y: 0.3, exclude: false), .init(x: 0.7, y: 0.7, exclude: true)
+        ], target: .whole)
+        var saved = CutoutSettings(mode: .object)
+        saved.manualOnly = true
+        saved.manualFrames = [0]
+        saved.guides = ["0": guide]
+        saved.bakeOverrides = ["0": "edited"]
+        var project = Project.new(name: "Retarget", width: 64, height: 64, fps: 30, duration: 1)
+        var layer = project.makeLayer(name: "Image", content: .image(fileName: "missing.png", pixelWidth: 64,
+                                                                     pixelHeight: 64), size: Vec2(64,64))
+        layer.cutout = saved
+        project.layers = [layer]
+        let state = EditorState(project: project, store: ProjectStore(root: root))
+        state.select(layer.id)
+        let model = CutoutStudioModel(state: state, layer: layer, url: state.mediaURL("missing.png"))
+        defer { model.finish() }
+        model.tool = .guide
+        model.excluding = true
+        model.beginRetarget()
+        XCTAssertTrue(model.retargeting)
+        XCTAssertFalse(model.reviewAvailable)
+        XCTAssertNil(state.cutoutDisplayProject(state.project).layers.first?.cutout)
+        XCTAssertEqual(state.selectedLayer?.cutout, saved)
+        model.drawGuide(CGRect(x: 0.1, y: 0.1, width: 0.4, height: 0.4))
+        XCTAssertEqual(model.guide?.marks, [guide.marks[0]])
+        XCTAssertEqual(model.guide?.target, .whole)
+        model.setGuideTarget(.inside)
+        XCTAssertEqual(model.guide?.target, .inside)
+        model.endRetarget(cancel: true)
+        XCTAssertTrue(model.excluding)
+        XCTAssertEqual(model.guide, guide)
+        XCTAssertNil(state.cutoutPeekOriginal)
+        XCTAssertEqual(state.cutoutDisplayProject(state.project).layers.first?.cutout, saved)
+        model.beginRetarget()
+        model.tool = .brush
+        XCTAssertFalse(model.retargeting)
+        XCTAssertNil(state.cutoutPeekOriginal)
+        XCTAssertNil(state.cutoutPreview)
+        XCTAssertEqual(state.selectedLayer?.cutout, saved)
+    }
+
     @MainActor func testGuidedPromptsReopenPerFrameAndUnappliedChangesStayLocal() throws {
         let root = tempFile()
         defer { try? FileManager.default.removeItem(at: root) }

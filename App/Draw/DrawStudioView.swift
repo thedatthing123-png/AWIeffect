@@ -46,6 +46,15 @@ enum DrawTool: String, CaseIterable, Identifiable {
 enum SelectBrushSnap: String, CaseIterable, Identifiable {
     case edges, subject, none
     var id: String { rawValue }
+    /// Whole Subject assists additions only. Removing stays local.
+    func resolved(subtract: Bool) -> Self { subtract && self == .subject ? .none : self }
+    var choice: String {
+        switch self {
+        case .edges: return "Snap to Edges for a part"
+        case .subject: return "Whole Subject (Add only)"
+        case .none: return "Exact Stroke for fine details"
+        }
+    }
     var title: String {
         switch self {
         case .edges: return "Snap to Edges"
@@ -402,7 +411,9 @@ final class DrawCanvasView: MTKView, MTKViewDelegate {
         case .brush, .eraser:
             if session.selectionLayer { session.engine.endSelectStroke(snapToSubject: false) }
             else { session.engine.endStroke(at: toCanvas(t.location(in: self)), pressure: pressure(t), timestamp: t.timestamp) }
-        case .selectBrush: session.engine.endSelectStroke(snapToSubject: session.selectSnap == .subject && !session.selectSubtract, snapToEdges: session.selectSnap == .edges)
+        case .selectBrush:
+            let snap = session.selectSnap.resolved(subtract: session.selectSubtract)
+            session.engine.endSelectStroke(snapToSubject: snap == .subject, snapToEdges: snap == .edges)
         case .lasso where session.polygonLasso:
             let v = t.location(in: self)
             // Tap near the first point (or with 2+ points, a quick second tap there) closes the shape.
@@ -964,9 +975,15 @@ struct DrawStudioView: View {
         case .selectBrush:
             HStack(spacing: 8) {
                 labeledPicker($session.selectSubtract, [("Add", false), ("Remove", true)]).frame(width: 140)
+                let snap = session.selectSnap.resolved(subtract: session.selectSubtract)
                 Menu {
-                    Picker("When you lift", selection: $session.selectSnap) { ForEach(SelectBrushSnap.allCases) { Text($0.title).tag($0) } }
-                } label: { menuChip(session.selectSnap.title) }
+                    Picker("When you lift", selection: Binding(get: { snap }, set: { session.selectSnap = $0 })) {
+                        ForEach(SelectBrushSnap.allCases) { choice in
+                            Text(choice.choice).tag(choice).disabled(session.selectSubtract && choice == .subject)
+                        }
+                    }
+                } label: { menuChip(snap.title) }
+                .accessibilityHint(snap.choice)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
