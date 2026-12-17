@@ -57,6 +57,21 @@ struct MatteFrame: Equatable {
     }
 }
 
+extension MatteFrame {
+    /// Keep the isolation margin for fine detail, but a subject entirely
+    /// outside the drawn rectangle cannot seed a track.
+    func containsSubject(in box: CGRect) -> Bool {
+        guard width > 0, height > 0, height <= bytes.count / width,
+              !box.isEmpty, CGRect(x: 0, y: 0, width: 1, height: 1).contains(box) else { return false }
+        let left = Int(floor(box.minX * CGFloat(width))), right = Int(ceil(box.maxX * CGFloat(width)))
+        let top = Int(floor(box.minY * CGFloat(height))), bottom = Int(ceil(box.maxY * CGFloat(height)))
+        for y in top..<bottom {
+            for x in left..<right where bytes[y*width+x] >= 128 { return true }
+        }
+        return false
+    }
+}
+
 /// One immutable brush sample travels with the preview project. Queued
 /// frames keep their own pixels until encoding finishes, without temp files.
 final class CutoutDraft: Equatable {
@@ -267,6 +282,18 @@ enum CutoutBake {
         let seedOnly: Int?
     }
 
+    /// Recovery is anchored to a confirmed detection. A speculative match
+    /// cannot extend its own lifetime or become the next subject's identity.
+    struct TrackReference {
+        let frame: Int
+        let matte: MatteFrame
+
+        func prior(at index: Int) -> BoxedSubject.Prior? {
+            guard index >= 0, frame >= 0, abs(index-frame) <= 7 else { return nil }
+            return .init(width: matte.width, height: matte.height, alpha: matte.bytes)
+        }
+    }
+
     static func trackingPasses(start: Int, last: Int) -> [TrackingPass] {
         guard start >= 0, start <= last, last < Int.max else { return [] }
         var passes = [TrackingPass(frames: stride(from: start, through: last, by: 1), seedOnly: nil)]
@@ -276,20 +303,30 @@ enum CutoutBake {
         return passes
     }
 
-    static func runAuto(_ job: AutoJob, progress: @escaping (Double) -> Void) -> Set<Int> {
-        guard job.rate.isFinite, job.rate > 0 else { return [] }
+    /// nil means no valid seed. Never turn a failed first selection into a
+    /// clip-wide search for anything that eventually crosses the rectangle.
+    static func runAuto(_ job: AutoJob, progress: @escaping (Double) -> Void) -> Set<Int>? {
+        guard job.rate.isFinite, job.rate > 0, job.box.width > 0, job.box.height > 0,
+              CGRect(x: 0, y: 0, width: 1, height: 1).contains(job.box) else { return nil }
         var written = Set<Int>()
+        var seed: TrackReference?
         let total = Double(job.lastFrame) + 1
         var done = 0.0
         for plan in trackingPasses(start: job.startFrame, last: job.lastFrame) {
             if Task.isCancelled { break }
-            written.formUnion(pass(job, plan: plan) { done += 1; progress(done / total) })
+            let result = pass(job, plan: plan, seed: seed) { done += 1; progress(done / total) }
+            guard let valid = result.seed else { return nil }
+            seed = valid
+            written.formUnion(result.written)
         }
-        return written
+        return seed == nil ? nil : written
     }
 
-    private static func pass(_ job: AutoJob, plan: TrackingPass, step: () -> Void) -> Set<Int> {
+    private static func pass(_ job: AutoJob, plan: TrackingPass, seed: TrackReference?,
+                             step: () -> Void) -> (written: Set<Int>, seed: TrackReference?) {
         let seq = VNSequenceRequestHandler()
+        var start = seed, reference = seed
+        var decodedSeed = false, lastWasConfirmed = false
         var box = job.box
         var observation = VNDetectedObjectObservation(boundingBox: CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height))
         var lastThumb: [UInt8] = [], lastMatte: MatteFrame?
@@ -308,20 +345,36 @@ enum CutoutBake {
                 lastMatte = nil
                 return
             }
+            if f == job.startFrame { decodedSeed = true }
             let thumb = seedOnly ? [] : thumbnail(cg)
             var matte: MatteFrame?
-            if let lastMatte, isHeldFrame(thumb, lastThumb) {
+            if let lastMatte, isHeldFrame(thumb, lastThumb),
+               lastWasConfirmed || reference?.prior(at: f) != nil {
                 matte = lastMatte
             } else {
                 let request = VNTrackObjectRequest(detectedObjectObservation: observation)
                 request.trackingLevel = .accurate
-                if (try? seq.perform([request], on: cg)) != nil, let res = request.results?.first as? VNDetectedObjectObservation, res.confidence > 0.2 {
-                    observation = res
-                    let b = res.boundingBox
-                    box = CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
+                // At the seed, use exactly the artist's box. Establish both
+                // sequence handlers on that same decoded source frame.
+                var confirmed = f == job.startFrame
+                if (try? seq.perform([request], on: cg)) != nil, let res = request.results?.first as? VNDetectedObjectObservation,
+                   res.confidence > 0.2 {
+                    let b = res.boundingBox.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+                    if !b.isNull, !b.isEmpty {
+                        observation = res
+                        if !confirmed {
+                            confirmed = true
+                            box = CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
+                        }
+                    }
                 }
                 guard !seedOnly, !Task.isCancelled else { return }
-                if let pb = CutoutEngine.mask(cg, mode: job.mode, box: box) {
+                // A low-confidence track previously reused a stale box alone.
+                // Compare the last reliable mask with this frame's instances.
+                // People mode has no individual labels to compare.
+                let prior = confirmed ? nil : reference?.prior(at: f)
+                if (confirmed || (prior != nil && job.mode != .realistic)),
+                   let pb = CutoutEngine.mask(cg, mode: job.mode, box: box, prior: prior) {
                     let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
                     var bytes = [UInt8](repeating: 0, count: w * h)
                     context.render(CIImage(cvPixelBuffer: pb), toBitmap: &bytes, rowBytes: w, bounds: CGRect(x: 0, y: 0, width: w, height: h),
@@ -331,9 +384,12 @@ enum CutoutBake {
                     isolate(&m, box: box.insetBy(dx: -box.width * 0.2, dy: -box.height * 0.2), singleInstance: job.mode != .realistic)
                     // A miss must break the temporal window. Never reuse it as
                     // a held frame or let it vote on adjacent good samples.
-                    if m.containsSubject() {
+                    if m.containsSubject(), f != job.startFrame || m.containsSubject(in: job.box) {
                         lastThumb = thumb
+                        lastWasConfirmed = confirmed
                         matte = m
+                        if confirmed { reference = TrackReference(frame: f, matte: m) }
+                        if f == job.startFrame { start = reference }
                     }
                 }
             }
@@ -348,9 +404,10 @@ enum CutoutBake {
             if Task.isCancelled { break }
             let seedOnly = plan.seedOnly == f
             autoreleasepool { process(f, seedOnly: seedOnly) }
+            if !decodedSeed || start == nil { break }
             if !seedOnly { step() }
         }
         if !Task.isCancelled { window.finish(emit: emit) }
-        return written
+        return (written, start)
     }
 }

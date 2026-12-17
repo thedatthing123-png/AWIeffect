@@ -10,6 +10,7 @@ if os.name == "nt":
 cases = r"""
 let w = 160, h = 96
 for width in [1,2,3,4] {
+    var previousShape: [UInt8]?
     for shift in 0...30 {
         var pixels = [UInt8](repeating: 255, count: w*h*4)
         var truth = [UInt8](repeating: 0, count: w*h)
@@ -32,6 +33,13 @@ for width in [1,2,3,4] {
         let negative = BoxedSubject.Mark(x: 130.0/Double(w), y: 42.0/Double(h), exclude: true)
         let conflict = BoxedSubject.Mark(x: positive.x, y: positive.y, exclude: true)
         let guide = (0,0,w,h)
+        let recent = BoxedSubject.Prior(width:w, height:h, alpha:previousShape ?? truth)
+        precondition(PaperMatte.extract(pixels, width:w, height:h, box:guide, prior:recent) == truth)
+        var remote = [UInt8](repeating:0, count:w*h)
+        for i in 0..<4*w { remote[i] = 255 }
+        let unrelated = BoxedSubject.Prior(width:w, height:h, alpha:remote)
+        precondition(PaperMatte.extract(pixels, width:w, height:h, box:guide, prior:unrelated) == nil)
+        previousShape = truth
         precondition(PaperMatte.extract(pixels, width:w, height:h, box:guide, marks:[positive,negative]) == truth)
         precondition(PaperMatte.extract(pixels, width:w, height:h, box:guide, marks:[negative]) == truth)
         precondition(PaperMatte.extract(pixels, width:w, height:h, box:guide, marks:[positive,conflict]) == nil)
@@ -45,6 +53,6 @@ for width in [1,2,3,4] {
         precondition(all[pick] == 255 && all[40*w+120] == 255 && all[0] == 0)
     }
 }
-print("992 checks on 124 moving frames passed")
+print("1240 checks on 124 moving frames passed")
 """
 subprocess.run(["swift", "-O", "-"], input=swift + cases, text=True, encoding="utf8", check=True)

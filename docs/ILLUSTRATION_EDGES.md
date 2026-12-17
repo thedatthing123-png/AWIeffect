@@ -333,4 +333,20 @@ Run `python -B scripts/check_boxed_subject.py --remote --guided` on frames 1 and
 | Positive tap | 64 |
 | Both taps | 64 |
 
-No negative tap selected the excluded label. All 64 conflicting tap pairs declined the edit. Run `python -B scripts/check_paper_matte.py` for 992 checks on 124 synthetic moving outlines. These experiments isolate label choice and the flat-paper fallback. They do not measure Vision recognition, finger accuracy or temporal tracking.
+No negative tap selected the excluded label. All 64 conflicting tap pairs declined the edit. Run `python -B scripts/check_paper_matte.py` for 1,240 checks on 124 synthetic moving outlines, including recovery using the previous silhouette and refusal with an unrelated silhouette. These experiments isolate label choice and the flat-paper fallback. They do not measure Vision recognition, finger accuracy or temporal tracking.
+
+## Auto Box during short tracking losses
+
+If the chosen frame cannot be read or no foreground reaches the rectangle, Auto Box stops before writing any frames. Choose a clearer starting frame or adjust the box. A valid seed starts both directions. Locked frames keep their hand edits.
+
+On a low-confidence track, Object and Anime compare each candidate with the last confirmed silhouette for up to seven frames. A candidate needs at least two shared pixels, 10% of the prior silhouette and 20% of its own area. The selector adds twice the silhouette intersection over union to its ordinary box score. A speculative match cannot refresh the seven-frame window. People supplies a combined mask and skips uncertain frames. Confident tracks still use the regular selection. Missing results leave prior work untouched.
+
+Run `python -B scripts/check_tracking_recovery.py --remote` and repeat with `--held-out`. A local DAVIS 2017 train/validation 480p ZIP can replace `--remote`. This replays the Swift selector against annotated video labels at one-third resolution. Use the frame-zero rectangle expanded by 10% on each side and the frame-zero silhouette for frames 1, 4 and 7. Require at least 32 target pixels in both originals. Simulate partial occlusion by hiding either side of the target's median x coordinate. For disappearance, erase the target alone. The second group of 12 clips was held out of this recovery comparison.
+
+| Second group | Trials | Correct, box → recovery | Wrong subject, box → recovery | Declined, box → recovery |
+| --- | ---: | ---: | ---: | ---: |
+| Original labels | 102 | 85 → 80 | 14 → 1 | 3 → 21 |
+| Partial occlusion | 204 | 118 → 154 | 80 → 6 | 6 → 44 |
+| Target absent | 102 | — | 91 → 9 | 11 → 93 |
+
+In the first 12 clips, partial occlusion produced 164 → 180 correct choices and 34 → 8 wrong choices in 198 trials. Recovery can still switch subjects. In the second group's partial trials one formerly correct pick became wrong and fourteen became refusals. On original labels it declined eleven formerly correct picks. This tradeoff limits the feature to uncertain tracks. The experiment uses real movements with simulated label loss. It does not establish on-device Vision accuracy, confidence calibration, latency or export quality.

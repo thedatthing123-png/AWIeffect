@@ -4,7 +4,8 @@
 enum PaperMatte {
     static func extract(_ rgba: [UInt8], width w: Int, height h: Int,
                         pick: Int? = nil, box: (Int, Int, Int, Int)? = nil,
-                        touched: [UInt8]? = nil, previous: [UInt8]? = nil, marks: [BoxedSubject.Mark] = []) -> [UInt8]? {
+                        touched: [UInt8]? = nil, previous: [UInt8]? = nil, marks: [BoxedSubject.Mark] = [],
+                        prior: BoxedSubject.Prior? = nil) -> [UInt8]? {
         guard w >= 12, h >= 12, w <= 4096, h <= 4096, w*h <= 2_400_000,
               rgba.count == w*h*4 else { return nil }
         let count = w*h
@@ -76,7 +77,7 @@ enum PaperMatte {
         if let box {
             guard let id = labels.withUnsafeBufferPointer({
                 BoxedSubject.select($0, width: w, height: h, stride: w,
-                                    left: box.0, top: box.1, right: box.2, bottom: box.3, marks: marks)
+                                    left: box.0, top: box.1, right: box.2, bottom: box.3, marks: marks, prior: prior)
             }) else { return nil }
             chosen[id] = true
         } else if let pick, labels[pick] != 0 { chosen[Int(labels[pick])] = true }

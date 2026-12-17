@@ -6,6 +6,13 @@ enum BoxedSubject {
         let exclude: Bool
     }
 
+    /// A fallback for a lost tracker. Vision can renumber labels freely, so
+    /// compare visible pixels with the last accepted silhouette instead.
+    struct Prior {
+        let width, height: Int
+        let alpha: [UInt8]
+    }
+
     /// Labels can be much smaller than the artwork. Sample all new paint,
     /// including strokes too fine to hit a label pixel's upper-left corner.
     static func brushed(_ labels: UnsafeBufferPointer<UInt8>, width w: Int, height h: Int, stride: Int,
@@ -32,11 +39,11 @@ enum BoxedSubject {
 
     private struct Bounds {
         var left = Int.max, top = Int.max, right = -1, bottom = -1
-        var inside = 0, total = 0
+        var inside = 0, total = 0, shared = 0
     }
 
     static func select(_ labels: UnsafeBufferPointer<UInt8>, width: Int, height: Int, stride: Int,
-                       left: Int, top: Int, right: Int, bottom: Int, marks: [Mark] = []) -> Int? {
+                       left: Int, top: Int, right: Int, bottom: Int, marks: [Mark] = [], prior: Prior? = nil) -> Int? {
         guard width > 0, height > 0, stride >= width, height <= labels.count / stride,
               left >= 0, top >= 0, right <= width, bottom <= height, left < right, top < bottom,
               marks.count <= 8 else { return nil }
@@ -56,11 +63,23 @@ enum BoxedSubject {
             else { return nil }
         }
         if let required { return excluded.contains(required) ? nil : required }
+        var priorCount = 0
+        var columns = [Int]()
+        if let prior {
+            guard (1...16384).contains(prior.width), (1...16384).contains(prior.height),
+                  prior.alpha.count == prior.width*prior.height else { return nil }
+            columns = (0..<width).map { (2*$0+1)*prior.width/(2*width) }
+        }
         var bounds = [Bounds](repeating: Bounds(), count: 256)
         for y in 0..<height {
             let row = y * stride
+            let lastRow = prior.map { (2*y+1)*$0.height/(2*height)*$0.width } ?? 0
             for x in 0..<width {
                 let id = Int(labels[row+x])
+                if let prior, prior.alpha[lastRow + columns[x]] >= 128 {
+                    priorCount += 1
+                    bounds[id].shared += 1
+                }
                 guard id != 0 else { continue }
                 if x >= left && x < right && y >= top && y < bottom { bounds[id].inside += 1 }
                 bounds[id].total += 1
@@ -81,7 +100,11 @@ enum BoxedSubject {
             let coverage = Double(b.right-b.left+1) * Double(b.bottom-b.top+1)
             let overlap = intersection / (area + coverage - intersection)
             let pixels = Double(b.inside) / (area + Double(b.total - b.inside))
-            let value = overlap + pixels
+            var value = overlap + pixels
+            if prior != nil {
+                guard b.shared >= 2, b.shared*10 >= priorCount, b.shared*5 >= b.total else { continue }
+                value += 2 * Double(b.shared) / Double(priorCount+b.total-b.shared)
+            }
             if value > score { score = value; best = id }
         }
         return best

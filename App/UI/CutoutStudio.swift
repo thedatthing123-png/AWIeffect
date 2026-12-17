@@ -409,7 +409,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
                 await MainActor.run {
                     guard let self, self.active, self.autoGeneration == generation else { return }
                     self.autoProgress = nil; self.autoTask = nil
-                    guard matte.containsSubject() else {
+                    guard matte.containsSubject(in: box) else {
                         self.state.recoveryNotice = "No subject found in this box. Try a wider box or use the Keep brush."
                         return
                     }
@@ -438,7 +438,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
             }
         }
         autoTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let written = CutoutBake.runAuto(job) { p in
+            let result = CutoutBake.runAuto(job) { p in
                 Task { @MainActor in
                     guard let self, self.active, self.autoGeneration == generation, self.autoProgress != nil else { return }
                     self.autoProgress = p
@@ -446,12 +446,23 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
             }
             await MainActor.run {
                 guard let self, self.active, self.autoGeneration == generation else { return }
+                guard let written = result else {
+                    self.autoProgress = nil; self.autoTask = nil
+                    self.state.cutoutPreview = nil
+                    self.state.recoveryNotice = "Auto Box couldn’t find a subject on the starting frame. No frames changed. Draw a tighter box or choose another frame."
+                    return
+                }
+                self.autoProgress = nil; self.autoTask = nil
+                guard !written.isEmpty else {
+                    self.state.cutoutPreview = nil
+                    self.state.recoveryNotice = "No new mattes were saved. Check your manual frames and available storage."
+                    return
+                }
                 if self.settings.bakeOverrides == nil { self.settings.bakeOverrides = [:] }
                 for f in written { self.settings.bakeOverrides?[String(f)] = namespace }
                 self.bakedFrames.formUnion(written)
                 self.settings.bakeRevision = (self.settings.bakeRevision ?? 0) + 1
-                self.autoProgress = nil; self.autoTask = nil
-                if !written.isEmpty { self.publish("Auto Cutout Clip") }
+                self.publish("Auto Cutout Clip")
                 let locked = self.manualFrames.filter { (0...self.lastFrame).contains($0) }
                 let missing = self.lastFrame + 1 - locked.count - written.count
                 if missing > 0 {

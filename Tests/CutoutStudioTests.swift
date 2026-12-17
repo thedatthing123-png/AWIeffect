@@ -213,6 +213,59 @@ final class CutoutStudioTests: XCTestCase {
         XCTAssertEqual(IllustrationEdgeModel.predict(sharp, rgba: rgba, width: w, height: h), sharp)
     }
 
+    func testMissingOrInvalidStartFrameStopsBeforeScanningOrWriting() {
+        let url = tempFile().appendingPathExtension("mov")
+        var job = CutoutBake.AutoJob(url: url, bakeID: "missing", folder: { _ in
+            XCTFail("Invalid seeds cannot create mattes")
+            return url
+        }, box: .zero, startFrame: 2, lastFrame: 5, rate: 30, mode: .object, locked: [2])
+        for box in [CGRect.zero, CGRect(x: -0.1, y: 0, width: 0.2, height: 0.2),
+                    CGRect(x: 0, y: 0, width: 1, height: 1)] {
+            job.box = box
+            XCTAssertNil(CutoutBake.runAuto(job) { _ in XCTFail("No frame should advance") })
+        }
+    }
+
+    func testAutoBoxNeedsForegroundInsideTheSeedInsteadOfOnlyInItsMargin() {
+        let box = CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
+        var mask = MatteFrame.filled(20, 12, 0)
+        mask.bytes[3*20+4] = 255
+        XCTAssertTrue(mask.containsSubject())
+        XCTAssertFalse(mask.containsSubject(in: box))
+        mask.bytes[3*20+5] = 127
+        XCTAssertFalse(mask.containsSubject(in: box))
+        mask.bytes[3*20+5] = 128
+        XCTAssertTrue(mask.containsSubject(in: box))
+        XCTAssertFalse(mask.containsSubject(in: .zero))
+    }
+
+    func testLostTrackMatchesRenumberedPartialSubjectAndRejectsDistantDistractor() {
+        let prior = BoxedSubject.Prior(width: 4, height: 1, alpha: [255,255,0,0])
+        func pick(_ id: UInt8, _ reference: BoxedSubject.Prior?) -> Int? {
+            let row: [UInt8] = [id,id,0,0,3,3,3,3,9,9]
+            return (row + row).withUnsafeBufferPointer {
+                BoxedSubject.select($0, width: 8, height: 2, stride: 10, left: 0, top: 0,
+                                    right: 8, bottom: 2, prior: reference)
+            }
+        }
+        XCTAssertEqual(pick(4, nil), 3)
+        XCTAssertEqual(pick(4, prior), 4)
+        XCTAssertEqual(pick(12, prior), 12)
+        XCTAssertNil(pick(0, prior))
+        XCTAssertNil(pick(4, .init(width: 2, height: 2, alpha: [255])))
+        XCTAssertNil(pick(4, .init(width: 2, height: 1, alpha: [0,0])))
+    }
+
+    func testTrackingReferenceExpiresInBothDirectionsFromConfirmedFrame() {
+        let matte = MatteFrame(width: 2, height: 1, bytes: [255,0])
+        let last = CutoutBake.TrackReference(frame: 10, matte: matte)
+        XCTAssertEqual(last.prior(at: 3)?.alpha, matte.bytes)
+        XCTAssertEqual(last.prior(at: 17)?.alpha, matte.bytes)
+        XCTAssertNil(last.prior(at: 2))
+        XCTAssertNil(last.prior(at: 18))
+        XCTAssertNil(last.prior(at: -1))
+    }
+
     func testBackwardTrackSeedsFromChosenFrameAndWritesEachFrameOnce() {
         for last in [0, 1, 2, 8, 65] {
             for start in 0...last {

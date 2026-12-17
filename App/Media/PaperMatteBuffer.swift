@@ -4,7 +4,8 @@ import Foundation
 
 extension PaperMatte {
     static func buffer(_ image: CGImage, pick: CGPoint? = nil, box: CGRect? = nil,
-                       touched: [UInt8]? = nil, previous: [UInt8]? = nil, marks: [BoxedSubject.Mark] = []) -> CVPixelBuffer? {
+                       touched: [UInt8]? = nil, previous: [UInt8]? = nil, marks: [BoxedSubject.Mark] = [],
+                       prior: BoxedSubject.Prior? = nil) -> CVPixelBuffer? {
         guard image.width > 0, image.height > 0, !Task.isCancelled else { return nil }
         let scale = min(1.0, 2048.0 / Double(max(image.width, image.height)),
                         sqrt(2_400_000.0 / (Double(image.width) * Double(image.height))))
@@ -46,7 +47,7 @@ extension PaperMatte {
             before = [UInt8](repeating: 0, count: w*h)
         }
         guard let alpha = extract(rgba, width: w, height: h, pick: pixel, box: region,
-                                  touched: brush, previous: before, marks: marks) else { return nil }
+                                  touched: brush, previous: before, marks: marks, prior: prior) else { return nil }
         var output: CVPixelBuffer?
         guard CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_OneComponent8, nil, &output) == kCVReturnSuccess,
               let output, CVPixelBufferLockBaseAddress(output, []) == kCVReturnSuccess else { return nil }
