@@ -19,9 +19,12 @@ enum MatteProcessFixtures {
         let ink = RGBA(0.95, 0.19, 0.08)
         patch("Opaque core", Vec2(108, 46), Vec2(80, 56), ink)
         patch("Screen contamination", Vec2(118, 56), Vec2(80, 56), RGBA(0.09, 0.91, 0.21), opacity: 48)
+        // White dust disappears against the white review plate even before
+        // repair. Midtone specks stay visible on both review backgrounds.
+        let dust = RGBA(0.125, 0.5, 0.875)
         for row in [11, 101] {
             for i in 0..<12 {
-                patch("Dust", Vec2(3, 3), Vec2(8.5 + 13 * Double(i), Double(row) + 0.5), .white)
+                patch("Dust", Vec2(3, 3), Vec2(8.5 + 13 * Double(i), Double(row) + 0.5), dust)
             }
         }
         var p = Project.new(name: "Edge test", width: 160, height: 112, fps: 30, duration: 2,
@@ -308,6 +311,17 @@ final class MatteProcessesTests: XCTestCase {
             func review(_ project: Project, _ name: String) throws -> Data {
                 let image = try XCTUnwrap(r.renderInspectorImage(project: project, time: 0.4, renderScale: 2,
                                                                  mediaURL: { URL(fileURLWithPath: $0) }))
+                // Inspect every speck center at 2x. Fringe Rebuild should leave
+                // solid specks intact, then Spot Repair should clear all of them.
+                let cg = try XCTUnwrap(image.cgImage)
+                let bytes = try XCTUnwrap(cg.dataProvider?.data) as Data
+                let expected = name == "repaired" ? Int(color.g * 255) : 128
+                for y in [23, 203] {
+                    for i in 0..<12 {
+                        let green = bytes[y * cg.bytesPerRow + (17 + 26 * i) * 4 + 1]
+                        XCTAssertLessThanOrEqual(abs(Int(green) - expected), 2, "\(label) \(name) speck \(i), row \(y)")
+                    }
+                }
                 let png = try XCTUnwrap(image.pngData())
                 try png.write(to: output.appendingPathComponent("\(label)-\(name).png"), options: .atomic)
                 return png
