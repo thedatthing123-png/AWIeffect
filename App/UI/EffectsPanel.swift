@@ -1057,7 +1057,7 @@ struct EffectBrowser: View {
                         }
                     }
                     HStack(spacing: 6) {
-                        Text("\(filtered.count) effects")
+                        Text(filtered.count == 1 ? "1 effect" : "\(filtered.count) effects")
                         Spacer()
                         Label("Layer input", systemImage: "link")
                         Text("· Hold for options")

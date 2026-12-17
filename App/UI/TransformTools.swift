@@ -176,6 +176,9 @@ struct TransformToolBody: View {
                         state.endPanelGesture()
                         padDepth = nil
                     }
+                    // Group the icon and caption so assistive clients target the
+                    // entire touch surface instead of the arrow glyph.
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("position-z-swipe-pad")
                 } else {
                 SwipePad(hint: "Swipe here to move the layer", gain: compW, minimumHeight: 60) { d in

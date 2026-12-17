@@ -68,18 +68,20 @@ final class ContainerInteractionUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Swipe to adjust Z position"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.keyboards.firstMatch.exists)
         save("position-z-mode")
-        func depthReadout() -> String? {
-            let frame = z.frame
-            return app.staticTexts.allElementsBoundByIndex.first { text in
-                let center = CGPoint(x: text.frame.midX, y: text.frame.midY)
-                return frame.contains(center) && Double(text.label) != nil
-            }?.label
+        func depthReadout() -> Double? {
+            let number = app.staticTexts["number-Z"].firstMatch
+            guard number.waitForExistence(timeout: 3) else { return nil }
+            let bounds = number.frame
+            XCTAssertTrue(z.frame.contains(CGPoint(x: bounds.midX, y: bounds.midY)))
+            return Double(number.label)
         }
         guard let originalDepth = depthReadout() else {
             XCTFail("Z field must expose its numeric readout")
             return
         }
         let pad = app.descendants(matching: .any)["position-z-swipe-pad"].firstMatch
+        XCTAssertTrue(pad.waitForExistence(timeout: 3))
+        XCTAssertGreaterThanOrEqual(pad.frame.height, 60)
         let from = pad.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
         let to = pad.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.30))
         from.press(forDuration: 0.05, thenDragTo: to)
