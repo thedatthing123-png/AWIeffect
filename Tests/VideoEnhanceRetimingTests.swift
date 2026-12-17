@@ -96,7 +96,8 @@ final class VideoEnhanceRetimingTests: XCTestCase {
         }
     }
 
-    private func variableRateMovie(ticks: [Int] = [0, 12, 30], end: Int = 40) async throws -> URL {
+    private func variableRateMovie(ticks: [Int] = [0, 12, 30], end: Int = 40,
+                                   scale: CMTimeScale = 100, corner: Bool = false) async throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mov")
         var ready = false
         defer { if !ready { try? FileManager.default.removeItem(at: url) } }
@@ -104,6 +105,10 @@ final class VideoEnhanceRetimingTests: XCTestCase {
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 64,
             AVVideoCompressionPropertiesKey: [AVVideoAllowFrameReorderingKey: false]])
+        if scale != 100 {
+            writer.movieTimeScale = scale
+            input.mediaTimeScale = scale
+        }
         let adapter = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey as String: 64, kCVPixelBufferHeightKey as String: 64])
@@ -114,7 +119,7 @@ final class VideoEnhanceRetimingTests: XCTestCase {
         let pool = try XCTUnwrap(adapter.pixelBufferPool)
         let context = CIContext()
         let rect = CGRect(x: 0, y: 0, width: 64, height: 64)
-        for tick in ticks {
+        for (index, tick) in ticks.enumerated() {
             let deadline = ProcessInfo.processInfo.systemUptime + 8
             while !input.isReadyForMoreMediaData {
                 guard writer.status == .writing, ProcessInfo.processInfo.systemUptime < deadline else { throw VideoEnhancer.Failure.stalled }
@@ -123,16 +128,151 @@ final class VideoEnhanceRetimingTests: XCTestCase {
             var pixel: CVPixelBuffer?
             CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pixel)
             let buffer = try XCTUnwrap(pixel)
-            let value: CGFloat = tick == 12 ? 0.95 : 0.05
-            context.render(CIImage(color: CIColor(red: value, green: value, blue: value)).cropped(to: rect), to: buffer)
-            XCTAssertTrue(adapter.append(buffer, withPresentationTime: CMTime(value: Int64(tick), timescale: 100)))
+            let value: CGFloat = index == 1 ? 0.95 : 0.05
+            var image = CIImage(color: CIColor(red: value, green: value, blue: value)).cropped(to: rect)
+            if corner {
+                image = CIImage(color: CIColor(red: 1, green: 1, blue: 1))
+                    .cropped(to: CGRect(x: 0, y: 32, width: 32, height: 32))
+                    .composited(over: image)
+            }
+            context.render(image, to: buffer)
+            XCTAssertTrue(adapter.append(buffer, withPresentationTime: CMTime(value: Int64(tick), timescale: scale)))
         }
         input.markAsFinished()
-        writer.endSession(atSourceTime: CMTime(value: Int64(end), timescale: 100))
+        writer.endSession(atSourceTime: CMTime(value: Int64(end), timescale: scale))
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? VideoEnhancer.Failure.encode }
         ready = true
         return url
+    }
+
+    func testSourceClockAndRateBudgetAreIndependent() {
+        let grids: [CMTimeScale] = [24_000, 30_000, 60_000, 90_000, 48_000, 44_100, 1_000_000, .max]
+        for grid in grids {
+            let scale = VideoEnhancer.presentationScale(grid)
+            XCTAssertEqual(scale % grid, 0)
+            XCTAssertGreaterThanOrEqual(scale, 120_000)
+        }
+        XCTAssertEqual(VideoEnhancer.presentationScale(0), 120_000)
+        let hd = VideoEnhancer.videoBitrate(width: 1920, height: 1080, nominalFPS: 30)
+        XCTAssertEqual(VideoEnhancer.videoBitrate(width: 1080, height: 1920, nominalFPS: 60), hd * 2)
+        XCTAssertEqual(VideoEnhancer.videoBitrate(width: 1920, height: 1080, nominalFPS: .nan), hd)
+        XCTAssertEqual(VideoEnhancer.videoBitrate(width: 3840, height: 2160, nominalFPS: 120), 80_000_000)
+        var settings = EnhanceSettings(doubleSize: true, reconstruct: true)
+        XCTAssertTrue(settings.needsSuperResolution)
+        settings.useHardwareUpscale = false
+        XCTAssertFalse(settings.needsSuperResolution, "A Keep Resolution preference cannot override Lanczos")
+        settings.doubleSize = false
+        XCTAssertTrue(settings.needsSuperResolution)
+    }
+
+    func testInspectionFollowsDisplayedOrientationAndStaysInsideImage() {
+        let bounds = CGRect(x: 0, y: 0, width: 64, height: 48)
+        var inspection = EnhanceInspection(zoom: 2, horizontal: 0, vertical: 0)
+        XCTAssertEqual(inspection.region(in: bounds, orientation: .identity),
+                       CGRect(x: 0, y: 24, width: 32, height: 24))
+        let mirrored = CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 64, ty: 0)
+        XCTAssertEqual(inspection.region(in: bounds, orientation: mirrored),
+                       CGRect(x: 32, y: 24, width: 32, height: 24))
+        let portrait = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 48, ty: 0)
+        XCTAssertEqual(inspection.region(in: bounds, orientation: portrait),
+                       CGRect(x: 0, y: 0, width: 32, height: 24))
+        inspection.zoom = 4
+        inspection.horizontal = 1
+        inspection.vertical = 1
+        XCTAssertEqual(inspection.region(in: bounds, orientation: portrait),
+                       CGRect(x: 48, y: 36, width: 16, height: 12))
+        inspection.zoom = 1
+        XCTAssertEqual(inspection.region(in: bounds, orientation: portrait), bounds)
+    }
+
+    func testZoomedWipeMatchesStillAndNeverCropsDelivery() async throws {
+        let source = try await variableRateMovie(corner: true)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let clip = try await VideoEnhancer.Clip.read(source)
+        let inspection = EnhanceInspection(zoom: 2, horizontal: 0, vertical: 0)
+        let context = CIContext()
+        func level(_ image: CIImage, _ x: Int, _ y: Int) -> UInt8 {
+            var pixel = [UInt8](repeating: 0, count: 4)
+            context.render(image, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: x, y: y, width: 1, height: 1),
+                           format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+            return pixel[0]
+        }
+        let still = try await VideoEnhancer.run(clip, settings: EnhanceSettings(), previewAt: 0,
+                                                inspection: inspection) { _ in }
+        defer { try? FileManager.default.removeItem(at: still) }
+        let image = try XCTUnwrap(CIImage(contentsOf: still))
+        for x in [16, 48, 80, 112] { XCTAssertGreaterThan(level(image, x, 16), 200) }
+        for preview in [true, false] {
+            let movie = try await VideoEnhancer.run(clip, settings: EnhanceSettings(),
+                                                    motionAt: preview ? 0 : nil, inspection: inspection) { _ in }
+            defer { try? FileManager.default.removeItem(at: movie) }
+            let asset = AVURLAsset(url: movie)
+            let tracks = try await asset.loadTracks(withMediaType: .video)
+            let reader = try AVAssetReader(asset: asset)
+            let output = AVAssetReaderTrackOutput(track: try XCTUnwrap(tracks.first), outputSettings: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+            guard reader.canAdd(output) else { throw VideoEnhancer.Failure.source }
+            reader.add(output)
+            guard reader.startReading() else { throw reader.error ?? VideoEnhancer.Failure.source }
+            defer { reader.cancelReading() }
+            let sample = try XCTUnwrap(output.copyNextSampleBuffer())
+            let frame = CIImage(cvPixelBuffer: try XCTUnwrap(CMSampleBufferGetImageBuffer(sample)))
+            XCTAssertGreaterThan(level(frame, 16, 48), 200)
+            if preview {
+                XCTAssertGreaterThan(level(frame, 16, 16), 200)
+                XCTAssertGreaterThan(level(frame, 48, 16), 200)
+            } else {
+                XCTAssertLessThan(level(frame, 48, 16), 125, "Delivery must retain the dark lower right")
+            }
+        }
+    }
+
+    private func sampleTimes(_ url: URL) async throws -> [CMTime] {
+        let asset = AVURLAsset(url: url)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: try XCTUnwrap(tracks.first), outputSettings: nil)
+        guard reader.canAdd(output) else { throw VideoEnhancer.Failure.source }
+        reader.add(output)
+        guard reader.startReading() else { throw reader.error ?? VideoEnhancer.Failure.source }
+        defer { reader.cancelReading() }
+        var times: [CMTime] = []
+        while let sample = output.copyNextSampleBuffer() { times.append(CMSampleBufferGetPresentationTimeStamp(sample)) }
+        guard reader.status == .completed else { throw reader.error ?? VideoEnhancer.Failure.source }
+        return times.sorted()
+    }
+
+    func testNinetyKHzCutBoundaryAndIrregularHoldsSurviveSoftwareUpscale() async throws {
+        // 3002/90000 rounds backward on the old fixed 60 kHz preview clock.
+        let source = try await variableRateMovie(ticks: [0, 3002, 6005, 12_009, 15_012], end: 18_015, scale: 90_000)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let clip = try await VideoEnhancer.Clip.read(source)
+        let boundary = CMTime(value: 3002, timescale: 90_000)
+        XCTAssertEqual(CMTimeCompare(clip.pictureTime(boundary.seconds), boundary), 0)
+        let settings = EnhanceSettings(doubleSize: true, useHardwareUpscale: false)
+        let preview = try await VideoEnhancer.run(clip, settings: settings, previewAt: boundary.seconds) { _ in }
+        defer { try? FileManager.default.removeItem(at: preview) }
+        let pair = try XCTUnwrap(CIImage(contentsOf: preview))
+        XCTAssertEqual(pair.extent.size, CGSize(width: 256, height: 128))
+        let context = CIContext()
+        for x in [64, 192] {
+            var pixel = [UInt8](repeating: 0, count: 4)
+            context.render(pair, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: x, y: 64, width: 1, height: 1),
+                           format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+            XCTAssertGreaterThan(pixel[0], 200, "Preview selected the frame before the cut")
+        }
+        let result = try await VideoEnhancer.run(clip, settings: settings) { _ in }
+        defer { try? FileManager.default.removeItem(at: result) }
+        let before = try await sampleTimes(source)
+        let after = try await sampleTimes(result)
+        XCTAssertEqual(before.count, 5)
+        XCTAssertEqual(before.count, after.count)
+        for (a, b) in zip(before, after) { XCTAssertEqual(CMTimeCompare(a, b), 0) }
+        let delivered = try await VideoEnhancer.Clip.read(result)
+        XCTAssertEqual(delivered.duration, clip.duration, accuracy: 1.0 / 90_000)
+        XCTAssertEqual(delivered.width, 128)
+        XCTAssertEqual(delivered.height, 128)
     }
 
     func testEnhancePreviewUsesVisibleVariableRateFrameThroughFinalHold() async throws {

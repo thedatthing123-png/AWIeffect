@@ -8,6 +8,7 @@ struct VideoEnhanceStudio: View {
     @State private var files = false
     @State private var clip: VideoEnhancer.Clip?
     @State private var settings = EnhanceSettings()
+    @State private var inspection = EnhanceInspection()
     @State private var seconds = 0.0
     @State private var split = 0.5
     @State private var pair: UIImage?
@@ -88,6 +89,9 @@ struct VideoEnhanceStudio: View {
         }
         .sheet(item: $share) { item in ActivitySheet(items: [item.url]) }
         .onChange(of: settings) { _, _ in if job == nil { invalidate() } }
+        .onChange(of: inspection) { _, _ in
+            if job == nil && (pair != nil || motionSample != nil) { invalidate(keepDelivery: true) }
+        }
         .onDisappear {
             job?.cancel()
             invalidate()
@@ -105,13 +109,22 @@ struct VideoEnhanceStudio: View {
             Slider(value: $seconds, in: clip.previewLimits)
                 .onChange(of: seconds) { _, _ in if job == nil { invalidate(keepDelivery: true) } }
                 .accessibilityLabel("Preview time")
+            comparisonControls
+            Divider()
             Picker("Output size", selection: $settings.doubleSize) {
                 Text("Keep Resolution").tag(false)
                 if clip.canDouble { Text("Upscale 2×").tag(true) }
             }.pickerStyle(.segmented)
-            if clip.hardware && clip.canDouble && !settings.doubleSize {
-                Toggle("Reconstruct at 2× then downsample", isOn: $settings.reconstruct)
-                    .font(.subheadline)
+            if clip.hardware && clip.canDouble {
+                if settings.doubleSize {
+                    Picker("Upscale method", selection: $settings.useHardwareUpscale) {
+                        Text("Apple Super Resolution").tag(true)
+                        Text("Lanczos").tag(false)
+                    }.pickerStyle(.menu).disabled(settings.originalOnly)
+                } else {
+                    Toggle("Reconstruct at 2× then downsample", isOn: $settings.reconstruct)
+                        .font(.subheadline).disabled(settings.originalOnly)
+                }
             }
             let factor = settings.doubleSize ? 2 : 1
             let hardware = clip.hardware && clip.canDouble && settings.needsSuperResolution
@@ -121,6 +134,9 @@ struct VideoEnhanceStudio: View {
             let width = (portrait ? clip.height : clip.width) * factor
             let height = (portrait ? clip.width : clip.height) * factor
             Text("\(width) × \(height)  ·  \(method)  ·  SDR")
+                .font(.caption).foregroundStyle(Theme.textDim)
+            let rate = VideoEnhancer.videoBitrate(width: width, height: height, nominalFPS: clip.nominalFPS)
+            Text(String(format: "Source timing  ·  H.264 target %.1f Mb/s", Double(rate) / 1_000_000))
                 .font(.caption).foregroundStyle(Theme.textDim)
             Divider()
             row("Temporal denoise", $settings.temporal)
@@ -137,11 +153,39 @@ struct VideoEnhanceStudio: View {
             Text("Restore some of the source texture after cleanup. At 100% you see the original frame at the chosen output size.")
                 .font(.caption).foregroundStyle(Theme.textDim)
             HStack {
-                Text("Reduce detail if outlines shimmer.").font(.caption).foregroundStyle(Theme.textDim)
+                Text("Reduce sharpening if outlines shimmer.").font(.caption).foregroundStyle(Theme.textDim)
                 Spacer()
-                Button("Reset") { settings = EnhanceSettings() }
+                Button("Reset filters") {
+                    settings = EnhanceSettings(doubleSize: settings.doubleSize, reconstruct: settings.reconstruct,
+                                               useHardwareUpscale: settings.useHardwareUpscale)
+                }
             }
         }.padding(14).glass()
+    }
+
+    private var comparisonControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Preview zoom").font(.subheadline)
+            Picker("Preview zoom", selection: $inspection.zoom) {
+                Text("Fit").tag(1)
+                Text("2×").tag(2)
+                Text("4×").tag(4)
+            }.pickerStyle(.segmented)
+            if inspection.zoom > 1 {
+                HStack {
+                    Text("Left").frame(width: 48, alignment: .leading)
+                    Slider(value: $inspection.horizontal).accessibilityLabel("Horizontal inspection position")
+                    Text("Right").frame(width: 48, alignment: .trailing)
+                }
+                HStack {
+                    Text("Top").frame(width: 48, alignment: .leading)
+                    Slider(value: $inspection.vertical).accessibilityLabel("Vertical inspection position")
+                    Text("Bottom").frame(width: 48, alignment: .trailing)
+                }
+                Text("Choose Preview to inspect the same area in a frame or in motion. Your saved video keeps the full picture.")
+                    .foregroundStyle(Theme.textDim)
+            }
+        }.font(.caption)
     }
 
     private func row(_ name: String, _ value: Binding<Double>) -> some View {
@@ -206,6 +250,7 @@ struct VideoEnhanceStudio: View {
                     invalidate()
                     if let clip { try? FileManager.default.removeItem(at: clip.url) }
                     clip = info
+                    inspection = EnhanceInspection()
                     let span = info.pictureRange.duration.seconds
                     seconds = info.pictureRange.start.seconds + min(span * 0.25, max(0, span - 0.1))
                     if !info.canDouble { settings.doubleSize = false }
@@ -234,7 +279,8 @@ struct VideoEnhanceStudio: View {
         stage = preview ? "Preparing comparison" : "Rendering"
         defer { token = UUID() }
         do {
-            let url = try await VideoEnhancer.run(clip, settings: settings, previewAt: preview ? seconds : nil, motionAt: motion ? seconds : nil) { fraction in
+            let url = try await VideoEnhancer.run(clip, settings: settings, previewAt: preview ? seconds : nil,
+                                                  motionAt: motion ? seconds : nil, inspection: inspection) { fraction in
                 Task { @MainActor in
                     guard token == id else { return }
                     progress = fraction

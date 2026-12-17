@@ -2,9 +2,45 @@ import AVFoundation
 import CoreImage
 import VideoToolbox
 
+/// A comparison-only crop. Both sides are restored at delivery scale before
+/// magnification, so the inspection boundary cannot create a filter edge.
+struct EnhanceInspection: Equatable {
+    var zoom = 1
+    var horizontal = 0.5
+    var vertical = 0.5
+
+    func region(in rect: CGRect, orientation t: CGAffineTransform) -> CGRect {
+        guard (zoom == 2 || zoom == 4), horizontal.isFinite, vertical.isFinite,
+              !rect.isEmpty, abs(t.a * t.d - t.b * t.c) > 0.0001 else { return rect }
+        // The controls describe the displayed picture from its top left.
+        // Core Image uses the encoded frame's bottom left, including for
+        // rotated and mirrored phone footage. Translation cancels in the fit.
+        let display = CGAffineTransform(a: t.a, b: t.b, c: -t.c, d: -t.d, tx: 0, ty: 0)
+        let bounds = rect.applying(display)
+        let point = CGPoint(x: bounds.minX + bounds.width * CGFloat(horizontal),
+                            y: bounds.minY + bounds.height * CGFloat(vertical)).applying(display.inverted())
+        let w = rect.width / CGFloat(zoom), h = rect.height / CGFloat(zoom)
+        let x = ((point.x - rect.minX) * (rect.width - w) / rect.width).rounded()
+        let y = ((point.y - rect.minY) * (rect.height - h) / rect.height).rounded()
+        return CGRect(x: rect.minX + min(rect.width - w, max(0, x)),
+                      y: rect.minY + min(rect.height - h, max(0, y)), width: w, height: h)
+    }
+
+    func inspect(_ image: CIImage, orientation: CGAffineTransform) -> CIImage {
+        let rect = image.extent
+        let crop = region(in: rect, orientation: orientation)
+        guard crop != rect else { return image }
+        let scale = CGFloat(zoom)
+        let transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale,
+                                          tx: rect.minX - crop.minX * scale, ty: rect.minY - crop.minY * scale)
+        return image.samplingNearest().transformed(by: transform).cropped(to: rect)
+    }
+}
+
 struct EnhanceSettings: Equatable {
     var doubleSize = false
     var reconstruct = false
+    var useHardwareUpscale = true
     var temporal = 0.0
     var noise = 0.24
     var detail = 0.36
@@ -14,7 +50,7 @@ struct EnhanceSettings: Equatable {
     var originalMix = 0.0
 
     var originalOnly: Bool { originalMix >= 1 }
-    var needsSuperResolution: Bool { !originalOnly && (doubleSize || reconstruct) }
+    var needsSuperResolution: Bool { !originalOnly && (doubleSize ? useHardwareUpscale : reconstruct) }
 
     /// Core Image works in linear light. A moving line at sRGB 10 → 46
     /// differs by just 0.024 there, below the noise floor of both masks.
@@ -154,7 +190,28 @@ enum VideoEnhancer {
         case encode = "Could not write this movie. Check free space and try again."
         case audio = "Could not preserve the source audio. The original movie is unchanged."
         case stalled = "The video encoder stopped responding. Try a smaller size."
+        case scaler = "Apple super resolution couldn’t process this clip. Switch to Lanczos for 2× or turn off reconstruction at original size."
         var errorDescription: String? { rawValue }
+    }
+
+    /// Keep the exact source tick grid for VFR holds and cut boundaries. Also
+    /// represent common NTSC rates when the combined scale remains practical.
+    static func presentationScale(_ natural: CMTimeScale) -> CMTimeScale {
+        let standard: Int64 = 120_000
+        guard natural > 0 else { return CMTimeScale(standard) }
+        let source = Int64(natural)
+        var a = source, b = standard
+        while b != 0 { (a, b) = (b, a % b) }
+        let common = source / a * standard
+        if common <= 2_400_000 { return CMTimeScale(common) }
+        return CMTimeScale(source * ((standard + source - 1) / source))
+    }
+
+    /// This is an encoder budget only. Every frame still uses its source PTS.
+    static func videoBitrate(width: Int, height: Int, nominalFPS: Double) -> Int {
+        let fps = nominalFPS.isFinite ? min(240, max(30, nominalFPS)) : 30
+        let base = max(4_000_000, Double(width) * Double(height) * 12)
+        return Int(min(80_000_000, base * fps / 30).rounded())
     }
 
     struct Clip {
@@ -165,6 +222,8 @@ enum VideoEnhancer {
         // Asset time, including the original picture offset. Audio can start
         // earlier or continue long after the last visible video sample.
         let pictureRange: CMTimeRange
+        let timeScale: CMTimeScale
+        let nominalFPS: Double
         let transform: CGAffineTransform
         let hardware: Bool
         // Reuse the compiled filters between scrubs, comparisons and delivery.
@@ -199,7 +258,11 @@ enum VideoEnhancer {
                     frameWidth: w, frameHeight: h).contains(2)
             }
             #endif
+            let natural = try await track.load(.naturalTimeScale)
+            let fps = Double((try? await track.load(.nominalFrameRate)) ?? 0)
             return Clip(url: url, width: w, height: h, duration: duration, pictureRange: picture,
+                        timeScale: VideoEnhancer.presentationScale(natural),
+                        nominalFPS: fps.isFinite && fps > 0 ? fps : 0,
                         transform: try await track.load(.preferredTransform), hardware: supported)
         }
 
@@ -209,7 +272,7 @@ enum VideoEnhancer {
         func pictureTime(_ seconds: Double) -> CMTime {
             if seconds <= pictureRange.start.seconds { return pictureRange.start }
             if seconds >= pictureRange.end.seconds { return pictureRange.end }
-            let time = CMTime(seconds: seconds, preferredTimescale: 60_000)
+            let time = CMTime(seconds: seconds, preferredTimescale: timeScale)
             return CMTimeMaximum(pictureRange.start, CMTimeMinimum(time, pictureRange.end))
         }
 
@@ -223,6 +286,7 @@ enum VideoEnhancer {
 
     // One decoder and one frame processor per job. A preview uses the identical pipeline.
     static func run(_ clip: Clip, settings: EnhanceSettings, previewAt: Double? = nil, motionAt: Double? = nil,
+                    inspection: EnhanceInspection = EnhanceInspection(),
                     temporaryDirectory: URL = FileManager.default.temporaryDirectory,
                     progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         try Task.checkCancellation()
@@ -239,7 +303,8 @@ enum VideoEnhancer {
         // No accelerator session, temporal history or filters are needed.
         #if !targetEnvironment(simulator)
         if #available(iOS 26.0, *), settings.needsSuperResolution, clip.hardware, clip.canDouble {
-            scaler = try HardwareScaler(width: clip.width, height: clip.height)
+            do { scaler = try HardwareScaler(width: clip.width, height: clip.height) }
+            catch { try Task.checkCancellation(); throw Failure.scaler }
         }
         #endif
         defer { scaler?.finish() }
@@ -290,7 +355,10 @@ enum VideoEnhancer {
         var prior: (image: CIImage, pts: CMTime, signature: [Int])?
         func images(_ frame: CVPixelBuffer, _ time: CMTime) async throws -> (CIImage, CIImage) {
             let accelerated: CVPixelBuffer?
-            if let scaler { accelerated = try await scaler.scale(frame, time: time) }
+            if let scaler {
+                do { accelerated = try await scaler.scale(frame, time: time) }
+                catch { try Task.checkCancellation(); throw Failure.scaler }
+            }
             else { accelerated = nil }
             try Task.checkCancellation()
             // Filter construction creates autoreleased Core Image objects too.
@@ -356,8 +424,8 @@ enum VideoEnhancer {
                     .transformed(by: CGAffineTransform(scaleX: target.width / size.width, y: target.height / size.height))
                     .cropped(to: target)
             }
-            let before = upright(original)
-            let after = upright(enhanced)
+            let before = upright(inspection.inspect(original, orientation: clip.transform))
+            let after = upright(inspection.inspect(enhanced, orientation: clip.transform))
             let pair = after.transformed(by: CGAffineTransform(translationX: before.extent.width, y: 0)).composited(over: before)
             try context.writePNGRepresentation(of: pair, to: result, format: .RGBA8, colorSpace: space)
             try Task.checkCancellation()
@@ -368,9 +436,16 @@ enum VideoEnhancer {
         let silent = temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mov")
         defer { try? FileManager.default.removeItem(at: silent) }
         let writer = try AVAssetWriter(outputURL: silent, fileType: .mov)
+        var compression: [String: Any] = [
+            AVVideoAverageBitRateKey: videoBitrate(width: w, height: h, nominalFPS: clip.nominalFPS)]
+        if clip.nominalFPS > 0 {
+            compression[AVVideoExpectedSourceFrameRateKey] = Int(min(240, max(1, clip.nominalFPS.rounded())))
+        }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: w, AVVideoHeightKey: h,
-            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: max(4_000_000, min(80_000_000, w * h * 12))]])
+            AVVideoCompressionPropertiesKey: compression])
+        writer.movieTimeScale = clip.timeScale
+        input.mediaTimeScale = clip.timeScale
         var orientation = clip.transform
         orientation.tx *= CGFloat(factor)
         orientation.ty *= CGFloat(factor)
@@ -412,7 +487,9 @@ enum VideoEnhancer {
                     } else {
                         leading = CGRect(x: t.a > 0 ? 0 : rect.midX, y: 0, width: rect.midX, height: rect.height)
                     }
-                    image = original.cropped(to: leading).composited(over: enhanced)
+                    let before = inspection.inspect(original, orientation: t)
+                    let after = inspection.inspect(enhanced, orientation: t)
+                    image = before.cropped(to: leading).composited(over: after)
                 } else { image = enhanced }
                 var pixel: CVPixelBuffer?
                 CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pixel)
