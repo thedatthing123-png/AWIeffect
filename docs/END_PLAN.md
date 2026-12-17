@@ -328,3 +328,10 @@ A checked implementation means its controls and rendering path exist. Treat pend
 - [ ] Resolve or disclose remaining [source differences](SOURCE_ROUTES.md). Compare the same frames against external source renders with the same fonts and media. Source identifiers, registered routes and editable controls alone do not establish a match.
 - [ ] Continue quality review and the effects expansion. Only count distinct, reviewed native tools. Exclude importer adapters, alternate default settings and fixture-only examples. Recheck centered lighting, thin edge coverage and transitions at multiple scales on stills and in motion.
 - [ ] Complete broader cutout, video occlusion and redraw evaluation on independent portraits, illustration, props and moving scenes. Keep the final package disabled until validation and remaining creative requirements are complete.
+
+
+### December 16 · core editor first
+
+- Pause further AEP and XML development at `71d2b96`. Keep existing source projects, routes, raw properties, tests, comparison data and all earlier changes. Continue running regression checks as part of the integrated app. Resume new importer work only at the owner's request after the editor pass. Source parity is deferred and no longer blocks core editor work or the eventual core package.
+- In the 24 AEP samples, 851 of 936 entries have a renderer or controller route. This includes approximations, audio and expression controls. The 3 XML examples reference 346 shader instances and 206 host operations. These are coverage counts, not a visual match percentage. See [source differences](SOURCE_ROUTES.md).
+- Prioritize cutout and redraw on photos, artwork and moving footage. Review original effects in motion and exercise selection, navigation, mix, preview and export under load. Preserve old masks, original media, fonts and user-made templates. Do not package an interim IPA. Use simulator checks for release as requested and report any device-only limits separately.
