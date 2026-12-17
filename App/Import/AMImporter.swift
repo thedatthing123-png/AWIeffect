@@ -345,6 +345,11 @@ enum AMImporter {
             animator.importedStart = inPoint
             animator.selector.start = double(props["start"], inPoint, length, scale: 100) ?? Animated(0)
             animator.selector.end = double(props["end"], inPoint, length, scale: 100) ?? Animated(100)
+            if props["overlap"] != nil || props["easeIn"] != nil || props["easeOut"] != nil {
+                animator.selector.unitOverlap = double(props["overlap"], inPoint, length, scale: 100) ?? Animated(0)
+                animator.selector.easeLowAnim = double(props["easeIn"], inPoint, length, scale: 100)
+                animator.selector.easeHighAnim = double(props["easeOut"], inPoint, length, scale: 100)
+            }
             switch (props["basedOn"]?["value"] ?? "").lowercased() {
             case "word", "words": animator.selector.basedOn = .words
             case "line", "lines": animator.selector.basedOn = .lines
@@ -363,7 +368,7 @@ enum AMImporter {
                 return
             }
             layer.text?.animators.append(animator)
-            report.add(name, "Text Transform", .approximate, "Range, offset, rotation and stretch use an editable text animator. Source overlap and range-easing settings are retained.")
+            report.add(name, "Text Transform", .approximate, "Range, offset, rotation, stretch, overlap and easing use an editable animator. Overlap timing is approximate.")
         default:
             report.add(name, full, .missing, "Source parameters retained. A compatible renderer is unavailable.")
         }

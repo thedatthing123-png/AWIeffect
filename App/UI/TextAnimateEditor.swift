@@ -635,6 +635,10 @@ struct SelectorEditor: View {
         TSMenuRow(title: "Shape", options: SelectorShape.allCases.map { ($0, $0.title) }, selection: s.shape) { v in
             ed.edit("Selector Shape") { $0.setSelector(k) { $0.shape = v } }
         }
+        if s.shape == .square {
+            optional("Overlap (%)", s.unitOverlap?.value(at: state.currentTime) ?? 0,
+                     s.unitOverlap, 0...10_000, k, anim: \.unitOverlap) { $0.unitOverlap = Animated($1) }
+        }
         optional("Ease High", s.easeHighValue(at: state.currentTime), s.easeHighAnim, -100...100, k, anim: \.easeHighAnim) { $0.easeHigh = $1 }
         optional("Ease Low", s.easeLowValue(at: state.currentTime), s.easeLowAnim, -100...100, k, anim: \.easeLowAnim) { $0.easeLow = $1 }
         TSToggleRow(title: "Randomize Order", isOn: s.randomize) { b in ed.edit("Randomize") { $0.setSelector(k) { $0.randomize = b } } }

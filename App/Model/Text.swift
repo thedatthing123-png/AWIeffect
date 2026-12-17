@@ -274,6 +274,9 @@ struct TextSelector: Codable, Equatable {
     /// Exact letters by stable character id (overrides start/end/offset/basedOn when set).
     var targetIDs: [UInt32]? = nil
     /// Animated replacements for the fixed values above (nil = use the fixed value).
+    /// Extra spacing of the selector front, in percent of one character,
+    /// word or line. nil keeps legacy square selectors byte-for-byte compatible.
+    var unitOverlap: Animated<Double>? = nil
     var easeHighAnim: Animated<Double>? = nil
     var easeLowAnim: Animated<Double>? = nil
     var minAmountAnim: Animated<Double>? = nil
@@ -483,6 +486,20 @@ enum SelectorMath {
         let uc = (u0 + u1) / 2
         switch s.shape {
         case .square:
+            if let curve = s.unitOverlap {
+                // Extend the sweep by the same amount as the front so that
+                // zero and 100% are still exact for a single glyph or a full title.
+                let extra = min(100, max(0, curve.value(at: time) / 100))
+                let high = min(1, max(-1, s.easeHighValue(at: time) / 100))
+                let low = min(1, max(-1, s.easeLowValue(at: time) / 100))
+                func crossed(_ edge: Double) -> Double {
+                    let local = (edge * 0.01 * (Double(count) + extra) - Double(unit)) / (1 + extra)
+                    if local <= 0 { return 0 }
+                    if local >= 1 { return 1 }
+                    return ease(local, high: high, low: low)
+                }
+                return max(0, crossed(b) - crossed(a))
+            }
             // Fraction of the unit's span inside [a, b].
             let overlap = max(0, min(b, u1) - max(a, u0))
             return overlap / max(u1 - u0, 1e-9)

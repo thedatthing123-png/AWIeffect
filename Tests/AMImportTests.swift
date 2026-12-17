@@ -189,6 +189,29 @@ final class AMImportTests: XCTestCase {
         XCTAssertFalse(r.project.markers.isEmpty, "bookmarks should become beat markers")
     }
 
+    func testImportedTextOverlapUsesSelectorUnitAndExactEndpoints() throws {
+        let p = try load("am_text").project
+        let selectors = (p.layers + p.precomps.flatMap(\.layers)).compactMap(\.text)
+            .flatMap(\.animators).map(\.selector)
+        let selected = try XCTUnwrap(selectors.first { abs(($0.unitOverlap?.value(at: 0) ?? 0) - 485) < 0.001 })
+        var s = try JSONDecoder().decode(TextSelector.self, from: JSONEncoder().encode(selected))
+        XCTAssertEqual(s.easeLowValue(at: 0), 88, accuracy: 0.001)
+        XCTAssertEqual(s.easeHighValue(at: 0), -100, accuracy: 0.001)
+        s.start = Animated(0)
+        s.end = Animated(100)
+        for i in 0..<10 { XCTAssertEqual(SelectorMath.amount(s, index: i, count: 10, time: 0), 1, accuracy: 1e-6) }
+        s.start = Animated(50)
+        let mid = (0..<10).map { SelectorMath.amount(s, index: $0, count: 10, time: 0) }
+        XCTAssertGreaterThan(mid.filter { $0 > 0 && $0 < 1 }.count, 2)
+        XCTAssertEqual(mid, mid.sorted())
+        s.start = Animated(100)
+        XCTAssertEqual(SelectorMath.amount(s, index: 0, count: 1, time: 0), 0)
+        s.unitOverlap = nil
+        s.start = Animated(50)
+        XCTAssertEqual(SelectorMath.amount(s, index: 4, count: 10, time: 0), 0)
+        XCTAssertEqual(SelectorMath.amount(s, index: 5, count: 10, time: 0), 1)
+    }
+
     func testTextNullsDrawingsAndParents() throws {
         let r = try load("am_text")
         let texts = r.project.layers.filter { $0.content == .text }

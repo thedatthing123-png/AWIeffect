@@ -268,6 +268,7 @@ extension TextSelector {
         visit.apply(&amount)
         visit.apply(&frequency)
         visit.apply(&spread)
+        visit.apply(&unitOverlap)
         visit.apply(&easeHighAnim)
         visit.apply(&easeLowAnim)
         visit.apply(&minAmountAnim)
