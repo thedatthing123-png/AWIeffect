@@ -178,6 +178,12 @@ final class EffectThumbnails {
         // Match both position and speed where the browser loop wraps.
         let demo: (String, Double, Double)?
         switch definition.id {
+        case "awi.depthHoldout": demo = ("plane", 8, 95)
+        case "awi.depthDefocus": demo = ("focus", 10, 92)
+        case "awi.reliefParallax": demo = ("travel", -38, 38)
+        case "awi.normalSelector": demo = ("azimuth", -130, 130)
+        case "awi.velocityBlur": demo = ("shutter", 0, 350)
+        case "awi.coordinateRemap", "awi.channelSplice", "awi.frequencyGraft", "awi.blendRanges": demo = ("amount", 0, 100)
         case "awi.paniniProjection": demo = ("compression", 0, 150)
         case "awi.stereoAnaglyph": demo = ("convergence", -14, 14)
         case "awi.fieldAstigmatism": demo = ("focus", -100, 100)
@@ -237,6 +243,8 @@ final class EffectThumbnails {
     static func previewProject(effect: EffectInstance?) -> Project {
         if let effect, let demo = EffectPlates.example(effect) { return demo }
         if let effect, let demo = EffectRegistry.matteProcessPreview(effect) { return demo }
+        if let effect, let demo = EffectRegistry.spatialBenchPreview(effect) { return demo }
+        if let effect, let demo = EffectRegistry.mapBenchPreview(effect) { return demo }
         if let effect, let demo = EffectRegistry.opticalBenchPreview(effect) { return demo }
         if let effect, let demo = EffectRegistry.inkBenchPreview(effect) { return demo }
         var p = Project.new(name: "thumb", width: 360, height: 360, fps: 30, duration: 2, background: RGBA(0.05, 0.04, 0.08))

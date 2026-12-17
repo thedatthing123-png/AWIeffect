@@ -274,7 +274,8 @@ final class EffectTests: XCTestCase {
                    "awi.mobiusFlow", "awi.contourRetreat", "awi.standingWaveRelease", "awi.catEyeBokeh",
                    "awi.photoelasticStress", "awi.diffractionGrating", "awi.rollingShutter"]
         for family in [EffectRegistry.glassLab, EffectRegistry.signalLab, EffectRegistry.compLab,
-                       EffectRegistry.inkBench, EffectRegistry.transitionBench, EffectRegistry.opticalBench] {
+                       EffectRegistry.inkBench, EffectRegistry.transitionBench, EffectRegistry.opticalBench,
+                       EffectRegistry.spatialBench, EffectRegistry.mapBench] {
             ids.append(contentsOf: family.map(\.id))
         }
         for id in ids {

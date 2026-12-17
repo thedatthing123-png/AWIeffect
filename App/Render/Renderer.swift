@@ -826,6 +826,11 @@ final class Renderer {
                 // camera, resolution and screen coordinates, even for a hidden flat layer.
                 context.reference = fullLayer(destination, project: project, time: time, renderScale: unit,
                                               comp: source, cb: cb, pool: pool, mediaURL: mediaURL)
+            } else if EffectRegistry.guideEffectIDs.contains(e.typeID), currentDepth < 8,
+                      let rid = e.text?["layer"].flatMap(UUID.init(uuidString:)), rid != layer.id,
+                      let ref = project.layers.first(where: { $0.id == rid }) {
+                context.reference = fullLayer(ref, project: project, time: time, renderScale: unit,
+                                              comp: source, cb: cb, pool: pool, mediaURL: mediaURL)
             }
             picture = run(context)
         }
@@ -1815,7 +1820,7 @@ final class Renderer {
                     assignSourceMatte(&context, project: project, time: time, mediaURL: mediaURL)
                 } else if (e.typeID == "awi.projectedLight" || e.typeID == "awi.fogBank" || e.typeID == LandmarkMorph.id ||
                            e.typeID == "awi.cleanPlateKey" || e.typeID == "awi.shadowExtract" ||
-                           EffectRegistry.compLabReferenceIDs.contains(e.typeID)),
+                           EffectRegistry.guideEffectIDs.contains(e.typeID)),
                    let id = e.text?["layer"].flatMap(UUID.init(uuidString:)), id != layer.id,
                    let ref = project.layers.first(where: { $0.id == id }) {
                     if let cached = guides[id], cached.width == current.width, cached.height == current.height {
