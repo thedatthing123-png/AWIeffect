@@ -1,0 +1,31 @@
+# Warp Bench
+
+Seven single-pass effects in Distort operate on the current image. Each browser example is an editable composition of type and shapes. No reference layer or external file is needed. The original layer rectangle, including a fractional origin inside an expanded buffer, supplies the control frame.
+
+## Choosing a warp
+
+| Effect | Good first edit | Geometry and limitations |
+| --- | --- | --- |
+| Quadratic Lattice | Animate Strength through zero on a title. Pull the center and upper rail in opposite directions. | Four fixed corners and five adjustable controls define a quadratic Bernstein displacement surface. Pulls influence nearby pixels smoothly. They are control points, so a handle need not sit exactly on its warped feature. Extreme pulls may fold the grid. |
+| Elastic Grab | Center the brush on a feature, set Radius and animate Travel along Direction. | A compact radial basis moves the anchor by the requested fraction of the radius. Points beyond the brush stay fixed. Travel is capped at ±45% so the deformation remains invertible. |
+| Square to Disc | Round a rectangular badge to 100%. Use the reverse mode to lay out a circular seal on a rectangle. | The elliptical grid maps each square corner to the circle. Fit Circle uses the shorter dimension. Disable it to fill the frame with an ellipse. Corners are heavily compressed near a full disc. |
+| Nine-Slice Resize | Put a border or UI panel on one layer and its label on another. Size the protected insets to include the corners before animating width. | Four corners translate, side strips scale on one axis and the center stretches. If a target cannot hold both end caps, they shrink proportionally to reserve one center pixel. Growth requests extra rendering margin. |
+| Lens Decenter | Enter the principal point as an image fraction and divide calibrated focal lengths by width and height respectively. Enter tangential P1 and P2 in that order. | Correct evaluates the camera's tangential model. Reapply solves the inverse to return graphics to a plate. Folded or nonconverging inverse rays go transparent. Radial distortion needs separate correction. |
+| Spiral Typeset | Start with one horizontal line of text. Animate Start Angle. Adjust Turns, Open Center and Ribbon Width to leave room between coils. | One strip winds along an Archimedean spiral. Arc Length spaces the strip evenly along its centerline. Angle gives equal angular steps, so glyphs near the center look narrower. |
+| Sine Flow | Set a wavelength longer than a character, raise Travel and animate Phase through 360°. | Alternating horizontal and vertical shears preserve continuous area. Unwind reverses their order and signs. Cropping, interpolation and lost detail from strong compression cannot be reversed. |
+
+Mix at zero bypasses all seven effects. Zero Strength on Quadratic Lattice, zero Travel, zero Roundness, 100% size on both axes and zero P1/P2 are also exact bypasses where applicable. Sampling offers one, four or nine inverse samples per output pixel. All taps interpolate premultiplied pixels. Choose Transparent, Extend or Mirror on open-domain warps. The disc, resized panel and spiral define their own clear boundaries. A protected nine-slice cap uses a single translated texel center along its unscaled axis to avoid softening high-contrast corner details.
+
+## Geometry references
+
+The lattice follows the tensor-product control surface approach discussed in [A Framework for Geometric Warps and Deformations](https://gfx.cs.princeton.edu/gfx/pubs/Milliron_2002_AFF/warp.pdf). The grab uses the compact Wendland function (1−r)⁴(1+4r) inside unit radius, a form used in [radial basis registration](https://pmc.ncbi.nlm.nih.gov/articles/PMC3482254/). Its maximum slope magnitude is 135/64. Multiplying by 0.45 keeps the displacement slope below one. A safeguarded scalar Newton solve takes at most ten steps.
+
+The square/disc pair uses the elliptical grid described in [Analytical Methods for Squaring the Disc](https://arxiv.org/abs/1509.06344). For coordinates u, v in [−1,1], the forward x component is u√(1−kv²), with y given by exchanging the axes. Roundness varies k from zero to one half. The inverse uses a rationalized quadratic root. Nine-Slice follows the protected-cap layout in [Apple’s cap inset documentation](https://developer.apple.com/documentation/uikit/uiimage/capinsets).
+
+[OpenCV’s camera model](https://legacy-docs.opencv.org/4.x/dc/dbb/tutorial_py_calibration.html) defines the lens coefficients. In normalized camera coordinates x, the tangential component is a(x·x)+2x(a·x), where a = (P2,P1). Reapply uses its analytic Jacobian and rejects residuals above 0.1 rendered pixels after seven iterations. [Archimedes’ spiral](https://mathworld.wolfram.com/ArchimedesSpiral.html) supplies the centerline length integral. The nearest winding is selected directly from radius and angle. [Alternating sine flows](https://www.cambridge.org/core/services/aop-cambridge-core/content/view/B174302155A6CA9B9CFABF1B4DF308E8/S0022112024005378a.pdf/mixing_as_a_correlated_aggregation_process.pdf) motivate the final map. Each shear has unit determinant.
+
+## Checks
+
+Run `AWIeffectTests/WarpBenchTests` on a Metal-capable simulator or device. Tests read a two-axis coordinate plate, check a padded lattice, brush travel at two scales, discarded corners, protected one-pixel caps, lens and flow round trips, spiral spacing and exact neutral settings. The editable studies animate actual geometry, serialize, reopen and render after a reverse scrub.
+
+A separate CPU calculation used 100,000 uniformly distributed points with seed 52 and 32-bit coordinates. At maximum grab travel the largest recovered position error was 0.00000787 radii. The full disc round trip had maximum normalized error 0.00000622. Lens correction with P1 = −0.025 and P2 = 0.06 over the central normalized unit square had maximum normalized error 0.0000000843. Four sine cycles followed by their inverse on a 360-pixel square with 20-pixel travel, 260-pixel period and 0.5-radian phase gave maximum error 0.000127 pixels. These figures measure the coordinate equations. Texture sampling, GPU precision and playback cost require separate Apple-platform checks.

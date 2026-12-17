@@ -11,6 +11,41 @@ enum EffectsPresentation {
     ]
     static let browseable = EffectRegistry.all.filter { canBrowse($0) }
 
+    static let additions = EffectRegistry.nativeAdditions.filter(canBrowse)
+    static let quickPicks: [EffectDefinition] = [
+        EffectRegistry.sliceGlitch19, EffectRegistry.deepGlow,
+        EffectRegistry.compactGrab, EffectRegistry.impactGlass,
+        EffectRegistry.radiancePanel, EffectRegistry.flowBrush,
+        EffectRegistry.edgeCurrent, EffectRegistry.typeEnvelope
+    ]
+
+    // Include control names and the expected guide. A search for "velocity map"
+    // should find Velocity Blur even if that term isn't in its title.
+    private static let terms: [String: String] = Dictionary(uniqueKeysWithValues: browseable.map { effect in
+        var words = [effect.name, effect.summary, EffectSection.of(effect).rawValue]
+        words += effect.params.map(\.name)
+        if EffectRegistry.layerRefIDs.contains(effect.id) {
+            words += ["linked", EffectPlates.referenceTitle(effect.id)]
+        }
+        return (effect.id, normalized(words.joined(separator: " ")))
+    })
+
+    private static func normalized(_ s: String) -> String {
+        s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    static func search(_ query: String, in definitions: [EffectDefinition]) -> [EffectDefinition] {
+        guard !query.isEmpty else { return definitions }
+        let tokens = normalized(query).split(separator: " ").map(String.init)
+        guard !tokens.isEmpty else { return definitions }
+        return definitions.filter { definition in
+            guard let row = terms[definition.id] else { return false }
+            return tokens.allSatisfy { row.contains($0) }
+        }
+    }
+
     static func canBrowse(_ definition: EffectDefinition) -> Bool {
         !studioIDs.contains(definition.id) && !retiredIDs.contains(definition.id)
     }
@@ -59,6 +94,7 @@ enum EffectSection: String, CaseIterable, Identifiable {
                 "awi.amref.e0fb0e4c76b45", "awi.amref.ec2da1b62e988", "awi.amref.e4cc43ae57f09"
             ]),
             (.glow, [
+                "awi.shadowPlane", "awi.radiancePanel", "awi.surroundSpill", "awi.rakingShadows",
                 "ae.glow", "ae.lensFlare", "awi.deepGlow", "awi.godRays", "awi.shapedLightSweep",
                 "awi10.lightSweep", "awi10.organicLightSweep", "awi10.volumetricBeam", "awi10.pointLight", "awi.volumetricBacklight", "awi.ignition", "awi.projectedLight",
                 "awi.edgeCurrent", "awi10.filmBloom", "awi15.prismGlow", "awi15.softGlow", "awi15.darkGlow", "awi15.hueGlow",

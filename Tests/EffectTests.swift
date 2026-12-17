@@ -270,16 +270,8 @@ final class EffectTests: XCTestCase {
         let output = URL(fileURLWithPath: "/tmp/awi-authoring/motion-review", isDirectory: true)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         var ids = ["awi.impactGlass", "awi.edgeCurrent", "awi.leafGustReveal", "awi.waterlineReveal",
-                   "awi.amref.ec69cd2450d1e", "awi.projectedLight", "awi.ignition", "awi.volumetricBacklight",
-                   "awi.mobiusFlow", "awi.contourRetreat", "awi.standingWaveRelease", "awi.catEyeBokeh",
-                   "awi.photoelasticStress", "awi.diffractionGrating", "awi.rollingShutter"]
-        for family in [EffectRegistry.glassLab, EffectRegistry.signalLab, EffectRegistry.compLab,
-                       EffectRegistry.inkBench, EffectRegistry.transitionBench, EffectRegistry.opticalBench,
-                       EffectRegistry.spatialBench, EffectRegistry.mapBench,
-                       EffectRegistry.colorBench, EffectRegistry.typeBench, EffectRegistry.cutBench, EffectRegistry.surfaceBench,
-                       EffectRegistry.signalBench, EffectRegistry.matteBench, EffectRegistry.lightBench] {
-            ids.append(contentsOf: family.map(\.id))
-        }
+                   "awi.amref.ec69cd2450d1e", "awi.projectedLight", "awi.ignition", "awi.volumetricBacklight"]
+        ids.append(contentsOf: EffectRegistry.nativeAdditions.map(\.id))
         for id in ids {
             let definition = try XCTUnwrap(EffectRegistry.definition(id))
             var project = EffectThumbnails.previewProject(effect: EffectThumbnails.showcase(definition))
@@ -546,6 +538,8 @@ final class EffectTests: XCTestCase {
             p.layers[0].effects = effect.map { [$0] } ?? []
             return p
         case "awi.fieldRepair", "awi.chromaSiting", "awi.waveletGate": return SignalBenchFixtures.videoChart(effect)
+        case "awi.colorTrap", "awi.whiteUnderbase", "awi.inkCenterline", "awi.flowBrush":
+            return PrintBenchFixtures.artwork(id, effect)
         case "awi.chromaRepair": return ColorBenchFixtures.chromaChart(effect)
         case "awi.zebraMonitor": return CompLabFixtures.exposureRamp(effect)
         case "awi.fringeRebuild", "awi.matteRepair": return MatteProcessFixtures.damagedCutout(effect)
@@ -667,6 +661,20 @@ final class EffectTests: XCTestCase {
 
     private func render(_ r: Renderer, _ p: Project, t: Double = 0.4) throws -> [UInt8] {
         try XCTUnwrap(r.renderPixels(project: p, time: t, mediaURL: { URL(fileURLWithPath: $0) })).rgba
+    }
+
+    func testNewEffectsAreSearchableAndRegisteredOnce() {
+        let additions = EffectsPresentation.additions
+        let ids = Set(additions.map(\.id))
+        XCTAssertEqual(ids.count, 100)
+        XCTAssertEqual(ids.count, EffectRegistry.nativeAdditions.count)
+        XCTAssertEqual(EffectRegistry.all.filter { ids.contains($0.id) }.count, ids.count)
+        XCTAssertEqual(Set(EffectsPresentation.quickPicks.map(\.id)).count, EffectsPresentation.quickPicks.count)
+        XCTAssertTrue(EffectsPresentation.quickPicks.allSatisfy(EffectsPresentation.canBrowse))
+        XCTAssertTrue(EffectsPresentation.search(" MAP  linked velocity ", in: additions).contains { $0.id == "awi.velocityBlur" })
+        XCTAssertTrue(EffectsPresentation.search("nine slice", in: additions).contains { $0.id == "awi.nineSlice" })
+        XCTAssertEqual(EffectSection.of(EffectRegistry.radiancePanel), .glow)
+        XCTAssertTrue(EffectsPresentation.search("slice glitch", in: [EffectRegistry.radiancePanel]).isEmpty)
     }
 
     func testRegistryIsConsistent() {

@@ -23,6 +23,28 @@ final class EssentialUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Add"].firstMatch.waitForExistence(timeout: 10))
     }
 
+    func testFindNativeWarpByItsInsetControlAndOpenItOnTheCurrentLayer() throws {
+        createProject()
+        tap("Add")
+        tap("Star")
+        tap("Effects")
+        tap("Add Effect")
+        tap("New 100")
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText("nine slice left inset")
+        let tile = app.buttons.containing(.staticText, identifier: "Nine-Slice Resize").firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 10))
+        XCTAssertTrue(tile.isHittable)
+        let output = URL(fileURLWithPath: "/tmp/awi-ui")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to: output.appendingPathComponent("effect-discovery.png"))
+        tile.tap()
+        let width = app.descendants(matching: .any)["effect-param-awi.nineSlice-width"].firstMatch
+        XCTAssertTrue(width.waitForExistence(timeout: 10))
+    }
+
     func testExpandedEffectDragChangesValueWithoutDeletingAndCollapsedSwipeDeletes() {
         createProject()
         tap("Add")

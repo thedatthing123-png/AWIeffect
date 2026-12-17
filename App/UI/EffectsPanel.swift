@@ -224,6 +224,20 @@ final class EffectThumbnails {
         case "awi.waxDiffusion": demo = ("radius", 0, 38)
         case "awi.rakingShadows": demo = ("angle", -30, 160)
         case "awi.pigmentGlaze": demo = ("thickness", 0, 220)
+        case "awi.quadraticLattice": demo = ("strength", -90, 100)
+        case "awi.compactGrab": demo = ("travel", -40, 45)
+        case "awi.squareDisc": demo = ("strength", 0, 100)
+        case "awi.nineSlice": demo = ("width", 45, 100)
+        case "awi.lensDecenter": demo = ("p2", -0.08, 0.08)
+        case "awi.spiralTypeset": demo = ("rotation", -80, 60)
+        case "awi.sineFlow": demo = ("phase", 0, 360)
+        case "awi.processProof": demo = ("limit", 100, 320)
+        case "awi.colorTrap": demo = ("width", 0, 9)
+        case "awi.whiteUnderbase": demo = ("strength", 0, 100)
+        case "awi.inkCenterline": demo = ("weight", 0.75, 4)
+        case "awi.reliefPlot": demo = ("lift", 0, 3)
+        case "awi.flowBrush": demo = ("length", 0, 22)
+        case "awi.spotPalette": demo = ("density", 25, 100)
         case "awi.fieldRepair": demo = ("mix", 0, 100)
         case "awi.chromaSiting": demo = ("shiftX", -1.5, 1.5)
         case "awi.waveletGate": demo = ("threshold", 0, 80)
@@ -309,6 +323,8 @@ final class EffectThumbnails {
         if let effect, let demo = EffectRegistry.signalBenchPreview(effect) { return demo }
         if let effect, let demo = EffectRegistry.matteBenchPreview(effect) { return demo }
         if let effect, let demo = EffectRegistry.lightBenchPreview(effect) { return demo }
+        if let effect, let demo = EffectRegistry.warpBenchPreview(effect) { return demo }
+        if let effect, let demo = EffectRegistry.printBenchPreview(effect) { return demo }
         if let effect, let demo = EffectRegistry.typeBenchPreview(effect) { return demo }
         if let effect, let demo = EffectRegistry.spatialBenchPreview(effect) { return demo }
         if let effect, let demo = EffectRegistry.mapBenchPreview(effect) { return demo }
@@ -978,7 +994,7 @@ struct EffectBrowser: View {
     @AppStorage("awi.recentEffects") private var recentRaw = ""
     @Environment(\.dismiss) private var dismiss
 
-    enum Tab: Hashable { case all, favorites, recent, section(EffectSection) }
+    enum Tab: Hashable { case all, additions, favorites, recent, section(EffectSection) }
 
     private var favorites: [String] { favRaw.split(separator: ",").map(String.init) }
     private var recents: [String] { recentRaw.split(separator: ",").map(String.init) }
@@ -987,25 +1003,23 @@ struct EffectBrowser: View {
         let base: [EffectDefinition]
         switch tab {
         case .all: base = EffectsPresentation.browseable
+        case .additions: base = EffectsPresentation.additions
         case .favorites: base = favorites.compactMap { EffectRegistry.definition($0) }.filter(EffectsPresentation.canBrowse)
         case .recent: base = recents.compactMap { EffectRegistry.definition($0) }.filter(EffectsPresentation.canBrowse)
         case .section(let sec): base = EffectsPresentation.browseable.filter { EffectSection.of($0) == sec }
         }
-        guard !query.isEmpty else { return base }
-        return base.filter {
-            $0.name.localizedCaseInsensitiveContains(query) ||
-            $0.summary.localizedCaseInsensitiveContains(query) ||
-            EffectSection.of($0).rawValue.localizedCaseInsensitiveContains(query)
-        }
+        return EffectsPresentation.search(query, in: base)
     }
 
     var body: some View {
         NavigationStack {
+            let filtered = self.filtered
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             chip("All", .all)
+                            chip("New \(EffectsPresentation.additions.count)", .additions)
                             chip("★ Favorites", .favorites)
                             chip("Recent", .recent)
                             ForEach(EffectSection.allCases) { sec in
@@ -1014,9 +1028,8 @@ struct EffectBrowser: View {
                         }
                     }
                     if tab == .all && query.isEmpty {
-                        // Featured: what's new and what you used last, playing their previews.
-                        featuredRow("New", EffectRegistry.batch19 + [EffectRegistry.deepGlow])
-                        let rec = recents.compactMap { EffectRegistry.definition($0) }
+                        featuredRow("Quick picks", EffectsPresentation.quickPicks)
+                        let rec = recents.compactMap { EffectRegistry.definition($0) }.filter(EffectsPresentation.canBrowse)
                         if !rec.isEmpty { featuredRow("Recent", Array(rec.prefix(12))) }
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                             ForEach(EffectSection.allCases) { sec in
@@ -1036,33 +1049,19 @@ struct EffectBrowser: View {
                             }
                         }
                     }
-                    Text("\(filtered.count) effects · hold to preview or favorite").font(.caption).foregroundStyle(Theme.textDim)
+                    HStack(spacing: 6) {
+                        Text("\(filtered.count) effects")
+                        Spacer()
+                        Label("Layer input", systemImage: "link")
+                        Text("· Hold for options")
+                    }.font(.caption).foregroundStyle(Theme.textDim)
                     if filtered.isEmpty {
                         Text(tab == .favorites ? "No favorites yet — hold any effect and tap Favorite." : "Nothing here yet.")
                             .font(.footnote).foregroundStyle(Theme.textDim).padding(.top, 20)
                     }
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 14) {
                         ForEach(filtered) { d in
-                            Button { remember(d.id); pick(d) } label: {
-                                EffectTile(def: d)
-                                    .overlay(alignment: .topTrailing) {
-                                        if favorites.contains(d.id) {
-                                            Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(Theme.warning).padding(5)
-                                        }
-                                    }
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(d.id == "awi23.drawProgress" && !vectorPaths)
-                            .contextMenu {
-                                if previewContext != nil {
-                                    Button { audition = d } label: { Label("Preview on Layer", systemImage: "eye") }
-                                        .disabled(d.id == "awi23.drawProgress" && !vectorPaths)
-                                }
-                                Button { toggleFavorite(d.id) } label: {
-                                    Label(favorites.contains(d.id) ? "Unfavorite" : "Favorite", systemImage: favorites.contains(d.id) ? "star.slash" : "star")
-                                }
-                                Text(d.summary)
-                            }
+                            tile(d)
                         }
                     }
                 }
@@ -1086,14 +1085,36 @@ struct EffectBrowser: View {
         }
     }
 
+    private func tile(_ d: EffectDefinition) -> some View {
+        Button { remember(d.id); pick(d) } label: {
+            EffectTile(def: d)
+                .overlay(alignment: .topTrailing) {
+                    if favorites.contains(d.id) {
+                        Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(Theme.warning).padding(5)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .disabled(d.id == "awi23.drawProgress" && !vectorPaths)
+        .contextMenu {
+            if previewContext != nil {
+                Button { audition = d } label: { Label("Preview on Layer", systemImage: "eye") }
+                    .disabled(d.id == "awi23.drawProgress" && !vectorPaths)
+            }
+            Button { toggleFavorite(d.id) } label: {
+                Label(favorites.contains(d.id) ? "Unfavorite" : "Favorite", systemImage: favorites.contains(d.id) ? "star.slash" : "star")
+            }
+            Text(d.summary)
+        }
+    }
+
     private func featuredRow(_ title: String, _ defs: [EffectDefinition]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title.uppercased()).font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textDim)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 10) {
                     ForEach(defs) { d in
-                        Button { remember(d.id); pick(d) } label: { EffectTile(def: d).frame(width: 92) }
-                            .buttonStyle(.plain)
+                        tile(d).frame(width: 92)
                     }
                 }
             }
@@ -1118,6 +1139,7 @@ struct EffectBrowser: View {
                 .padding(.horizontal, 12).padding(.vertical, 7)
                 .background(Capsule().fill(tab == t ? Theme.accent : Theme.raised))
                 .foregroundStyle(tab == t ? .white : Theme.text)
+                .frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -1420,6 +1442,16 @@ struct EffectTile: View {
             }
             .aspectRatio(1, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(alignment: .topLeading) {
+                if EffectRegistry.layerRefIDs.contains(def.id) {
+                    Image(systemName: "link")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white).padding(5)
+                        .background(.black.opacity(0.72), in: Circle())
+                        .padding(4)
+                        .accessibilityLabel("Link " + EffectPlates.referenceTitle(def.id))
+                }
+            }
             Text(def.name).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.text)
                 .lineLimit(2).multilineTextAlignment(.center).frame(height: 28)
         }

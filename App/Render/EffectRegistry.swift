@@ -295,6 +295,9 @@ final class EffectGPU {
         "fxSpatialBenchHoldout", "fxSpatialBenchDefocus", "fxSpatialBenchParallax", "fxSpatialBenchNormals", "fxSpatialBenchVelocity",
         "fxMapBenchCoordinates", "fxMapBenchSplice", "fxMapBenchGraft", "fxMapBenchRanges",
         "fxColorBenchTone", "fxColorBenchAdapt", "fxColorBenchHarmony", "fxColorBenchGamut", "fxColorBenchNegative", "fxColorBenchZone", "fxColorBenchChroma",
+        "fxWarpBenchLattice", "fxWarpBenchGrab", "fxWarpBenchDisc", "fxWarpBenchSlices",
+        "fxWarpBenchDecenter", "fxWarpBenchSpiral", "fxWarpBenchFlow",
+        "fxPBProcess", "fxPBTrap", "fxPBUnderbase", "fxPBCenterline", "fxPBProfile", "fxPBTensor", "fxPBFlow", "fxPBSpot",
         "fxSBField", "fxSBChroma", "fxSBWavelet", "fxSBReflection", "fxSBExposure",
         "fxMatteBenchBoolean", "fxMatteBenchTrimap", "fxMatteBenchPeel", "fxMatteBenchSplit",
         "fxMatteBenchRegister", "fxMatteBenchSeeds", "fxMatteBenchDistance",
@@ -475,6 +478,17 @@ enum EffectRegistry {
         return out
     }()
 
+    /// One ordered list for registration, discovery and the motion review suite.
+    static let nativeAdditions: [EffectDefinition] = {
+        let groups: [[EffectDefinition]] = [
+            temporalOptics,
+            matteProcesses, spatialTransitions, glassLab, signalLab, compLab, opticalBench,
+            transitionBench, inkBench, spatialBench, mapBench, colorBench, typeBench, cutBench, surfaceBench,
+            signalBench, matteBench, lightBench, warpBench, printBench
+        ]
+        return groups.flatMap { $0 }
+    }()
+
     static let all: [EffectDefinition] = {
         let base: [EffectDefinition] = [
             gaussianBlur, directionalBlur, radialBlur,
@@ -488,10 +502,7 @@ enum EffectRegistry {
             batch13, batch14, batch15, batch16, batch17, batch18,
             batch19, batch20, batch21, batch22, batch23, batchR4,
             batchAM35, referenceTransitions, reviewedReferenceEffects, ghostEffects, motionFinishEffects, remadeEffects,
-            elementalEffects, [deskCRT], opticalProcesses, revealProcesses, [contourRedraw], temporalOptics,
-            matteProcesses, spatialTransitions, glassLab, signalLab, compLab, opticalBench,
-            transitionBench, inkBench, spatialBench, mapBench, colorBench, typeBench, cutBench, surfaceBench,
-            signalBench, matteBench, lightBench,
+            elementalEffects, [deskCRT], opticalProcesses, revealProcesses, [contourRedraw], nativeAdditions,
         ]
         return families.flatMap { $0 }
     }()
