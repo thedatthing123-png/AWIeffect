@@ -247,6 +247,28 @@ final class MobileSubjectPredictor {
             return result
         }
 
+        /// Match PartTracker's pixel centers without materializing three full-size mattes.
+        func silhouette(at index: Int) throws -> IndexSet {
+            guard order.indices.contains(index) else { throw Failure.invalid }
+            let box = guide.box
+            return try withSampler { sample in
+                try Task.checkCancellation()
+                var result = IndexSet()
+                for y in 0..<48 {
+                    let v = box.minY + (CGFloat(y) + 0.5) * box.height/48
+                    let py = min(height-1, max(0, Int(v * CGFloat(height))))
+                    let sy = (Float(py)+0.5) / Float(height)
+                    for x in 0..<48 {
+                        let u = box.minX + (CGFloat(x) + 0.5) * box.width/48
+                        let px = min(width-1, max(0, Int(u * CGFloat(width))))
+                        let sx = (Float(px)+0.5) / Float(width)
+                        if sample(order[index], sx, sy) >= 0 { result.insert(y*48+x) }
+                    }
+                }
+                return result
+            }
+        }
+
         func matte(at index: Int) throws -> MatteFrame {
             guard order.indices.contains(index) else { throw Failure.invalid }
             let best = order[index]

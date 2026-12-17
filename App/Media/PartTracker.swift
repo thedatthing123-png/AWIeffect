@@ -77,6 +77,28 @@ struct PartTracker {
         return result
     }
 
+    /// The user may have preferred another mask over the top-scored subject.
+    /// Follow the silhouette, never a token index, which can swap between frames.
+    static func matchingChoice(_ choices: MobileSubjectPredictor.Choices,
+                               last: IndexSet, seed: IndexSet) throws -> Int {
+        guard choices.order.count > 1 else { return 0 }
+        var winner = 0
+        var best = -1.0
+        for index in choices.order.indices {
+            let shape = try choices.silhouette(at: index)
+            guard agrees(shape, with: last, seed: seed) else { continue }
+            func overlap(_ other: IndexSet) -> Double {
+                let common = shape.intersection(other).count
+                return Double(common) / Double(max(1, shape.count + other.count - common))
+            }
+            let affinity = 0.65 * overlap(last) + 0.35 * overlap(seed)
+            // Ignore small differences to avoid changing masks on boundary noise.
+            if affinity > best + 0.08 { best = affinity; winner = index }
+        }
+        // The refined full-resolution output must still pass both overlap checks.
+        return winner
+    }
+
     static func shot(_ image: CGImage) -> Shot? {
         let width = 32, height = 24
         var rgba = [UInt8](repeating: 0, count: width * height * 4)
@@ -158,8 +180,12 @@ struct PartTracker {
                 .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
             guard let moved = Self.transported(initial, to: box) else { return nil }
             var mask: MatteFrame
-            do { mask = try engine.predict(image, guide: moved) }
-            catch MobileSubjectPredictor.Failure.conflict { return nil }
+            do {
+                let (logits, scores) = try engine.decode(image, guide: moved)
+                let choices = try MobileSubjectPredictor.Choices(logits: logits, scores: scores, guide: moved,
+                                                                 width: image.width, height: image.height)
+                mask = try choices.matte(at: Self.matchingChoice(choices, last: last, seed: first))
+            } catch MobileSubjectPredictor.Failure.conflict { return nil }
             if edges != .original {
                 mask.bytes = IllustrationEdgeModel.refine(mask.bytes, image: image, width: mask.width,
                                                            height: mask.height, preserveSoft: edges == .soft)

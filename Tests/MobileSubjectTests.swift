@@ -68,6 +68,22 @@ final class MobileSubjectTests: XCTestCase {
         XCTAssertEqual(try all.matte(at: 0).bytes.last, 255)
     }
 
+    func testPartPropagationFollowsChosenShapeAcrossReorderedPredictions() throws {
+        let guide = CutoutGuide(box: CGRect(x: 0, y: 0, width: 1, height: 1),
+                                marks: [.init(x: 0.1, y: 0.1, exclude: false)], partSelection: true)
+        for size in [(256,256), (443,301), (115,287)] {
+            let first = try MobileSubjectPredictor.Choices(logits: inputs(), scores: [1, 0.5, 0.8], guide: guide,
+                                                           width: size.0, height: size.1)
+            let chosen = PartTracker.silhouette(try first.matte(at: 2), in: guide.box)
+            XCTAssertEqual(try first.silhouette(at: 2), chosen)
+            let next = try MobileSubjectPredictor.Choices(logits: inputs(), scores: [1, 0.7, 0.5], guide: guide,
+                                                          width: size.0, height: size.1)
+            let index = try PartTracker.matchingChoice(next, last: chosen, seed: chosen)
+            XCTAssertEqual(index, 1)
+            XCTAssertEqual(try next.silhouette(at: index), chosen)
+        }
+    }
+
     func testWidePlateAndContradictoryPrompts() throws {
         var guide = CutoutGuide(box: CGRect(x: 0, y: 0, width: 1, height: 1),
                                 marks: [.init(x: 0.8, y: 0.4, exclude: false), .init(x: 0.8, y: 0.7, exclude: true)])
