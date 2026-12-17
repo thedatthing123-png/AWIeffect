@@ -99,7 +99,7 @@ struct LayerHomePanel: View {
         let isPrecomp: Bool
         if case .precomp = c { isPrecomp = true } else { isPrecomp = false }
         if l.isGroup {
-            layer.append(Tile(id: "Open Group", icon: "folder") { state.openGroup() })
+            layer.append(Tile(id: "Edit Group", icon: "folder") { state.openGroup() })
             layer.append(Tile(id: "Ungroup", icon: "folder.badge.minus") { state.ungroupSelected() })
         }
         if case .video = c { layer.append(Tile(id: "Motion Tracking", icon: "scope") { trackLauncher.active = true }) }
@@ -108,7 +108,7 @@ struct LayerHomePanel: View {
         case .shape: look.append(Tile(id: "Edit Shape", icon: "skew", panel: .shape))
         case .model: look.append(Tile(id: "3D Model", icon: "cube.transparent", panel: .model))
         case .precomp:
-            layer.append(Tile(id: "Open Precomp", icon: "arrow.down.right.and.arrow.up.left") { state.openPrecomp() })
+            layer.append(Tile(id: "Edit Precomp", icon: "arrow.down.right.and.arrow.up.left") { state.openPrecomp() })
             layer.append(Tile(id: "Un-precompose", icon: "square.stack.3d.down.right") { state.unpackSelectedPrecomp() })
         default: break
         }
@@ -131,7 +131,7 @@ struct LayerHomePanel: View {
         if visual { fx.append(Tile(id: "Presets", icon: "wand.and.rays", panel: .presets)) }
         if visual && c != .adjustment { fx.append(Tile(id: "Masks", icon: "theatermask.and.paintbrush", panel: .masks)) }
         if visual || c == .camera { fx.append(Tile(id: "Motion Blur", icon: "wind", panel: .motionBlur)) }
-        move.append(Tile(id: "Graph", icon: "point.topleft.down.to.point.bottomright.curvepath", panel: .graph))
+        move.append(Tile(id: "Graph", icon: "chart.xyaxis.line", panel: .graph))
         if !l.isAudioOnly {
             move.append(Tile(id: c == .camera ? "Lens & 3D" : (c == .light ? "Lighting Studio" : "3D"),
                              icon: c == .camera ? "camera.aperture" : (c == .light ? "lightbulb.fill" : "cube"), panel: .threeD))

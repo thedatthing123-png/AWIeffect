@@ -28,8 +28,13 @@ final class ContainerInteractionUITests: XCTestCase {
                 shortcut.tap()
                 XCTAssertTrue(app.buttons["Photo Library"].firstMatch.waitForExistence(timeout: 5))
                 XCTAssertTrue(app.buttons["Files"].firstMatch.exists)
-                app.buttons["Cancel"].firstMatch.tap()
-                XCTAssertTrue(shortcut.waitForExistence(timeout: 4))
+                let cancel = app.buttons["replace-media-cancel"].firstMatch
+                XCTAssertTrue(cancel.waitForExistence(timeout: 4))
+                XCTAssertTrue(cancel.isHittable)
+                save("media-choice")
+                cancel.tap()
+                XCTAssertTrue(cancel.waitForNonExistence(timeout: 4))
+                XCTAssertTrue(shortcut.isHittable)
             }
             app.terminate()
         }

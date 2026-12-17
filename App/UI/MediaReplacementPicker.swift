@@ -30,7 +30,15 @@ struct MediaReplacementPicker: View {
     var body: some View {
         ZStack {
             Color.clear.allowsHitTesting(false)
-            if job != nil {
+            if choose {
+                Color.black.opacity(0.42).ignoresSafeArea().contentShape(Rectangle())
+                    .onTapGesture { cancelChoice() }
+                    .accessibilityHidden(true)
+                sourceChoice
+                    .accessibilityElement(children: .contain)
+                    .accessibilityAddTraits(.isModal)
+                    .accessibilityAction(.escape) { cancelChoice() }
+            } else if job != nil {
                 Color.black.opacity(0.24).contentShape(Rectangle()).onTapGesture {}
                 HStack(spacing: 12) {
                     ProgressView().tint(Theme.playhead)
@@ -40,7 +48,7 @@ struct MediaReplacementPicker: View {
                 .padding(.horizontal, 14).glass(radius: 12).foregroundStyle(Theme.text)
             }
         }
-        .allowsHitTesting(job != nil)
+        .allowsHitTesting(choose || job != nil)
         .onChange(of: launcher.replaceTarget) { _, id in
             guard let id else { return }
             launcher.replaceTarget = nil
@@ -48,13 +56,6 @@ struct MediaReplacementPicker: View {
             state.pause()
             target = request
             if request.audioOnly { files = true } else { choose = true }
-        }
-        .confirmationDialog("Replace Media", isPresented: $choose, titleVisibility: .visible) {
-            Button("Photo Library") { photos = true }
-            Button("Files") { files = true }
-            Button("Cancel", role: .cancel) { target = nil }
-        } message: {
-            Text("Only this layer changes. The new source fills its frame. Timing, masks and effects stay. Source cutouts, drawings and relight maps detach.")
         }
         .photosPicker(isPresented: $photos, selection: $item, matching: .any(of: [.images, .videos]))
         .onChange(of: item) { _, selection in
@@ -73,6 +74,69 @@ struct MediaReplacementPicker: View {
             if case .success(let url) = result { replace(temporary: false) { url } }
         }
         .onDisappear { job?.cancel() }
+    }
+
+    // Keep the chooser over the lower controls. The canvas stays visible
+    // and no system action sheet has to dismiss before a picker can open.
+    private var sourceChoice: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Replace Media").font(.headline)
+                Spacer()
+                Button("Cancel", action: cancelChoice)
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accentGlow)
+                    .frame(minWidth: 60, minHeight: 44)
+                    .accessibilityIdentifier("replace-media-cancel")
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("The new source fills this layer’s frame. Timing, masks and effects stay.")
+                        .font(.subheadline).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true)
+                    if let layer = state.selectedLayer, layer.cutout != nil || layer.drawingID != nil || layer.relight != nil {
+                        Text("The old source’s cutout, drawing and relight maps will detach. You can undo this.")
+                            .font(.footnote).foregroundStyle(Theme.keyframe).fixedSize(horizontal: false, vertical: true)
+                    }
+                    sourceButton("Photo Library", icon: "photo.on.rectangle.angled") {
+                        choose = false
+                        photos = true
+                    }
+                    sourceButton("Files", icon: "folder") {
+                        choose = false
+                        files = true
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 12)
+        .frame(maxWidth: 430, maxHeight: 268)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 19))
+        .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(Theme.stroke))
+        .foregroundStyle(Theme.text)
+        .padding(12)
+        .frame(maxHeight: .infinity, alignment: .bottom)
+    }
+
+    private func sourceButton(_ name: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).foregroundStyle(Theme.accentGlow).frame(width: 24)
+                Text(name).font(.subheadline.weight(.semibold))
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Theme.textDim)
+            }
+            .padding(.horizontal, 14).frame(minHeight: 48)
+            .background(Theme.stage.opacity(0.55), in: RoundedRectangle(cornerRadius: 11))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+    }
+
+    private func cancelChoice() {
+        choose = false
+        target = nil
     }
 
     @MainActor private func replace(temporary: Bool, source: @escaping () async throws -> URL) {
