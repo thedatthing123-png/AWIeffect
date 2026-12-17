@@ -208,7 +208,7 @@ struct SpatialDraw {
     }
 
     static func queue(_ ordered: [Layer], sources: Set<UUID>, camera: CameraState,
-                      time: Double, renderScale: Double) -> [Self]? {
+                      time: Double, renderScale: Double, bins: [UUID: Int]? = nil) -> [Self]? {
         guard !sources.isEmpty else { return nil }
         var slots: [Self] = []
         let view = camera.view
@@ -232,15 +232,28 @@ struct SpatialDraw {
                 let depth = (mv * SIMD4(0, 0, -az, 1)).z
                 guard depth.isFinite else { continue }
                 let size = max(simd_length(mv[0]), simd_length(mv[1]))
-                let projected = camera.zoom * renderScale * size / max(0.001, depth)
-                if projected.isFinite { density = max(density, min(1.5, projected)) }
+                // The renderer culls the entire card if any corner is behind
+                // the lens. Such cards must not choose the shared raster size.
+                let minDepth = mv[3].z - abs(mv[0].z * half.x) - abs(mv[1].z * half.y)
+                if minDepth > 0.001, depth > 0.001 {
+                    let projected = camera.zoom * renderScale * size / depth
+                    if projected.isFinite { density = max(density, min(1.5, projected)) }
+                }
                 slots.append(Self(source: index, pose: SourceParentPose(world), depth: depth))
             }
             for i in start..<slots.count { slots[i].density = density }
         }
         // Preserve the timeline's order for coplanar artwork. A sibling
         // between two cards must draw after the far card and before the near one.
-        slots.sort { $0.depth > $1.depth }
+        if let bins {
+            let order = ordered.map { bins[$0.id] ?? -1 }
+            slots.sort { a, b in
+                let x = order[a.source], y = order[b.source]
+                return x == y ? a.depth > b.depth : x < y
+            }
+        } else {
+            slots.sort { $0.depth > $1.depth }
+        }
         var seen = Set<Int>()
         for i in slots.indices.reversed() where slots[i].pose != nil {
             slots[i].finalUse = seen.insert(slots[i].source).inserted

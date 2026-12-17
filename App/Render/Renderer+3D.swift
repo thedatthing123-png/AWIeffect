@@ -280,7 +280,7 @@ extension Renderer {
         return max(1e-4, min(simd_length(dx), simd_length(dy)))
     }
 
-    /// Alight Motion / AE draw order: Z decides what's in front. A layer with a smaller Z (closer to the viewer)
+    /// Native and Alight Motion draw order: Z decides what's in front. A layer with a smaller Z (closer to the viewer)
     /// draws over layers above it in the list; layers at the same depth keep their list order. Projects where
     /// nothing uses Z keep the plain stacking order.
     static func drawOrder(_ layers: [Layer], camera: CameraState, time: Double) -> [Layer] {
@@ -299,19 +299,43 @@ extension Renderer {
         }.map { $0.2 }
     }
 
-    /// The old AE-only rule (kept for groups): 2D layers keep stacking order, runs of 3D layers sort by depth.
-    static func drawOrderAE(_ layers: [Layer], camera: CameraState, time: Double) -> [Layer] {
-        var out: [Layer] = []
-        var run: [Layer] = []
-        func flush() {
-            out += run.sorted { layerDepth($0, camera: camera, time: time) > layerDepth($1, camera: camera, time: time) }
-            run.removeAll()
+    /// AE composites each uninterrupted 3D run separately. A flat overlay is
+    /// already a composite boundary, even if its opacity is animated. Control
+    /// layers have no pixels and must never cut the run at their position.
+    static func compositionBins(_ active: [Layer], time: Double) -> [UUID: Int] {
+        var groups: [UUID: Int] = [:]
+        var bin = 0
+        for layer in active.reversed() {
+            if layer.isNull { continue }
+            switch layer.content {
+            case .camera, .light, .audio: continue
+            default: break
+            }
+            var barrier = !layer.is3D || layer.content == .adjustment
+            if !barrier, case .precomp = layer.content {
+                barrier = layer.effects.contains { $0.isEnabled } || layer.trackMatte != .none ||
+                    layer.masks.contains { $0.mode != .none && $0.path.value(at: time).closed }
+            }
+            if barrier { bin += 1 }
+            groups[layer.id] = bin
+            if barrier { bin += 1 }
         }
-        for l in layers.reversed() {   // bottom-up
-            if l.is3D { run.append(l) } else { flush(); out.append(l) }
+        return groups
+    }
+
+    static func drawOrderAE(_ layers: [Layer], camera: CameraState, time: Double,
+                            bins: [UUID: Int]? = nil) -> [Layer] {
+        let groups = bins ?? compositionBins(layers, time: time)
+        // Depth is evaluated once per layer. Stable ties retain the authored
+        // bottom-up order, including degenerate animated transforms.
+        let keyed = layers.reversed().map { layer -> (Int, Double, Layer) in
+            let d = layer.is3D ? layerDepth(layer, camera: camera, time: time) : 0
+            return (groups[layer.id] ?? -1, d.isFinite ? d : 0, layer)
         }
-        flush()
-        return out
+        return keyed.sorted { a, b in
+            if a.0 != b.0 { return a.0 < b.0 }
+            return a.1 > b.1
+        }.map { $0.2 }
     }
 
     /// Depth-of-field blur sigma (comp px) for a 3D layer.

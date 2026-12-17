@@ -1080,6 +1080,53 @@ final class AEPImportTests: XCTestCase {
         }
     }
 
+    func testPlanarArtworkAndAdjustmentsDivideSourceDepthRuns() throws {
+        var p = Project.new(name: "Order", width: 96, height: 96, fps: 30, duration: 1,
+                            background: RGBA(0, 0, 0, 0))
+        p.importedFormat = .afterEffects
+        var back = p.makeLayer(name: "Behind title", content: .solid, size: Vec2(96,96))
+        back.fill = Animated(RGBA(1,0,0))
+        back.is3D = true
+        back.transform.positionZ = Animated(-30)
+        var title = p.makeLayer(name: "Flat", content: .solid, size: Vec2(96,96))
+        title.fill = Animated(RGBA(0,1,0))
+        var front = p.makeLayer(name: "Above title", content: .solid, size: Vec2(96,96))
+        front.is3D = true
+        front.transform.positionZ = Animated(30)
+        front.fill = Animated(RGBA(0,0,1))
+        p.layers = [front, title, back]
+        let camera = Renderer.activeCamera(p, time: 0)
+        func order(_ layers: [Layer]) -> [UUID] {
+            Renderer.drawOrderAE(layers, camera: camera, time: 0).filter { !$0.isNull }.map(\.id)
+        }
+        XCTAssertEqual(order(p.layers), [back.id, title.id, front.id])
+        XCTAssertEqual(order([front, back]), [front.id, back.id])
+        var control = title
+        control.isNull = true
+        XCTAssertEqual(order([front, control, back]), [front.id, back.id])
+        title.content = .adjustment
+        title.is3D = true
+        let bins = Renderer.compositionBins([front, title, back], time: 0)
+        XCTAssertNotEqual(bins[front.id], bins[back.id])
+        XCTAssertEqual(order([front, title, back]), [back.id, title.id, front.id])
+        let native = Renderer.drawOrder(p.layers, camera: camera, time: 0)
+        XCTAssertEqual(native.last?.id, back.id)
+        guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
+        func center(_ scene: Project) throws -> [UInt8] {
+            let rendered = try XCTUnwrap(renderer.renderPixels(project: scene, time: 0, preserveAlpha: true,
+                                                               mediaURL: { URL(fileURLWithPath: $0) }))
+            let i = (48 * 96 + 48) * 4
+            return Array(rendered.rgba[i..<(i + 4)])
+        }
+        let separated = try center(p)
+        XCTAssertGreaterThan(separated[2], 240)
+        XCTAssertLessThan(separated[0], 10)
+        p.layers = [front, back]
+        let connected = try center(p)
+        XCTAssertGreaterThan(connected[0], 240)
+        XCTAssertLessThan(connected[2], 10)
+    }
+
     func testSourceFinishingRespectsOpacityCenterAndMode() throws {
         guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
         var project = Project.new(name: "Finishing", width: 96, height: 96, fps: 30, duration: 1,

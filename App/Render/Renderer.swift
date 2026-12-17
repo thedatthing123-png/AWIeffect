@@ -56,6 +56,7 @@ final class Renderer {
     var textBeats: [Double] = []
     private var currentDepth = 0
     /// 3D layers casting shadows this frame (only filled when a light casts shadows).
+    private var aeBins: [UUID: Int]?
     private var shadowCasters: [(id: UUID, gpu: ShadowCasterGPU, tex: MTLTexture)] = []
     /// 1x1 opaque white: stands in for solid / shape casters and unused caster slots.
     private lazy var whiteTexture: MTLTexture = {
@@ -422,6 +423,7 @@ final class Renderer {
             for l in project.layers where l.is3D && l.castsShadows && l.isActive(at: time) && l.isVisible {
                 // A receiver reads at most four casters and can skip itself.
                 if shadowCasters.count == 5 { break }
+                if let bins = aeBins, bins[l.id] == nil { continue }
                 let localTime = spatialSources.contains(l.id) ? (l.timeFX?.localTime(time) ?? time) : time
                 guard let (tex, hs) = shadowCoverage(for: l, time: localTime, cb: cb, pool: pool, mediaURL: mediaURL) else { continue }
                 var worlds = [Self.layerWorld(l, time: localTime)]
@@ -560,7 +562,8 @@ final class Renderer {
         var ls = Array(lights.prefix(8))
         if ls.isEmpty { ls = [LightGPU(posType: .zero, dirCone: .zero, color: .zero, falloff: .zero)] }
         // Shadow casters (not the layer itself).
-        let casters = shadowCasters.filter { $0.id != layer.id }.prefix(4)
+        let receiverBin = aeBins?[layer.id]
+        let casters = shadowCasters.filter { $0.id != layer.id && aeBins?[$0.id] == receiverBin }.prefix(4)
         var cs = casters.map(\.gpu)
         if cs.isEmpty { cs = [ShadowCasterGPU(inv0: .zero, inv1: .zero, plane: .zero, halfSize: .zero)] }
         pass.count.y = UInt32(casters.count)
@@ -873,6 +876,7 @@ final class Renderer {
         // restore it after recursive group/precomp renders as well as after top-level renders.
         encodeLock.lock()
         let savedLibrary = precompLibrary, savedPool = currentPool, savedDepth = currentDepth, savedBeats = textBeats
+        let savedBins = aeBins
         let savedCasters = shadowCasters, savedParts = groupParts, savedCameras = groupCameras
         let savedGroupSource = groupSource
         let savedPreviewSamples = previewBlurSampleCap
@@ -880,6 +884,7 @@ final class Renderer {
         defer {
             previewBlurSampleCap = savedPreviewSamples
             precompLibrary = savedLibrary; currentPool = savedPool; currentDepth = savedDepth; textBeats = savedBeats
+            aeBins = savedBins
             shadowCasters = savedCasters; groupParts = savedParts; groupCameras = savedCameras
             groupSource = savedGroupSource
             encodeLock.unlock()
@@ -955,12 +960,19 @@ final class Renderer {
             if let g = l.groupID, groupIDs.contains(g) { return false }
             return l.isActive(at: time) && !hiddenMattes.contains(l.id) && (!anySolo || l.isSolo || l.content == .camera)
         }
+        aeBins = project.importedFormat == .afterEffects ? Self.compositionBins(active, time: time) : nil
         let spatialSources = SpatialDraw.sources(in: active, time: time)
         prepareShadowCasters(project: project, time: time, lights: lights, spatialSources: spatialSources,
                              cb: cb, pool: pool, mediaURL: mediaURL)
         let globalTime = time
-        let ordered = Self.drawOrder(active, camera: camera, time: time)
-        let queue = SpatialDraw.queue(ordered, sources: spatialSources, camera: camera, time: time, renderScale: renderScale)
+        let ordered: [Layer]
+        if let bins = aeBins {
+            ordered = Self.drawOrderAE(active, camera: camera, time: time, bins: bins)
+        } else {
+            ordered = Self.drawOrder(active, camera: camera, time: time)
+        }
+        let queue = SpatialDraw.queue(ordered, sources: spatialSources, camera: camera, time: time,
+                                      renderScale: renderScale, bins: aeBins)
         let arrayScope = pool.beginEncodingScope()
         var plates: [Int: SpatialPlate] = [:]
         for index in 0..<(queue?.count ?? ordered.count) {
@@ -979,6 +991,10 @@ final class Renderer {
                     } else {
                         pool.recycleScratch(since: arrayScope) { t in plates.values.contains { $0.texture === t } }
                     }
+                } else if !plates.isEmpty {
+                    // Reuse the same intermediates when an ordinary layer
+                    // separates two cards in the current command buffer.
+                    pool.recycleScratch(since: scratchScope) { _ in false }
                 } else {
                     pool.endEncodingScope(scratchScope)
                 }
@@ -1258,6 +1274,12 @@ final class Renderer {
                 }
                 density = Self.playbackDensity(density, extent: ext, width: comp.width, height: comp.height,
                     previewSamples: samples, tiles: tiles, imported: pixelFX.contains { $0.imported != nil })
+            }
+            if repeated && spatialSources.count > 1 {
+                // Share a 48 MiB RGBA16F budget across active unlit plates.
+                // Count by source, so interleaving order cannot pump resolution.
+                let texels = 6_291_456.0 / Double(spatialSources.count)
+                density = min(density, sqrt(texels / (4 * ext.x * ext.y)))
             }
             let maxSide = max(ext.x, ext.y) * 2 * density
             let sideLimit = Double(repeated ? SpatialRepeater.maximumSide : Self.maxLayerTexture)
