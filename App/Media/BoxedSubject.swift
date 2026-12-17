@@ -73,7 +73,13 @@ enum BoxedSubject {
         var bounds = [Bounds](repeating: Bounds(), count: 256)
         for y in 0..<height {
             let row = y * stride
-            let lastRow = prior.map { (2*y+1)*$0.height/(2*height)*$0.width } ?? 0
+            let lastRow: Int
+            if let prior {
+                let sampleY = ((2 * y + 1) * prior.height) / (2 * height)
+                lastRow = sampleY * prior.width
+            } else {
+                lastRow = 0
+            }
             for x in 0..<width {
                 let id = Int(labels[row+x])
                 if let prior, prior.alpha[lastRow + columns[x]] >= 128 {
