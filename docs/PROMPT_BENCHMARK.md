@@ -35,3 +35,15 @@ In Art Studio use Select → Rect → Find Part. Choose Canvas or This Layer, th
 On video a confirmed Part guide enables Earlier and Later in source time. Track up to half a second, one second or two seconds in one pass. Inspect the result before extending. The tracker moves the prompts in box coordinates. It compares each new mask with both the initial and the last accepted silhouette. A manual correction stops the pass. Two consecutive misses stop it and mark gaps for review. Stop or close before completion to drop the staged files. Tracking uses Vision and a new prediction on each accepted image. It is not real-time video segmentation.
 
 The [MobileSAM project](https://github.com/ChaoningZhang/MobileSAM) provides the model design. The [Core ML conversion](https://huggingface.co/mlboydaisuke/MobileSAM-CoreML) by Daisuke Majima supplies the image encoder, decoder and prompt weights. The build uses a pinned 20,143,994-byte archive. Preview caches one image embedding for corrections. Model loading is local and on demand. The earlier EfficientSAM experiments used another model. Their metrics do not describe this one.
+
+## First Apple simulator results
+
+[Validation at 37a500c](https://github.com/thedatthing123-png/AWIeffect/actions/runs/50000774681) completed 67 tests with no failures or skips. This run predates the new part-tracking tests. The eight-image sample is too small to represent general foreground or part accuracy. The standard and hard prompts use the same images.
+
+| Prompt | Count | Mean mask IoU | Mean box IoU | At least 0.5 mask IoU |
+| --- | ---: | ---: | ---: | ---: |
+| Standard | 8 | 0.8871 | 0.4708 | 8 |
+| Hard | 8 | 0.6303 | 0.3220 | 5 |
+| Corrected subset | 3 | 0.7176 | 0.3243 | 2 |
+
+Compare corrections against their own hard prompts. Polar bear gained 0.0065 and bus gained 0.0727, while elephant lost 0.0572. The average gain was only 0.0073. The hardest misses were aircraft at 0.0792, guitar at 0.1138 and bus at 0.3125. Keep the original candidate available. During the model pass inspect these failures and rescore on fresh scenes before changing defaults. The corrected subset and whole hard group have different denominators.
