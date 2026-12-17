@@ -115,6 +115,9 @@ struct Keyframe<Value: Interpolatable>: Codable, Equatable, Identifiable {
     var spatialDistancePacing: Bool? = nil
     var axisTiming: AxisTiming? = nil
     var spatialArc: SpatialArc? = nil
+    /// Two control offsets in value units for an imported scalar excursion
+    /// with coincident endpoints. Relative easing alone loses all travel.
+    var returnControls: [Double]? = nil
 }
 
 /// Easing curves that a single bezier can't draw (Flow-style): real bounces, elastic wobbles, Penner families.
@@ -419,6 +422,16 @@ struct Animated<Value: Interpolatable>: Codable, Equatable {
             return Self.blend(a, b, Double.lerp(x, ease, sceneSmoothing))
         case .bezier:
             if let c = a.curve { return Self.blend(a, b, (a.reversedSegment == true ? 1 - c.progress(1 - x) : c.progress(x))) }
+            if let offsets = a.returnControls, offsets.count == 2, a.value == b.value,
+               let base = a.value as? Double, a.easeOut.y == 0, b.easeIn.y == 1 {
+                // Recover the path parameter from the actual time handles.
+                // The y controls 1/3 and 2/3 make this timing curve return t.
+                let h1 = EaseHandle(x: a.easeOut.x, y: 1.0 / 3.0)
+                let h2 = EaseHandle(x: b.easeIn.x, y: 2.0 / 3.0)
+                let t = BezierTiming.progress(x: x, p1: h1, p2: h2)
+                let value = base + BezierTiming.bezier(t, 0, offsets[0], offsets[1], 0)
+                if value.isFinite, let typed = value as? Value { return typed }
+            }
             return Self.blend(a, b, BezierTiming.progress(x: x, p1: a.easeOut, p2: b.easeIn))
         }
     }
@@ -569,6 +582,7 @@ extension Animated {
             key.curve = segment.curve
             key.axisTiming = segment.axisTiming
             key.spatialArc = i > 0 ? segment.spatialArc : nil
+            key.returnControls = i > 0 ? segment.returnControls.map { Array($0.reversed()) } : nil
             key.spatialIn = original[i].spatialOut
             key.spatialOut = original[i].spatialIn
             key.reversedSegment = segment.reversedSegment == true ? nil : true

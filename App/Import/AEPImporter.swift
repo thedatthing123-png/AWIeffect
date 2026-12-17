@@ -584,6 +584,21 @@ enum AEPImporter {
             let dv = k0.arcLength.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? chord
             let outX = k0.interpolationOut == 2 ? min(max(k0.outInfluence, 0), 1) : 1 / 6.0
             let inX = k1.interpolationIn == 2 ? min(max(k1.inInfluence, 0), 1) : 1 / 6.0
+            if k0.value.count == 1, k1.value == k0.value, let base = a.keyframes[i].value as? Double {
+                // Equal-value Bezier keys can still depart and return. Apply
+                // the property's unit conversion before storing either offset.
+                let leave = k0.interpolationOut == 2 ? k0.outSpeed * outX * dt : 0
+                let arrive = k1.interpolationIn == 2 ? -k1.inSpeed * inX * dt : 0
+                if leave.isFinite, arrive.isFinite, leave != 0 || arrive != 0,
+                   let outValue = map([k0.value[0] + leave]).first,
+                   let inValue = map([k1.value[0] + arrive]).first,
+                   (outValue - base).isFinite, (inValue - base).isFinite {
+                    a.keyframes[i].returnControls = [outValue - base, inValue - base]
+                    a.keyframes[i].easeOut = EaseHandle(x: outX, y: 0)
+                    a.keyframes[i + 1].easeIn = EaseHandle(x: 1 - inX, y: 1)
+                    continue
+                }
+            }
             let outY = k0.interpolationOut == 2 ? (abs(dv) > 1e-9 ? k0.outSpeed * outX * dt / dv : 0) : outX
             let inY = k1.interpolationIn == 2 ? (abs(dv) > 1e-9 ? k1.inSpeed * inX * dt / dv : 0) : inX
             a.keyframes[i].easeOut = EaseHandle(x: outX, y: outY.isFinite ? outY : 0)

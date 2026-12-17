@@ -417,6 +417,52 @@ final class AEPImportTests: XCTestCase {
         XCTAssertTrue(edit.contains { $0.kind == .path && !$0.path.staticValue.vertices.isEmpty })
     }
 
+    func testEqualAngleKeysTravelOutAndBackInRealProject() throws {
+        let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
+        var matches = 0
+        func visit(_ chunk: RIFXChunk) throws {
+            if chunk.key == "tdgp", chunk.children("tdmn").contains(where: { $0.string == "ADBE Rotate Y" }) {
+                for prop in AEPImporter.walkGroup(chunk) where prop.matchName == "ADBE Rotate Y" {
+                    guard case .value(let c) = prop.kind else { continue }
+                    let source = AEPImporter.readValue(c, timebase: 30720, layerStart: 0)
+                    let track = AEPImporter.animated(source, fallback: 0.0)
+                    for k in track.keyframes where abs(k.time - 28.0 / 30.0) < 0.00001 && k.returnControls != nil {
+                        matches += 1
+                        // Raw keys 28672 and 45568, outgoing influence 41/62
+                        // and zero incoming velocity. The peak is at t = 1/3.
+                        let fraction = (4.0 / 9.0) * (41.0 / 62.0) + (2.0 / 9.0) * (5.0 / 6.0) + 1.0 / 27.0
+                        let when = k.time + 0.55 * fraction
+                        let bytes = try JSONEncoder().encode(track)
+                        var saved = try JSONDecoder().decode(Animated<Double>.self, from: bytes)
+                        XCTAssertEqual(saved.value(at: when), 0.627240143369175, accuracy: 0.00001)
+                        saved.reverseKeys(around: 3)
+                        XCTAssertEqual(saved.value(at: 3 - when), 0.627240143369175, accuracy: 0.00001)
+                    }
+                }
+            }
+            for child in chunk.children { try visit(child) }
+        }
+        try visit(root)
+        XCTAssertEqual(matches, 1)
+    }
+
+    func testSameOpacityReturnUsesDisplayedUnitsAndYieldsToNewEndpoints() {
+        let start = AEValue.Key(time: 0, value: [0.5], interpolationOut: 2,
+                                inSpeed: 0, inInfluence: 0, outSpeed: 0.8, outInfluence: 0.25)
+        var end = start
+        end.time = 1
+        end.interpolationIn = 2
+        end.inInfluence = 0.25
+        end.inSpeed = -0.8
+        let values = AEValue(staticValue: [0.5], keys: [start,end], expression: nil, isColor: false)
+        var track = AEPImporter.animated(values, fallback: 0.0) { $0.map { $0 * 100 } }
+        XCTAssertEqual(track.value(at: 0.5), 65, accuracy: 0.00001)
+        track.keyframes[1].value = 80
+        XCTAssertEqual(track.value(at: 0.5), 65, accuracy: 0.00001)
+        track.keyframes[1].value = 90
+        XCTAssertEqual(track.value(at: 0.5), 70, accuracy: 0.00001)
+    }
+
     func testIndependentShakeClocksSurviveSavingAndReverseInTheRealEdit() throws {
         let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
         var pairs = 0, samples = 0, worst = 0.0
