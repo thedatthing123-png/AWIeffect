@@ -14,6 +14,9 @@ final class RenderPreviewAudio {
 
     func prepare(_ project: Project, area: Range<Int>, media: URL,
                  ready: @escaping @MainActor () -> Void, failed: @escaping @MainActor () -> Void) {
+        // A replacement can be silent or begin beyond the end of the old mix.
+        // Retire pending seeks and the old player before either early exit.
+        stop()
         guard NestedAudio.hasAudio(project) else { ready(); return }
         start = CMTime(seconds: Double(area.lowerBound) / project.fps, preferredTimescale: 48000)
         end = CMTime(seconds: Double(area.upperBound) / project.fps, preferredTimescale: 48000)
@@ -21,7 +24,7 @@ final class RenderPreviewAudio {
             do {
                 let tracks = try AudioPreview.buildComposition(project, mediaURL: { media.appendingPathComponent($0) },
                                                                isCancelled: { Task.isCancelled })
-                await MainActor.run {
+                await MainActor.run { [weak self] in
                     guard let self, !Task.isCancelled else { return }
                     guard let tracks, tracks.composition.duration > self.start else { ready(); return }
                     // A sound shorter than the edit must not stop the video clock early.

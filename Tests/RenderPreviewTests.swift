@@ -246,6 +246,12 @@ final class RenderPreviewTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(clock.time()), 0.25, accuracy: 0.001)
         await fulfillment(of: [loop], timeout: 15)
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(clock.time()), 0.25)
+        project.layers = []
+        var silentReady = false
+        clock.prepare(project, area: 0..<60, media: folder, ready: { silentReady = true },
+                      failed: { XCTFail("Silent replacement should not create a player") })
+        XCTAssertTrue(silentReady)
+        XCTAssertNil(try clock.time(), "A replacement with no audio must use the display clock")
         clock.stop()
         XCTAssertNil(try clock.time())
     }
