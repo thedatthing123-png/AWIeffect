@@ -289,6 +289,9 @@ final class TextWorkspaceUITests: XCTestCase {
 
     func testSaveRenamePreviewAndApplyTitleTemplate() throws {
         continueAfterFailure = false
+        addTeardownBlock { [weak self] in
+            if self?.testRun?.hasSucceeded == false { try self?.capture("text-template-failure") }
+        }
         let app = XCUIApplication()
         app.launchArguments = ["-uiTesting", "-uiTesting-letterAuthoring"]
         app.launch()
@@ -300,11 +303,17 @@ final class TextWorkspaceUITests: XCTestCase {
         XCTAssertTrue(templates.waitForExistence(timeout: 8))
         let motion = app.buttons["Page Rise"].firstMatch
         XCTAssertTrue(motion.waitForExistence(timeout: 6))
-        if !motion.isHittable { app.scrollViews["text-premades-scroll"].swipeUp() }
+        let browser = app.scrollViews["text-premades-scroll"]
+        // A full swipe can fling the first row entirely past the viewport.
+        for _ in 0..<4 where !motion.isHittable {
+            let start = browser.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+            start.press(forDuration: 0.08, thenDragTo: browser.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)))
+        }
         XCTAssertTrue(motion.isHittable)
         motion.tap()
         app.buttons["text-premade-apply"].tap()
-        if !templates.isHittable { app.scrollViews["text-premades-scroll"].swipeDown() }
+        for _ in 0..<3 where !templates.isHittable { browser.swipeDown() }
+        XCTAssertTrue(templates.isHittable)
         templates.tap()
         let save = app.buttons["Save Current Title"].firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 7))
