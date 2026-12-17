@@ -13,6 +13,8 @@ struct ArtworkRigStudio: View {
     @State private var showMessage = false
     @State private var message = ""
     @State private var editingStart = false
+    @State private var namingBone = false
+    @State private var boneDraft = ""
     @State private var recordPad = false
     @State private var padTake: MotionPadTake?
     @State private var controllerTake: MotionPadTake?
@@ -29,7 +31,33 @@ struct ArtworkRigStudio: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 7) {
                     TSSegmented(options: Mode.allCases.map { ($0, $0.rawValue) }, selection: mode, label: "Rig Studio") { mode = $0 }
-                    if !rig.bones.isEmpty { boneRail }
+                    if !rig.bones.isEmpty {
+                        HStack(spacing: 4) {
+                            boneRail
+                            if let bone = selected {
+                                Button {
+                                    boneDraft = bone.name
+                                    namingBone = true
+                                } label: {
+                                    Image(systemName: "pencil").frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Rename Bone")
+                                .disabled(layer.isLocked)
+                                .alert("Rename Bone", isPresented: $namingBone) {
+                                    TextField("Bone name", text: $boneDraft)
+                                    Button("Cancel", role: .cancel) {}
+                                    Button("Rename") {
+                                        let name = boneDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        guard !name.isEmpty, name != bone.name else { return }
+                                        changeBone(bone.id, "Rename Bone") { $0.name = name }
+                                    }
+                                    .disabled(boneDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                }
+                            }
+                        }
+                    }
                     switch mode {
                     case .setup:
                         Text("Place a start and end on the artwork, then bind it to the bones.")
