@@ -361,7 +361,7 @@ final class TextStudioEngineTests: XCTestCase {
             XCTAssertEqual(TitleTemplatePreview.samples(span: span, moving: false).count, 1)
         }
         guard let renderer = Renderer.shared else { throw XCTSkip("Metal unavailable") }
-        let p = Project.new(name: "Type", width: 960, height: 480, fps: 60, duration: 20)
+        var p = Project.new(name: "Type", width: 960, height: 480, fps: 60, duration: 20)
         var layer = p.makeLayer(name: "Original", content: .text, size: Vec2(800, 180))
         layer.inPoint = 2
         layer.outPoint = 5
