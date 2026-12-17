@@ -137,30 +137,7 @@ extension Layer {
             }
             effects[i].puppetGroups = groups
         }
-        if var source = effects[i].imported, let start = source.phaseOrigin {
-            switch visit.operation {
-            case .shift(let delta): source.phaseOrigin = start + delta
-            case .scaleTime(let origin, let scale) where scale > 0:
-                source.phaseOrigin = origin + (start - origin) * scale
-                source.rateScale = (source.rateScale ?? 1) / scale
-            case .reverse(let around):
-                source.phaseOrigin = around - start
-                source.rateScale = -(source.rateScale ?? 1)
-            default: break
-            }
-            effects[i].imported = source
-        }
-        do {
-            for key in effects[i].params.keys.sorted() {
-                guard let value = effects[i].params[key] else { continue }
-                switch value {
-                case .number(var a): visit.apply(&a); effects[i].params[key] = .number(a)
-                case .point(var a): visit.apply(&a); effects[i].params[key] = .point(a)
-                case .color(var a): visit.apply(&a); effects[i].params[key] = .color(a)
-                default: break
-                }
-            }
-        }
+        effects[i].traverseParams(&visit)
     }
 
     private mutating func traverseText(_ visit: inout AnimationTraversal) {
@@ -346,8 +323,21 @@ extension TextStyleStack {
 }
 
 extension EffectInstance {
-    /// Visits this effect's animated parameters (letter effects inside text animators).
+    /// Keep layer and letter effects on the same keyframe and source playback clock.
     mutating func traverseParams(_ visit: inout AnimationTraversal) {
+        if var source = imported, let start = source.phaseOrigin {
+            switch visit.operation {
+            case .shift(let delta): source.phaseOrigin = start + delta
+            case .scaleTime(let origin, let scale) where scale > 0:
+                source.phaseOrigin = origin + (start - origin) * scale
+                source.rateScale = (source.rateScale ?? 1) / scale
+            case .reverse(let around):
+                source.phaseOrigin = around - start
+                source.rateScale = -(source.rateScale ?? 1)
+            default: break
+            }
+            imported = source
+        }
         for key in params.keys.sorted() {
             guard let value = params[key] else { continue }
             switch value {

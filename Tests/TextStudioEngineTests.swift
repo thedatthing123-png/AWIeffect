@@ -285,7 +285,9 @@ final class TextStudioEngineTests: XCTestCase {
         slot.insertKeyframe(Keyframe(time: 3.5, value: 0.0))
         slot.insertKeyframe(Keyframe(time: 5, value: -1.0))
         t.fontCues = [TextFontCue(fonts: ["Menlo-Regular"], slot: slot)]
-        let effect = EffectInstance(typeID: "awi.test", params: ["amount": .number(amount)])
+        var effect = EffectInstance(typeID: "awi.test", params: ["amount": .number(amount)])
+        effect.imported = ImportedEffect(format: .alightMotion, matchName: "test.field", displayName: "Field",
+                                         support: .nativeAdapter, phaseOrigin: 2.75, rateScale: -2, sourceDuration: 3)
         var a = TextCascade.make(start: 2, end: 3.5, targets: [12, 15])
         a.letterEffects = [effect]
         t.animators = [a]
@@ -325,7 +327,15 @@ final class TextStudioEngineTests: XCTestCase {
             XCTAssertEqual(title.boxWidth, original.boxWidth)
             XCTAssertEqual(title.animators.first?.selector.targetIDs, [77])
             XCTAssertEqual(title.animators.first?.cascade?.progress.keyframeTimes, [7, expected])
-            XCTAssertEqual(title.animators.first?.letterEffects?.first?.keyframeTimes, [expected])
+            let letter = try XCTUnwrap(title.animators.first?.letterEffects?.first)
+            XCTAssertEqual(letter.keyframeTimes, [expected])
+            XCTAssertEqual(letter.imported, copy.effects.last?.imported)
+            let clock = try XCTUnwrap(letter.imported)
+            XCTAssertEqual(clock.sourceID, "alightMotion:test.field")
+            XCTAssertEqual(clock.sourceDuration, 3)
+            // A reversed field should still show the same phase at the retimed key.
+            let phase = (expected - (try XCTUnwrap(clock.phaseOrigin))) * (try XCTUnwrap(clock.rateScale))
+            XCTAssertEqual(phase, -1.5, accuracy: 1e-8)
             XCTAssertEqual(title.style?.fills.first?.angle.keyframeTimes, [expected])
             XCTAssertEqual(title.fontCues?.first?.font(at: expected), "Menlo-Regular")
             XCTAssertNil(title.letterRepeat)
