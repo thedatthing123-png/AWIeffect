@@ -77,6 +77,78 @@ final class DrawStudioTests: XCTestCase {
         XCTAssertEqual(e.bytes(of: try XCTUnwrap(e.activeLayer))[3000*4+3], 255)
     }
 
+    func testSmoothRepairUsesOnlyOpaqueRimAndRespectsFeatherAndSeparateHoles() throws {
+        let w = 40, h = 19
+        var pixels = [UInt8](repeating: 255, count: w*h*4)
+        var mask = [UInt8](repeating: 0, count: w*h)
+        for i in mask.indices {
+            let x = i%w, y = i/w
+            pixels[4*i] = x < 20 ? UInt8(3*x + 4*y) : 219
+            if (3...15).contains(y), (4...16).contains(x) || (29...35).contains(x) {
+                mask[i] = y == 3 ? 80 : 255
+            }
+        }
+        let original = try XCTUnwrap(SmoothRepair.patch(pixels, mask: mask, width: w, height: h))
+        for i in mask.indices {
+            XCTAssertEqual(original[4*i+3], mask[i])
+            let expected = (Int(pixels[4*i])*Int(mask[i])+127)/255
+            XCTAssertLessThanOrEqual(abs(Int(original[4*i])-expected), 1)
+            if mask[i] > 0 { for c in 0..<4 { pixels[4*i+c] = 0 } }
+        }
+        XCTAssertEqual(SmoothRepair.patch(pixels, mask: mask, width: w, height: h), original)
+        pixels[4*(4*w+3)+3] = 254
+        XCTAssertNil(SmoothRepair.patch(pixels, mask: mask, width: w, height: h))
+    }
+
+    func testSmoothRepairRejectsLargeAndOpenSelectionsBeforeReadingPaint() {
+        let n = 140
+        var mask = [UInt8](repeating: 0, count: n*n)
+        mask[n+1] = 255
+        mask[n*128+128] = 255
+        XCTAssertEqual(RepairRegion.enclosing(mask, width: n, height: n, mode: .smooth),
+                       RepairRegion(x: 0, y: 0, width: 130, height: 130))
+        mask[n+129] = 1
+        XCTAssertNil(RepairRegion.enclosing(mask, width: n, height: n, mode: .smooth))
+        mask[n+129] = 0; mask[1] = 255
+        XCTAssertNil(RepairRegion.enclosing(mask, width: n, height: n, mode: .smooth))
+        XCTAssertNil(SmoothRepair.patch([], mask: mask, width: n, height: n))
+        XCTAssertNil(SmoothRepair.patch(Array(repeating: 255, count: 36),
+                                        mask: [1,0,0,0,0,0,0,0,0], width: 3, height: 3))
+    }
+
+    @MainActor func testSmoothRepairCreatesEditableLayerAndUndoRestoresOriginalAndMask() async throws {
+        let w = 96, h = 80
+        let e = try engine(w, h)
+        let original = try XCTUnwrap(e.activeLayer)
+        var rgba = [UInt8](repeating: 255, count: w*h*4)
+        var mask = [UInt8](repeating: 0, count: w*h)
+        for y in 37...50 { for x in 18...33 {
+            mask[y*w+x] = x == 18 ? 97 : 255
+            rgba[4*(y*w+x)] = 0
+        } }
+        e.setBytes(rgba, of: original)
+        e.restoreSelection(mask)
+        e.repairSmoothSelection()
+        for _ in 0..<250 {
+            if !e.isSelectingSubject { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertFalse(e.isSelectingSubject)
+        XCTAssertEqual(e.activeLayer?.name, "Smooth repair")
+        XCTAssertEqual(e.layers.count, 2)
+        XCTAssertEqual(alpha(e, 18, 37), 97)
+        XCTAssertEqual(alpha(e, 19, 37), 255)
+        XCTAssertEqual(alpha(e, 17, 37), 0)
+        XCTAssertEqual(e.bytes(of: try XCTUnwrap(e.activeLayer))[4*(37*w+19)], 255)
+        XCTAssertEqual(e.bytes(of: original), rgba)
+        e.undo()
+        XCTAssertEqual(e.activeLayer?.id, original.id)
+        XCTAssertEqual(e.selectionBytes(), mask)
+        e.redo()
+        XCTAssertEqual(e.layers.count, 2)
+        XCTAssertEqual(alpha(e, 18, 37), 97)
+    }
+
     func testTextureRepairCopiesUnselectedMaterialAndPreservesFeather() throws {
         let w = 71
         var original = [UInt8](repeating: 255, count: w*w*4)
@@ -111,7 +183,7 @@ final class DrawStudioTests: XCTestCase {
         e.setBytes(rgba, of: original)
         var mask = [UInt8](repeating: 0, count: w*h)
         for y in 415..<430 { for x in 51..<60 { mask[y*w+x] = x == 51 ? 96 : 255 } }
-        let region = try XCTUnwrap(RepairRegion.enclosing(mask, width: w, height: h, texture: false))
+        let region = try XCTUnwrap(RepairRegion.enclosing(mask, width: w, height: h, mode: .ink))
         XCTAssertEqual(region, RepairRegion(x: 11, y: 375, width: 89, height: 95))
         e.restoreSelection(mask)
         e.repairInkSelection()

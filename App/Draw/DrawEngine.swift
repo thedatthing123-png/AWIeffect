@@ -1654,10 +1654,11 @@ final class DrawEngine: ObservableObject {
         }
     }
 
-    func repairInkSelection() { repairSelection(texture: false) }
-    func repairTextureSelection() { repairSelection(texture: true) }
+    func repairInkSelection() { repairSelection(.ink) }
+    func repairTextureSelection() { repairSelection(.texture) }
+    func repairSmoothSelection() { repairSelection(.smooth) }
 
-    private func repairSelection(texture: Bool) {
+    private func repairSelection(_ mode: RepairMode) {
         guard let layer = activeLayer, hasSelection, !isFloating else {
             selectionMessage = "Select a small gap on the artwork first."
             return
@@ -1674,7 +1675,7 @@ final class DrawEngine: ObservableObject {
         selectionMessage = nil
         isSelectingSubject = true
         selectionTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let region = RepairRegion.enclosing(mask, width: w, height: h, texture: texture)
+            let region = RepairRegion.enclosing(mask, width: w, height: h, mode: mode)
             var result: [UInt8]?
             if let region, !Task.isCancelled {
                 let source: [UInt8]? = await MainActor.run { [weak self] in
@@ -1687,9 +1688,11 @@ final class DrawEngine: ObservableObject {
                 }
                 if let source, !Task.isCancelled {
                     let local = region.croppedMask(mask, stride: w)
-                    result = texture
-                        ? TextureRepair.patch(source, mask: local, width: region.width, height: region.height)
-                        : InkRepair.patch(source, mask: local, width: region.width, height: region.height)
+                    switch mode {
+                    case .texture: result = TextureRepair.patch(source, mask: local, width: region.width, height: region.height)
+                    case .ink: result = InkRepair.patch(source, mask: local, width: region.width, height: region.height)
+                    case .smooth: result = SmoothRepair.patch(source, mask: local, width: region.width, height: region.height)
+                    }
                 }
             }
             let patch = result
@@ -1700,9 +1703,11 @@ final class DrawEngine: ObservableObject {
                 guard self.revision == expected, self.activeLayer?.id == layerID,
                       self.hasSelection, !self.isFloating, self.selectionBytes() == mask else { return }
                 guard let region, let patch else {
-                    self.selectionMessage = texture
-                        ? "Select a smaller gap with unselected, opaque texture nearby."
-                        : "Choose a gap up to 128 px across with artwork on both sides."
+                    switch mode {
+                    case .texture: self.selectionMessage = "Select a smaller gap with unselected, opaque texture nearby."
+                    case .ink: self.selectionMessage = "Choose a gap up to 128 px across with artwork on both sides."
+                    case .smooth: self.selectionMessage = "Select up to 128 × 128 px surrounded by opaque paint on this layer."
+                    }
                     return
                 }
                 guard let output = Self.makeTexture(self.device, w, h, .rgba8Unorm) else {
@@ -1713,7 +1718,7 @@ final class DrawEngine: ObservableObject {
                 output.replace(region: MTLRegionMake2D(region.x, region.y, region.width, region.height),
                                mipmapLevel: 0, withBytes: patch, bytesPerRow: region.width * 4)
                 self.record(UndoState(layer: nil, selection: mask, structure: self.layers, activeIndex: self.activeIndex))
-                self.insertLayer(output, name: texture ? "Texture repair" : "Ink repair", at: nil)
+                self.insertLayer(output, name: mode.rawValue, at: nil)
                 self.clearSelection()
             }
         }

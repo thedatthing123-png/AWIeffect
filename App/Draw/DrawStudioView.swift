@@ -670,6 +670,7 @@ struct DrawStudioView: View {
     @State private var filter = DrawFilter()
     @State private var filterControl = 0
     @State private var showRefine = false
+    @State private var showRepairHelp = false
     @State private var playTimer: Timer?
 
     init(engine: DrawEngine, onDone: @escaping (DrawingOutput) -> Void, onCancel: @escaping () -> Void,
@@ -1136,8 +1137,17 @@ struct DrawStudioView: View {
                 chip("Separate Pieces", "square.stack.3d.up") { engine.separateSelectedPieces() }
                     .accessibilityHint("Move disconnected parts to aligned layers. Unselected pixels stay on this layer.")
                 chip("Repair Ink", "bandage") { engine.repairInkSelection() }
+                    .accessibilityHint("Join broken outlines on a new layer")
                 chip("Repair Texture", "square.grid.3x3.fill") { engine.repairTextureSelection() }
                     .accessibilityHint("Fill a small selection from nearby patterns on a new layer")
+                chip("Smooth Repair", "drop.halffull") { engine.repairSmoothSelection() }
+                    .accessibilityHint("Blend surrounding colors across a small gap on a new layer")
+                chip("Repair Help", "questionmark.circle") { showRepairHelp = true }
+                    .alert("Choose a repair", isPresented: $showRepairHelp) {
+                        Button("OK", role: .cancel) {}
+                    } message: {
+                        Text("Use Ink for broken outlines and Texture for repeating patterns. Smooth blends colors across gentle shading and can blur fine details. Select up to 128 × 128 px surrounded by opaque paint for Smooth. Each repair adds an editable layer above the original.")
+                    }
             }
             chip("To New Layer", "square.on.square") { engine.liftSelectionToLayer() }
             chip("Cut", "scissors") { engine.cutSelection() }

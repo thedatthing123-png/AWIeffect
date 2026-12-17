@@ -1,9 +1,15 @@
+enum RepairMode: String, Sendable {
+    case ink = "Ink repair"
+    case texture = "Texture repair"
+    case smooth = "Smooth repair"
+}
+
 /// Bound CPU work to the damaged region plus the largest donor footprint.
 /// The only full-canvas CPU buffer a small repair needs is the selection.
 struct RepairRegion: Equatable {
     let x, y, width, height: Int
 
-    static func enclosing(_ mask: [UInt8], width w: Int, height h: Int, texture: Bool) -> Self? {
+    static func enclosing(_ mask: [UInt8], width w: Int, height h: Int, mode: RepairMode) -> Self? {
         guard w > 1, h > 1, max(w, h) <= 8192, w*h <= 12_000_000, w*h == mask.count else { return nil }
         var left = w, right = -1, top = h, bottom = -1
         for y in 0..<h {
@@ -19,7 +25,15 @@ struct RepairRegion: Equatable {
             top = min(top, y)
             bottom = y
         }
-        guard right >= left, !texture || (right-left < 1024 && bottom-top < 1024) else { return nil }
+        guard right >= left else { return nil }
+        if mode == .smooth {
+            // Reject oversized or open contours before reading any paint.
+            guard left > 0, top > 0, right < w-1, bottom < h-1,
+                  right-left < 128, bottom-top < 128 else { return nil }
+            return Self(x: left-1, y: top-1, width: right-left+3, height: bottom-top+3)
+        }
+        let texture = mode == .texture
+        guard !texture || (right-left < 1024 && bottom-top < 1024) else { return nil }
         // Texture propagates offsets up to 144px with 4px neighborhoods.
         // Ink searches for line tips just beyond the edges of the mask.
         let margin = texture ? 150 : 40

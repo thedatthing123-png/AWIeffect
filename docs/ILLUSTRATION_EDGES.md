@@ -276,3 +276,44 @@ Run `python -B scripts/check_illustration_clicks.py MODEL_DIR MANIFEST_DIRECTORY
 | Learned ranking | .6131 | .7301 | .7893 |
 
 Neither policy lost more than .10 intersection-over-union on a single correction in these 207 examples. One image per policy ended below its initial score. The learned ranker improved the second correction average but regressed after the first click. The DAVIS losses remain unresolved. Keep this candidate offline. Neither result tests body-part boundaries, tracking, or iOS Vision. The design considers [local mask refinement in FocalClick](https://openaccess.thecvf.com/content/CVPR2022/html/Chen_FocalClick_Towards_Practical_Interactive_Image_Segmentation_CVPR_2022_paper.html) and uses its own candidate filters.
+
+## Keeping the last visible part
+
+Run `python -B scripts/check_cutout_recovery.py --remote` with Swift, Pillow, NumPy, OpenCV and remotezip. A local [DAVIS 2017 480p ZIP](https://davischallenge.org/davis2017/code.html) can replace `--remote`. Scale the largest frame-zero label of each of 12 clips to 6, 12, 24 and 48 pixels. Center each silhouette in a 64 × 64 image with uniform color. Simulate one Smart Cut at the center at radii 2, 5, 9 and 14. The intentionally oversized brushes stress the safeguard.
+
+Across 192 edits, the previous brush removed every pixel with at least 50% coverage in 78 cases. Cutout Studio rejected all 78 and kept the other 114 byte-identical. Repeating the edits with Invert produced the same displayed coverage. Turning Smart Edges off permits deliberate erasure. The guard protects the last visible part of a frame as measured before choke and feather. It cannot decide which of several parts the user wants to keep. It does not evaluate Vision or motion tracking.
+
+Auto Box rejects a frame without a foreground pixel at 50% coverage. A miss leaves the previous saved matte alone. Frame Actions can copy an adjacent saved matte in either direction. Reset to Automatic applies to that source frame only. Check reverse playback, occlusion and undo with physical-device footage.
+
+## Comparing prompt choices on real photographs
+
+Run `python -B scripts/check_photo_prompts.py MODEL_DIR` with the checksum-verified [EfficientSAM-Ti split exports](https://huggingface.co/spaces/yunyangx/EfficientSAM/tree/main) and the ONNX dependencies above. The fixed first-click ranker came from `train_prompt_ranker.py` and `reference/prompt-ranking.json`. The 27 public low-resolution training pairs from [Rhemann et al., CVPR 2009](https://static.alphamatting.com/datasets.html) were held out of this ranker's DAVIS fit. These photographs previously informed the independent Soft Detail test. Use the data for personal experiments under the source terms. No training was done on these images.
+
+Threshold the reference alpha at 128 for the silhouette. Simulate an interior tap at the deepest foreground pixel and, for the box conditions, add a rectangle with 5% padding. The editor then taps up to twice in the largest remaining error. Only prompt placement and scoring access the reference. All three rows use the same local add/subtract rule. The unranked first tap alone scored .1906 mean intersection over union.
+
+| Prompt policy | Initial IoU | One correction | Two corrections | Final below .50 |
+| --- | ---: | ---: | ---: | ---: |
+| Ranked tap | .6085 | .7357 | .7503 | 7 |
+| Box and tap initially | .9455 | .9521 | .9529 | 0 |
+| Also repeat the box on corrections | .9455 | .9519 | .9529 | 0 |
+
+No individual correction lost over .10 IoU. The box provides extra information. Repeating it gave negligible benefit. These results use precise simulated prompts on photographs with one labeled foreground. They do not establish comparable performance with freehand boxes, individual limbs or moving subjects. The app's Auto Box uses Vision instance labels and overlap. It does not run this ONNX model. A separate on-device encoder and prompt decoder would need conversion, numerical parity checks, installation and cancellation, memory and latency checks, and direct comparison with Vision before adoption.
+
+## Smooth Repair
+
+Select a gap up to 128 × 128 pixels surrounded by opaque paint on the active Art Studio layer. Choose Smooth Repair for gentle shading, Repair Ink for outlines, or Repair Texture for repeating motifs. Each creates an editable layer. Undo restores the previous layer and selection. Smooth solves a discrete Laplace equation with a separate starting color for each connected gap. Only the one-pixel unselected rim supplies paint. The solver checks cancellation on each sweep and stops after convergence or 320 sweeps. Selection alpha controls the output, including the feathered edge.
+
+Run `python -B scripts/check_photo_repair.py` for the same 27 photographs and append `--davis` for frame 12 of every other clip in the 23-clip refinement group. These 12 frames differ from the earlier frame-four repair test, though the clips have appeared in prior experiments. Hide a square at the deepest foreground pixel, the foreground contour nearest the center, and the deepest background pixel within a valid crop. Evaluate the actual Swift patches against the withheld RGB bytes. The script also reports independent Jacobi interpolation and OpenCV Telea comparisons. No photo, video, runtime or model file is bundled.
+
+| Images and gap | Ink error | Texture error | Smooth error | Smooth wins vs Ink | Ink → Smooth gradient error |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Photos, 9 px | 6.66 | 7.92 | 6.42 | 59/81 | 5.71 → 4.54 |
+| Photos, 21 px | 9.74 | 10.14 | 9.11 | 56/81 | 6.32 → 4.49 |
+| Photos, 33 px | 12.03 | 11.40 | 10.63 | 61/81 | 6.72 → 4.42 |
+| Video, 9 px | 13.48 | 16.40 | 12.90 | 25/36 | 10.85 → 8.20 |
+| Video, 21 px | 16.06 | 16.98 | 16.09 | 21/36 | 11.01 → 7.60 |
+| Video, 33 px | 20.91 | 20.27 | 19.76 | 26/36 | 11.91 → 7.30 |
+
+Error is mean absolute RGB byte difference. Gradient error measures horizontal and vertical first differences including the seam. Smoothing can erase genuine detail. The 21-pixel video mean favored Ink slightly and Telea gave lower RGB error on the video set. Keep Smooth optional. The tests do not demonstrate semantic reconstruction or temporal consistency.
+
+Run `python -B scripts/check_repair_windows.py` for the 64 Ink and Texture comparisons plus seven smooth gradient sizes. Maximum channel error was two byte levels at 128 pixels. Replacing all selected paint with transparency left the output unchanged. A transparent rim was rejected. Run `python -B scripts/check_ink_repair.py` normally, with `--alternate` and with `--offsets`. Suppressing a fading outline only when both ends have paper beyond them reduced extra ink from 3,359 to 3,320, 4,554 to 4,453 and 4,193 to 4,116 pixels respectively. Misses stayed at 6,259, 6,204 and 6,296. The 9-pixel round paired subset improved from 569 to 525 extra ink pixels with 122 misses.

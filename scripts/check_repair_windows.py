@@ -1,7 +1,7 @@
 """Compare cropped and full-image repairs at boundaries and in the interior. Run from repo root."""
 from pathlib import Path
 import subprocess
-s='\n'.join(Path('App/Draw/'+p+'.swift').read_text(encoding='utf8') for p in ('InkRepair','TextureRepair','RepairRegion')).replace('Task.isCancelled','false')
+s='\n'.join(Path('App/Draw/'+p+'.swift').read_text(encoding='utf8') for p in ('InkRepair','TextureRepair','SmoothRepair','RepairRegion')).replace('Task.isCancelled','false')
 s+=r"""
 func verify(_ x:Int,_ y:Int,_ texture:Bool,_ gap:Int) {
  let w=611,h=483
@@ -17,7 +17,7 @@ func verify(_ x:Int,_ y:Int,_ texture:Bool,_ gap:Int) {
    if d<=gap*gap { sel[u]=(d==gap*gap ? 126 : 255) }
   }
  }
- guard let r=RepairRegion.enclosing(sel,width:w,height:h,texture:texture) else {fatalError()}
+ guard let r=RepairRegion.enclosing(sel,width:w,height:h,mode:texture ? .texture : .ink) else {fatalError()}
  var b=[UInt8]()
  for j in r.y..<(r.y+r.height) {
   let k=4*(j*w+r.x)
@@ -46,5 +46,31 @@ for texture in [false,true] {
  }
 }
 print(count,"windowed versus original repair comparisons passed")
+for side in [1,3,9,21,33,64,128] {
+    let w = side+2
+    var source = [UInt8](repeating: 255, count: w*w*4)
+    var mask = [UInt8](repeating: 0, count: w*w)
+    for i in mask.indices {
+        let x = i%w, y = i/w
+        source[4*i] = UInt8(x)
+        source[4*i+1] = UInt8(y)
+        if x>0 && x<w-1 && y>0 && y<w-1 { mask[i] = x == 1 ? 97 : 255 }
+    }
+    let output = SmoothRepair.patch(source, mask: mask, width: w, height: w)!
+    var maxError = 0
+    for i in mask.indices {
+        precondition(output[4*i+3] == mask[i])
+        for c in 0..<3 {
+            let expected = (Int(source[4*i+c])*Int(mask[i])+127)/255
+            maxError = max(maxError, abs(Int(output[4*i+c])-expected))
+        }
+        if mask[i] > 0 { for c in 0..<4 { source[4*i+c] = 0 } }
+    }
+    precondition(SmoothRepair.patch(source, mask: mask, width: w, height: w) == output)
+    source[7] = 254
+    precondition(SmoothRepair.patch(source, mask: mask, width: w, height: w) == nil)
+    precondition(maxError <= 2)
+    print("Smooth gradient side", side, "max channel error", maxError)
+}
 """
 subprocess.run(['swift','-O','-'],input=s.encode('utf8'),check=True)
