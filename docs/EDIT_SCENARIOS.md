@@ -15,3 +15,10 @@ The suite writes editable AWI packages and selected PNG, JPG or MP4 exports to `
 | long-edit | Signal Archive spans 180 s with two imported compositions, a masked and rigged restored illustration, live type and a WAV tail. Relink nested media, undo, redo, reverse-seek marks, cancel a late export and verify the retry's audio onset. | Check a continuous multi-minute movie, real missing AE footage, moving cutouts, background/resume and memory pressure. |
 
 **Sources and limits.** The logo, interface and graphics build on the repository's Orbit and Night Rail studies. The other fixtures use locally drawn artwork, generated tones and native layers. Signal Archive uses the existing `2_gaussian_animated.aep` and `am_shakes.xml` test inputs. The AE solid-only study receives a synthetic missing insert. The XML media placeholders are relinked to generated stills. The portrait uses a hand-authored vector matte and the existing restoration filter. Movie exports cover selected windows. These checks leave full-duration exports, source-application comparisons, human visual approval and physical-device performance open.
+
+
+## Continuous export check
+
+[LongMixTests in the December 17 render group](https://github.com/thedatthing123-png/AWIeffect/actions/runs/50008770776/job/154162287072) passed alongside 17 other render checks. A separate 180-second composition uses a moving title, twelve 15-second intervals of stereo audio and twelve single-frame white cues. At 320 × 180 and 30 fps the simulator encoded an MP4 in 42.3 seconds. The reader checked all 5,400 presentation timestamps within 2 ms and tested five picture samples per frame. It recovered 180 beats and all twelve flashes, each within one frame of its matching beat. The test deletes the source and movie when it returns.
+
+This covers sustained timing and repeated audio boundaries. Signal Archive above is a different, denser project. Its selected windows, real device performance and full-resolution timing should be reported separately.

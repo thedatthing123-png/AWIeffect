@@ -343,3 +343,11 @@ A checked implementation means its controls and rendering path exist. Treat pend
 2. Then evaluate part selection, background removal, video propagation and redraw together. Keep the [rejected edge correction](PART_EDGES.md) out of production. Retain clean masks and undo history. Stop or roll back any model change that degrades finished edges. Report actual held-out results.
 3. Keep AEP and XML development parked at the existing checkpoint until separately requested. Their saved tests continue as regression checks. No percentage of completion is inferred from the number of routed effects or test cases.
 4. Require an integrated final check before release. The editor and segmentation test inventories must partition the full suite exactly. Preserve the no-interim-IPA decision, simulator target and device measurement caveats.
+
+
+### December 17 · native editor verification
+
+- [x] Implement 100 separately editable native additions. Use **New 100** in the effects browser. Search by control or effect name, check the example on the selected layer and adjust the parameters. The last two families are [inverse warps](WARP_BENCH.md) and [print processes](PRINT_BENCH.md). Review of the complete 108-scene motion set, including eight earlier effects, remains separate from registration.
+- [x] Verify the [continuous three-minute export](EDIT_SCENARIOS.md#continuous-export-check). All 18 tests in the render group passed, including the 5,400-frame sync check. Keep this result distinct from the performance of a dense full-resolution project.
+- [x] Reconcile all 24 validation selections before and after reducing the full matrix from seven Mac jobs to five. At `0c3a787`, the 1,328 editor checks and 71 segmentation checks cover all 1,399 selectors with no overlap. These are inventory counts. A full release run now requires a pass for every assigned test.
+- [ ] Recheck the fixes for trimmed audio, letter outline persistence and effect control artwork. Review the live overlay installation, UI, all motion examples and full editor test results. Keep the importer parked and the release package off until the rest of the editor and model work is verified.
