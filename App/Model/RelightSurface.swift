@@ -26,6 +26,13 @@ struct RelightMedia: Codable, Equatable {
     var name: String
     var isVideo: Bool
     var estimatedDepth: Bool? = nil
+    /// Existing passes can outlive a slow-motion bake of their source.
+    var sourceTimeScale: Double? = nil
+
+    func time(for sourceTime: Double) -> Double {
+        guard isVideo, let scale = sourceTimeScale, scale.isFinite, scale > 0 else { return sourceTime }
+        return sourceTime * scale
+    }
 
     var usesEstimatedDepth: Bool { estimatedDepth ?? (name == "Estimated Depth") }
 }

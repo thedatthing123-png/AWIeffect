@@ -6,6 +6,10 @@ import VideoToolbox
 /// optical-flow frame interpolation (VideoToolbox, iOS 26), so a 4x slowed clip plays at full smoothness.
 /// The result is a new video file; the layer switches to it at normal speed.
 enum SlowMotion {
+    enum Method: String {
+        case optical = "Optical Flow", blend = "Blend", hold = "Hold"
+    }
+
     enum Failure: LocalizedError {
         case unsupported, reader, writer(String), cancelled
         var errorDescription: String? {
@@ -55,17 +59,86 @@ enum SlowMotion {
         return Double(delta) >= threshold * 255 * Double(a.count)
     }
 
+    /// Detect repeated cels independently of scene cuts. Even one strong sample
+    /// (a moving pupil, a particle or a subtitle) vetoes the near-still shortcut.
+    static func isStill(_ a: [Int], _ b: [Int], tolerance: Double) -> Bool {
+        guard tolerance.isFinite, tolerance > 0, !a.isEmpty, a.count == b.count else { return false }
+        let limit = min(0.02, tolerance) * 255
+        let peak = max(3, limit * 4)
+        var total = 0
+        for i in a.indices {
+            let difference = abs(a[i] - b[i])
+            guard Double(difference) <= peak else { return false }
+            total += difference
+        }
+        return Double(total) <= limit * Double(a.count)
+    }
+
     static func retimed(_ pts: CMTime, factor: Int) -> CMTime {
         CMTimeMultiply(pts, multiplier: Int32(factor))
     }
 
+    /// Stretch the composition clock once. Only a new optical-flow movie changes
+    /// the source clock, so existing per-frame edits need the inverse conversion.
+    static func stretched(_ original: Layer, factor: Int, method: Method, bakedFile: String? = nil) -> Layer? {
+        guard (2...8).contains(factor), !original.isLocked,
+              case .video(_, let width, let height, let audio) = original.content else { return nil }
+        let scale = Double(factor)
+        var layer = original
+        var visit = AnimationTraversal(operation: .scaleTime(original.inPoint, scale))
+        layer.traverseAnimations(&visit)
+        layer.outPoint = original.inPoint + (original.outPoint - original.inPoint) * scale
+        if var markers = original.layerMarkers {
+            for index in markers.indices { markers[index].time *= scale }
+            layer.layerMarkers = markers
+        }
+        layer.audioFX?.fadeIn *= scale
+        layer.audioFX?.fadeOut *= scale
+        guard method == .optical else {
+            layer.speed /= scale
+            layer.usesFrameBlending = method == .blend
+            return layer
+        }
+        guard let bakedFile, !bakedFile.isEmpty else { return nil }
+        layer.content = .video(fileName: bakedFile, pixelWidth: width, pixelHeight: height, hasAudio: audio)
+        layer.sourceStart *= scale
+        if var remap = layer.timeRemap {
+            remap.staticValue *= scale
+            for index in remap.keyframes.indices { remap.keyframes[index].value *= scale }
+            layer.timeRemap = remap
+        }
+        if var surface = layer.relight {
+            for pass in RelightPass.allCases {
+                guard var media = surface.maps[pass], media.isVideo else { continue }
+                media.sourceTimeScale = (media.sourceTimeScale ?? 1) / scale
+                surface.maps[pass] = media
+            }
+            layer.relight = surface
+        }
+        if var cutout = layer.cutout {
+            if cutout.bakeRate != nil || cutout.bakeID != nil {
+                cutout.bakeRate = (cutout.bakeRate ?? 30) / scale
+            }
+            var strokes = cutout.strokes
+            for index in strokes.indices where strokes[index].time != nil {
+                strokes[index].time? *= scale
+                strokes[index].span *= scale
+            }
+            cutout.strokes = strokes
+            layer.cutout = cutout
+        }
+        return layer
+    }
+
     /// Renders `url` slowed down `factor` times (2, 4, 8). Returns the new file.
-    static func render(url: URL, factor: Int, cutThreshold: Double? = 0.25, progress: @escaping (Double) -> Void) async throws -> URL {
+    static func render(url: URL, factor: Int, cutThreshold: Double? = 0.25, stillTolerance: Double = 0,
+                       progress: @escaping (Double) -> Void) async throws -> URL {
         #if targetEnvironment(simulator)
         throw Failure.unsupported
         #else
         guard #available(iOS 26.0, *) else { throw Failure.unsupported }
-        return try await Interpolator.render(url: url, factor: min(8, max(2, factor)), cutThreshold: cutThreshold, progress: progress)
+        return try await Interpolator.render(url: url, factor: min(8, max(2, factor)), cutThreshold: cutThreshold,
+                                             stillTolerance: stillTolerance, progress: progress)
         #endif
     }
 }
@@ -73,7 +146,9 @@ enum SlowMotion {
 #if !targetEnvironment(simulator)
 @available(iOS 26.0, *)
 private enum Interpolator {
-    static func render(url: URL, factor: Int, cutThreshold: Double? = 0.25, progress: @escaping (Double) -> Void) async throws -> URL {
+    static func render(url: URL, factor: Int, cutThreshold: Double?, stillTolerance: Double,
+                       progress: @escaping (Double) -> Void) async throws -> URL {
+        try Task.checkCancellation()
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw SlowMotion.Failure.reader }
         let natural = try await track.load(.naturalSize)
@@ -81,6 +156,9 @@ private enum Interpolator {
         let total = try await asset.load(.duration)
         guard total.isNumeric, total > .zero else { throw SlowMotion.Failure.reader }
         let duration = total.seconds
+        guard (1...16384).contains(natural.width), (1...16384).contains(natural.height) else {
+            throw SlowMotion.Failure.unsupported
+        }
         let w = Int(natural.width), h = Int(natural.height)
 
         guard VTFrameRateConversionConfiguration.isSupported,
@@ -100,16 +178,16 @@ private enum Interpolator {
         guard reader.canAdd(out) else { throw SlowMotion.Failure.reader }
         reader.add(out)
         guard reader.startReading() else { throw SlowMotion.Failure.reader }
+        defer { if reader.status == .reading { reader.cancelReading() } }
 
         var pool: CVPixelBufferPool?
         CVPixelBufferPoolCreate(nil, nil, config.destinationPixelBufferAttributes as CFDictionary, &pool)
         guard let pool else { throw SlowMotion.Failure.writer("buffer pool") }
 
-        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("slowmo-\(factor)x-\(UUID().uuidString.prefix(6)).mov")
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("slowmo-\(factor)x-\(UUID().uuidString).mov")
         let writer = try AVAssetWriter(outputURL: dest, fileType: .mov)
         var delivered = false
         defer {
-            if reader.status == .reading { reader.cancelReading() }
             if writer.status == .writing { writer.cancelWriting() }
             if !delivered { try? FileManager.default.removeItem(at: dest) }
         }
@@ -148,23 +226,29 @@ private enum Interpolator {
             guard let pb = CMSampleBufferGetImageBuffer(sample) else { throw SlowMotion.Failure.reader }
             let pts = CMSampleBufferGetPresentationTimeStamp(sample)
             guard pts.isNumeric, pts >= .zero, previous.map({ $0.pts < pts }) ?? true else { throw SlowMotion.Failure.reader }
-            let signature = cutThreshold == nil ? [] : SlowMotion.signature(pb)
+            let signature = cutThreshold == nil && stillTolerance <= 0 ? [] : SlowMotion.signature(pb)
             if let prev = previous {
                 let cut = cutThreshold.map { SlowMotion.isCut(lastSignature, signature, threshold: $0) } ?? false
+                let hold = cut || SlowMotion.isStill(lastSignature, signature, tolerance: stillTolerance)
                 var dests: [VTFrameProcessorFrame] = []
                 let span = CMTimeSubtract(pts, prev.pts)
                 let start = SlowMotion.retimed(prev.pts, factor: factor)
-                for ph in phases where !cut {
+                for ph in phases where !hold {
+                    try Task.checkCancellation()
                     var b: CVPixelBuffer?
                     CVPixelBufferPoolCreatePixelBuffer(nil, pool, &b)
                     let t = CMTimeAdd(prev.pts, CMTimeMultiplyByFloat64(CMTimeConvertScale(span, timescale: 90_000, method: .roundHalfAwayFromZero), multiplier: Float64(ph)))
-                    if let b, let f = VTFrameProcessorFrame(buffer: b, presentationTimeStamp: t) { dests.append(f) }
+                    guard let b, let f = VTFrameProcessorFrame(buffer: b, presentationTimeStamp: t) else {
+                        throw SlowMotion.Failure.writer("Cannot allocate an intermediate frame. Try a smaller factor.")
+                    }
+                    dests.append(f)
                 }
-                if dests.count == phases.count,
-                   let a = VTFrameProcessorFrame(buffer: prev.pb, presentationTimeStamp: prev.pts),
-                   let n = VTFrameProcessorFrame(buffer: pb, presentationTimeStamp: pts),
-                   let params = VTFrameRateConversionParameters(sourceFrame: a, nextFrame: n, opticalFlow: nil, interpolationPhase: phases,
-                                                                submissionMode: discontinuity ? .random : .sequential, destinationFrames: dests) {
+                if !hold {
+                    guard let a = VTFrameProcessorFrame(buffer: prev.pb, presentationTimeStamp: prev.pts),
+                          let n = VTFrameProcessorFrame(buffer: pb, presentationTimeStamp: pts),
+                          let params = VTFrameRateConversionParameters(sourceFrame: a, nextFrame: n, opticalFlow: nil, interpolationPhase: phases,
+                                                                       submissionMode: discontinuity ? .random : .sequential, destinationFrames: dests)
+                    else { throw SlowMotion.Failure.unsupported }
                     try await processor.process(parameters: params)
                     discontinuity = false
                 } else {
@@ -172,7 +256,7 @@ private enum Interpolator {
                 }
                 for i in phases.indices {
                     let time = CMTimeAdd(start, CMTimeMultiply(span, multiplier: Int32(i + 1)))
-                    try await append(discontinuity ? prev.pb : dests[i].buffer, at: time)
+                    try await append(hold ? prev.pb : dests[i].buffer, at: time)
                 }
             }
             lastSignature = signature
@@ -239,13 +323,25 @@ private enum Interpolator {
 
 extension EditorState {
     /// Replaces the selected video layer's clip with a smooth slow-motion render (same in point, `factor` x longer).
-    func applySmoothSlowMo(factor: Int, cutThreshold: Double? = 0.25, progress: @escaping (Double) -> Void) async throws {
-        guard let l = selectedLayer, case .video(let file, let pw, let ph, let audio) = l.content else { return }
+    func applySmoothSlowMo(factor: Int, method: SlowMotion.Method = .optical, cutThreshold: Double? = 0.25,
+                           stillTolerance: Double = 0, progress: @escaping (Double) -> Void) async throws {
+        try Task.checkCancellation()
+        guard let l = selectedLayer, !l.isLocked, case .video(let file, _, _, _) = l.content,
+              (2...8).contains(factor) else { throw SlowMotion.Failure.cancelled }
+        if method != .optical {
+            guard let i = selectedIndex, let updated = SlowMotion.stretched(l, factor: factor, method: method) else {
+                throw SlowMotion.Failure.cancelled
+            }
+            mutate("Slow Motion \(factor)× · \(method.rawValue)") { $0.layers[i] = updated }
+            progress(1)
+            return
+        }
         let rootID = rootProject.id, scopeID = project.id
         let src = mediaURL(file)
-        let out = try await SlowMotion.render(url: src, factor: factor, cutThreshold: cutThreshold, progress: progress)
+        let out = try await SlowMotion.render(url: src, factor: factor, cutThreshold: cutThreshold,
+                                              stillTolerance: stillTolerance, progress: progress)
         defer { try? FileManager.default.removeItem(at: out) }
-        guard rootProject.id == rootID, project.id == scopeID,
+        guard rootProject.id == rootID, project.id == scopeID, selectedLayerID == l.id,
               project.layers.first(where: { $0.id == l.id }) == l else { throw SlowMotion.Failure.cancelled }
         try Task.checkCancellation()
         let destination = store.mediaFolder(for: rootID)
@@ -255,24 +351,12 @@ extension EditorState {
             try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
             try FileManager.default.moveItem(at: out, to: fileURL)
         }.value
-        guard !Task.isCancelled, rootProject.id == rootID, project.id == scopeID,
-              let i = project.layers.firstIndex(where: { $0.id == l.id }), project.layers[i] == l else {
+        guard !Task.isCancelled, rootProject.id == rootID, project.id == scopeID, selectedLayerID == l.id,
+              let i = project.layers.firstIndex(where: { $0.id == l.id }), project.layers[i] == l,
+              let updated = SlowMotion.stretched(l, factor: factor, method: .optical, bakedFile: name) else {
             try? FileManager.default.removeItem(at: fileURL)
             throw SlowMotion.Failure.cancelled
         }
-        mutate("Smooth Slow-Mo \(factor)x") { p in
-            let old = p.layers[i]
-            var visit = AnimationTraversal(operation: .scaleTime(old.inPoint, Double(factor)))
-            p.layers[i].traverseAnimations(&visit)
-            if var remap = p.layers[i].timeRemap {
-                remap.staticValue *= Double(factor)
-                for key in remap.keyframes.indices { remap.keyframes[key].value *= Double(factor) }
-                p.layers[i].timeRemap = remap
-            }
-            p.layers[i].content = .video(fileName: name, pixelWidth: pw, pixelHeight: ph, hasAudio: audio)
-            p.layers[i].sourceStart = old.sourceStart * Double(factor)
-            p.layers[i].speed = old.speed
-            p.layers[i].outPoint = old.inPoint + (old.outPoint - old.inPoint) * Double(factor)
-        }
+        mutate("Smooth Slow-Mo \(factor)x") { $0.layers[i] = updated }
     }
 }

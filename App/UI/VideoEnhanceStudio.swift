@@ -102,12 +102,12 @@ struct VideoEnhanceStudio: View {
                 Spacer()
                 Text(String(format: "%.2f s", seconds)).monospacedDigit()
             }
-            Slider(value: $seconds, in: 0...max(0.001, clip.duration - 0.1))
-                .onChange(of: seconds) { _, _ in if job == nil { invalidate() } }
+            Slider(value: $seconds, in: 0...max(0.001, clip.duration))
+                .onChange(of: seconds) { _, _ in if job == nil { invalidate(keepDelivery: true) } }
                 .accessibilityLabel("Preview time")
             Picker("Output size", selection: $settings.doubleSize) {
-                Text("Original").tag(false)
-                if clip.canDouble { Text("2×").tag(true) }
+                Text("Keep Resolution").tag(false)
+                if clip.canDouble { Text("Upscale 2×").tag(true) }
             }.pickerStyle(.segmented)
             if clip.hardware && clip.canDouble && !settings.doubleSize {
                 Toggle("Reconstruct at 2× then downsample", isOn: $settings.reconstruct)
@@ -127,9 +127,13 @@ struct VideoEnhanceStudio: View {
                     .font(.caption).foregroundStyle(Theme.textDim)
             }
             row("Spatial denoise", $settings.noise)
-            row("Fine detail", $settings.detail)
+            row("Compression cleanup", $settings.compression)
+            row("Sharpen", $settings.detail)
             row("Local contrast", $settings.texture)
             row("Halo protection", $settings.protection)
+            row("Original mix", $settings.originalMix)
+            Text("Restore some of the source texture after cleanup. At 100% you see the original frame at the chosen output size.")
+                .font(.caption).foregroundStyle(Theme.textDim)
             HStack {
                 Text("Reduce detail if outlines shimmer.").font(.caption).foregroundStyle(Theme.textDim)
                 Spacer()
@@ -172,14 +176,16 @@ struct VideoEnhanceStudio: View {
         }
     }
 
-    private func invalidate() {
+    private func invalidate(keepDelivery: Bool = false) {
         player?.pause()
         player = nil
         if let motionSample { try? FileManager.default.removeItem(at: motionSample) }
         motionSample = nil
         pair = nil
-        if let result { try? FileManager.default.removeItem(at: result) }
-        result = nil
+        if !keepDelivery {
+            if let result { try? FileManager.default.removeItem(at: result) }
+            result = nil
+        }
     }
 
     private func load(_ copy: @escaping @Sendable () async throws -> URL) {

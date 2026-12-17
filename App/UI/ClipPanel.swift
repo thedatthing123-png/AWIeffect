@@ -174,6 +174,8 @@ struct ClipPanel: View {
     @State private var slowMoMessage: String?
     @State private var guardCuts = true
     @State private var cutPercent = 25.0
+    @State private var stillPercent = 0.35
+    @State private var slowMethod = SlowMotion.Method.optical
     @State private var renderTask: Task<Void, Never>?
     @State private var renderID: UUID?
     @State private var twixtorFactor = 4.0
@@ -202,6 +204,8 @@ struct ClipPanel: View {
                 }.scrollDisabled(state.remapDragging).accessibilityIdentifier("clip-settings-scroll")
             }
         }
+        .onDisappear { renderTask?.cancel() }
+        .onChange(of: state.selectedLayerID) { _, _ in renderTask?.cancel(); slowMoMessage = nil }
     }
 
     // MARK: Sections
@@ -252,26 +256,39 @@ struct ClipPanel: View {
                 ProgressView(value: pr).tint(Theme.accent)
                 Button("Cancel") { renderTask?.cancel() }.buttonStyle(.bordered)
             }
-            Text("Rendering smooth frames… \(Int(pr * 100))%").font(.caption).foregroundStyle(Theme.textDim)
+            Text("Rendering… \(Int(pr * 100))%").font(.caption).foregroundStyle(Theme.textDim)
         } else {
+            TSSegmented(options: [(SlowMotion.Method.optical, "Optical Flow"), (.blend, "Blend"), (.hold, "Hold")],
+                        selection: slowMethod, label: "Slow Motion Method") { slowMethod = $0; slowMoMessage = nil }
             row("Slower by", value: twixtorFactor, range: 2...8, step: 1, unit: "×", undo: false) { twixtorFactor = $0.rounded() }
-            Toggle("Protect scene cuts", isOn: $guardCuts).tint(Theme.accent)
-            if guardCuts {
-                row("Cut threshold", value: cutPercent, range: 5...80, step: 1, unit: "%", undo: false) { cutPercent = $0.rounded() }
-                Text("Lower values hold more abrupt changes. Raise it if fast pans freeze.")
+            if slowMethod == .optical {
+                Toggle("Protect scene cuts", isOn: $guardCuts).tint(Theme.accent)
+                if guardCuts {
+                    row("Cut threshold", value: cutPercent, range: 5...80, step: 1, unit: "%", undo: false) { cutPercent = $0.rounded() }
+                    Text("Lower values hold more abrupt changes. Raise it if fast pans freeze.")
+                        .font(.caption).foregroundStyle(Theme.textDim)
+                }
+                row("Still limit", value: stillPercent, range: 0...2, step: 0.05, unit: "%", undo: false) { stillPercent = $0 }
+                Text("Hold nearly identical frames to reduce warping in still drawings. Lower this for subtle motion or set it to zero to disable.")
+                    .font(.caption).foregroundStyle(Theme.textDim)
+            } else {
+                Text(slowMethod == .blend ? "Mix adjacent source frames. Fast motion can leave a double image." :
+                        "Repeat source frames to keep hard cuts and stepped animation crisp.")
                     .font(.caption).foregroundStyle(Theme.textDim)
             }
             Button { smoothSlowMo(Int(twixtorFactor.rounded())) } label: {
-                Label("Render \(Int(twixtorFactor.rounded()))× In-Between Frames", systemImage: "wand.and.stars").frame(maxWidth: .infinity, minHeight: 44)
+                Label(slowMethod == .optical ? "Render \(Int(twixtorFactor.rounded()))× In-Between Frames" :
+                        "Apply \(Int(twixtorFactor.rounded()))× \(slowMethod.rawValue)", systemImage: "wand.and.stars")
+                    .frame(maxWidth: .infinity, minHeight: 44)
             }
-            .buttonStyle(.bordered).foregroundStyle(Theme.text)
+            .buttonStyle(.bordered).foregroundStyle(Theme.text).disabled(l.isLocked)
         }
         if let m = slowMoMessage { Text(m).font(.caption).foregroundStyle(Theme.textDim) }
         Toggle("Frame Blending", isOn: Binding(get: { l.usesFrameBlending }, set: { b in state.mutate("Frame Blending") { p in
             if let i = state.selectedIndex { p.layers[i].usesFrameBlending = b }
         } }))
-        .tint(Theme.accent).foregroundStyle(Theme.text).frame(minHeight: 44)
-        Text("Twixtor estimates new in-between frames. Frame Blending only cross-fades neighbouring frames (cheaper, can ghost).")
+        .tint(Theme.accent).foregroundStyle(Theme.text).frame(minHeight: 44).disabled(l.isLocked || renderTask != nil)
+        Text("Optical Flow creates a new movie on supported devices. Blend and Hold retime the original clip and set Frame Blending on or off.")
             .font(.caption).foregroundStyle(Theme.textDim)
     }
 
@@ -360,8 +377,9 @@ struct ClipPanel: View {
     }
 
     private func smoothSlowMo(_ factor: Int) {
-        guard let original = state.selectedLayer else { return }
-        let rootID = state.rootProject.id, scopeID = state.project.id
+        guard renderTask == nil, let original = state.selectedLayer, !original.isLocked else { return }
+        let method = slowMethod
+        let tolerance = stillPercent / 100
         state.pause()
         slowMoProgress = 0; slowMoMessage = nil
         let threshold = guardCuts ? cutPercent / 100 : nil
@@ -371,29 +389,20 @@ struct ClipPanel: View {
             defer { renderID = nil; slowMoProgress = nil; renderTask = nil }
             do {
                 guard !Task.isCancelled, original == state.selectedLayer else { throw CancellationError() }
-                try await state.applySmoothSlowMo(factor: factor, cutThreshold: threshold) { p in
+                try await state.applySmoothSlowMo(factor: factor, method: method, cutThreshold: threshold, stillTolerance: tolerance) { p in
                     Task { @MainActor in if renderID == job { slowMoProgress = p } }
                 }
                 AudioPreview.shared.invalidate()
-                slowMoMessage = "Done: the clip is now \(factor)x slower with smooth in-between frames."
+                slowMoMessage = "Applied \(factor)× slow motion with \(method.rawValue)."
             } catch is CancellationError {
                 slowMoMessage = "Render cancelled."
             } catch SlowMotion.Failure.unsupported {
                 guard !Task.isCancelled else { slowMoMessage = "Render cancelled."; return }
-                guard state.rootProject.id == rootID, state.project.id == scopeID, state.selectedLayer == original else {
-                    slowMoMessage = "Cancelled: the editing context changed."; slowMoProgress = nil; return
-                }
-                state.coalescedEdit("Frame Blending") { l in
-                    l.usesFrameBlending = true
-                    var visit = AnimationTraversal(operation: .scaleTime(l.inPoint, Double(factor)))
-                    l.traverseAnimations(&visit)
-                    l.speed = l.speed / Double(factor)
-                    l.outPoint = l.inPoint + (l.outPoint - l.inPoint) * Double(factor)
-                }
-                AudioPreview.shared.invalidate()
-                slowMoMessage = "Motion interpolation is unavailable here. Used frame blending instead."
+                slowMoMessage = "Optical Flow is unavailable for this clip or device. Choose Blend or Hold to retime the original."
             } catch {
-                slowMoMessage = error.localizedDescription
+                if state.selectedLayerID == original.id {
+                    slowMoMessage = Task.isCancelled ? "Render cancelled." : error.localizedDescription
+                }
             }
             slowMoProgress = nil
         }

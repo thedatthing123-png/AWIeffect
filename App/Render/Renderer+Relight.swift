@@ -61,7 +61,7 @@ extension Renderer {
             var channel = Hasher()
             channel.combine(layerID)
             channel.combine(pass)
-            return VideoSources.shared.texture(url: url, time: sourceTime, device: device, channel: channel.finalize())
+            return VideoSources.shared.texture(url: url, time: media.time(for: sourceTime), device: device, channel: channel.finalize())
         }
         return imageTexture(url: url)
     }

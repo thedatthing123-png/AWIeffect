@@ -1,0 +1,178 @@
+import AVFoundation
+import CoreImage
+import XCTest
+@testable import AWIeffect
+
+final class VideoEnhanceRetimingTests: XCTestCase {
+    func testRepeatedCelGuardRejectsSmallMovingFeaturesAndCuts() {
+        let a = [Int](repeating: 85, count: 576)
+        var b = a
+        for index in stride(from: 0, to: b.count, by: 2) { b[index] += 1 }
+        XCTAssertTrue(SlowMotion.isStill(a, b, tolerance: 0.0035))
+        XCTAssertFalse(SlowMotion.isStill(a, b, tolerance: 0.001))
+        XCTAssertFalse(SlowMotion.isStill(a, a, tolerance: 0))
+        XCTAssertFalse(SlowMotion.isStill([], [], tolerance: 0.01))
+        b[55] = 150
+        XCTAssertFalse(SlowMotion.isStill(a, b, tolerance: 0.02))
+        XCTAssertFalse(SlowMotion.isCut(a, b, threshold: 0.25))
+        XCTAssertTrue(SlowMotion.isCut(a, a.map { $0 + 100 }, threshold: 0.25))
+    }
+
+    private func source() -> Project {
+        var project = Project.new(name: "Timing", width: 200, height: 200, fps: 30, duration: 30)
+        var layer = project.makeLayer(name: "Plate", content: .video(fileName: "source.mov", pixelWidth: 200,
+            pixelHeight: 200, hasAudio: true), size: Vec2(200, 200))
+        layer.inPoint = 1
+        layer.outPoint = 3
+        layer.sourceStart = 4
+        layer.speed = -1
+        layer.layerMarkers = [TimelineMarker(time: 0.5)]
+        var fade = LayerAudioFX()
+        fade.fadeIn = 0.1
+        fade.fadeOut = 0.2
+        layer.audioFX = fade
+        var remap = Animated(4.0)
+        remap.keyframes = [Keyframe(time: 1, value: 4), Keyframe(time: 2, value: 3, interpolation: .hold),
+                           Keyframe(time: 2.5, value: 3), Keyframe(time: 3, value: 2)]
+        layer.timeRemap = remap
+        var surface = RelightSurface()
+        surface.maps[.normal] = RelightMedia(file: "normals.mov", name: "Normals", isVideo: true)
+        surface.maps[.depth] = RelightMedia(file: "depth.mov", name: "Estimated Depth", isVideo: true)
+        surface.maps[.alpha] = RelightMedia(file: "alpha.png", name: "Alpha", isVideo: false)
+        layer.relight = surface
+        var cutout = CutoutSettings()
+        cutout.bakeID = "matte"
+        cutout.bakeRate = 24
+        cutout.strokes = [CutoutStroke(points: [.zero], radius: 0.1, subtract: false, time: 3, span: 0.2)]
+        layer.cutout = cutout
+        project.layers = [layer]
+        return project
+    }
+
+    func testBakedReverseAndHeldFramesKeepRelightAndCorrectionsOnReopen() throws {
+        var project = source()
+        let original = project.layers[0]
+        project.layers[0] = try XCTUnwrap(SlowMotion.stretched(original, factor: 4, method: .optical, bakedFile: "baked.mov"))
+        let reopened = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(project))
+        let layer = reopened.layers[0]
+        XCTAssertEqual(layer.mediaFile, "baked.mov")
+        XCTAssertEqual(layer.outPoint, 9)
+        XCTAssertEqual(layer.sourceStart, 16)
+        XCTAssertEqual(layer.layerMarkers?.first?.time, 2)
+        XCTAssertEqual(layer.audioFX?.fadeOut, 0.8)
+        XCTAssertEqual(layer.cutout?.strokes.first?.time, 12)
+        XCTAssertEqual(layer.cutout?.strokes.first?.span, 0.8)
+        XCTAssertNil(layer.relight?.maps[.alpha]?.sourceTimeScale)
+        for time in [1.0, 1.5, 2.0, 2.25, 2.6, 2.95] {
+            let source = original.sourceTime(at: time)
+            let baked = layer.sourceTime(at: 1 + (time - 1) * 4)
+            XCTAssertEqual(baked, source * 4, accuracy: 0.00001)
+            for pass in [RelightPass.normal, .depth] {
+                let map = try XCTUnwrap(layer.relight?.maps[pass])
+                XCTAssertEqual(map.time(for: baked), source, accuracy: 0.00001)
+            }
+            XCTAssertEqual(MatteTiming.index(baked, fps: try XCTUnwrap(layer.cutout?.bakeRate)),
+                           MatteTiming.index(source, fps: 24))
+        }
+    }
+
+    @MainActor func testExplicitBlendAndHoldKeepOriginalMediaAndUndoInOneStep() async throws {
+        let project = source()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let editor = EditorState(project: project, store: ProjectStore(root: root))
+        editor.selectedLayerID = project.layers[0].id
+        for mode in [SlowMotion.Method.blend, .hold] {
+            try await editor.applySmoothSlowMo(factor: 3, method: mode) { _ in }
+            let layer = try XCTUnwrap(editor.selectedLayer)
+            XCTAssertEqual(layer.usesFrameBlending, mode == .blend)
+            XCTAssertEqual(layer.mediaFile, "source.mov")
+            XCTAssertEqual(layer.timeRemap?.keyframeTimes, [1, 4, 5.5, 7])
+            XCTAssertEqual(layer.sourceTime(at: 4.5), 3)
+            XCTAssertEqual(layer.relight, project.layers[0].relight)
+            XCTAssertEqual(layer.cutout, project.layers[0].cutout)
+            editor.undo()
+            XCTAssertEqual(editor.selectedLayer, project.layers[0])
+        }
+    }
+
+    func testEnhancePreviewUsesVisibleVariableRateFrameThroughFinalHold() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mov")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 64,
+            AVVideoCompressionPropertiesKey: [AVVideoAllowFrameReorderingKey: false]])
+        let adapter = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: 64, kCVPixelBufferHeightKey as String: 64])
+        writer.add(input)
+        guard writer.startWriting() else { throw VideoEnhancer.Failure.encode }
+        defer { if writer.status == .writing { writer.cancelWriting() } }
+        writer.startSession(atSourceTime: .zero)
+        let pool = try XCTUnwrap(adapter.pixelBufferPool)
+        let context = CIContext()
+        let rect = CGRect(x: 0, y: 0, width: 64, height: 64)
+        for tick in [0, 12, 30] {
+            let deadline = ProcessInfo.processInfo.systemUptime + 8
+            while !input.isReadyForMoreMediaData {
+                guard writer.status == .writing, ProcessInfo.processInfo.systemUptime < deadline else { throw VideoEnhancer.Failure.stalled }
+                try await Task.sleep(nanoseconds: 1_000_000)
+            }
+            var pixel: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pixel)
+            let buffer = try XCTUnwrap(pixel)
+            let value: CGFloat = tick == 12 ? 0.95 : 0.05
+            context.render(CIImage(color: CIColor(red: value, green: value, blue: value)).cropped(to: rect), to: buffer)
+            XCTAssertTrue(adapter.append(buffer, withPresentationTime: CMTime(value: Int64(tick), timescale: 100)))
+        }
+        input.markAsFinished()
+        writer.endSession(atSourceTime: CMTime(value: 40, timescale: 100))
+        await writer.finishWriting()
+        XCTAssertEqual(writer.status, .completed)
+        let clip = try await VideoEnhancer.Clip.read(url)
+        for (time, bright) in [(0.08, false), (0.19, true), (0.38, false)] {
+            var settings = EnhanceSettings()
+            settings.temporal = time == 0.08 ? 0 : 0.75
+            let preview = try await VideoEnhancer.run(clip, settings: settings, previewAt: time) { _ in }
+            defer { try? FileManager.default.removeItem(at: preview) }
+            let image = try XCTUnwrap(CIImage(contentsOf: preview))
+            for x in [32, 96] {
+                var pixel = [UInt8](repeating: 0, count: 4)
+                context.render(image, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: x, y: 32, width: 1, height: 1),
+                               format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+                XCTAssertEqual(pixel[0] > 128, bright, "Wrong source frame at \(time) s")
+            }
+        }
+    }
+
+    func testCompressionCleanupReducesSmallStepsButKeepsInkAndSourceMix() throws {
+        let rect = CGRect(x: 0, y: 0, width: 64, height: 24)
+        func field(_ value: CGFloat, start: CGFloat) -> CIImage {
+            CIImage(color: CIColor(red: value, green: value, blue: value))
+                .cropped(to: CGRect(x: start, y: 0, width: 64 - start, height: 24))
+        }
+        let base = field(0.42, start: 16).composited(over: field(0.4, start: 0))
+        let image = field(0.02, start: 40).composited(over: base)
+        let context = CIContext(options: [.workingColorSpace: NSNull()])
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.linearSRGB))
+        func row(_ input: CIImage) -> [Float] {
+            var pixels = [Float](repeating: 0, count: 64 * 24 * 4)
+            context.render(input, toBitmap: &pixels, rowBytes: 64 * 16, bounds: rect, format: .RGBAf, colorSpace: space)
+            return (0..<64).map { pixels[(64 * 12 + $0) * 4] }
+        }
+        var settings = EnhanceSettings()
+        settings.noise = 0
+        settings.detail = 0
+        settings.texture = 0
+        settings.compression = 1
+        let cleaned = row(settings.restore(image))
+        let input = row(image)
+        XCTAssertLessThan(cleaned[16] - cleaned[15], input[16] - input[15])
+        XCTAssertEqual(cleaned[39], input[39], accuracy: 0.002)
+        XCTAssertEqual(cleaned[40], input[40], accuracy: 0.002)
+        settings.originalMix = 1
+        let mixed = row(settings.restore(field(0.8, start: 0), source: image))
+        for x in 0..<64 { XCTAssertEqual(mixed[x], input[x], accuracy: 0.002) }
+    }
+}
