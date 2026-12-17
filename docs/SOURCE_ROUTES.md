@@ -122,3 +122,7 @@ Real XML groups in am_effects.xml use four mask rows and one exclude row. These 
 ## Text selector boundaries
 
 [Adobe’s range selector](https://helpx.adobe.com/after-effects/desktop/animating-text/text-animation/animating-text.html) can store either an absolute index or a percentage. Read the active [property names](https://ae-scripting.docsforadobe.dev/matchnames/layer/textlayer/) together. A 2–4 index range still selects those units when the title grows. The imported square selector’s Smoothness controls how quickly a partially selected letter switches on. Compare fractional boundaries against a source render before claiming exact coverage.
+
+## Follow a source path
+
+Use the [auto-orient project and measured points](https://github.com/forticheprod/py-aep/blob/main/samples/models/layer/auto_orient_probe.json). The layer flag at ldta byte 38 bit zero requests path orientation. For a 2D layer this turns the X axis along the path. For an AE 3D layer the local Z axis follows the XYZ tangent before authored rotations. Check the top left corner of the 100 px plate at 0, 0.25, 0.5, 1 and 1.5 seconds. The independent straight-line calculation differs from those ten observations by under 0.005 px per axis. The simulator test uses reconstructed keys and 0.01 px tolerance. The camera-facing switch is a separate mode.

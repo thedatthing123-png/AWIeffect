@@ -65,7 +65,33 @@ struct CameraState {
     /// two groups compose as (Ox Oy Oz) (Rx Ry Rz), after the aim basis.
     static func layerRotation(_ tr: LayerTransform, at time: Double, roll: Double = 0) -> simd_double4x4 {
         let r = SIMD3(tr.rotationX.value(at: time), tr.rotationY.value(at: time), tr.rotation.value(at: time) + roll)
-        return composedRotation(tr.sourceOrientation, at: time, angles: r)
+        let rotation = composedRotation(tr.sourceOrientation, at: time, angles: r)
+        guard tr.autoOrient, tr.sourcePath3D == true else { return rotation }
+        return sourcePathBasis(tr, at: time) * rotation
+    }
+
+    // Evaluate the tangent from the same spatial and temporal curves used to
+    // position the layer. No frame history, so stills and backward seeks agree.
+    static func sourcePathBasis(_ tr: LayerTransform, at time: Double) -> simd_double4x4 {
+        let xy = tr.position.keyframes, z = tr.positionZ.keyframes
+        let lo = min(xy.first?.time ?? .infinity, z.first?.time ?? .infinity)
+        let hi = max(xy.last?.time ?? -.infinity, z.last?.time ?? -.infinity)
+        guard lo.isFinite, hi.isFinite, hi > lo, time.isFinite else { return matrix_identity_double4x4 }
+        let t = min(hi, max(lo, time))
+        func position(_ at: Double) -> SIMD3<Double> {
+            let v = tr.position.value(at: at)
+            return SIMD3(v.x, v.y, tr.positionZ.value(at: at))
+        }
+        var window = 1.0 / 240
+        for _ in 0..<24 {
+            let tangent = position(min(hi, t + window)) - position(max(lo, t - window))
+            if simd_length_squared(tangent) > 1e-10 {
+                return aimBasis(.zero, target: Vec2(tangent.x, tangent.y), z: tangent.z)
+            }
+            if window >= hi - lo { break }
+            window *= 2
+        }
+        return matrix_identity_double4x4
     }
 
     static func composedRotation(_ source: SourceOrientation?, at time: Double, angles r: SIMD3<Double>) -> simd_double4x4 {

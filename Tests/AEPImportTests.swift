@@ -584,6 +584,40 @@ final class AEPImportTests: XCTestCase {
         XCTAssertTrue(sharpened.allSatisfy { $0.number("creativeSat", 0) == 99 && $0.number("temperature", 0) == 0 })
     }
 
+    func testAEAlongPathProjectionsAtStartBetweenKeysAndAfterStopping() throws {
+        // py-aep samples/models/layer/auto_orient_probe.json, p00. The sampled
+        // AE path has a small subpixel interpolation deviation from a line.
+        var p = Project.new(name: "Path", width: 1920, height: 1080, fps: 24, duration: 2)
+        p.importedFormat = .afterEffects
+        var card = p.makeLayer(name: "Path", content: .solid, size: Vec2(100, 100))
+        card.transform.autoOrient = true
+        card.transform.position.keyframes = [Keyframe(time: 0, value: Vec2(200, 200)),
+                                              Keyframe(time: 1, value: Vec2(800, 500))]
+        let flat = [Vec2(177.6393,132.918), Vec2(327.6406,207.9186), Vec2(477.644,282.9203),
+                    Vec2(777.6393,432.918), Vec2(777.6393,432.918)]
+        let spatial = [Vec2(251.9328,158.266), Vec2(378.6629,220.5647), Vec2(515.5432,287.8531),
+                       Vec2(825.0369,439.9956), Vec2(825.0369,439.9956)]
+        for is3D in [false, true] {
+            card.is3D = is3D
+            if is3D {
+                card.transform.sourcePath3D = true
+                card.transform.positionZ.keyframes = [Keyframe(time: 0, value: 0), Keyframe(time: 1, value: -400)]
+            }
+            p.layers = [card]
+            let project = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+            for (i, time) in [0.0,0.25,0.5,1,1.5].enumerated().reversed() {
+                let frame = Renderer.resolveParenting(project, time: time)
+                let lens = Renderer.activeCamera(frame, time: time)
+                let m = is3D ? Renderer.layerHomography(frame.layers[0], camera: lens, time: time, renderScale: 1)
+                             : Renderer.layerMatrix(frame.layers[0], time: time, renderScale: 1)
+                let point = m * SIMD3<Double>(-50,-50,1)
+                let expected = is3D ? spatial[i] : flat[i]
+                XCTAssertEqual(point.x / point.z, expected.x, accuracy: 0.01)
+                XCTAssertEqual(point.y / point.z, expected.y, accuracy: 0.01)
+            }
+        }
+    }
+
     func testSourceChildrenRespectAnimatedAnchorHoldBeforeAndAfterReload() throws {
         var p = Project.new(name: "Moving pivot", width: 200, height: 200, fps: 24, duration: 2)
         p.importedFormat = .afterEffects

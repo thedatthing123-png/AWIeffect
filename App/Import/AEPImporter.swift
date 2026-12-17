@@ -658,6 +658,10 @@ enum AEPImporter {
         layer.isVisible = visible
         layer.isNull = isNull
         layer.is3D = flags1 & 0x04 != 0 || content == .camera || content == .light
+        if flags1 & 1 != 0 {
+            layer.transform.autoOrient = true
+            if layer.is3D { layer.transform.sourcePath3D = true }
+        }
         if content == .camera {
             let group = tree.first { $0.matchName == "ADBE Camera Options Group" }
             func cameraTrack(_ property: String, fallback: Double) -> Animated<Double> {

@@ -192,6 +192,8 @@ struct LayerTransform: Codable, Equatable {
     /// New AEP parents with a moving pivot keep descendants in layer space.
     /// Older saves already contain baked anchor offsets and omit this flag.
     var sourceChildrenUseOrigin: Bool? = nil
+    /// AE's 3D path orientation aims the local Z axis down the trajectory.
+    var sourcePath3D: Bool? = nil
     // A resolved render snapshot only. Editable projects keep local channels.
     var sourceParentPose: SourceParentPose? = nil
     @StudioPayload var sourceOrientation: SourceOrientation? = nil
@@ -218,7 +220,7 @@ struct LayerTransform: Codable, Equatable {
     var autoOrientStore: Bool? = nil
     var autoOrient: Bool { get { autoOrientStore ?? false } set { autoOrientStore = newValue ? true : nil } }
 
-    private enum CodingKeys: String, CodingKey { case anchor, position, scale, rotation, opacity, positionZ, rotationX, rotationY, sourceOrientation, sourceDepth, sourceChildrenUseOrigin, autoOrientStore, positionFollow, motionPathSource }
+    private enum CodingKeys: String, CodingKey { case anchor, position, scale, rotation, opacity, positionZ, rotationX, rotationY, sourceOrientation, sourceDepth, sourceChildrenUseOrigin, sourcePath3D, autoOrientStore, positionFollow, motionPathSource }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -232,6 +234,7 @@ struct LayerTransform: Codable, Equatable {
         rotationY = try c.decodeIfPresent(Animated<Double>.self, forKey: .rotationY) ?? Animated(0)
         sourceDepth = try c.decodeIfPresent(SourceDepth.self, forKey: .sourceDepth)
         sourceChildrenUseOrigin = try c.decodeIfPresent(Bool.self, forKey: .sourceChildrenUseOrigin)
+        sourcePath3D = try c.decodeIfPresent(Bool.self, forKey: .sourcePath3D)
         sourceOrientation = try c.decodeIfPresent(SourceOrientation.self, forKey: .sourceOrientation)
         autoOrientStore = try c.decodeIfPresent(Bool.self, forKey: .autoOrientStore)
         positionFollow = try c.decodeIfPresent(FollowMotion.self, forKey: .positionFollow)

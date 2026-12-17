@@ -67,6 +67,7 @@ enum AutoOrient {
         guard p.layers.contains(where: { $0.transform.autoOrient }) else { return p }
         var q = p
         for i in q.layers.indices where q.layers[i].transform.autoOrient {
+            if q.layers[i].is3D && q.layers[i].transform.sourcePath3D == true { continue }
             guard let a = angle(q.layers[i].transform.position, at: time) else { continue }
             q.layers[i].transform.rotation = Animated(q.layers[i].transform.rotation.value(at: time) + a)
         }
