@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import ImageIO
 import UniformTypeIdentifiers
 
 /// Image every effect / preset thumbnail renders on. Owner-chosen image (Settings) or a built-in test image.
@@ -20,16 +21,41 @@ enum PreviewImage {
         return builtinURL
     }
 
-    static func setUserImage(_ data: Data) {
-        guard let img = UIImage(data: data) else { return }
-        // Normalize to a square-ish 720px JPEG so thumbnails stay fast.
-        let side: CGFloat = 720
-        let s = side / min(img.size.width, img.size.height)
-        let size = CGSize(width: img.size.width * s, height: img.size.height * s)
-        let out = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
-            img.draw(in: CGRect(x: (side - size.width) / 2, y: (side - size.height) / 2, width: size.width, height: size.height))
+    // Bound the decode before rasterizing, even for a panoramic or 48 MP photo.
+    // Scale one is intentional. 720 points on a 3x display was 9x the pixels.
+    static func squareJPEG(_ data: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) > 0,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              min(width, height) > 0 else { return nil }
+        let ratio = Double(max(width, height)) / Double(min(width, height))
+        let maxDimension = min(max(width, height), Int(ceil(720 * min(4, ratio))))
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxDimension
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let side = min(image.width, image.height)
+        let rect = CGRect(x: (image.width - side) / 2, y: (image.height - side) / 2, width: side, height: side)
+        guard let crop = image.cropping(to: rect) else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let square = CGRect(x: 0, y: 0, width: 720, height: 720)
+        return UIGraphicsImageRenderer(size: square.size, format: format).jpegData(withCompressionQuality: 0.9) { ctx in
+            ctx.cgContext.setFillColor(UIColor.black.cgColor)
+            ctx.cgContext.fill(square)
+            ctx.cgContext.interpolationQuality = .high
+            UIImage(cgImage: crop).draw(in: square)
         }
-        try? out.jpegData(compressionQuality: 0.9)?.write(to: userURL, options: .atomic)
+    }
+
+    static func saveSquare(_ jpeg: Data) throws {
+        try jpeg.write(to: userURL, options: .atomic)
         Renderer.shared?.clearImageCache()
         EffectThumbnails.shared.clear()
     }
@@ -44,7 +70,9 @@ enum PreviewImage {
     /// so blur, glow, color and distortion effects all read clearly.
     private static func generateBuiltin() {
         let side: CGFloat = 720
-        let img = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { ctx in
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let img = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { ctx in
             let cg = ctx.cgContext
             let sky = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
                                  colors: [UIColor(red: 0.16, green: 0.10, blue: 0.35, alpha: 1).cgColor,
@@ -1434,6 +1462,7 @@ struct SettingsSheet: View {
     @State private var tab: Tab = .projects
     @State private var item: PhotosPickerItem?
     @State private var preview: UIImage?
+    @State private var previewError = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -1465,13 +1494,28 @@ struct SettingsSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .onAppear(perform: load)
-        .onChange(of: item) { _, it in
-            guard let it else { return }
-            Task {
-                if let data = try? await it.loadTransferable(type: Data.self) { PreviewImage.setUserImage(data) }
-                await MainActor.run { load() }
+        .task(id: item) {
+            guard let selected = item else { return }
+            do {
+                guard let data = try await selected.loadTransferable(type: Data.self) else { throw CocoaError(.fileReadCorruptFile) }
+                try Task.checkCancellation()
+                let bytes = await Task.detached(priority: .userInitiated) {
+                    autoreleasepool { PreviewImage.squareJPEG(data) }
+                }.value
+                guard selected == item, !Task.isCancelled else { return }
+                guard let bytes else { throw CocoaError(.fileReadCorruptFile) }
+                try PreviewImage.saveSquare(bytes)
+                load()
+                item = nil
+            } catch {
+                guard selected == item, !Task.isCancelled else { return }
+                item = nil
+                previewError = true
             }
         }
+        .alert("Couldn’t save this preview", isPresented: $previewError) {
+            Button("OK") {}
+        } message: { Text("Your previous preview is unchanged. Try a different photo or check available storage.") }
     }
 
     private var appearanceSettings: some View {
@@ -1482,15 +1526,19 @@ struct SettingsSheet: View {
                         .frame(width: 72, height: 72).clipShape(RoundedRectangle(cornerRadius: 10))
                         .background(RoundedRectangle(cornerRadius: 10).fill(Theme.raised))
                     VStack(alignment: .leading, spacing: 8) {
-                        PhotosPicker("Choose Image", selection: $item, matching: .images)
+                        HStack {
+                            PhotosPicker("Choose Image", selection: $item, matching: .images)
+                            if item != nil { ProgressView().controlSize(.small) }
+                        }
                         Button("Use Built-in Test Image", role: .destructive) {
+                            item = nil
                             PreviewImage.resetToBuiltin()
                             load()
                         }
                     }
                 }
             } header: { Text("Effect preview image") } footer: {
-                Text("Every effect, preset and transition thumbnail renders on this image.")
+                Text("Photo-based previews use a centered square crop. Tools that need a title, a matte or two shots can have their own preview.")
             }
             Section("About") {
                 LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")
