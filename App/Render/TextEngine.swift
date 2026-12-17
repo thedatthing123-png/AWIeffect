@@ -933,7 +933,27 @@ extension Renderer {
         TextEngine.glyphStates(text, layout: layout, time: time)
     }
 
-    /// AE Character Offset: letters move through A-Z / a-z, digits through 0-9; other characters stay.
+    /// Resolve glyph changes identically for display and editable outlines.
+    static func displayedGlyph(_ g0: LaidGlyph, _ st: GlyphState, _ chars: [Character], _ frameStep: Int) -> LaidGlyph {
+        var g = g0
+        // Character Offset / scramble: swap in the shifted letter's glyph (same spot, its own size).
+        var shift = Int(max(-1e6, min(1e6, st.charOffset)).rounded())
+        if st.scramble > 0.001, SelectorMath.hash01(g.charIndex, frameStep &* 7919) < st.scramble {
+            shift += 1 + Int(SelectorMath.hash01(g.charIndex &+ 31, frameStep) * 24)
+        }
+        if shift != 0, g.charIndex < chars.count, let shifted = Self.offsetCharacter(chars[g.charIndex], by: shift) {
+            var u = Array(String(shifted).utf16), gl = [CGGlyph](repeating: 0, count: u.count)
+            if CTFontGetGlyphsForCharacters(g.font, &u, &gl, u.count), gl[0] != 0 {
+                var r = CGRect.zero
+                CTFontGetBoundingRectsForGlyphs(g.font, .horizontal, &gl, &r, 1)
+                g.glyph = gl[0]
+                g.halfSize = Vec2(Double(r.width) / 2, Double(r.height) / 2)
+                g.center = Vec2(g.origin.x + Double(r.midX), g.origin.y - Double(r.midY))
+            }
+        }
+        return g
+    }
+
     static func offsetCharacter(_ c: Character, by n: Int) -> Character? {
         guard let v = c.unicodeScalars.first?.value, c.unicodeScalars.count == 1 else { return nil }
         func wrap(_ base: UInt32, _ count: Int) -> Character? {
@@ -1040,22 +1060,7 @@ extension Renderer {
             let st = drawIndex < copies.count ? copies[drawIndex].state : states[gi]
             let a = opacity * st.opacity
             if a <= 0.001 { continue }
-            var g = g0
-            // Character Offset / scramble: swap in the shifted letter's glyph (same spot, its own size).
-            var shift = Int(max(-1e6, min(1e6, st.charOffset)).rounded())
-            if st.scramble > 0.001, SelectorMath.hash01(g.charIndex, frameStep &* 7919) < st.scramble {
-                shift += 1 + Int(SelectorMath.hash01(g.charIndex &+ 31, frameStep) * 24)
-            }
-            if shift != 0, g.charIndex < chars.count, let shifted = Self.offsetCharacter(chars[g.charIndex], by: shift) {
-                var u = Array(String(shifted).utf16), gl = [CGGlyph](repeating: 0, count: u.count)
-                if CTFontGetGlyphsForCharacters(g.font, &u, &gl, u.count), gl[0] != 0 {
-                    var r = CGRect.zero
-                    CTFontGetBoundingRectsForGlyphs(g.font, .horizontal, &gl, &r, 1)
-                    g.glyph = gl[0]
-                    g.halfSize = Vec2(Double(r.width) / 2, Double(r.height) / 2)
-                    g.center = Vec2(g.origin.x + Double(r.midX), g.origin.y - Double(r.midY))
-                }
-            }
+            let g = Self.displayedGlyph(g0, st, chars, frameStep)
             guard let H = TextEngine.placement(g, st, layout: lay, track: pathTrack) else { continue }
             let G = M * H
             let rasterScale = density * max(abs(st.scale.x), abs(st.scale.y), 0.05)

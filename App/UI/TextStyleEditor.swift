@@ -513,6 +513,7 @@ struct TextLayoutTab: View {
                     paragraph(text)
                 case .path: path(text)
                 }
+                LetterOutlineControl(state: state, restore: false)
             }
         }
     }

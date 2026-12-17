@@ -171,7 +171,7 @@ struct LayerMask: Codable, Equatable, Identifiable {
 
 extension Layer {
     var textGuideMask: LayerMask? {
-        guard let text, text.onPath == true else { return nil }
+        guard let text = text ?? outlineText, text.onPath == true else { return nil }
         if let id = text.pathMaskID { return masks.first { $0.id == id } }
         return masks.first
     }

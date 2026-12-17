@@ -141,6 +141,9 @@ struct ShapeContent: Codable, Equatable, Identifiable {
     var visible = true
     var component: ShapeComponent? = nil
     var merge: MergePathsMode? = nil
+    /// Adjacent contours of one glyph share a nonzero fill. Moving them
+    /// apart in the contents stack separates their paint operations.
+    var outlineGroup: UUID? = nil
 }
 
 extension Layer {
@@ -261,12 +264,24 @@ struct ShapeDraw {
 enum ShapeContentsRenderer {
     static func evaluate(_ items: [ShapeContent], time t: Double) -> [ShapeDraw] {
         var out: [ShapeDraw] = []
+        var lastGroup: UUID?
         for item in items where item.visible {
+            defer { lastGroup = item.component == nil ? nil : item.outlineGroup }
             if let c = item.component {
                 let base = c.ops.map { ShapeOpsMath.apply($0, to: c.base(at: t), time: t) } ?? c.base(at: t)
                 let copies = c.ops?.repeater.map { ShapeOpsMath.copies($0, time: t) } ?? [(matrix_identity_double3x3, 1.0)]
                 for (m, o) in copies.reversed() {
-                    out.append(ShapeDraw(paths: [base], style: c, matrix: c.matrix(at: t) * m, opacity: o * c.effectiveOpacity(at: t)))
+                    let matrix = c.matrix(at: t) * m
+                    if let group = item.outlineGroup {
+                        let contour = base.mapped(matrix)
+                        if lastGroup == group, !out.isEmpty {
+                            out[out.count - 1].paths.append(contour)
+                        } else {
+                            out.append(ShapeDraw(paths: [contour], style: c, opacity: o * c.effectiveOpacity(at: t)))
+                        }
+                    } else {
+                        out.append(ShapeDraw(paths: [base], style: c, matrix: matrix, opacity: o * c.effectiveOpacity(at: t)))
+                    }
                 }
             } else if let mode = item.merge, let last = out.last {
                 let groups = out.map { draw in draw.paths.map { $0.mapped(draw.matrix) } }

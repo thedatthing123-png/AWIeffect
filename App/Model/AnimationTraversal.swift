@@ -154,7 +154,13 @@ extension Layer {
     private mutating func traverseText(_ visit: inout AnimationTraversal) {
         // Unwrap the title once. Editing each field through the snapshot
         // wrapper used to copy the whole animator array on each edit.
-        if var title = text {
+        let retained = text == nil && outlineText != nil
+        let followLayer: Bool
+        switch visit.operation {
+        case .shift, .scaleTime, .reverse: followLayer = true
+        default: followLayer = false
+        }
+        if var title = text ?? (followLayer ? outlineText : nil) {
             visit.apply(&title.fill)
             visit.apply(&title.tracking)
             if var axes = title.fontAxes {
@@ -190,7 +196,8 @@ extension Layer {
             // Timeline inventory is read-only. Keep the shared snapshot.
             switch visit.operation {
             case .inspect: break
-            default: text = title
+            default:
+                if retained { outlineText = title } else { text = title }
             }
         }
         if shapeOps != nil {

@@ -11,6 +11,7 @@ struct ShapeContentsSection: View {
     var body: some View {
         if let l = state.selectedLayer, case .shape = l.content {
             VStack(alignment: .leading, spacing: 10) {
+                if l.outlineText != nil { LetterOutlineControl(state: state, restore: true) }
                 HStack {
                     Text("CONTENTS").font(.caption.bold()).foregroundStyle(Theme.textDim)
                     Spacer()

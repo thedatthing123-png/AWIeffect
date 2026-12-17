@@ -351,6 +351,7 @@ struct Layer: Codable, Equatable, Identifiable {
     var effects: [EffectInstance] = []
     /// Text content and animators (text layers only).
     @StudioPayload var text: TextData? = nil
+    @StudioPayload var outlineText: TextData? = nil
     /// AE-style masks (applied before effects).
     var masks: [LayerMask] = []
     /// Bezier path for `.shape(.path)` layers (layer-local px, origin at center).
@@ -472,6 +473,7 @@ struct Layer: Codable, Equatable, Identifiable {
         blendMode = try c.decodeIfPresent(BlendMode.self, forKey: .blendMode) ?? .normal
         effects = try c.decodeIfPresent([EffectInstance].self, forKey: .effects) ?? []
         text = try c.decodeIfPresent(TextData.self, forKey: .text)
+        outlineText = try c.decodeIfPresent(TextData.self, forKey: .outlineText)
         masks = try c.decodeIfPresent([LayerMask].self, forKey: .masks) ?? []
         shapeContents = try c.decodeIfPresent([ShapeContent].self, forKey: .shapeContents)
         path = try c.decodeIfPresent(Animated<BezierPath>.self, forKey: .path)
