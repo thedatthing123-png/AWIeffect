@@ -12,6 +12,18 @@ extension EffectRegistry {
         kaleido6, wobble6, interference6, scanDistort6,
     ]
 
+    // Lazy Metal compilation is paid on the first frame. Keep the two
+    // lens projections independent of the heavier surface and glitch paths.
+    static func distortionPipeline(_ mode: UInt32, antialias aa: Bool) -> String {
+        switch mode {
+        case 0...1: return aa ? "fxDistort6AA28" : "fxDistort6"
+        case 2...6: return aa ? "fxDistort6AA28Surface" : "fxDistort6Surface"
+        case 7...13: return aa ? "fxDistort6AA28Geometry" : "fxDistort6Geometry"
+        case 14...17: return aa ? "fxDistort6AA28Signal" : "fxDistort6Signal"
+        default: return aa ? "fxDistort6AA28Scan" : "fxDistort6Scan"
+        }
+    }
+
     private static func d6(_ ctx: EffectContext, _ mode: UInt32, _ fill: (inout EffectParams) -> Void) -> MTLTexture {
         let out = ctx.temp()
         var p = EffectParams()
@@ -20,9 +32,9 @@ extension EffectRegistry {
         p.d.x = Float(ctx.time)
         if let aa = warpAA28(ctx) {
             p.i.z = aa.grid; p.i.w = aa.edge
-            ctx.gpu.run("fxDistort6AA28", ctx.cb, textures: [ctx.input, out, ctx.input], params: p, grid: out)
+            ctx.gpu.run(distortionPipeline(mode, antialias: true), ctx.cb, textures: [ctx.input, out, ctx.input], params: p, grid: out)
         } else {
-            ctx.gpu.run("fxDistort6", ctx.cb, textures: [ctx.input, out, ctx.input], params: p, grid: out)
+            ctx.gpu.run(distortionPipeline(mode, antialias: false), ctx.cb, textures: [ctx.input, out, ctx.input], params: p, grid: out)
         }
         return out
     }

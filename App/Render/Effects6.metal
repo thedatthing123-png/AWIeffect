@@ -62,6 +62,22 @@ kernel void fxDistort6(texture2d<half, access::sample> src [[texture(0)]],
             o = float4(rr.r, g.g, bb.b, max(g.a, max(rr.a, bb.a)));
             break;
         }
+    }
+    dst.write(half4(o), gid);
+}
+
+kernel void fxDistort6Surface(texture2d<half, access::sample> src [[texture(0)]],
+                       texture2d<half, access::write> dst [[texture(1)]],
+                       texture2d<half, access::sample> aux [[texture(2)]],
+                       constant EffectParams& p [[buffer(0)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    float2 size = float2(dst.get_width(), dst.get_height());
+    float2 c = float2(gid) + 0.5;
+    float4 o = tap6(src, c);
+    float t = p.d.x;
+    float hmin6 = max(min(size.x, size.y) * 0.5, 1.0);
+    switch (p.i.x) {
         case 2: { // glass refraction: a = (strength px, scale px, speed, seed)
             float sc = max(p.a.y, 1.0);
             float3 q = float3(c / sc, t * p.a.z + p.a.w * 1.37);
@@ -127,6 +143,22 @@ kernel void fxDistort6(texture2d<half, access::sample> src [[texture(0)]],
             o = tap6(src, c + float2(nx * 2.0, ny) * p.a.x);
             break;
         }
+    }
+    dst.write(half4(o), gid);
+}
+
+kernel void fxDistort6Geometry(texture2d<half, access::sample> src [[texture(0)]],
+                       texture2d<half, access::write> dst [[texture(1)]],
+                       texture2d<half, access::sample> aux [[texture(2)]],
+                       constant EffectParams& p [[buffer(0)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    float2 size = float2(dst.get_width(), dst.get_height());
+    float2 c = float2(gid) + 0.5;
+    float4 o = tap6(src, c);
+    float t = p.d.x;
+    float hmin6 = max(min(size.x, size.y) * 0.5, 1.0);
+    switch (p.i.x) {
         case 7: { // bulge / pinch: a = (amount -1..1, radius 0-1.5 of half-min, cx, cy)
             float R = max(p.a.y * hmin6, 1.0);
             float2 d = (c - p.a.zw) / R;
@@ -233,6 +265,22 @@ kernel void fxDistort6(texture2d<half, access::sample> src [[texture(0)]],
             o = mix(aSide, bSide, side);
             break;
         }
+    }
+    dst.write(half4(o), gid);
+}
+
+kernel void fxDistort6Signal(texture2d<half, access::sample> src [[texture(0)]],
+                       texture2d<half, access::write> dst [[texture(1)]],
+                       texture2d<half, access::sample> aux [[texture(2)]],
+                       constant EffectParams& p [[buffer(0)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    float2 size = float2(dst.get_width(), dst.get_height());
+    float2 c = float2(gid) + 0.5;
+    float4 o = tap6(src, c);
+    float t = p.d.x;
+    float hmin6 = max(min(size.x, size.y) * 0.5, 1.0);
+    switch (p.i.x) {
         case 14: { // glitch blocks: a = (amount px, block px, probability 0-1, rate fps), c.x = seed, c.y = rgb split px
             float frame = floor(t * p.a.w) + p.c.x * 7.0;
             float bs = max(p.a.y, 2.0);
@@ -302,6 +350,22 @@ kernel void fxDistort6(texture2d<half, access::sample> src [[texture(0)]],
             o = best;
             break;
         }
+    }
+    dst.write(half4(o), gid);
+}
+
+kernel void fxDistort6Scan(texture2d<half, access::sample> src [[texture(0)]],
+                       texture2d<half, access::write> dst [[texture(1)]],
+                       texture2d<half, access::sample> aux [[texture(2)]],
+                       constant EffectParams& p [[buffer(0)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    float2 size = float2(dst.get_width(), dst.get_height());
+    float2 c = float2(gid) + 0.5;
+    float4 o = tap6(src, c);
+    float t = p.d.x;
+    float hmin6 = max(min(size.x, size.y) * 0.5, 1.0);
+    switch (p.i.x) {
         case 18: { // pixel stretch: a = (position 0-1, jitter px, 0, 0), i.y = direction (0 right, 1 left, 2 down, 3 up), c.x = seed
             uint dirm = p.i.y;
             bool horiz = dirm < 2;

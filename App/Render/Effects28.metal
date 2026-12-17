@@ -833,6 +833,29 @@ static float4 distort6at28(texture2d<half, access::sample> src, float2 c, float2
             o = float4(rr.r, g.g, bb.b, max(g.a, max(rr.a, bb.a)));
             break;
         }
+    }
+    return o;
+}
+
+kernel void fxDistort6AA28(texture2d<half, access::sample> src [[texture(0)]],
+                           texture2d<half, access::write> dst [[texture(1)]],
+                           texture2d<half, access::sample> aux [[texture(2)]],
+                           constant EffectParams& p [[buffer(0)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    float2 size = float2(dst.get_width(), dst.get_height());
+    float2 c = float2(gid) + 0.5;
+    int n = clamp(int(p.i.z), 1, 3);
+    float4 acc = float4(0.0);
+    for (int k = 0; k < n * n; k++) acc += distort6at28(src, c + ss28(k, n), size, p, p.i.w);
+    dst.write(half4(acc / float(n * n)), gid);
+}
+
+static float4 distort6at28Surface(texture2d<half, access::sample> src, float2 c, float2 size, constant EffectParams& p, uint em) {
+    float4 o = tapE28(src, em, 1u, c);
+    float t = p.d.x;
+    float hmin6 = max(min(size.x, size.y) * 0.5, 1.0);
+    switch (p.i.x) {
         case 2: { // glass refraction: a = (strength px, scale px, speed, seed)
             float sc = max(p.a.y, 1.0);
             float3 q = float3(c / sc, t * p.a.z + p.a.w * 1.37);
@@ -898,6 +921,29 @@ static float4 distort6at28(texture2d<half, access::sample> src, float2 c, float2
             o = tapE28(src, em, 1u, c + float2(nx * 2.0, ny) * p.a.x);
             break;
         }
+    }
+    return o;
+}
+
+kernel void fxDistort6AA28Surface(texture2d<half, access::sample> src [[texture(0)]],
+                           texture2d<half, access::write> dst [[texture(1)]],
+                           texture2d<half, access::sample> aux [[texture(2)]],
+                           constant EffectParams& p [[buffer(0)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    float2 size = float2(dst.get_width(), dst.get_height());
+    float2 c = float2(gid) + 0.5;
+    int n = clamp(int(p.i.z), 1, 3);
+    float4 acc = float4(0.0);
+    for (int k = 0; k < n * n; k++) acc += distort6at28Surface(src, c + ss28(k, n), size, p, p.i.w);
+    dst.write(half4(acc / float(n * n)), gid);
+}
+
+static float4 distort6at28Geometry(texture2d<half, access::sample> src, float2 c, float2 size, constant EffectParams& p, uint em) {
+    float4 o = tapE28(src, em, 1u, c);
+    float t = p.d.x;
+    float hmin6 = max(min(size.x, size.y) * 0.5, 1.0);
+    switch (p.i.x) {
         case 7: { // bulge / pinch: a = (amount -1..1, radius 0-1.5 of half-min, cx, cy)
             float R = max(p.a.y * hmin6, 1.0);
             float2 d = (c - p.a.zw) / R;
@@ -1004,6 +1050,29 @@ static float4 distort6at28(texture2d<half, access::sample> src, float2 c, float2
             o = mix(aSide, bSide, side);
             break;
         }
+    }
+    return o;
+}
+
+kernel void fxDistort6AA28Geometry(texture2d<half, access::sample> src [[texture(0)]],
+                           texture2d<half, access::write> dst [[texture(1)]],
+                           texture2d<half, access::sample> aux [[texture(2)]],
+                           constant EffectParams& p [[buffer(0)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    float2 size = float2(dst.get_width(), dst.get_height());
+    float2 c = float2(gid) + 0.5;
+    int n = clamp(int(p.i.z), 1, 3);
+    float4 acc = float4(0.0);
+    for (int k = 0; k < n * n; k++) acc += distort6at28Geometry(src, c + ss28(k, n), size, p, p.i.w);
+    dst.write(half4(acc / float(n * n)), gid);
+}
+
+static float4 distort6at28Signal(texture2d<half, access::sample> src, float2 c, float2 size, constant EffectParams& p, uint em) {
+    float4 o = tapE28(src, em, 1u, c);
+    float t = p.d.x;
+    float hmin6 = max(min(size.x, size.y) * 0.5, 1.0);
+    switch (p.i.x) {
         case 14: { // glitch blocks: a = (amount px, block px, probability 0-1, rate fps), c.x = seed, c.y = rgb split px
             float frame = floor(t * p.a.w) + p.c.x * 7.0;
             float bs = max(p.a.y, 2.0);
@@ -1073,6 +1142,29 @@ static float4 distort6at28(texture2d<half, access::sample> src, float2 c, float2
             o = best;
             break;
         }
+    }
+    return o;
+}
+
+kernel void fxDistort6AA28Signal(texture2d<half, access::sample> src [[texture(0)]],
+                           texture2d<half, access::write> dst [[texture(1)]],
+                           texture2d<half, access::sample> aux [[texture(2)]],
+                           constant EffectParams& p [[buffer(0)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    float2 size = float2(dst.get_width(), dst.get_height());
+    float2 c = float2(gid) + 0.5;
+    int n = clamp(int(p.i.z), 1, 3);
+    float4 acc = float4(0.0);
+    for (int k = 0; k < n * n; k++) acc += distort6at28Signal(src, c + ss28(k, n), size, p, p.i.w);
+    dst.write(half4(acc / float(n * n)), gid);
+}
+
+static float4 distort6at28Scan(texture2d<half, access::sample> src, float2 c, float2 size, constant EffectParams& p, uint em) {
+    float4 o = tapE28(src, em, 1u, c);
+    float t = p.d.x;
+    float hmin6 = max(min(size.x, size.y) * 0.5, 1.0);
+    switch (p.i.x) {
         case 18: { // pixel stretch: a = (position 0-1, jitter px, 0, 0), i.y = direction (0 right, 1 left, 2 down, 3 up), c.x = seed
             uint dirm = p.i.y;
             bool horiz = dirm < 2;
@@ -1154,7 +1246,7 @@ static float4 distort6at28(texture2d<half, access::sample> src, float2 c, float2
     return o;
 }
 
-kernel void fxDistort6AA28(texture2d<half, access::sample> src [[texture(0)]],
+kernel void fxDistort6AA28Scan(texture2d<half, access::sample> src [[texture(0)]],
                            texture2d<half, access::write> dst [[texture(1)]],
                            texture2d<half, access::sample> aux [[texture(2)]],
                            constant EffectParams& p [[buffer(0)]],
@@ -1164,6 +1256,6 @@ kernel void fxDistort6AA28(texture2d<half, access::sample> src [[texture(0)]],
     float2 c = float2(gid) + 0.5;
     int n = clamp(int(p.i.z), 1, 3);
     float4 acc = float4(0.0);
-    for (int k = 0; k < n * n; k++) acc += distort6at28(src, c + ss28(k, n), size, p, p.i.w);
+    for (int k = 0; k < n * n; k++) acc += distort6at28Scan(src, c + ss28(k, n), size, p, p.i.w);
     dst.write(half4(acc / float(n * n)), gid);
 }
