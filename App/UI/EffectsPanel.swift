@@ -174,6 +174,27 @@ final class EffectThumbnails {
     /// Preview a complete crossing on the thumbnail's own clock. Never
     /// insert these example keys into the effect applied by the editor.
     static func animateReveal(_ p: inout Project, definition: EffectDefinition) {
+        // Animate one recognizable physical control on the disposable copy.
+        // Match both position and speed where the browser loop wraps.
+        let demo: (String, Double, Double)?
+        switch definition.id {
+        case "awi.diffractionGrating": demo = ("axis", -28, 52)
+        case "awi.catEyeBokeh": demo = ("radius", 0, 26)
+        case "awi.photoelasticStress": demo = ("load", 3, 52)
+        case "awi.mobiusFlow": demo = ("travel", -0.75, 1.1)
+        default: demo = nil
+        }
+        if let (parameter, lo, hi) = demo,
+           let i = p.layers.firstIndex(where: { $0.effects.first?.typeID == definition.id }) {
+            var curve = Animated(lo)
+            for frame in 0...14 {
+                let phase = Double(frame) * Double.pi / 7
+                let sample = lo + (hi - lo) * (0.5 - 0.5 * cos(phase))
+                curve.insertKeyframe(Keyframe(time: 0.1 + Double(frame) / 12, value: sample, interpolation: .linear))
+            }
+            p.layers[i].effects[0].params[parameter] = .number(curve)
+            return
+        }
         if ["awi.projectedLight","awi.volumetricBacklight"].contains(definition.id),
            let i = p.layers.firstIndex(where: { $0.effects.first?.typeID == definition.id }) {
             let backlight = definition.id == "awi.volumetricBacklight"
@@ -197,6 +218,7 @@ final class EffectThumbnails {
     }
 
     static func previewProject(effect: EffectInstance?) -> Project {
+        if let effect, let demo = EffectRegistry.matteProcessPreview(effect) { return demo }
         var p = Project.new(name: "thumb", width: 360, height: 360, fps: 30, duration: 2, background: RGBA(0.05, 0.04, 0.08))
         var l = p.makeLayer(name: "img", content: .image(fileName: "preview", pixelWidth: 720, pixelHeight: 720), size: Vec2(720, 720))
         l.transform.scale = Animated(Vec2(50, 50))

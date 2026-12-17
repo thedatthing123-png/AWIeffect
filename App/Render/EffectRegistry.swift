@@ -289,6 +289,8 @@ final class EffectGPU {
         "fxBacklightScatter", "fxWaterlineReveal", "fxLeafGustReveal", "fxDeskCRTScene", "fxOpticalProcess", "fxIgnitionHeat",
         "fxIgnitionPrint", "fxProjectedLight", "fxImpactGlass", "fxInkPull", "fxFogBank", "fxSourceAE",
         "fxTemporalGrating", "fxTemporalShutter", "fxTemporalStress", "fxTemporalBokeh",
+        "fxCleanPlateKey", "fxShadowExtract", "fxFringeRebuild", "fxMatteRepair",
+        "fxSpatialContourSeed", "fxSpatialContourJump", "fxSpatialContourRetreat", "fxSpatialStandingWave", "fxSpatialMobius",
         "fxSourceCurves", "fxSourceHueRanges", "fxSourceStreak", "fxSourceScatter", "fxSourceSetMatte", "fxSourceScreenKey", "fxSourceTwitch", "fxSourceRampAndBlocks", "fxSourceExtrema", "fxSourceTurbulence", "fxSourceAEGradient", "fxSourceXML",
         "fxContourRedraw", "fxRisingFilaments"
     ]
@@ -460,7 +462,7 @@ enum EffectRegistry {
         gaussianBlur, directionalBlur, radialBlur,
         exposure, brightnessContrast, hueSaturation, tint, levels, invert, fill, vignette,
         glow, rgbSplit, fractalNoise, chromaKey, shake, motionTrail,
-    ] + [letterSpacing] + batch2 + batch3 + batch4 + batch5 + batch6 + batch7 + batch8 + batch9 + batch10 + batch11 + batch12 + batch13 + batch14 + batch15 + batch16 + batch17 + batch18 + batch19 + batch20 + batch21 + batch22 + batch23 + batchR4 + batchAM35 + referenceTransitions + reviewedReferenceEffects + ghostEffects + motionFinishEffects + remadeEffects + elementalEffects + [deskCRT] + opticalProcesses + revealProcesses + [contourRedraw] + temporalOptics
+    ] + [letterSpacing] + batch2 + batch3 + batch4 + batch5 + batch6 + batch7 + batch8 + batch9 + batch10 + batch11 + batch12 + batch13 + batch14 + batch15 + batch16 + batch17 + batch18 + batch19 + batch20 + batch21 + batch22 + batch23 + batchR4 + batchAM35 + referenceTransitions + reviewedReferenceEffects + ghostEffects + motionFinishEffects + remadeEffects + elementalEffects + [deskCRT] + opticalProcesses + revealProcesses + [contourRedraw] + temporalOptics + matteProcesses + spatialTransitions
 
     private static let byID: [String: EffectDefinition] = Dictionary(uniqueKeysWithValues:
         (all + [importedOscillate, importedRandomDisplacement, xmlShake, xmlScale, xmlDisplace]).map { ($0.id, EffectStackR4.wrap($0)) })

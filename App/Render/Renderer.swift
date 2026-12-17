@@ -1674,7 +1674,8 @@ final class Renderer {
                     LandmarkMorph.destination(e, source: layer, project: project, time: time) == nil) { continue }
                 if e.typeID == ImportedEffectRenderers.setMatteID {
                     assignSourceMatte(&context, project: project, time: time, mediaURL: mediaURL)
-                } else if (e.typeID == "awi.projectedLight" || e.typeID == "awi.fogBank" || e.typeID == LandmarkMorph.id),
+                } else if (e.typeID == "awi.projectedLight" || e.typeID == "awi.fogBank" || e.typeID == LandmarkMorph.id ||
+                           e.typeID == "awi.cleanPlateKey" || e.typeID == "awi.shadowExtract"),
                    let id = e.text?["layer"].flatMap(UUID.init(uuidString:)), id != layer.id,
                    let ref = project.layers.first(where: { $0.id == id }) {
                     if let cached = guides[id], cached.width == current.width, cached.height == current.height {
