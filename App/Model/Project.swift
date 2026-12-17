@@ -224,6 +224,10 @@ enum LightType: String, Codable, CaseIterable, Identifiable {
     var title: String { rawValue.capitalized }
 }
 
+enum LightFalloff: String, Codable {
+    case linear, smooth, inverseSquare
+}
+
 struct LightOptions: Codable, Equatable {
     var type: LightType = .spot
     var color = Animated(RGBA(1, 0.96, 0.9))
@@ -231,6 +235,18 @@ struct LightOptions: Codable, Equatable {
     var coneAngle = Animated(70.0)        // degrees (spot)
     var coneFeather = Animated(50.0)      // %
     var falloffRadius = Animated(0.0)     // px, 0 = no falloff
+    // Old projects fade from the source all the way to the radius. For
+    // smooth and inverse-square lights the radius bounds the full-power core.
+    var falloffProfile: LightFalloff? = nil
+    var fadeDistanceTrack: Animated<Double>? = nil
+    var fadeDistance: Animated<Double> {
+        get { fadeDistanceTrack ?? Animated(500.0) }
+        set { fadeDistanceTrack = newValue }
+    }
+    func reachGuide(at time: Double) -> Double {
+        let r = falloffRadius.value(at: time)
+        return r > 0 && falloffProfile == .smooth ? r + max(0, fadeDistance.value(at: time)) : r
+    }
     /// Shadows are off unless turned on (AE).
     var castsShadowsStore: Bool? = nil
     var castsShadows: Bool { get { castsShadowsStore ?? false } set { castsShadowsStore = newValue ? true : nil } }

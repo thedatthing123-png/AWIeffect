@@ -306,6 +306,21 @@ final class RelightStudioTests: XCTestCase {
         XCTAssertGreaterThan(Int(expanded[0]) + Int(expanded[1]) + Int(expanded[2]), 15)
         XCTAssertEqual(outOfReach[3], unlimited[3])
         XCTAssertEqual(try sample(0), unlimited)
+        // The selected pixel is more than 48px from the source but well
+        // inside a 350px core. The shader must keep the two radii distinct.
+        scene.layers[0].light?.falloffProfile = .smooth
+        scene.layers[0].light?.fadeDistance = Animated(5)
+        XCTAssertEqual(try sample(12), outOfReach)
+        XCTAssertEqual(try sample(350), unlimited)
+        scene.layers[0].light?.fadeDistance = Animated(500)
+        let soft = try sample(12)
+        XCTAssertGreaterThan(Int(soft[0]) + Int(soft[1]) + Int(soft[2]), 10)
+        XCTAssertEqual(soft[3], unlimited[3])
+        scene.layers[0].light?.falloffProfile = .inverseSquare
+        XCTAssertEqual(try sample(350), unlimited)
+        let far = try sample(24)
+        XCTAssertLessThan(Int(far[0]) + Int(far[1]) + Int(far[2]), Int(soft[0]) + Int(soft[1]) + Int(soft[2]))
+        XCTAssertEqual(far[3], unlimited[3])
     }
 
     func testRelightMapsSurviveProjectCodingAndClipboardTransfer() throws {

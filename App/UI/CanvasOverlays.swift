@@ -112,7 +112,7 @@ struct AimGizmoOverlay: View {
             let hitScreen = hit.flatMap { project($0.x, $0.y, 0) }
             let source = l.content == .light && type != .ambient ? project(position.x, position.y, lightZ) : nil
             let aims = l.content == .camera || type == .spot || type == .parallel
-            let radius = l.light?.falloffRadius.value(at: t) ?? 0
+            let radius = l.light?.reachGuide(at: t) ?? 0
             let onPlane = physical ? LightReachGeometry.section(radius: radius, lightZ: lightZ, planeZ: receiverZ) : nil
             ZStack {
                 Canvas { ctx, size in

@@ -7,6 +7,7 @@ struct LightGPU {
     float4 dirCone;      // xyz direction the light points (spot/parallel), w cos(cone half-angle)
     float4 color;        // rgb * intensity, w cone feather (0-1)
     float4 falloff;      // x radius (0 = none), y shadow darkness, z edge blur, w distance spread (%)
+    float4 profile;      // x linear / full core with fade / inverse square, y fade length
 };
 
 struct LightPass {
@@ -241,7 +242,17 @@ kernel void applyLights(texture2d<half, access::sample> src [[texture(0)]],
             float3 d = L.posType.xyz - P;
             float dist = max(length(d), 1e-3);
             Ld = dot(d, d) < 1e-6 ? faceNormal : d / dist;
-            if (L.falloff.x > 0.0) atten = clamp(1.0 - dist / L.falloff.x, 0.0, 1.0);
+            const float radius = L.falloff.x;
+            if (radius > 0.0) {
+                if (L.profile.x > 1.5) {
+                    float ratio = radius / max(radius, dist);
+                    atten = ratio * ratio;
+                } else if (L.profile.x > 0.5) {
+                    atten = dist <= radius ? 1.0 : clamp(1.0 - (dist - radius) / max(1e-4, L.profile.y), 0.0, 1.0);
+                } else {
+                    atten = clamp(1.0 - dist / radius, 0.0, 1.0);
+                }
+            }
             if (type == 1u) {
                 float c = dot(-Ld, normalize(L.dirCone.xyz));
                 float inner = mix(L.dirCone.w, 1.0, 1.0 - clamp(L.color.w, 0.0, 1.0));

@@ -107,6 +107,7 @@ extension Layer {
             visit.apply(&light!.coneFeather)
             visit.apply(&light!.shadowSpread)
             visit.apply(&light!.falloffRadius)
+            visit.apply(&light!.fadeDistanceTrack)
         }
         if model3D != nil {
             visit.apply(&model3D!.yaw)

@@ -457,6 +457,34 @@ enum AEPImporter {
         }
     }
 
+    // AE omits some unchanged controls in the property tree. Its spot
+    // defaults are white, 90 degrees and 100% shadow darkness.
+    static func lightOptions(_ type: LightType, group: AEProp?, timebase: Double, start: Double) -> LightOptions {
+        func stream(_ name: String) -> AEValue? {
+            guard case .value(let c)? = group?.find(name)?.kind else { return nil }
+            return readValue(c, timebase: timebase, layerStart: start)
+        }
+        func number(_ name: String, _ fallback: Double) -> Animated<Double> {
+            guard let v = stream(name) else { return Animated(fallback) }
+            return animated(v, fallback: fallback)
+        }
+        var options = LightOptions(type: type, color: Animated(RGBA.white))
+        if let v = stream("ADBE Light Color") { options.color = animated(v, fallback: RGBA.white) }
+        options.intensity = number("ADBE Light Intensity", 100)
+        options.coneAngle = number("ADBE Light Cone Angle", 90)
+        options.coneFeather = number("ADBE Light Cone Feather 2", 50)
+        options.shadowDarkness = number("ADBE Light Shadow Darkness", 100).value(at: start)
+        options.shadowBlur = number("ADBE Light Shadow Diffusion", 0).value(at: start)
+        options.castsShadows = type != .ambient && number("ADBE Casts Shadows", 0).value(at: start) > 0.5
+        let profile = number("ADBE Light Falloff Type", 1).value(at: start)
+        if (type == .spot || type == .point) && (profile == 2 || profile == 3) {
+            options.falloffProfile = profile == 2 ? .smooth : .inverseSquare
+            options.falloffRadius = number("ADBE Light Falloff Start", 500)
+            options.fadeDistanceTrack = number("ADBE Light Falloff Distance", 500)
+        }
+        return options
+    }
+
     private static func importLayer(_ lc: RIFXChunk, comp: Comp, footage: [UInt32: Footage], comps: [UInt32: Comp],
                                     report: inout ImportReport, cache: inout [UInt32: Project], ancestors: Set<UInt32>) -> Layer? {
         guard let ldta = lc.child("ldta") else { return nil }
@@ -512,7 +540,7 @@ enum AEPImporter {
                 return nil
             }
             content = .light
-            report.add(name, "Light", .approximate, "Light type, position and rotation are preserved.")
+            report.add(name, "Light", .approximate, "Editable light, color, intensity, cone and reach. Shadows use initial settings. Aim and shading may differ.")
         case 2:
             content = .camera
             report.add(name, "Camera", .approximate, "Camera position, rotation and lens tracks are editable.")
@@ -588,9 +616,18 @@ enum AEPImporter {
             layer.transform.positionZ = Animated(-zoom.value(at: start))
         }
         if content == .light {
-            var options = LightOptions()
-            options.type = [LightType.parallel, .spot, .point, .ambient][Int(ldta.u8(0x8B))]
-            layer.light = options
+            let type = [LightType.parallel, .spot, .point, .ambient][Int(ldta.u8(0x8B))]
+            layer.light = lightOptions(type, group: tree.first { $0.matchName == "ADBE Light Options Group" },
+                                       timebase: comp.timebase, start: start)
+        } else if layer.is3D, let material = tree.first(where: { $0.matchName == "ADBE Material Options Group" }) {
+            func materialFlag(_ name: String) -> Bool? {
+                guard case .value(let v)? = material.find(name)?.kind else { return nil }
+                let track = readValue(v, timebase: comp.timebase, layerStart: start)
+                return track.staticValue.first.map { $0 > 0.5 }
+            }
+            layer.receivesLightOverride = materialFlag("ADBE Accepts Lights")
+            layer.acceptsShadows = materialFlag("ADBE Accepts Shadows") ?? true
+            layer.castsShadows = materialFlag("ADBE Casts Shadows") ?? false
         }
         layer.fill = Animated(fill)
         let bm = blendMode(ldta.u8(99))

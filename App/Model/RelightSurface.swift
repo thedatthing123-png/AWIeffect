@@ -65,6 +65,7 @@ struct RelightLocalLight: Codable, Equatable, Identifiable {
         visit.apply(&options.color)
         visit.apply(&options.intensity)
         visit.apply(&options.falloffRadius)
+        visit.apply(&options.fadeDistanceTrack)
         visit.apply(&options.coneAngle)
         visit.apply(&options.coneFeather)
         visit.apply(&options.shadowSpread)

@@ -160,7 +160,14 @@ final class ModelRenderer {
         case 2: light.type = .directional
         default: light.type = .ambient
         }
-        if l.falloff.x > 0 { light.attenuationEndDistance = CGFloat(l.falloff.x) }
+        if l.falloff.x > 0 {
+            let radius = CGFloat(l.falloff.x)
+            if l.profile.x > 0.5 {
+                light.attenuationStartDistance = radius
+                light.attenuationEndDistance = l.profile.x > 1.5 ? radius * 32 : radius + max(0.001, CGFloat(l.profile.y))
+                light.attenuationFalloffExponent = l.profile.x > 1.5 ? 2 : 1
+            } else { light.attenuationEndDistance = radius }
+        }
         node.light = light
         let p = worldToCamera * SIMD4(l.posType.x, l.posType.y, l.posType.z, 1)
         let d = worldToCamera * SIMD4(l.dirCone.x, l.dirCone.y, l.dirCone.z, 0)

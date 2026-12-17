@@ -320,7 +320,9 @@ final class Renderer {
         return q
     }
 
-    struct LightGPU { var posType: SIMD4<Float>; var dirCone: SIMD4<Float>; var color: SIMD4<Float>; var falloff: SIMD4<Float> }
+    struct LightGPU { var posType: SIMD4<Float>; var dirCone: SIMD4<Float>; var color: SIMD4<Float>; var falloff: SIMD4<Float>
+        var profile: SIMD4<Float> = .zero
+    }
     struct ShadowCasterGPU { var inv0: SIMD4<Float>; var inv1: SIMD4<Float>; var plane: SIMD4<Float>; var halfSize: SIMD4<Float> }
     struct LightPass {
         var w0: SIMD4<Float>; var w1: SIMD4<Float>; var w2: SIMD4<Float>; var normal: SIMD4<Float>
@@ -339,11 +341,14 @@ final class Renderer {
             let c = o.color.value(at: time), k = o.intensity.value(at: time) / 100
             let type: Float = [LightType.point: 0, .spot: 1, .parallel: 2, .ambient: 3][o.type] ?? 0
             let radius = Float(o.falloffRadius.value(at: time))
+            let fade = Float(o.fadeDistance.value(at: time))
+            let mode: Float = o.falloffProfile == .smooth ? 1 : o.falloffProfile == .inverseSquare ? 2 : 0
             return LightGPU(posType: SIMD4(Float(pos.x), Float(pos.y), Float(t.positionZ.value(at: time)), type),
                             dirCone: SIMD4(Float(dir.x), Float(dir.y), Float(dir.z), Float(cos(o.coneAngle.value(at: time) / 2 * .pi / 180))),
                             color: SIMD4(Float(c.r * k), Float(c.g * k), Float(c.b * k), Float(o.coneFeather.value(at: time) / 100)),
                             falloff: SIMD4(radius.isFinite ? max(0, radius) : 0, o.castsShadows ? Float(o.shadowDarkness / 100) : 0,
-                                           Float(o.shadowBlur), Float(min(100, max(0, o.shadowSpread?.value(at: time) ?? 0)))))
+                                           Float(o.shadowBlur), Float(min(100, max(0, o.shadowSpread?.value(at: time) ?? 0)))),
+                            profile: SIMD4(mode, fade.isFinite ? max(0, fade) : 0, 0, 0))
         }
     }
 

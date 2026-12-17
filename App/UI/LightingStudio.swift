@@ -88,9 +88,13 @@ struct LightingStudio: View {
                 }
                 if radius > 0 {
                     let range = 1...max(6000, ceil(radius))
+                    reachProfile
                     lightRow("Falloff Radius", \.falloffRadius, range, " px")
+                    if light.falloffProfile == .smooth {
+                        lightRow("Fade Distance", \.fadeDistance, 0...max(6000, ceil(light.fadeDistance.value(at: time))), " px")
+                    }
                     HStack(alignment: .center, spacing: 8) {
-                        Label(reachMessage(radius), systemImage: "scope")
+                        Label(reachMessage(light.reachGuide(at: time)), systemImage: "scope")
                             .font(.caption).foregroundStyle(Theme.textDim)
                         Spacer(minLength: 0)
                         Button("Expand Reach") {
@@ -134,6 +138,20 @@ struct LightingStudio: View {
         }
     }
 
+    private var reachProfile: some View {
+        let current = light.falloffProfile ?? .linear
+        return VStack(alignment: .leading, spacing: 6) {
+            TSSegmented(options: [(LightFalloff.linear, "Linear"), (.smooth, "Smooth"), (.inverseSquare, "Inverse ²")],
+                        selection: current, label: "Falloff Profile") { profile in
+                state.mutateLayer { $0.light?.falloffProfile = profile == .linear ? nil : profile }
+            }
+            Text(current == .linear ? "Fades from the light to zero at the radius." :
+                 current == .smooth ? "Full strength inside the radius, then fades over the distance below." :
+                 "Full strength inside the radius. Twice that distance gives one quarter of the light.")
+                .font(.caption).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private var receiverDistances: [Double] {
         let snapshot = state.live.project ?? state.project
         let lightZ = layer.transform.positionZ.value(at: time) + Renderer.chainZ(layer.parentID, in: snapshot, time: time)
@@ -153,6 +171,7 @@ struct LightingStudio: View {
 
     private func reachMessage(_ radius: Double) -> String {
         guard let distance = receiverDistances.min() else { return "No receiving layers at this frame" }
+        if light.falloffProfile == .inverseSquare { return "The dashed ring marks the full-strength area" }
         if radius <= distance { return "Nearest layer anchor is \(Int(min(distance.rounded(.up), 99999))) px away in depth" }
         return "Dashed ring shows reach on the nearest layer’s depth plane"
     }

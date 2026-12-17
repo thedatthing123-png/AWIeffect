@@ -638,6 +638,49 @@ final class AEPImportTests: XCTestCase {
         XCTAssertEqual(twoNode.camera?.pointOfInterestZ?.staticValue, 100)
     }
 
+    func testLightControlsUseSourceDefaultsColorsAndReach() throws {
+        // lightType.aep omits unchanged spot controls that are present in
+        // its exported property list. They must use AE's own defaults.
+        let spot = AEPImporter.lightOptions(.spot, group: nil, timebase: 24, start: 0)
+        XCTAssertEqual(spot.color.staticValue, .white)
+        XCTAssertEqual(spot.coneAngle.staticValue, 90)
+        XCTAssertEqual(spot.shadowDarkness, 100)
+        XCTAssertEqual(spot.falloffRadius.staticValue, 0)
+        func value(_ name: String, _ values: [Double]) -> AEProp {
+            var stream = Data(count: 120)
+            stream[3] = 1
+            if values.count == 4 { stream[0x3B] = 1 }
+            var payload = Data()
+            for value in values {
+                var big = value.bitPattern.bigEndian
+                withUnsafeBytes(of: &big) { payload.append(contentsOf: $0) }
+            }
+            let meta = RIFXChunk(id: "tdb4", listType: nil, data: stream, children: [])
+            let data = RIFXChunk(id: "cdat", listType: nil, data: payload, children: [])
+            return AEProp(matchName: name, kind: .value(RIFXChunk(id: "LIST", listType: "tdbs",
+                                                                 data: Data(), children: [meta, data])))
+        }
+        for mode in [1.0, 2.0, 3.0] {
+            let group = AEProp(matchName: "ADBE Light Options Group", kind: .group([
+                value("ADBE Light Intensity", [135]), value("ADBE Light Color", [255, 204, 51, 0]),
+                value("ADBE Light Cone Angle", [45]), value("ADBE Light Cone Feather 2", [15]),
+                value("ADBE Light Falloff Type", [mode]), value("ADBE Light Falloff Start", [80]),
+                value("ADBE Light Falloff Distance", [125]), value("ADBE Casts Shadows", [1]),
+                value("ADBE Light Shadow Darkness", [63]), value("ADBE Light Shadow Diffusion", [8])
+            ]))
+            let light = AEPImporter.lightOptions(.spot, group: group, timebase: 24, start: 2)
+            XCTAssertEqual(light.intensity.staticValue, 135)
+            XCTAssertEqual(light.color.staticValue, RGBA(0.8, 0.2, 0))
+            XCTAssertEqual(light.coneFeather.staticValue, 15)
+            XCTAssertEqual(light.coneAngle.staticValue, 45)
+            XCTAssertEqual(light.shadowDarkness, 63)
+            XCTAssertEqual(light.shadowBlur, 8)
+            XCTAssertTrue(light.castsShadows)
+            XCTAssertEqual(light.reachGuide(at: 2), mode == 1 ? 0 : mode == 2 ? 205 : 80)
+            XCTAssertEqual(try JSONDecoder().decode(LightOptions.self, from: JSONEncoder().encode(light)), light)
+        }
+    }
+
     func testRejectsNonAEP() {
         XCTAssertThrowsError(try AEPImporter.importData(Data("hello world, not a project".utf8)))
     }

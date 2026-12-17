@@ -151,6 +151,7 @@ extension Layer {
                 v.apply(&l.light!.color); v.apply(&l.light!.intensity); v.apply(&l.light!.coneAngle)
                 v.apply(&l.light!.coneFeather); v.apply(&l.light!.falloffRadius)
                 v.apply(&l.light!.shadowSpread)
+                v.apply(&l.light!.fadeDistanceTrack)
             }
         }
         if model3D != nil {
