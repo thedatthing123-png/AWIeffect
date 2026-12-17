@@ -13,6 +13,21 @@ struct EnhanceSettings: Equatable {
     var compression = 0.0
     var originalMix = 0.0
 
+    var originalOnly: Bool { originalMix >= 1 }
+    var needsSuperResolution: Bool { !originalOnly && (doubleSize || reconstruct) }
+
+    /// Core Image works in linear light. A moving line at sRGB 10 → 46
+    /// differs by just 0.024 there, below the noise floor of both masks.
+    /// Veto visible shadow changes as well as changes in bright linear
+    /// highlights. Only the decision uses the tone curve, never the blend.
+    private func protectedDifference(_ a: CIImage, _ b: CIImage) -> CIImage {
+        let linear = a.applyingFilter("CIDifferenceBlendMode", parameters: [kCIInputBackgroundImageKey: b])
+        let display = a.applyingFilter("CILinearToSRGBToneCurve")
+            .applyingFilter("CIDifferenceBlendMode", parameters: [
+                kCIInputBackgroundImageKey: b.applyingFilter("CILinearToSRGBToneCurve")])
+        return linear.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: display])
+    }
+
     /// Blend only where the strongest channel difference is small. Keep the
     /// mask in the working color space and preserve the source frame bounds.
     private func lowChangeMask(_ delta: CIImage, amount: CGFloat, onset: CGFloat, cutoff: CGFloat) -> CIImage {
@@ -30,14 +45,13 @@ struct EnhanceSettings: Equatable {
     }
 
     /// Only borrow from the last unfiltered frame. The mask rejects changed
-    /// color channels and expands motion boundaries by one pixel.
+    /// color channels and expands motion boundaries by one source pixel.
     func stabilize(_ current: CIImage, previous: CIImage?) -> CIImage {
         guard temporal > 0, let previous, previous.extent == current.extent else { return current }
         let amount = CGFloat(min(1, temporal)) * 0.5
-        // Stop borrowing above 8% channel change, including at motion boundaries.
-        let delta = current.applyingFilter("CIDifferenceBlendMode", parameters: [kCIInputBackgroundImageKey: previous])
+        let delta = protectedDifference(current, previous)
             .clampedToExtent()
-            .applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: 1.0])
+            .applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: doubleSize ? 2.0 : 1.0])
         let mask = lowChangeMask(delta, amount: amount, onset: 0.03, cutoff: 0.08).cropped(to: current.extent)
         return previous.applyingFilter("CIBlendWithMask", parameters: [
             kCIInputBackgroundImageKey: current, kCIInputMaskImageKey: mask])
@@ -45,6 +59,7 @@ struct EnhanceSettings: Equatable {
 
     func restore(_ image: CIImage, source: CIImage? = nil) -> CIImage {
         let rect = image.extent
+        if originalOnly, (source ?? image).extent == rect { return source ?? image }
         var result = image.clampedToExtent()
         if compression > 0 {
             // Low-amplitude block boundaries and ringing get a short smoothing
@@ -52,7 +67,7 @@ struct EnhanceSettings: Equatable {
             let radius = doubleSize ? 4.0 : 2.0
             let low = result.applyingFilter("CIMorphologyMinimum", parameters: [kCIInputRadiusKey: radius])
             let high = result.applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: radius])
-            let delta = high.applyingFilter("CIDifferenceBlendMode", parameters: [kCIInputBackgroundImageKey: low])
+            let delta = protectedDifference(high, low)
             let mask = lowChangeMask(delta, amount: CGFloat(min(1, compression)), onset: 0.035, cutoff: 0.12)
             let smooth = result.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: radius * 0.65])
             result = smooth.applyingFilter("CIBlendWithMask", parameters: [
@@ -189,8 +204,10 @@ enum VideoEnhancer {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.source }
         let reader = try AVAssetReader(asset: asset)
         var scaler: EnhanceScaler?
+        // At full original mix, use the same before image as the comparison.
+        // No accelerator session, temporal history or filters are needed.
         #if !targetEnvironment(simulator)
-        if #available(iOS 26.0, *), clip.hardware, clip.canDouble, settings.doubleSize || settings.reconstruct {
+        if #available(iOS 26.0, *), settings.needsSuperResolution, clip.hardware, clip.canDouble {
             scaler = try HardwareScaler(width: clip.width, height: clip.height)
         }
         #endif
@@ -229,6 +246,10 @@ enum VideoEnhancer {
             let original = CIImage(cvPixelBuffer: frame)
             let source = settings.doubleSize ? original.applyingFilter("CILanczosScaleTransform",
                 parameters: [kCIInputScaleKey: 2.0, kCIInputAspectRatioKey: 1.0]) : original
+            if settings.originalOnly {
+                guard source.extent.size == rect.size else { throw Failure.buffer }
+                return (source, source)
+            }
             let scaled: CIImage
             if let scaler {
                 let restored = CIImage(cvPixelBuffer: try await scaler.scale(frame, time: time))
@@ -261,7 +282,7 @@ enum VideoEnhancer {
                     lookahead = next
                     break
                 }
-                if settings.temporal > 0 { previous = sample }
+                if settings.temporal > 0 && !settings.originalOnly { previous = sample }
                 pending = next
             }
             if let previous, let buffer = CMSampleBufferGetImageBuffer(previous) {

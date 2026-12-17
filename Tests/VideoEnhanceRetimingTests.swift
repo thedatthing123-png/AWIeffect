@@ -172,7 +172,63 @@ final class VideoEnhanceRetimingTests: XCTestCase {
         XCTAssertEqual(cleaned[39], input[39], accuracy: 0.002)
         XCTAssertEqual(cleaned[40], input[40], accuracy: 0.002)
         settings.originalMix = 1
+        settings.reconstruct = true
+        XCTAssertFalse(settings.needsSuperResolution)
+        settings.doubleSize = true
+        XCTAssertFalse(settings.needsSuperResolution)
         let mixed = row(settings.restore(field(0.8, start: 0), source: image))
         for x in 0..<64 { XCTAssertEqual(mixed[x], input[x], accuracy: 0.002) }
+        settings.originalMix = 0.75
+        XCTAssertTrue(settings.needsSuperResolution)
+    }
+
+    func testManagedSDRProtectsMovingShadowLinesAndBrightChangesAtBothSizes() throws {
+        // Use the same managed context as a video job. A linear test image
+        // with color management disabled would miss this shadow failure.
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = CIContext(options: [.cacheIntermediates: false])
+        let width = 96, height = 24
+        func plate(previous: Bool) -> CIImage {
+            var pixels = [UInt8]()
+            for _ in 0..<height {
+                for x in 0..<width {
+                    let gray: UInt8 = x >= 64 ? (previous ? 246 : 232) : (previous ? 16 : 10)
+                    // A narrow blue line changes only one channel strongly.
+                    let line = previous ? x == 20 : x == 32
+                    pixels.append(contentsOf: [gray, gray, line ? 46 : gray, 255])
+                }
+            }
+            return CIImage(bitmapData: Data(pixels), bytesPerRow: width * 4,
+                           size: CGSize(width: width, height: height), format: .RGBA8, colorSpace: space)
+        }
+        func row(_ image: CIImage) -> [UInt8] {
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            context.render(image, toBitmap: &pixels, rowBytes: width * 4, bounds: image.extent,
+                           format: .RGBA8, colorSpace: space)
+            return (0..<width).map { pixels[(width * (height / 2) + $0) * 4 + 2] }
+        }
+        let now = plate(previous: false), previous = plate(previous: true)
+        let source = row(now)
+        var settings = EnhanceSettings()
+        settings.temporal = 1
+        settings.detail = 0
+        settings.texture = 0
+        settings.noise = 0
+        settings.compression = 1
+        for doubling in [false, true] {
+            settings.doubleSize = doubling
+            let output = row(settings.stabilize(now, previous: previous))
+            XCTAssertTrue((12...14).contains(Int(output[5])), "A small fluctuation should still be averaged.")
+            for x in [20, 32, 78] {
+                XCTAssertLessThanOrEqual(abs(Int(output[x]) - Int(source[x])), 1, "Changed channel at \(x)")
+            }
+            let guardPixel = doubling ? 22 : 21
+            XCTAssertLessThanOrEqual(abs(Int(output[guardPixel]) - Int(source[guardPixel])), 1)
+            XCTAssertTrue((12...14).contains(Int(output[guardPixel + 1])))
+            let cleaned = row(settings.restore(now))
+            for x in 31...33 {
+                XCTAssertLessThanOrEqual(abs(Int(cleaned[x]) - Int(source[x])), 1, "Dark line smeared at \(x)")
+            }
+        }
     }
 }

@@ -114,7 +114,9 @@ struct VideoEnhanceStudio: View {
                     .font(.subheadline)
             }
             let factor = settings.doubleSize ? 2 : 1
-            let method = settings.doubleSize ? (clip.hardware ? "Apple super resolution" : "Lanczos resize") : (settings.reconstruct ? "Super resolution to original" : "Native resolution")
+            let hardware = clip.hardware && clip.canDouble && settings.needsSuperResolution
+            let method = settings.doubleSize ? (hardware ? "Apple super resolution" : "Lanczos resize")
+                                             : (hardware ? "Super resolution to original" : "Native resolution")
             let portrait = abs(clip.transform.b) > 0.5
             let width = (portrait ? clip.height : clip.width) * factor
             let height = (portrait ? clip.width : clip.height) * factor
