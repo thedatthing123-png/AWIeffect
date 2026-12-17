@@ -1037,6 +1037,10 @@ enum AEPImporter {
             detail = "Approximate black or white background removal. Check the alpha of fine highlights and soft shadows."
         case "Universe_Generators_Gradient_Ra":
             detail = "Approximate two or three color gradient. Stops, falloff and alpha are editable. Non-normal blend modes are stored only."
+        case "CC Jaws":
+            detail = "Approximate split wipe. Tooth shape, spacing and the feathered seam may differ."
+        case "CC Toner":
+            detail = "Approximate luminance mapping. Check source color space and blend against the original."
         case "S_DropShadow":
             detail = "Approximate alpha shadow inside the layer bounds. Separate background and matte inputs, expansion and compositing switches are stored only."
         case "S_Vignette":
@@ -1102,7 +1106,7 @@ enum AEPImporter {
                 let scale: Double
                 switch (e.matchName, idx) {
                 case ("ADBE Drop Shadow", 2): scale = 100.0 / 255.0
-                case ("ADBE Fill", 5): scale = 100
+                case ("ADBE Fill", 5), ("CC Toner", 4), ("CC Jaws", 1), ("CC Jaws", 4): scale = 100
                 default: scale = 1
                 }
                 inst.params[pd.id] = .number(animated(v, fallback: inst.number(pd.id, 0)) { $0.map { $0 * scale } })

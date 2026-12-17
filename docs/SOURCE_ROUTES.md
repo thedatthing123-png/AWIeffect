@@ -8,18 +8,18 @@ Run `python scripts/audit_source_routes.py` at the repository root. Add `--json`
 
 | Files | Route | Instances |
 | --- | --- | ---: |
-| 24 AEP | AE effect or controller implementation | 847 |
+| 24 AEP | AE effect or controller implementation | 850 |
 | | No implementation for an ADBE ID | 1 |
-| | Other unresolved IDs | 88 |
+| | Other unresolved IDs | 85 |
 | 3 XML | Bundled fragment | 346 |
 | | Host or layer control path | 204 |
 | | Custom Black Bars, approximate | 2 |
 
-One project accounts for 917 of the 936 AE entries. The sample cannot predict general compatibility. There are 55 registered AE match names and 47 appear in these files. Count audio and controllers separately from image effects. Third-party entries include Twitch, BCC, Keylight and Deep Glow. Preserve the source data when a renderer is missing.
+One project accounts for 917 of the 936 AE entries. The sample cannot predict general compatibility. There are 57 registered AE match names and 49 appear in these files. Count audio and controllers separately from image effects. Third-party entries include Twitch, BCC, Keylight and Deep Glow. Preserve the source data when a renderer is missing.
 
 ## What the counts cover
 
-The 847 include 33 controls and 32 audio effects. A control contributes its keyed value to another property and has no visible output of its own. AEP records describe an effect and its parameters. They do not normally contain a copy of its renderer. XML can address a shader in the bundled reference catalog or a host operation. Appearance still requires matching coordinates, timing, color and sampling.
+The 850 include 33 controls and 32 audio effects. A control contributes its keyed value to another property and has no visible output of its own. AEP records describe an effect and its parameters. They do not normally contain a copy of its renderer. XML can address a shader in the bundled reference catalog or a host operation. Appearance still requires matching coordinates, timing, color and sampling.
 
 - [Expression controls](https://helpx.adobe.com/after-effects/desktop/work-with-expressions/expression-controls/expression-controls.html) support Slider, Checkbox, Color, Point, 3D Point and Angle. Reference a control by its saved instance name, source ID or stack index. Read the value on this layer or a named controller layer at the current time. Duplicate names resolve to the first supported match. The snapshot precedes expression evaluation. 3D Point exposes the layer-relative point and a separate Z track scaled to the layer height. Verify nondefault depth against a reference export. Layer Control resolves a one-based source slot to a stable project identity and follows changes to layer order. None and deleted links return null. The real fixture contains an unassigned control. Verify populated binary references and chained expressions separately.
 - [Transform and Turbulent Displace](https://helpx.adobe.com/after-effects/desktop/apply-effects-and-animation-presets/list-of-effects/distort-effects.html) use the source fields, including scale linking, anchor, skew axis, sampling, pinning and evolution. The built-in wiggle controller supplies frequency and pixel amplitude. This uses deterministic local noise. Noise, displacement fields, sampling, motion blur and trajectories still need visual comparisons.
@@ -148,3 +148,9 @@ A fresh import now routes 48 more instances from the 140-composition project. Th
 - [Invert](https://borisfx.com/documentation/sapphire/ae/invert/) separates luminance, chroma, tint endpoints and channel switches. [Edge detection](https://borisfx.com/documentation/sapphire/ae/edgedetect/) uses a smoothed Scharr derivative in the selected color space.
 - [Unmult](https://help.maxon.net/uni/en-us/Content/html/unmult.html) removes black or white backing with tolerance. [Gradient Ramp](https://help.maxon.net/uni/en-us/Content/html/gradient-ramp.html) keeps points off the canvas, with a separate alpha for each stop. Only the normal composite is available.
 - Check the source inspector against AEPImportTests.testImportedOpticsKeepSourceControlsAndRealOverRangeKeys. Test a white plate, black plate, alpha ramp, off-center vignette and isolated edge with testSourceFinishingRespectsOpacityCenterAndMode. These checks do not compare against exports from the commercial plug-ins.
+
+### AE depth runs and Cycore controls
+
+AE projects separate consecutive 3D layers at flat artwork and adjustments. A processed 3D precomp with a mask, matte or effect also separates runs. Cameras, lights, audio and nulls do not. The compositor keeps sorting and shadow reception inside each run, including linked 3D cards. Native and XML projects retain their Z ordering. This controls stacking. Intersecting triangles, per-pixel clipping and full collapsed transforms need additional work. See [Adobe’s description of 3D bins](https://helpx.adobe.com/after-effects/desktop/work-with-3d-composition/work-with-3d-animation-settings/3d-animation-settings.html).
+
+Two CC Toner instances and one CC Jaws instance bring the sample to 850 routed slots. The stored 0.97 blend becomes 97%. Completion starts at 39% on the 19-key split wipe. The source controls and four tooth profiles follow the [Cycore FX HD manual](https://workbench.tv/content/tutorials/2017-08-04_PixelSortingAndMore/assets/CycoreFXManual.pdf). The curve interpretation, sampling and luminance are approximations.

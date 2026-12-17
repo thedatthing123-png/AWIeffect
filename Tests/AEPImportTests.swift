@@ -861,7 +861,8 @@ final class AEPImportTests: XCTestCase {
         var report = ImportReport()
         let ids: Set<String> = ["BCC3Directional Blur", "PEDG", "S_BlurMoCurves",
                                 "S_DropShadow", "S_Invert", "S_EdgeDetect", "S_Vignette",
-                                "Universe_Generators_Gradient_Ra", "Universe_Utilities_Unmult_Premi"]
+                                "Universe_Generators_Gradient_Ra", "Universe_Utilities_Unmult_Premi",
+                                "CC Jaws", "CC Toner"]
         func visit(_ chunk: RIFXChunk) {
             if chunk.key == "tdgp", chunk.children("tdmn").contains(where: { ids.contains($0.string) }) {
                 for prop in AEPImporter.walkGroup(chunk) where ids.contains(prop.matchName) {
@@ -872,9 +873,17 @@ final class AEPImportTests: XCTestCase {
             for child in chunk.children { visit(child) }
         }
         visit(root)
-        XCTAssertEqual(effects.count, 187)
+        XCTAssertEqual(effects.count, 190)
         let saved = try JSONDecoder().decode([EffectInstance].self, from: JSONEncoder().encode(effects))
         XCTAssertEqual(saved, effects)
+        let toner = saved.filter { $0.typeID == "source.ae.v2.CC Toner" }
+        XCTAssertEqual(toner.count, 2)
+        XCTAssertTrue(toner.contains { abs($0.number("blend", 0) - 97) < 0.01 })
+        let jaws = try XCTUnwrap(saved.first { $0.typeID == "source.ae.v2.CC Jaws" })
+        XCTAssertEqual(jaws.number("height", 0), 0)
+        guard case .number(let completion)? = jaws.params["progress"] else { return XCTFail("Missing jaws animation") }
+        XCTAssertEqual(completion.keyframes.count, 19)
+        XCTAssertEqual(try XCTUnwrap(completion.keyframes.first).value, 39, accuracy: 0.01)
         let ramps = saved.filter { $0.typeID == "source.ae.v2.Universe_Generators_Gradient_Ra" }
         XCTAssertEqual(ramps.count, 13)
         XCTAssertTrue(ramps.contains { $0.point("to", 0).x > 1.2 })
@@ -1140,6 +1149,21 @@ final class AEPImportTests: XCTestCase {
                                                         mediaURL: { URL(fileURLWithPath: $0) })).rgba
         }
         let center = (48 * 96 + 48) * 4
+        var jaws = ImportedEffectRenderers.sourceJaws.makeInstance()
+        jaws.params["progress"] = .number(Animated(50))
+        jaws.params["height"] = .number(Animated(0))
+        let split = try pixels(jaws)
+        XCTAssertEqual(split[center + 3], 0)
+        XCTAssertEqual(split[3], 255)
+        XCTAssertEqual(split[(48 * 96 + 2) * 4 + 3], 0)
+        jaws.params["angle"] = .number(Animated(90))
+        let rotated = try pixels(jaws)
+        XCTAssertEqual(rotated[(48 * 96 + 2) * 4 + 3], 255)
+        var toner = ImportedEffectRenderers.sourceToner.makeInstance()
+        toner.params["high"] = .color(Animated(RGBA(0,1,0)))
+        let mapped = try pixels(toner)
+        XCTAssertEqual(mapped[center], 0)
+        XCTAssertEqual(mapped[center + 1], 255)
         var key = ImportedEffectRenderers.sourceUnmult.makeInstance()
         let opaque = try pixels(key)
         XCTAssertEqual(opaque[center + 3], 255)
