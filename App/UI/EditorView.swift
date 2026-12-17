@@ -608,8 +608,8 @@ struct EditorView: View {
         GeometryReader { geo in
             let _ = CrashReporter.editorStage("Canvas layout started", projectID: state.project.id)
             let base = fitRect(compWidth: state.project.width, compHeight: state.project.height, in: geo.size)
-            let fit = CGRect(x: base.midX - base.width * viewZoom / 2 + viewPan.width, y: base.midY - base.height * viewZoom / 2 + viewPan.height,
-                             width: base.width * viewZoom, height: base.height * viewZoom)
+            // Metal displays Orbit at the base fit, independent of the saved composition zoom and pan.
+            let fit = state.canvasMode.overlayRect(base: base, zoom: viewZoom, pan: viewPan)
             ZStack(alignment: .topLeading) {
                 LiveReader(live: state.live) { lp in
                 ClockReader(clock: state.clock) { t in
@@ -922,16 +922,14 @@ struct EditorView: View {
     }
 
     @State private var orbitStart: OrbitCamera?
-    @State private var orbitPanStart: Vec2?
+    @State private var orbitPanStart: OrbitCamera?
     @State private var gizmoMode = GizmoMode.move
 
     /// Two fingers slide the 3D view (screen movement turned into scene movement at the pivot's distance).
     private func orbitPan(_ t: CGPoint, fit: CGRect) {
-        if orbitPanStart == nil { orbitPanStart = state.orbit.pan; orbitStart = nil }
-        guard let p = orbitPanStart else { return }
-        let k = state.orbit.distance * Double(state.project.width) / Double(max(1, fit.width))
-        let yaw = state.orbit.yaw * .pi / 180
-        state.orbit.pan = Vec2(p.x - Double(t.x) * k * cos(yaw), p.y - Double(t.y) * k)
+        if orbitPanStart == nil { orbitPanStart = state.orbit; orbitStart = nil }
+        guard let start = orbitPanStart else { return }
+        state.orbit.pan(from: start, translation: t, width: state.project.width, fit: fit)
     }
     @State private var puppetDragPin: Int?
     @State private var puppetDragOffset = Vec2.zero

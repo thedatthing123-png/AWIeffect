@@ -78,4 +78,113 @@ import simd
         s.frameSelectedInOrbit()
         XCTAssertEqual(s.orbit, .home)
     }
+
+    func testSideAndTopPanTrackTheFingerAtTheFramedDepth() throws {
+        let s = editor()
+        s.selectedLayerID = s.project.layers[1].id
+        let target = SIMD3<Double>(150, 150, -200)
+        let rect = CGRect(x: 12, y: 26, width: 216, height: 216)
+        let drag = CGPoint(x: 38, y: -21)
+        for (yaw, pitch) in [(-90.0, 0.0), (0, -89), (-35, -22)] {
+            s.orbit = OrbitCamera(yaw: yaw, pitch: pitch)
+            s.frameSelectedInOrbit()
+            XCTAssertEqual(s.orbit.targetZ, -200)
+            let start = s.orbit
+            let before = OrbitProjector(project: s.project, orbit: start, time: 0, fit: rect)
+            let center = try XCTUnwrap(before.point(target))
+            XCTAssertEqual(center.x, rect.midX, accuracy: 1e-6)
+            XCTAssertEqual(center.y, rect.midY, accuracy: 1e-6)
+            s.orbit.pan(from: start, translation: drag, width: s.project.width, fit: rect)
+            let after = OrbitProjector(project: s.project, orbit: s.orbit, time: 0, fit: rect)
+            let moved = try XCTUnwrap(after.point(target))
+            XCTAssertEqual(moved.x, rect.midX + drag.x, accuracy: 1e-6)
+            XCTAssertEqual(moved.y, rect.midY + drag.y, accuracy: 1e-6)
+            if yaw == -90 {
+                let end = try XCTUnwrap(before.point(target + SIMD3(0, 0, before.handleReach(at: target))))
+                XCTAssertEqual(abs(end.x - center.x), 70, accuracy: 1e-6)
+            }
+        }
+    }
+
+    func testChoosingOrbitWhileLookingThroughCameraUsesTheUnzoomedViewport() {
+        let s = editor()
+        var p = s.project
+        var camera = p.makeLayer(name: "Shot", content: .camera, size: Vec2(1, 1))
+        camera.camera = CameraOptions()
+        p.layers.insert(camera, at: 0)
+        s.project = p
+        s.cameraView = true
+        let pan = CGSize(width: 18, height: -20)
+        let comp = CGRect(x: -132, y: -170, width: 600, height: 600)
+        for _ in 0..<12 {
+            XCTAssertEqual(s.canvasMode, .comp)
+            XCTAssertEqual(s.canvasMode.overlayRect(base: fit, zoom: 2, pan: pan), comp)
+            s.chooseViewport(.orbit)
+            XCTAssertFalse(s.cameraView)
+            XCTAssertEqual(s.canvasMode, .orbit)
+            XCTAssertEqual(s.canvasMode.overlayRect(base: fit, zoom: 2, pan: pan), fit)
+            s.cameraView = true
+            XCTAssertTrue(s.looksThroughCamera)
+        }
+        XCTAssertEqual(s.project.layers.first, camera)
+    }
+
+    func testOverlayCameraMatchesRenderedOrbitWithExistingCamerasAndLayers() {
+        var p = editor().project
+        var camera = p.makeLayer(name: "Shot", content: .camera, size: Vec2(1, 1))
+        camera.camera = CameraOptions(zoom: Animated(120))
+        p.layers.insert(camera, at: 0)
+        for i in 0..<100 {
+            let layer = p.makeLayer(name: "Plane \(i)", content: .solid, size: Vec2(30, 30))
+            p.layers.append(layer)
+        }
+        for distance in [0.15, 1.6, 8.0] {
+            let orbit = OrbitCamera(yaw: 28, pitch: -61, distance: distance, pan: Vec2(-185, 73), targetZ: 634)
+            let projector = OrbitProjector(project: p, orbit: orbit, time: 1, fit: fit)
+            let rendered = Renderer.activeCamera(OrbitView.scene(p, orbit: orbit, time: 1), time: 1)
+            XCTAssertEqual(projector.camera.center, rendered.center)
+            XCTAssertEqual(projector.camera.zoom, rendered.zoom)
+            for i in 0..<4 {
+                XCTAssertLessThan(simd_length(projector.camera.world[i] - rendered.world[i]), 1e-8)
+            }
+        }
+        XCTAssertEqual(p.layers.first?.id, camera.id)
+        XCTAssertEqual(p.layers.count, 104)
+    }
+
+    func testGridClipsCrossingSegmentsBeforeDrawingAndDropsInvalidPoints() {
+        let s = editor()
+        let projector = OrbitProjector(project: s.project, orbit: s.orbit, time: 0, fit: fit)
+        let eye = OrbitView.eye(s.project, orbit: s.orbit).pos
+        let behind = eye + SIMD3(-10_000.0, 0, -5)
+        let front = eye + SIMD3(0.0, 0, 400)
+        for (a, b) in [(behind, front), (front, behind)] {
+            let path = projector.segment(a, b, in: fit.size)
+            XCTAssertEqual(path.boundingRect.minX, -4, accuracy: 1e-5)
+            XCTAssertEqual(path.boundingRect.maxX, fit.midX, accuracy: 1e-5)
+            XCTAssertEqual(path.boundingRect.midY, fit.midY, accuracy: 1e-5)
+        }
+        XCTAssertTrue(projector.segment(behind, eye, in: fit.size).isEmpty)
+        XCTAssertTrue(projector.segment(SIMD3(.infinity, 0, 0), front, in: fit.size).isEmpty)
+        XCTAssertNil(projector.point(eye))
+    }
+
+    func testDepthListUsesParentAnimationAndStableOrderForEqualDepth() {
+        var p = editor().project
+        var mount = p.makeLayer(name: "Mount", content: .solid, size: Vec2(1, 1))
+        mount.isNull = true
+        mount.transform.positionZ.insertKeyframe(Keyframe(time: 0, value: -500))
+        mount.transform.positionZ.insertKeyframe(Keyframe(time: 1, value: 100))
+        p.layers[0].parentID = mount.id
+        p.layers[0].is3D = true
+        p.layers[1].is3D = true
+        p.layers[2].transform.positionZ = Animated(-9_000)
+        p.layers.append(mount)
+        let first = Scene3DPanel.depthOrder(in: p, time: 0)
+        XCTAssertEqual(first.map(\.index), [0, 1, 2])
+        XCTAssertEqual(first.map(\.depth), [-200, -200, 0])
+        let last = Scene3DPanel.depthOrder(in: p, time: 1)
+        XCTAssertEqual(last.map(\.index), [1, 2, 0])
+        XCTAssertEqual(last.map(\.depth), [-200, 0, 400])
+    }
 }

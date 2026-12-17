@@ -48,25 +48,53 @@ enum ViewportStroke {
 /// Projects scene points through the 3D view's camera onto the screen.
 struct OrbitProjector {
     let camera: CameraState
+    private let view: simd_double4x4
     let fit: CGRect
     let scale: Double
 
-    init(project: Project, orbit: OrbitCamera, time: Double, fit: CGRect) {
-        camera = Renderer.activeCamera(OrbitView.scene(project, orbit: orbit, time: time), time: time)
+    init(project: Project, orbit: OrbitCamera, time _: Double, fit: CGRect) {
+        let camera = OrbitView.camera(project, orbit: orbit)
+        self.camera = camera
+        view = camera.view
         self.fit = fit
         scale = Double(fit.width) / Double(max(1, project.width))
     }
 
     func point(_ w: SIMD3<Double>) -> CGPoint? {
-        let c = camera.view * SIMD4(w.x, w.y, w.z, 1)
+        let c = view * SIMD4(w, 1)
         guard c.z > 1 else { return nil }
+        return screen(c)
+    }
+
+    private func screen(_ c: SIMD4<Double>) -> CGPoint? {
+        guard c.z.isFinite else { return nil }
         let x = fit.minX + (camera.zoom * c.x / c.z + camera.center.x) * scale
         let y = fit.minY + (camera.zoom * c.y / c.z + camera.center.y) * scale
         guard x.isFinite, y.isFinite else { return nil }
         return CGPoint(x: x, y: y)
     }
 
-    func depth(_ w: SIMD3<Double>) -> Double { (camera.view * SIMD4(w.x, w.y, w.z, 1)).z }
+    /// Trim at the near plane before perspective division, then clip to
+    /// the viewport before constructing a Core Graphics stroke.
+    func segment(_ a: SIMD3<Double>, _ b: SIMD3<Double>, in size: CGSize) -> Path {
+        var p = view * SIMD4(a, 1), q = view * SIMD4(b, 1)
+        guard p.z.isFinite, q.z.isFinite, p.z > 1 || q.z > 1 else { return Path() }
+        if p.z < 1 || q.z < 1 {
+            let t = (1 - p.z) / (q.z - p.z)
+            var clipped = p + (q - p) * t
+            clipped.z = 1
+            if p.z < 1 { p = clipped } else { q = clipped }
+        }
+        return ViewportStroke.path([screen(p), screen(q)], in: size)
+    }
+
+    func depth(_ w: SIMD3<Double>) -> Double { (view * SIMD4(w, 1)).z }
+
+    func handleReach(at pivot: SIMD3<Double>) -> Double {
+        // Use the camera's image plane for scale. In Side view the scene X
+        // axis points straight at the lens and has zero projected length.
+        70 * max(1, depth(pivot)) / max(1, camera.zoom * scale)
+    }
 }
 
 /// What the on-object handles change.
@@ -93,12 +121,10 @@ extension EditorState {
     /// Tap in the 3D view: picks the front-most layer under the finger (or clears the selection).
     func orbitSelect(at point: CGPoint, fit: CGRect) {
         let t = currentTime
-        let view = OrbitView.scene(project, orbit: orbit, time: t)
         let projector = OrbitProjector(project: project, orbit: orbit, time: t, fit: fit)
+        let view = project.layers.contains { $0.parentID != nil } ? Renderer.resolveParenting(project, time: t) : project
         var best: (id: UUID, depth: Double)?
-        for l in view.layers where l.isVisible && l.isActive(at: t) && project.layers.contains(where: { $0.id == l.id }) {
-            if l.isAudioOnly { continue }
-            switch l.content { case .camera, .light, .adjustment: continue; default: break }
+        for l in view.layers where l.isActive(at: t) && Self.isSceneArtwork(l) {
             let hs = Renderer.layerHalfSize(l, time: t), W = Renderer.layerWorld(l, time: t), a = l.transform.anchor.value(at: t)
             let corners = [(-hs.x, -hs.y), (hs.x, -hs.y), (hs.x, hs.y), (-hs.x, hs.y)].map { c -> SIMD3<Double> in
                 let q = W * SIMD4(a.x + c.0, a.y + c.1, 0, 1); return SIMD3(q.x, q.y, q.z)
@@ -124,9 +150,13 @@ extension EditorState {
 
     /// Moves the 3D view's pivot onto the selected layer.
     func frameSelectedInOrbit() {
-        guard let l = selectedLayer else { orbit = .home; return }
+        guard let selected = selectedLayer else { orbit = .home; return }
+        let scene = Renderer.resolveParenting(project, time: currentTime)
+        let l = scene.layers.first { $0.id == selected.id } ?? selected
         let c = Self.scenePivot(l, time: currentTime)
+        guard c.x.isFinite, c.y.isFinite, c.z.isFinite else { return }
         orbit.pan = Vec2(c.x - Double(project.width) / 2, c.y - Double(project.height) / 2)
+        orbit.targetZ = c.z
     }
 
     /// Applies a handle drag to the layer as it was when the drag started. Keyframed properties get a key at the playhead.
@@ -166,6 +196,7 @@ struct OrbitGizmo: View {
     let fit: CGRect
     @Binding var mode: GizmoMode
     @State private var start: Layer?
+    @State private var dragAxis: Int?
 
     private let colors: [Color] = [Color(red: 1, green: 0.32, blue: 0.36), Color(red: 0.42, green: 0.9, blue: 0.4), Color(red: 0.35, green: 0.6, blue: 1)]
 
@@ -175,18 +206,23 @@ struct OrbitGizmo: View {
             let pivot = EditorState.scenePivot(l, time: time)
             if let origin = projector.point(pivot) {
                 // Handles stay the same size on screen at any distance.
-                let reach = handleReach(projector, pivot)
-                ZStack {
+                let reach = projector.handleReach(at: pivot)
+                GeometryReader { geometry in
+                    let bounds = CGRect(origin: .zero, size: geometry.size).insetBy(dx: -24, dy: -24)
                     motionPath(l, projector)
                     ForEach(0..<3, id: \.self) { axis in
                         let dir = axisVector(axis)
                         if let tip = projector.point(pivot + dir * reach) {
-                            Path { p in p.move(to: origin); p.addLine(to: tip) }
+                            ViewportStroke.path([origin, tip], in: geometry.size)
                                 .stroke(colors[axis], lineWidth: 3).allowsHitTesting(false)
-                            handle(axis: axis, at: tip, origin: origin, layer: l)
+                            if bounds.contains(tip) {
+                                handle(axis: axis, at: tip, origin: origin, layer: l)
+                            }
                         }
                     }
-                    Circle().fill(.white).frame(width: 12, height: 12).position(origin).allowsHitTesting(false)
+                    if bounds.contains(origin) {
+                        Circle().fill(.white).frame(width: 12, height: 12).position(origin).allowsHitTesting(false)
+                    }
                 }
             }
         }
@@ -200,29 +236,32 @@ struct OrbitGizmo: View {
             let points = (0...120).map { k -> CGPoint? in
                 projector.point(EditorState.scenePivot(l, time: l.inPoint + span * Double(k) / 120))
             }
-            let keys = Set(t.position.keyframeTimes + t.positionZ.keyframeTimes).sorted().compactMap { k in
+            let keys = Set(t.position.keyframeTimes + t.positionZ.keyframeTimes).compactMap { k in
                 projector.point(EditorState.scenePivot(l, time: k))
             }
             Canvas { context, size in
                 context.stroke(ViewportStroke.path(points, in: size), with: .color(Theme.accentGlow.opacity(0.8)),
                                style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
+                // Baked animation may contain thousands of keys. Keep the
+                // markers in one drawing pass and discard offscreen points.
+                let bounds = CGRect(origin: .zero, size: size).insetBy(dx: -7, dy: -7)
+                var markers = Path()
+                for p in keys where bounds.contains(p) {
+                    markers.move(to: CGPoint(x: p.x, y: p.y - 6))
+                    markers.addLine(to: CGPoint(x: p.x + 6, y: p.y))
+                    markers.addLine(to: CGPoint(x: p.x, y: p.y + 6))
+                    markers.addLine(to: CGPoint(x: p.x - 6, y: p.y))
+                    markers.closeSubpath()
+                }
+                context.fill(markers, with: .color(Theme.keyframe))
             }
             .allowsHitTesting(false)
-            ForEach(keys.indices, id: \.self) { i in
-                Rectangle().fill(Theme.keyframe).frame(width: 9, height: 9).rotationEffect(.degrees(45)).position(keys[i]).allowsHitTesting(false)
-            }
         }
     }
 
     private func axisVector(_ axis: Int) -> SIMD3<Double> {
         // Scene axes: x right, y down, z away. The Y handle points up, the way people expect "up".
         [SIMD3(1.0, 0, 0), SIMD3(0.0, -1, 0), SIMD3(0.0, 0, 1)][axis]
-    }
-
-    private func handleReach(_ projector: OrbitProjector, _ pivot: SIMD3<Double>) -> Double {
-        guard let o = projector.point(pivot), let x = projector.point(pivot + SIMD3(100, 0, 0)) else { return 100 }
-        let px = max(1, hypot(x.x - o.x, x.y - o.y))
-        return 100 * 70 / Double(px)
     }
 
     @ViewBuilder private func handle(axis: Int, at tip: CGPoint, origin: CGPoint, layer: Layer) -> some View {
@@ -235,8 +274,14 @@ struct OrbitGizmo: View {
         .accessibilityLabel("\(["X", "Y", "Z"][axis]) \(mode.rawValue) handle")
         .highPriorityGesture(DragGesture(minimumDistance: 1)
             .onChanged { v in
-                if start == nil { start = layer; state.orbitHandleDrag = true; state.pause(); state.beginEdit("\(mode.rawValue.capitalized) in 3D") }
-                guard let s = start else { return }
+                if start == nil {
+                    start = layer
+                    dragAxis = axis
+                    state.orbitHandleDrag = true
+                    state.pause()
+                    state.beginEdit("\(mode.rawValue.capitalized) in 3D")
+                }
+                guard let s = start, axis == dragAxis else { return }
                 let screenAxis = CGVector(dx: tip.x - origin.x, dy: tip.y - origin.y)
                 let length = max(1, hypot(screenAxis.dx, screenAxis.dy))
                 // How far the finger travelled along the handle's direction on screen.
@@ -245,7 +290,7 @@ struct OrbitGizmo: View {
                 case .move:
                     let projector = OrbitProjector(project: project, orbit: state.orbit, time: time, fit: fit)
                     let pivot = EditorState.scenePivot(s, time: time)
-                    let reach = handleReach(projector, pivot)
+                    let reach = projector.handleReach(at: pivot)
                     let sign = axis == 1 ? -1.0 : 1.0
                     state.applyGizmo(.move, axis: axis, amount: sign * along / Double(length) * reach, from: s)
                 case .rotate:
@@ -256,7 +301,16 @@ struct OrbitGizmo: View {
                     state.applyGizmo(.scale, axis: axis, amount: along / 150, from: s)
                 }
             }
-            .onEnded { _ in start = nil; state.orbitHandleDrag = false; state.endEdit() })
+            .onEnded { _ in finishDrag(axis) })
+        .onDisappear { finishDrag(axis) }
+    }
+
+    private func finishDrag(_ axis: Int) {
+        guard start != nil, dragAxis == axis else { return }
+        start = nil
+        dragAxis = nil
+        state.orbitHandleDrag = false
+        state.endEdit()
     }
 }
 

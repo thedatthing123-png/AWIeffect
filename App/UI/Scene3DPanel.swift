@@ -115,26 +115,43 @@ struct Scene3DPanel: View {
         }
     }
 
-    private func layers(_ snapshot: Project) -> some View {
-        let items = snapshot.layers.filter(EditorState.isSceneArtwork)
-        let sorted = items.sorted {
-            let l = sceneDepth($0, in: snapshot)
-            let r = sceneDepth($1, in: snapshot)
-            return l.isFinite && (!r.isFinite || l < r)
+    struct DepthRow: Identifiable {
+        let id: UUID
+        let index: Int
+        let depth: Double
+    }
+
+    /// Evaluate once per live snapshot. Asking chainZ for every comparison
+    /// rebuilt a dictionary of the entire composition even for root layers.
+    static func depthOrder(in snapshot: Project, time: Double) -> [DepthRow] {
+        let indices = snapshot.layers.indices.filter { EditorState.isSceneArtwork(snapshot.layers[$0]) }
+        let hasParents = indices.contains { snapshot.layers[$0].is3D && snapshot.layers[$0].parentID != nil }
+        let parents = hasParents ? Renderer.parentAffineMap(snapshot, time: time) : [:]
+        return indices.map { index in
+            let layer = snapshot.layers[index]
+            let parentZ = layer.parentID.flatMap { parents[$0]?.z } ?? 0
+            let depth = layer.is3D ? layer.transform.positionZ.value(at: time) + parentZ : 0
+            return DepthRow(id: layer.id, index: index, depth: depth)
+        }.sorted { a, b in
+            a.depth.isFinite && (!b.depth.isFinite || a.depth < b.depth)
         }
+    }
+
+    private func layers(_ snapshot: Project) -> some View {
+        let sorted = Self.depthOrder(in: snapshot, time: state.currentTime)
         return VStack(alignment: .leading, spacing: 8) {
-            if items.isEmpty {
+            if sorted.isEmpty {
                 Text("Add artwork to place it in the scene.").font(.caption).foregroundStyle(Theme.textDim)
             }
-            if !items.isEmpty {
+            if !sorted.isEmpty {
                 TSSection(title: "Depth Order")
             }
-            ForEach(sorted) { layer in
+            ForEach(sorted) { row in
+                let layer = snapshot.layers[row.index]
                 VStack(alignment: .leading, spacing: 6) {
                     let chosen = state.selectedLayerID == layer.id
-                    let depth = sceneDepth(layer, in: snapshot)
                     HStack(spacing: 6) {
-                        selectionRow(layer, detail: layer.is3D ? String(format: "Z %.1f", depth) : "Flat")
+                        selectionRow(layer, detail: layer.is3D ? String(format: "Z %.1f", row.depth) : "Flat")
                         if chosen {
                             Toggle("Keep Framing", isOn: $keepFraming)
                                 .font(.caption.weight(.semibold))
@@ -150,11 +167,6 @@ struct Scene3DPanel: View {
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
             }
         }
-    }
-
-    private func sceneDepth(_ layer: Layer, in project: Project) -> Double {
-        let t = state.currentTime
-        return layer.is3D ? layer.transform.positionZ.value(at: t) + Renderer.chainZ(layer.parentID, in: project, time: t) : 0
     }
 
     private func placement(_ layer: Layer) -> some View {
