@@ -40,22 +40,87 @@ final class RenderPreviewTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         var freeBytes = PreviewFrameFile.reserve + 96
         let file = PreviewFrameFile(range: 30..<33, stride: 32, directory: folder, available: { _ in freeBytes })
+        func store(_ bytes: Data, frame: Int) throws {
+            guard bytes.count == file.stride else { throw RenderPreviewFailure.render }
+            try file.storeRows(frame: frame, bytesPerRow: 1, cancelled: { false }) { rows, pointer in
+                bytes.copyBytes(to: pointer.assumingMemoryBound(to: UInt8.self), from: rows)
+            }
+        }
+        func load(_ frame: Int) throws -> Data {
+            var result = Data()
+            try file.loadRows(frame: frame, bytesPerRow: 1, cancelled: { false }) { rows, pointer in
+                result.append(pointer.assumingMemoryBound(to: UInt8.self), count: rows.count)
+            }
+            return result
+        }
         try file.checkCapacity(remaining: 3)
-        XCTAssertThrowsError(try file.load(30))
+        XCTAssertThrowsError(try load(30))
         let bytes = Data((0..<32).map { UInt8($0 * 7) })
-        try file.store(bytes, frame: 30)
-        try file.store(Data(repeating: 0xfe, count: 32), frame: 31)
-        XCTAssertEqual(try file.load(31), Data(repeating: 0xfe, count: 32))
-        XCTAssertEqual(try file.load(30), bytes)
-        XCTAssertThrowsError(try file.load(32))
-        XCTAssertThrowsError(try file.store(Data(), frame: 32))
-        XCTAssertThrowsError(try file.store(bytes, frame: 29))
+        try store(bytes, frame: 30)
+        try store(Data(repeating: 0xfe, count: 32), frame: 31)
+        XCTAssertEqual(try load(31), Data(repeating: 0xfe, count: 32))
+        XCTAssertEqual(try load(30), bytes)
+        XCTAssertThrowsError(try load(32))
+        XCTAssertThrowsError(try store(Data(), frame: 32))
+        XCTAssertThrowsError(try store(bytes, frame: 29))
         freeBytes = PreviewFrameFile.reserve + 31
-        XCTAssertThrowsError(try file.store(bytes, frame: 32))
-        XCTAssertEqual(try file.load(30), bytes)
+        XCTAssertThrowsError(try store(bytes, frame: 32))
+        XCTAssertEqual(try load(30), bytes)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
         let huge = PreviewFrameFile(range: 0..<101, stride: 16 * 1024 * 1024, available: { _ in .max })
         XCTAssertThrowsError(try huge.checkCapacity(remaining: 101))
+    }
+
+    func testBoundedRowTransfersCancelAndResumeWithoutChangingHalfFloatBytes() throws {
+        // Neither the row length nor the frame length divides a 1 MiB transfer.
+        let rowBytes = 513 * 8, height = 641
+        let file = PreviewFrameFile(range: 10..<12, stride: rowBytes * height, available: { _ in .max })
+        var writes = 0
+        func store(_ frame: Int, cancellingAfter limit: Int) throws {
+            writes = 0
+            try file.storeRows(frame: frame, bytesPerRow: rowBytes, cancelled: { writes >= limit }) { rows, pointer in
+                XCTAssertLessThanOrEqual(rows.count * rowBytes, PreviewFrameFile.transferLimit)
+                for row in rows {
+                    let start = pointer.advanced(by: (row - rows.lowerBound) * rowBytes)
+                    start.initializeMemory(as: UInt8.self, repeating: UInt8(truncatingIfNeeded: row + frame), count: rowBytes)
+                }
+                writes += 1
+            }
+        }
+        try store(10, cancellingAfter: .max)
+        XCTAssertGreaterThan(writes, 1)
+        XCTAssertThrowsError(try store(11, cancellingAfter: 1)) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertEqual(writes, 1)
+        var partialBytes = 0
+        XCTAssertThrowsError(try file.loadRows(frame: 11, bytesPerRow: rowBytes, cancelled: { false }) { rows, _ in
+            partialBytes += rows.count * rowBytes
+        })
+        XCTAssertEqual(partialBytes, 0, "A cancelled append must release its incomplete tail")
+        try store(11, cancellingAfter: .max)
+        // A cancelled repair of an older frame must preserve the next one.
+        XCTAssertThrowsError(try store(10, cancellingAfter: 1)) { XCTAssertTrue($0 is CancellationError) }
+        var reads = 0
+        XCTAssertThrowsError(try file.loadRows(frame: 11, bytesPerRow: rowBytes, cancelled: { reads > 0 }) {
+            _, _ in reads += 1
+        }) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertEqual(reads, 1)
+        for frame in [11, 10] {
+            var next = 0
+            try file.loadRows(frame: frame, bytesPerRow: rowBytes, cancelled: { false }) { rows, pointer in
+                XCTAssertEqual(rows.lowerBound, next)
+                XCTAssertLessThanOrEqual(rows.count * rowBytes, PreviewFrameFile.transferLimit)
+                for row in rows {
+                    let start = pointer.advanced(by: (row - rows.lowerBound) * rowBytes)
+                    let expected = UInt8(truncatingIfNeeded: row + frame)
+                    let buffer = UnsafeRawBufferPointer(start: start, count: rowBytes)
+                    if !buffer.allSatisfy({ $0 == expected }) { XCTFail("Changed bytes at row \(row)") }
+                }
+                next = rows.upperBound
+            }
+            XCTAssertEqual(next, height)
+        }
+        XCTAssertThrowsError(try file.loadRows(frame: 10, bytesPerRow: 0, cancelled: { false }) { _, _ in })
+        XCTAssertThrowsError(try file.storeRows(frame: 10, bytesPerRow: rowBytes + 1, cancelled: { false }) { _, _ in })
     }
 
     @MainActor func testEditsSeekClearQualityAndSupersededCompletionsStopPreparation() throws {
@@ -206,6 +271,43 @@ final class RenderPreviewTests: XCTestCase {
         XCTAssertEqual(bytes(try XCTUnwrap(cache.texture(at: 5))), b)
         XCTAssertEqual(bytes(try XCTUnwrap(cache.texture(at: 2))), a)
         cache.stop()
+    }
+
+    @MainActor func testPausedSeeksKeepOnlyLatestTextureAndInvalidationCancelsQueuedReads() async throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("Metal unavailable") }
+        var p = Project.new(name: "Seek", width: 128, height: 80, fps: 24, duration: 1)
+        var card = p.makeLayer(name: "Moving", content: .solid, size: Vec2(12, 24))
+        card.fill = Animated(.white)
+        card.transform.position.keyframes = [
+            Keyframe(time: 0, value: Vec2(8, 40), interpolation: .linear),
+            Keyframe(time: 0.5, value: Vec2(120, 40))
+        ]
+        p.layers = [card]
+        let cache = RenderPreviewCache(key: key(p, range: 0..<10), renderer: renderer)
+        await prepare(cache, p)
+        XCTAssertEqual(cache.residentFrames, IndexSet(0..<10))
+        let expected = bytes(try XCTUnwrap(cache.texture(at: 7)))
+        cache.stop()
+        XCTAssertEqual(cache.residentFrames, IndexSet(integer: 7))
+        cache.memoryWarning()
+        XCTAssertTrue(cache.residentFrames.isEmpty)
+        let drawn = expectation(description: "Only the last scrub requests display")
+        drawn.assertForOverFulfill = true
+        cache.redraw = { drawn.fulfill() }
+        // No main-queue completion can publish midway through this gesture.
+        for frame in [9, 0, 4, 8, 2, 6, 7] { XCTAssertNil(cache.texture(at: frame)) }
+        await fulfillment(of: [drawn], timeout: 5)
+        XCTAssertEqual(cache.residentFrames, IndexSet(integer: 7))
+        XCTAssertEqual(bytes(try XCTUnwrap(cache.texture(at: 7))), expected)
+        cache.redraw = { XCTFail("Invalidated seek redrew the old project") }
+        XCTAssertNil(cache.texture(at: 4))
+        cache.discard()
+        let drained = expectation(description: "Cache I/O and prior UI completions drained")
+        PreviewFrameFile.io.async { DispatchQueue.main.async { drained.fulfill() } }
+        await fulfillment(of: [drained], timeout: 5)
+        XCTAssertTrue(cache.frames.isEmpty)
+        XCTAssertTrue(cache.residentFrames.isEmpty)
+        XCTAssertNil(cache.texture(at: 4))
     }
 
     @MainActor func testDenseAWIAEPAndXMLUseSameColdAndWarmPath() async throws {

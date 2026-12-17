@@ -162,6 +162,9 @@ struct MetalPreview: UIViewRepresentable {
                 releasePreviewResources()
             } else if previewRun !== run {
                 rendition?.stop()
+                // A live scrub can leave two large scratch pools behind. The
+                // disk rendition owns its own pool and needs none of them.
+                if run != nil { releasePreviewResources(keepDisk: true) }
             }
             renderArea = area
             self.clearID = clearID
@@ -170,8 +173,8 @@ struct MetalPreview: UIViewRepresentable {
             publishCache()
         }
 
-        private func discardRendition(_ reason: RenderPreviewFailure) {
-            rendition?.stop(reason)
+        private func discardRendition() {
+            rendition?.discard()
             rendition = nil
         }
 
@@ -187,7 +190,7 @@ struct MetalPreview: UIViewRepresentable {
                 renderRevision += 1
                 capacity = nil
                 proxyFrame = nil
-                discardRendition(.viewport)
+                discardRendition()
                 cache.removeAll(); cacheOrder.removeAll(); cacheBytes = 0
                 cacheToken = ""
                 cancelDeferredRendering()
@@ -327,7 +330,7 @@ struct MetalPreview: UIViewRepresentable {
         }
 
         private func releasePreviewResources(keepDisk: Bool = false) {
-            if !keepDisk { discardRendition(.viewport) }
+            if !keepDisk { discardRendition() }
             cancelDeferredRendering()
             cache.removeAll()
             cacheOrder.removeAll()
@@ -500,6 +503,7 @@ struct MetalPreview: UIViewRepresentable {
                 publishCache()
             }
             let generation = requestGeneration
+            let session = previewRun
 
             var prepared: MTLTexture?
             if let renderArea {
@@ -507,7 +511,7 @@ struct MetalPreview: UIViewRepresentable {
                 let key = RenderPreviewCache.Key(revision: renderRevision, clearID: clearID, frames: renderArea,
                     viewport: ds, pan: viewPan, zoom: viewZoom, scale: fullScale, width: fw, height: fh)
                 if rendition?.key != key || !cacheEnabled {
-                    discardRendition(.viewport)
+                    discardRendition()
                     publishCache()
                 }
                 if let run = previewRun, !run.cancelled {
@@ -668,7 +672,9 @@ struct MetalPreview: UIViewRepresentable {
                             self.proxyFrame = full ? nil : frameIdx
                             self.publishCache()
                         }
-                        if !completed {
+                        // A late live-frame failure must not evict a replacement
+                        // rendition. Keep recovery active across normal ticks.
+                        if !completed, self.cacheToken == tk, self.previewRun === session {
                             self.releasePreviewResources()
                             self.quality = min(self.quality, 0.5)
                             self.suppressFullUntil = ProcessInfo.processInfo.systemUptime + 3

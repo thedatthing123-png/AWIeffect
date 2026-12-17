@@ -47,6 +47,9 @@ enum RenderPreviewFailure: Error, Equatable {
 final class PreviewFrameFile {
     static let limit = 1024 * 1024 * 1024
     static let reserve = 256 * 1024 * 1024
+    // A 2048-square RGBA16Float texture already costs 32 MiB. Transfer
+    // whole rows without ever allocating a second frame-sized Data on top.
+    static let transferLimit = 1024 * 1024
     static let io = DispatchQueue(label: "awi.render-preview.io", qos: .userInitiated)
     private var file: FileHandle?
     private let directory: URL
@@ -75,8 +78,8 @@ final class PreviewFrameFile {
         }
     }
 
-    func store(_ data: Data, frame: Int) throws {
-        guard data.count == stride, range.contains(frame) else { throw RenderPreviewFailure.render }
+    private func writer(at frame: Int) throws -> FileHandle {
+        guard range.contains(frame) else { throw RenderPreviewFailure.render }
         try checkCapacity(remaining: 1)
         if file == nil {
             let url = directory.appendingPathComponent("awi-preview-\(UUID().uuidString)")
@@ -94,14 +97,70 @@ final class PreviewFrameFile {
         }
         guard let file else { throw RenderPreviewFailure.capacity }
         try file.seek(toOffset: UInt64((frame - range.lowerBound) * stride))
-        try file.write(contentsOf: data)
+        return file
     }
 
-    func load(_ frame: Int) throws -> Data {
+    private func transferRows(bytesPerRow: Int, cancelled: () -> Bool,
+                              _ transfer: (Range<Int>) throws -> Void) throws {
+        guard stride > 0, bytesPerRow > 0, bytesPerRow <= Self.transferLimit,
+              stride.isMultiple(of: bytesPerRow) else { throw RenderPreviewFailure.render }
+        let height = stride / bytesPerRow
+        let rows = Self.transferLimit / bytesPerRow
+        var y = 0
+        while y < height {
+            guard !cancelled() else { throw CancellationError() }
+            let end = min(height, y + rows)
+            try autoreleasepool { try transfer(y..<end) }
+            y = end
+        }
+    }
+
+    func storeRows(frame: Int, bytesPerRow: Int, cancelled: () -> Bool,
+                   fill: (Range<Int>, UnsafeMutableRawPointer) -> Void) throws {
+        guard !cancelled() else { throw CancellationError() }
+        let file = try writer(at: frame)
+        var chunk = Data(count: min(stride, Self.transferLimit))
+        do {
+            try transferRows(bytesPerRow: bytesPerRow, cancelled: cancelled) { rows in
+                chunk.withUnsafeMutableBytes { (span: UnsafeMutableRawBufferPointer) in
+                    fill(rows, span.baseAddress!)
+                }
+                try file.write(contentsOf: chunk.prefix(rows.count * bytesPerRow))
+            }
+        } catch {
+            // A stopped append must not consume space counted as still needed
+            // on resume. An older frame may be a repair inside the file, in
+            // which case truncating it would also destroy later valid frames.
+            let start = UInt64((frame - range.lowerBound) * stride)
+            if let end = try? file.seekToEnd(), end > start, end < start + UInt64(stride) {
+                try? file.truncate(atOffset: start)
+            }
+            throw error
+        }
+    }
+
+    func loadRows(frame: Int, bytesPerRow: Int, cancelled: () -> Bool,
+                  consume: (Range<Int>, UnsafeRawPointer) -> Void) throws {
         guard range.contains(frame), let file else { throw RenderPreviewFailure.read }
         try file.seek(toOffset: UInt64((frame - range.lowerBound) * stride))
-        guard let data = try file.read(upToCount: stride), data.count == stride else { throw RenderPreviewFailure.read }
-        return data
+        try transferRows(bytesPerRow: bytesPerRow, cancelled: cancelled) { rows in
+            let size = rows.count * bytesPerRow
+            guard let data = try file.read(upToCount: size), data.count == size else {
+                throw RenderPreviewFailure.read
+            }
+            data.withUnsafeBytes { (span: UnsafeRawBufferPointer) in
+                consume(rows, span.baseAddress!)
+            }
+        }
+    }
+
+    /// Explicit invalidation queues the close ahead of a new rendition's free
+    /// space check, even when an obsolete worker still owns this object.
+    func discard() {
+        Self.io.async { [self] in
+            try? file?.close()
+            file = nil
+        }
     }
 
     deinit {

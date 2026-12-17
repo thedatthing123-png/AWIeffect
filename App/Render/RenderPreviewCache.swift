@@ -54,13 +54,13 @@ final class RenderPreviewCache {
     private var validated = false
     private var didStart = false
     private var preparing: Int?
-    private var readID: UUID?
+    private var reading: (index: Int, ticket: DispatchWorkItem)?
     private var cursor: Int
     private var textures: [Int: MTLTexture] = [:]
     private var windowSize: Int
     // Two full 2048 x 2048 frames must fit so even zoomed previews can read ahead.
     private static let ramBudget = 64 * 1024 * 1024
-    private var reducedWindow = false
+    var residentFrames: IndexSet { IndexSet(textures.keys) }
     private(set) var frames = IndexSet()
     var changed: () -> Void = {}
     var redraw: () -> Void = {}
@@ -83,12 +83,27 @@ final class RenderPreviewCache {
         run === request && !request.cancelled
     }
 
+    private func cancelRead() {
+        reading?.ticket.cancel()
+        reading = nil
+    }
+
+    func discard() {
+        stop(.viewport)
+        textures.removeAll()
+        frames.removeAll()
+        file.discard()
+    }
+
     func stop(_ reason: RenderPreviewFailure? = nil) {
         let active = run
         run = nil
         pool = nil
         preparing = nil
-        readID = nil
+        cancelRead()
+        // While paused only the playhead is needed. Don't pin the previous
+        // playback window in memory throughout an edit or a long scrub.
+        textures = textures.filter { $0.key == cursor }
         didStart = false
         validated = false
         if let active, !active.cancelled {
@@ -101,7 +116,6 @@ final class RenderPreviewCache {
     func memoryWarning() {
         stop(.memory)
         textures.removeAll()
-        reducedWindow = true
         // The disk copy remains valid. Reload on demand after a new Play.
     }
 
@@ -109,9 +123,9 @@ final class RenderPreviewCache {
         guard !request.cancelled, run !== request else { return }
         if run != nil { stop() }
         run = request
-        reducedWindow = false
         cursor = key.frames.lowerBound
-        readID = nil
+        cancelRead()
+        trim(to: desired)
         let remaining = key.frames.count - frames.count
         if remaining == 0 {
             validated = true
@@ -152,26 +166,30 @@ final class RenderPreviewCache {
                 DispatchQueue.main.async { self?.fail(request, .render) }
                 return
             }
-            scratch.recycle()
             renderer.encode(project: project, time: Double(index) / project.fps, renderScale: key.scale,
                             into: texture, commandBuffer: buffer, pool: scratch, mediaURL: mediaURL, previewSamples: 12)
             buffer.commit()
             buffer.waitUntilCompleted()
+            let allocated = !scratch.allocationFailed
+            // Do not hold an entire frame of intermediate textures while
+            // writing to disk or waiting for the next main-thread callback.
+            scratch.recycle()
             guard !request.cancelled else { return }
-            guard buffer.status == .completed, !scratch.allocationFailed,
+            guard buffer.status == .completed, allocated,
                   renderer.fx.failure(for: buffer) == nil, texture.pixelFormat == .rgba16Float else {
                 DispatchQueue.main.async { self?.fail(request, .render) }
                 return
             }
             PreviewFrameFile.io.async { [weak self] in
                 guard !request.cancelled else { return }
-                var bytes = Data(count: file.stride)
-                bytes.withUnsafeMutableBytes { (data: UnsafeMutableRawBufferPointer) in
-                    texture.getBytes(data.baseAddress!, bytesPerRow: key.width * 8,
-                                     from: MTLRegionMake2D(0, 0, key.width, key.height), mipmapLevel: 0)
-                }
-                do { try file.store(bytes, frame: index) }
-                catch {
+                do {
+                    try file.storeRows(frame: index, bytesPerRow: key.width * 8, cancelled: { request.cancelled }) { rows, data in
+                        let region = MTLRegionMake2D(0, rows.lowerBound, key.width, rows.count)
+                        texture.getBytes(data, bytesPerRow: key.width * 8, from: region, mipmapLevel: 0)
+                    }
+                } catch is CancellationError {
+                    return
+                } catch {
                     DispatchQueue.main.async { self?.fail(request, .capacity) }
                     return
                 }
@@ -197,14 +215,22 @@ final class RenderPreviewCache {
         return (0..<min(limit, range.count)).map { range.lowerBound + ((frame - range.lowerBound + $0) % range.count) }
     }
 
-    private var desired: [Int] { Self.window(from: cursor, range: key.frames, limit: reducedWindow ? 1 : windowSize) }
+    private var desired: [Int] {
+        Self.window(from: cursor, range: key.frames, limit: run?.cancelled == false ? windowSize : 1)
+    }
+
+    private func trim(to window: [Int]) {
+        if textures.keys.contains(where: { !window.contains($0) }) {
+            textures = textures.filter { window.contains($0.key) }
+        }
+    }
 
     private func retainIfNeeded(_ texture: MTLTexture, _ index: Int) {
         let bytes = max(file.stride, texture.allocatedSize)
         windowSize = min(windowSize, max(1, Self.ramBudget / bytes))
         let window = desired
         guard window.contains(index) else { return }
-        textures = textures.filter { window.contains($0.key) }
+        trim(to: window)
         textures[index] = texture
     }
 
@@ -218,8 +244,14 @@ final class RenderPreviewCache {
     }
 
     private func warmWindow() {
-        guard readID == nil else { return }
         let window = desired
+        // Evict before allocating the next texture. A seek supersedes any
+        // paused read, including one queued behind a large frame write.
+        trim(to: window)
+        if let reading {
+            if reading.index == cursor || run?.cancelled == false { return }
+            cancelRead()
+        }
         guard let index = window.first(where: { frames.contains($0) && textures[$0] == nil }) else {
             if let run, isCurrent(run), validated, !didStart, frames.count == key.frames.count,
                cursor == key.frames.lowerBound, textures[cursor] != nil {
@@ -230,31 +262,45 @@ final class RenderPreviewCache {
             }
             return
         }
-        let id = UUID()
-        readID = id
+        let ticket = DispatchWorkItem {}
+        reading = (index, ticket)
         PreviewFrameFile.io.async { [weak self, file, renderer, key] in
-            let result: MTLTexture?
-            if let data = try? file.load(index),
-               let texture = renderer.makeCompTexture(width: key.width, height: key.height, shared: true) {
-                data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
-                    texture.replace(region: MTLRegionMake2D(0, 0, key.width, key.height), mipmapLevel: 0,
-                                    withBytes: bytes.baseAddress!, bytesPerRow: key.width * 8)
+            guard !ticket.isCancelled else { return }
+            guard let texture = renderer.makeCompTexture(width: key.width, height: key.height, shared: true) else {
+                DispatchQueue.main.async {
+                    guard let self, self.reading?.ticket === ticket else { return }
+                    // An allocation failure says nothing about the file. Keep
+                    // the completed range for the next attempt.
+                    self.memoryWarning()
                 }
-                result = texture
-            } else { result = nil }
-            DispatchQueue.main.async {
-                guard let self, self.readID == id else { return }
-                self.readID = nil
-                guard let result else {
+                return
+            }
+            do {
+                try file.loadRows(frame: index, bytesPerRow: key.width * 8, cancelled: { ticket.isCancelled }) { rows, data in
+                    let region = MTLRegionMake2D(0, rows.lowerBound, key.width, rows.count)
+                    texture.replace(region: region, mipmapLevel: 0, withBytes: data, bytesPerRow: key.width * 8)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                DispatchQueue.main.async {
+                    guard let self, self.reading?.ticket === ticket else { return }
                     self.frames.remove(index)
                     self.stop(.read)
                     self.redraw()
-                    return
                 }
-                self.retainIfNeeded(result, index)
+                return
+            }
+            guard !ticket.isCancelled else { return }
+            DispatchQueue.main.async {
+                guard let self, self.reading?.ticket === ticket else { return }
+                self.reading = nil
+                self.retainIfNeeded(texture, index)
                 if self.cursor == index { self.redraw() }
                 self.warmWindow()
             }
         }
     }
+
+    deinit { reading?.ticket.cancel() }
 }
