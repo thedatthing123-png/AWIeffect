@@ -57,6 +57,19 @@ extension Layer {
         add("3d.positionZ", "Position Z", "3D", scalar(\.transform.positionZ), path(\.transform.positionZ))
         add("3d.rotationX", "Rotation X", "3D", scalar(\.transform.rotationX), path(\.transform.rotationX))
         add("3d.rotationY", "Rotation Y", "3D", scalar(\.transform.rotationY), path(\.transform.rotationY))
+        if transform.sourceDepth != nil {
+            func depth(_ id: String, _ title: String, _ key: WritableKeyPath<SourceDepth, Animated<Double>>) {
+                let values = LaneValues.scalar(get: { $0.transform.sourceDepth?[keyPath: key] },
+                                               set: { $0.transform.sourceDepth?[keyPath: key] = $1 })
+                add(id, title, "3D", values) { layer, traversal in
+                    guard var item = layer.transform.sourceDepth else { return }
+                    traversal.apply(&item[keyPath: key])
+                    layer.transform.sourceDepth = item
+                }
+            }
+            depth("3d.scaleZ", "Scale Z", \.scale)
+            depth("3d.anchorZ", "Anchor Z", \.anchor)
+        }
         if transform.sourceOrientation != nil {
             func orientation(_ axis: String, _ key: WritableKeyPath<SourceOrientation, Animated<Double>>) {
                 let values = LaneValues.scalar(get: { $0.transform.sourceOrientation?[keyPath: key] },

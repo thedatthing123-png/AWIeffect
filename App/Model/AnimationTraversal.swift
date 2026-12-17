@@ -74,6 +74,11 @@ extension Layer {
         visit.apply(&transform.positionZ)
         visit.apply(&transform.rotationX)
         visit.apply(&transform.rotationY)
+        if var depth = transform.sourceDepth {
+            visit.apply(&depth.anchor)
+            visit.apply(&depth.scale)
+            if depth != transform.sourceDepth { transform.sourceDepth = depth }
+        }
         if var angles = transform.sourceOrientation {
             visit.apply(&angles.x)
             visit.apply(&angles.y)

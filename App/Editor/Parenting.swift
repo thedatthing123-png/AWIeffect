@@ -117,9 +117,31 @@ extension Renderer {
         guard p.layers.contains(where: { $0.parentID != nil }) else { return p }
         var q = p
         let frames = parentAffineMap(p,time: time)
+        let spatial = sourceParentFrames(p, time: time)
         for i in q.layers.indices {
             guard let pid = q.layers[i].parentID, let a = frames[pid] else { continue }
             var t = q.layers[i].transform
+            if q.layers[i].is3D, let parent = spatial[pid],
+               let pose = sourceWorld(p.layers[i], parent: parent, time: time) {
+                t.sourceParentPose = SourceParentPose(pose)
+                t.position = Animated(Vec2(pose[3].x, pose[3].y))
+                t.positionZ = Animated(pose[3].z)
+                q.layers[i].transform = t
+                if let target = p.layers[i].camera?.pointOfInterest?.value(at: time) {
+                    let z = p.layers[i].camera?.pointOfInterestZ?.value(at: time) ?? 0
+                    let aim = parent * SIMD4(target.x, target.y, z, 1)
+                    q.layers[i].camera?.pointOfInterest = Animated(Vec2(aim.x, aim.y))
+                    q.layers[i].camera?.pointOfInterestZ = Animated(aim.z)
+                }
+                if let target = p.layers[i].light?.pointOfInterest?.value(at: time) {
+                    let z = p.layers[i].light?.pointOfInterestZ?.value(at: time) ?? 0
+                    let aim = parent * SIMD4(target.x, target.y, z, 1)
+                    q.layers[i].light?.pointOfInterest = Animated(Vec2(aim.x, aim.y))
+                    q.layers[i].light?.pointOfInterestZ = Animated(aim.z)
+                }
+                q.layers[i].parentID = nil
+                continue
+            }
             let local = t.position.value(at: time)
             let w = a.m * SIMD3(local.x, local.y, 1)
             t.position = Animated(Vec2(w.x, w.y))

@@ -723,6 +723,63 @@ final class AEPImportTests: XCTestCase {
         XCTAssertEqual(edited[1].z, sqrt(0.5), accuracy: 1e-8)
     }
 
+    func testSpatialParentCarriesCameraLightAndArtworkThroughDepth() throws {
+        var project = Project.new(name: "Local axes", width: 200, height: 200, fps: 24, duration: 5)
+        project.importedFormat = .afterEffects
+        var root = project.makeLayer(name: "Turn", content: .solid, size: Vec2(1, 1))
+        root.is3D = true
+        root.isNull = true
+        root.transform.position = Animated(Vec2(100, 50))
+        root.transform.positionZ = Animated(20)
+        root.transform.rotationY = Animated(90)
+        root.transform.sourceDepth = SourceDepth(anchor: Animated(5), scale: Animated(200))
+        var mount = project.makeLayer(name: "Mount", content: .solid, size: Vec2(1, 1))
+        mount.is3D = true
+        mount.isNull = true
+        mount.parentID = root.id
+        mount.transform.position = Animated(Vec2(10, 0))
+        mount.transform.positionZ = Animated(15)
+        var cam = project.makeLayer(name: "Camera", content: .camera, size: Vec2(1, 1))
+        cam.camera = CameraOptions()
+        cam.camera?.pointOfInterest = Animated(.zero)
+        cam.camera?.pointOfInterestZ = Animated(100)
+        var light = project.makeLayer(name: "Spot", content: .light, size: Vec2(1, 1))
+        light.light = LightOptions()
+        light.light?.type = .spot
+        light.light?.pointOfInterest = Animated(.zero)
+        light.light?.pointOfInterestZ = Animated(100)
+        let card = project.makeLayer(name: "Card", content: .solid, size: Vec2(40, 20))
+        project.layers = [cam, light, card, mount, root]
+        for i in 0...2 {
+            project.layers[i].is3D = true
+            project.layers[i].parentID = mount.id
+            project.layers[i].transform.position = Animated(.zero)
+            project.layers[i].transform.positionZ = Animated(0)
+        }
+        let frame = Renderer.resolveParenting(project, time: 0)
+        let lens = Renderer.activeCamera(frame, time: 0)
+        XCTAssertEqual(lens.world[3].x, 120, accuracy: 1e-6)
+        XCTAssertEqual(lens.world[3].y, 50, accuracy: 1e-6)
+        XCTAssertEqual(lens.world[3].z, 10, accuracy: 1e-6)
+        XCTAssertEqual(lens.world[2].x, 1, accuracy: 1e-6)
+        let target = try XCTUnwrap(frame.layers[1].light?.pointOfInterest?.staticValue)
+        XCTAssertEqual(target.x, 320, accuracy: 1e-6)
+        let world = Renderer.layerWorld(frame.layers[2], time: 0)
+        XCTAssertEqual(world[0].z, -1, accuracy: 1e-6)
+        XCTAssertEqual(world[3].x, 120, accuracy: 1e-6)
+        XCTAssertEqual(project.layers[0].parentID, mount.id)
+        let encoded = try JSONEncoder().encode(frame.layers[0].transform)
+        XCTAssertNil(try JSONDecoder().decode(LayerTransform.self, from: encoded).sourceParentPose)
+
+        project.importedFormat = nil
+        let legacy = Renderer.resolveParenting(project, time: 0)
+        XCTAssertNil(legacy.layers[0].transform.sourceParentPose)
+        XCTAssertEqual(legacy.layers[0].transform.positionZ.staticValue, 35)
+        project.importedFormat = .afterEffects
+        project.layers[4].parentID = mount.id
+        XCTAssertTrue(Renderer.sourceParentFrames(project, time: 0).isEmpty)
+    }
+
     func testOrientationWrapAndRetime() throws {
         func chunk(_ name: String, _ payload: Data = Data(), _ children: [RIFXChunk] = []) -> RIFXChunk {
             RIFXChunk(id: children.isEmpty ? name : "LIST", listType: children.isEmpty ? nil : name,

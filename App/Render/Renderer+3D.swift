@@ -129,8 +129,8 @@ extension Renderer {
         let origin = SIMD3(pos.x + fx.dx, pos.y + fx.dy, t.positionZ.value(at: time) + fx.dz)
         let aim = CameraState.aimBasis(origin, target: opts.pointOfInterest?.value(at: time),
                                        z: opts.pointOfInterestZ?.value(at: time) ?? 0)
-        let world = CameraState.translation(origin) * aim
-            * CameraState.layerRotation(t, at: time)
+        let world = t.sourceParentPose?.world ?? (CameraState.translation(origin) * aim
+            * CameraState.layerRotation(t, at: time, roll: !opts.affects2D && p.importedFormat == .afterEffects ? fx.dr : 0))
         var state = CameraState(world: world, zoom: opts.zoom.value(at: time),
                                 center: SIMD2(Double(p.width) / 2, Double(p.height) / 2), options: opts)
         // Older 2D cameras were created at Z=0, before camera depth was used.
@@ -169,8 +169,11 @@ extension Renderer {
         let sc = Vec2(raw.x * fx.ds, raw.y * fx.sy)
         let T = CameraState.translation(SIMD3(pos.x, pos.y, t.positionZ.value(at: time) + fx.dz))
         let R = CameraState.layerRotation(t, at: time, roll: fx.dr)
-        let S = simd_double4x4(diagonal: SIMD4(sc.x / 100, sc.y / 100, 1, 1))
-        let A = CameraState.translation(SIMD3(-anc.x, -anc.y, 0))
+        let sz = (t.sourceDepth?.scale.value(at: time) ?? 100) / 100
+        let S = simd_double4x4(diagonal: SIMD4(sc.x / 100, sc.y / 100, sz, 1))
+        let az = t.sourceDepth?.anchor.value(at: time) ?? 0
+        let A = CameraState.translation(SIMD3(-anc.x, -anc.y, -az))
+        if let pose = t.sourceParentPose { return pose.world * A }
         return T * R * S * A
     }
 

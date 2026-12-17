@@ -337,7 +337,7 @@ final class Renderer {
             let t = l.transform
             let pos = t.position.value(at: time)
             let R = CameraState.layerRotation(t, at: time)
-            let dir = CameraState.lightBasis(l, at: time) * (R * SIMD4<Double>(0, 0, 1, 0))
+            let dir = t.sourceParentPose?.world[2] ?? (CameraState.lightBasis(l, at: time) * (R * SIMD4<Double>(0, 0, 1, 0)))
             let c = o.color.value(at: time), k = o.intensity.value(at: time) / 100
             let type: Float = [LightType.point: 0, .spot: 1, .parallel: 2, .ambient: 3][o.type] ?? 0
             let radius = Float(o.falloffRadius.value(at: time))

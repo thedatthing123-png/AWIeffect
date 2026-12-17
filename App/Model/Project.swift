@@ -182,7 +182,15 @@ struct SourceOrientation: Codable, Equatable {
     var z: Animated<Double>
 }
 
+struct SourceDepth: Codable, Equatable {
+    var anchor = Animated(0.0)
+    var scale = Animated(100.0)
+}
+
 struct LayerTransform: Codable, Equatable {
+    @StudioPayload var sourceDepth: SourceDepth? = nil
+    // A resolved render snapshot only. Editable projects keep local channels.
+    var sourceParentPose: SourceParentPose? = nil
     @StudioPayload var sourceOrientation: SourceOrientation? = nil
     /// Anchor point in layer-local pixels, relative to the layer's center.
     var anchor = Animated(Vec2.zero)
@@ -207,7 +215,7 @@ struct LayerTransform: Codable, Equatable {
     var autoOrientStore: Bool? = nil
     var autoOrient: Bool { get { autoOrientStore ?? false } set { autoOrientStore = newValue ? true : nil } }
 
-    private enum CodingKeys: String, CodingKey { case anchor, position, scale, rotation, opacity, positionZ, rotationX, rotationY, sourceOrientation, autoOrientStore, positionFollow, motionPathSource }
+    private enum CodingKeys: String, CodingKey { case anchor, position, scale, rotation, opacity, positionZ, rotationX, rotationY, sourceOrientation, sourceDepth, autoOrientStore, positionFollow, motionPathSource }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -219,6 +227,7 @@ struct LayerTransform: Codable, Equatable {
         positionZ = try c.decodeIfPresent(Animated<Double>.self, forKey: .positionZ) ?? Animated(0)
         rotationX = try c.decodeIfPresent(Animated<Double>.self, forKey: .rotationX) ?? Animated(0)
         rotationY = try c.decodeIfPresent(Animated<Double>.self, forKey: .rotationY) ?? Animated(0)
+        sourceDepth = try c.decodeIfPresent(SourceDepth.self, forKey: .sourceDepth)
         sourceOrientation = try c.decodeIfPresent(SourceOrientation.self, forKey: .sourceOrientation)
         autoOrientStore = try c.decodeIfPresent(Bool.self, forKey: .autoOrientStore)
         positionFollow = try c.decodeIfPresent(FollowMotion.self, forKey: .positionFollow)

@@ -137,6 +137,14 @@ struct ThreeDPanel: View {
                             row("Y Rotation", l.transform.rotationY.value(at: t), -360...360, anim: l.transform.rotationY,
                                 set: { v in state.mutateLayer { $0.transform.rotationY.set(v, at: t) } },
                                 keyed: { state.mutateLayer { $0.transform.rotationY.toggleKeyframe(at: t) } })
+                            if let depth = l.transform.sourceDepth {
+                                row("Anchor Z", depth.anchor.value(at: t), -6000...6000, anim: depth.anchor,
+                                    set: { v in state.mutateLayer { $0.transform.sourceDepth?.anchor.set(v, at: t) } },
+                                    keyed: { state.mutateLayer { $0.transform.sourceDepth?.anchor.toggleKeyframe(at: t) } })
+                                row("Scale Z %", depth.scale.value(at: t), -500...500, anim: depth.scale,
+                                    set: { v in state.mutateLayer { $0.transform.sourceDepth?.scale.set(v, at: t) } },
+                                    keyed: { state.mutateLayer { $0.transform.sourceDepth?.scale.toggleKeyframe(at: t) } })
+                            }
                             if let angles = l.transform.sourceOrientation {
                                 SourceOrientationRows(state: state, angles: angles)
                             }

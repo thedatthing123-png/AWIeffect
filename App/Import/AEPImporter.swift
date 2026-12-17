@@ -198,6 +198,9 @@ enum AEPImporter {
                 return position
             }
             layers[index].transform.position = relativeToAnchor(layers[index].transform.position)
+            if let target = layers[index].light?.pointOfInterest {
+                layers[index].light?.pointOfInterest = relativeToAnchor(target)
+            }
             if let target = layers[index].camera?.pointOfInterest {
                 layers[index].camera?.pointOfInterest = relativeToAnchor(target)
             }
@@ -750,7 +753,18 @@ enum AEPImporter {
                 }
             }
             // Scale and opacity are stored as 0-1 fractions (py-aep `_PERCENT_MATCH_NAMES`).
-            if let v = val("ADBE Scale") { layer.transform.scale = scaleTrack(v) }
+            let sourceScale = val("ADBE Scale")
+            if let v = sourceScale { layer.transform.scale = scaleTrack(v) }
+            if layer.is3D, content != .camera, content != .light {
+                var depth = SourceDepth()
+                if let v = sourceScale, v.staticValue.count >= 3 || v.keys.contains(where: { $0.value.count >= 3 }) {
+                    depth.scale = animated(v, fallback: 100) { [($0[safe: 2] ?? 1) * 100] }
+                }
+                if let v = val("ADBE Anchor Point"), v.staticValue.count >= 3 || v.keys.contains(where: { $0.value.count >= 3 }) {
+                    depth.anchor = animated(v, fallback: 0) { [$0[safe: 2] ?? 0] }
+                }
+                if depth != SourceDepth() { layer.transform.sourceDepth = depth }
+            }
             if layer.is3D || content == .camera || content == .light,
                case .other(let block)? = tr.find("ADBE Orientation")?.kind, block.key == "otst" {
                 layer.transform.sourceOrientation = orientation(block, timebase: tb, start: start)
