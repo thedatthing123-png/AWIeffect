@@ -305,6 +305,8 @@ final class EffectTests: XCTestCase {
         XCTAssertEqual(tile.number("progress", 0.1 + 7.0 / 12), 62, accuracy: 0.01)
         XCTAssertLessThan(tile.number("progress", 1.1), 25)
         XCTAssertEqual(retreat.makeInstance().number("progress", 0), 36)
+        XCTAssertEqual(tile.number("reach", 0), 8)
+        XCTAssertEqual(retreat.makeInstance().number("reach", 0), 16)
     }
 
     func testBrowserRevealUsesLocalClockAndPreservesAppliedSetting() throws {

@@ -36,7 +36,7 @@ SCOPES = {
                       'CutBenchTests', 'SurfaceBenchTests', 'TextOutlineTests', 'NestedAudioTests',
                       'LightBenchTests', 'MatteBenchTests', 'SignalBenchTests',
                       'PrintBenchTests', 'WarpBenchTests', 'PreviewImageTests', 'EssentialUITests',
-                      'EditScenarioTests', 'PreviewLifetimeTests',
+                      'EditScenarioTests', 'PreviewLifetimeTests', 'ContainerInteractionUITests', 'LongMixTests', 'Model3DSceneTests',
                       'ShapeContentsTests', 'RenderPreviewTests', 'OrbitViewportTests', 'EditorPolishUITests'],
     'text-premades': ['TextPremadeTests', 'TextPresetLibraryTests', 'Text3DTests', 'TextWorkspaceUITests', 'AnimationTimingTests'],
     'text-studio': ['TextStudioTests', 'TextStudioEngineTests', 'TextGraphEditorTests', 'TextTests',

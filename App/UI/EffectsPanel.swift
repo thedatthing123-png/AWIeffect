@@ -293,6 +293,11 @@ final class EffectThumbnails {
                 curve.insertKeyframe(Keyframe(time: 0.1 + Double(frame) / 12, value: sample, interpolation: .linear))
             }
             p.layers[i].effects[0].params[parameter] = .number(curve)
+            if definition.id == "awi.contourRetreat" {
+                // ECHO has narrow stems. Keep a visible contour as the
+                // demo turns around, without changing the applied distance.
+                p.layers[i].effects[0].params["reach"] = .number(Animated(8))
+            }
             return
         }
         if ["awi.projectedLight","awi.volumetricBacklight"].contains(definition.id),
