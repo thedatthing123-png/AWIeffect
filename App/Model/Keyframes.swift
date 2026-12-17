@@ -114,6 +114,7 @@ struct Keyframe<Value: Interpolatable>: Codable, Equatable, Identifiable {
     /// Imported AE position keys pace spatial motion by distance along the curve.
     var spatialDistancePacing: Bool? = nil
     var axisTiming: AxisTiming? = nil
+    var spatialArc: SpatialArc? = nil
 }
 
 /// Easing curves that a single bezier can't draw (Flow-style): real bounces, elastic wobbles, Penner families.
@@ -413,7 +414,7 @@ struct Animated<Value: Interpolatable>: Codable, Equatable {
         case .hold: return a.reversedSegment == true && time > a.time ? b.value : a.value
         case .linear:
             guard sceneSmoothing > 0, x > 0, a.reversedSegment != true,
-                  a.spatialOut == nil, b.spatialIn == nil, a.axisTiming == nil else { return Self.blend(a, b, x) }
+                  a.spatialOut == nil, b.spatialIn == nil, a.axisTiming == nil, a.spatialArc == nil else { return Self.blend(a, b, x) }
             let ease = sceneSmoothProgress(index: lo, fraction: x)
             return Self.blend(a, b, Double.lerp(x, ease, sceneSmoothing))
         case .bezier:
@@ -456,14 +457,25 @@ struct Animated<Value: Interpolatable>: Codable, Equatable {
 
     /// Value between two keys at progress f: along the spatial bezier when the keys have motion path handles.
     static func blend(_ a: Keyframe<Value>, _ b: Keyframe<Value>, _ f: Double) -> Value {
-        if a.spatialOut != nil || b.spatialIn != nil, let pa = a.value as? Vec2, let pb = b.value as? Vec2 {
+        if let arc = a.spatialArc, let start = a.value as? Double, let end = b.value as? Double {
+            let backwards = a.reversedSegment == true
+            let t = arc.parameter(f, reversed: backwards)
+            let u = 1 - t
+            let first = start + (backwards ? arc.incoming.z : arc.outgoing.z)
+            let second = end + (backwards ? arc.outgoing.z : arc.incoming.z)
+            let z = start*u*u*u + 3*first*u*u*t + 3*second*u*t*t + end*t*t*t
+            if let result = z as? Value { return result }
+        }
+        if a.spatialOut != nil || b.spatialIn != nil || a.spatialArc != nil, let pa = a.value as? Vec2, let pb = b.value as? Vec2 {
             let c1 = pa + (a.spatialOut ?? .zero), c2 = pb + (b.spatialIn ?? .zero)
             func point(_ t: Double) -> Vec2 {
                 let u = 1 - t
                 return pa * (u * u * u) + c1 * (3 * u * u * t) + c2 * (3 * u * t * t) + pb * (t * t * t)
             }
             var t = f
-            if a.spatialDistancePacing == true, b.spatialDistancePacing == true, f > 0, f < 1 {
+            if let arc = a.spatialArc {
+                t = arc.parameter(f, reversed: a.reversedSegment == true)
+            } else if a.spatialDistancePacing == true, b.spatialDistancePacing == true, f > 0, f < 1 {
                 let steps = 48
                 var lengths = [0.0]
                 lengths.reserveCapacity(steps + 1)
@@ -516,6 +528,9 @@ struct Animated<Value: Interpolatable>: Codable, Equatable {
     mutating func insertKeyframe(_ kf: Keyframe<Value>) {
         if let i = keyframeIndex(at: kf.time) { keyframes[i] = kf; return }
         let idx = keyframes.firstIndex { $0.time > kf.time } ?? keyframes.count
+        // Inserting a point splits the source segment. Its original 3D
+        // distance table no longer describes the new pair of endpoints.
+        if idx > 0 { keyframes[idx - 1].spatialArc = nil }
         keyframes.insert(kf, at: idx)
     }
 
@@ -523,6 +538,7 @@ struct Animated<Value: Interpolatable>: Codable, Equatable {
     mutating func toggleKeyframe(at time: Double) {
         if let i = keyframeIndex(at: time) {
             let v = keyframes[i].value
+            if i > 0 { keyframes[i - 1].spatialArc = nil }
             keyframes.remove(at: i)
             if keyframes.isEmpty { staticValue = v }
         } else {
@@ -552,6 +568,7 @@ extension Animated {
             key.interpolation = segment.interpolation
             key.curve = segment.curve
             key.axisTiming = segment.axisTiming
+            key.spatialArc = i > 0 ? segment.spatialArc : nil
             key.spatialIn = original[i].spatialOut
             key.spatialOut = original[i].spatialIn
             key.reversedSegment = segment.reversedSegment == true ? nil : true

@@ -206,6 +206,55 @@ final class AEPImportTests: XCTestCase {
         }
     }
 
+    func testThreeDimensionalArcPacesPositionAndDepthTogether() throws {
+        // py-aep keyframe_spatial_bezier_3D.json. Reference points below
+        // come from an independent 65,536-segment integration of its knots.
+        var start = AEValue.Key(time: 0, value: [0,0,0], interpolationOut: 1,
+                                inSpeed: 0, inInfluence: 0, outSpeed: 0, outInfluence: 0)
+        start.tangentOut = [50, -50, -30]
+        var end = start
+        end.time = 5
+        end.value = [200,200,-200]
+        end.tangentIn = [-50,-50,30]
+        end.tangentOut = [0,0,0]
+        let track = AEValue(staticValue: [0,0,0], keys: [start, end], expression: nil, isColor: false)
+        let xy = AEPImporter.animated(track, fallback: Vec2.zero, spatial3D: true) { Array($0.prefix(2)) }
+        let z = AEPImporter.animated(track, fallback: 0.0, spatial3D: true) { [$0[2]] }
+        var reverseXY = try JSONDecoder().decode(Animated<Vec2>.self, from: JSONEncoder().encode(xy))
+        var reverseZ = try JSONDecoder().decode(Animated<Double>.self, from: JSONEncoder().encode(z))
+        reverseXY.reverseKeys(around: 5)
+        reverseZ.reverseKeys(around: 5)
+        let samples: [(Double,Double,Double,Double)] = [
+            (0.25,13.22505,-7.47176,-9.45463), (1,50.39788,7.05501,-45.00826),
+            (2.5,107.96302,73.29361,-109.02002), (4,160.65304,149.26078,-166.4174),
+            (4.75,189.04924,187.73711,-192.35410)]
+        for (time, x, y, depth) in samples {
+            let point = xy.value(at: time)
+            XCTAssertEqual(point.x, x, accuracy: 0.04)
+            XCTAssertEqual(point.y, y, accuracy: 0.04)
+            XCTAssertEqual(z.value(at: time), depth, accuracy: 0.04)
+            XCTAssertEqual(point.x, reverseXY.value(at: 5 - time).x, accuracy: 1e-6)
+            XCTAssertEqual(point.y, reverseXY.value(at: 5 - time).y, accuracy: 1e-6)
+            XCTAssertEqual(z.value(at: time), reverseZ.value(at: 5 - time), accuracy: 1e-6)
+        }
+        reverseXY.reverseKeys(around: 5)
+        reverseZ.reverseKeys(around: 5)
+        XCTAssertEqual(reverseXY.keyframes.map(\.spatialArc), xy.keyframes.map(\.spatialArc))
+        XCTAssertEqual(reverseZ.keyframes.map(\.spatialArc), z.keyframes.map(\.spatialArc))
+    }
+
+    func testDepthScaleHasItsOwnSignedVelocity() {
+        var start = AEValue.Key(time: 0, value: [1,1,2], interpolationOut: 2,
+                                inSpeed: 0, inInfluence: 0.5, outSpeed: 0, outInfluence: 0.5)
+        start.zEase = (0,0.25,-2,0.25)
+        var end = start
+        end.time = 1
+        end.interpolationIn = 2
+        end.value = [8,3,1]
+        let track = AEValue(staticValue: [1,1,2], keys: [start,end], expression: nil, isColor: false)
+        XCTAssertEqual(AEPImporter.scaleDepthTrack(track).value(at: 0.5), 131.25, accuracy: 0.001)
+    }
+
     func testImportedSpatialArcMatchesAfterEffectsFrameSamples() throws {
         let position = try load("keyframe_spatial_bezier_arc").project.layers[0].transform.position
         XCTAssertEqual(position.keyframeTimes, [0, 5])

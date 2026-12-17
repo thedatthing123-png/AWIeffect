@@ -93,6 +93,21 @@ extension AEPImporter {
         vectorTrack(source, multiplier: 100, fallback: Vec2(100, 100))
     }
 
+    static func scaleDepthTrack(_ source: AEValue) -> Animated<Double> {
+        var scalar = source
+        scalar.staticValue = [source.staticValue.indices.contains(2) ? source.staticValue[2] : 1]
+        scalar.keys = source.keys.compactMap { original in
+            guard original.value.indices.contains(2) else { return nil }
+            var key = original
+            key.value = [original.value[2]]
+            if let ease = original.zEase {
+                (key.inSpeed, key.inInfluence, key.outSpeed, key.outInfluence) = ease
+            }
+            return key
+        }
+        return animated(scalar, fallback: 100) { [$0[0] * 100] }
+    }
+
     /// Vector-group scale already uses percent, and shape sizes use pixels.
     static func vectorTrack(_ source: AEValue, multiplier: Double = 1, fallback: Vec2) -> Animated<Vec2> {
         func axis(_ index: Int) -> Animated<Double> {

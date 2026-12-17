@@ -31,6 +31,7 @@ struct AEValue {
         var tangentOut: [Double]? = nil
         var arcLength: Double? = nil
         var yEase: (Double, Double, Double, Double)? = nil
+        var zEase: (Double, Double, Double, Double)? = nil
     }
     var staticValue: [Double]
     var keys: [Key]
@@ -484,6 +485,7 @@ enum AEPImporter {
                     var value: [Double] = [], speeds = (0.0, 0.0, 0.0, 0.0)
                     var tangentIn: [Double]?, tangentOut: [Double]?
                     var yEase: (Double, Double, Double, Double)?
+                    var zEase: (Double, Double, Double, Double)?
                     switch size {
                     case 152: // color: ease block (after 16 bytes) + ARGB 0-255
                         speeds = (ldat.f64(p + 16), ldat.f64(p + 24), ldat.f64(p + 32), ldat.f64(p + 40))
@@ -499,6 +501,9 @@ enum AEPImporter {
                         let n = size == 48 ? 1 : (size == 88 ? 2 : 3)
                         value = (0..<n).map { ldat.f64(p + $0 * 8) }
                         // Non-spatial streams store a signed speed and influence per dimension.
+                        if n == 3 {
+                            zEase = (ldat.f64(p + 40), ldat.f64(p + 64), ldat.f64(p + 88), ldat.f64(p + 112))
+                        }
                         if n >= 2 {
                             yEase = (ldat.f64(p + n * 8 + 8), ldat.f64(p + 2 * n * 8 + 8),
                                      ldat.f64(p + 3 * n * 8 + 8), ldat.f64(p + 4 * n * 8 + 8))
@@ -512,7 +517,7 @@ enum AEPImporter {
                     keys.append(AEValue.Key(time: time, value: value, interpolationOut: interp,
                                             inSpeed: speeds.0, inInfluence: speeds.1, outSpeed: speeds.2, outInfluence: speeds.3,
                                             interpolationIn: Int(ldat.u8(o + 4)), tangentIn: tangentIn, tangentOut: tangentOut,
-                                            arcLength: tangentOut == nil ? nil : ldat.f64(o + 16), yEase: yEase))
+                                            arcLength: tangentOut == nil ? nil : ldat.f64(o + 16), yEase: yEase, zEase: zEase))
                 }
             }
         }
@@ -524,7 +529,7 @@ enum AEPImporter {
     private static func isSpatial(_ tdb4: RIFXChunk?) -> Bool { ((tdb4?.u8(5) ?? 0) >> 3) & 1 == 1 }
 
     /// Converts an AEValue to an AWIeffect Animated with AE speed/influence easing mapped to bezier handles.
-    static func animated<V: ExpressionValue>(_ v: AEValue, fallback: V, map: ([Double]) -> [Double] = { $0 }) -> Animated<V> {
+    static func animated<V: ExpressionValue>(_ v: AEValue, fallback: V, spatial3D: Bool = false, map: ([Double]) -> [Double] = { $0 }) -> Animated<V> {
         let staticValue = map(v.staticValue)
         var a = Animated(staticValue.allSatisfy(\.isFinite) ? V(exprComponents: staticValue) ?? fallback : fallback)
         var sourceKeys: [AEValue.Key] = []
@@ -558,6 +563,17 @@ enum AEPImporter {
                 a.keyframes[i].interpolation = .hold
                 if k0.interpolationOut != 3 { a.keyframes[i].reversedSegment = true }
                 continue
+            }
+            if spatial3D, k0.value.count >= 3, k1.value.count >= 3,
+               let outgoing = k0.tangentOut, outgoing.count >= 3,
+               let incoming = k1.tangentIn, incoming.count >= 3 {
+                let d = SIMD3(k1.value[0] - k0.value[0], k1.value[1] - k0.value[1], k1.value[2] - k0.value[2])
+                let o = SIMD3(outgoing[0], outgoing[1], outgoing[2])
+                let h = SIMD3(incoming[0], incoming[1], incoming[2])
+                if (d.z != 0 || o.z != 0 || h.z != 0), (o != .zero || h != .zero),
+                   [d, o, h].allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) {
+                    a.keyframes[i].spatialArc = SpatialArc(d, o, h)
+                }
             }
             guard k0.interpolationOut == 2 || k1.interpolationIn == 2 else { continue }
             a.keyframes[i].interpolation = .bezier
@@ -852,16 +868,16 @@ enum AEPImporter {
             let usesSourceOrigin = vectors != nil || layer.text?.importedBaseline != nil
             let half = usesSourceOrigin ? Vec2.zero : Vec2(size.x / 2, size.y / 2)
             if let v = val("ADBE Anchor Point"), content != .camera, content != .light {
-                layer.transform.anchor = animated(v, fallback: .zero) { c in [c[safe: 0].map { $0 - half.x } ?? 0, c[safe: 1].map { $0 - half.y } ?? 0] }
+                layer.transform.anchor = animated(v, fallback: .zero, spatial3D: layer.is3D) { c in [c[safe: 0].map { $0 - half.x } ?? 0, c[safe: 1].map { $0 - half.y } ?? 0] }
             } else if let v = val("ADBE Anchor Point"), content == .camera, flags1 & 0x40 != 0,
                       v.staticValue.count >= 3 || v.keys.contains(where: { $0.value.count >= 3 }) {
-                layer.camera?.pointOfInterest = animated(v, fallback: Vec2(Double(comp.width) / 2, Double(comp.height) / 2))
-                layer.camera?.pointOfInterestZ = animated(v, fallback: 0) { Array($0.dropFirst(2).prefix(1)) }
+                layer.camera?.pointOfInterest = animated(v, fallback: Vec2(Double(comp.width) / 2, Double(comp.height) / 2), spatial3D: true) { Array($0.prefix(2)) }
+                layer.camera?.pointOfInterestZ = animated(v, fallback: 0, spatial3D: true) { Array($0.dropFirst(2).prefix(1)) }
             } else if content == .light, flags1 & 0x40 != 0,
                       layer.light?.type == .spot || layer.light?.type == .parallel,
                       let v = val("ADBE Anchor Point"), v.staticValue.count >= 3 || v.keys.contains(where: { $0.value.count >= 3 }) {
-                layer.light?.pointOfInterest = animated(v, fallback: Vec2(Double(comp.width) / 2, Double(comp.height) / 2)) { Array($0.prefix(2)) }
-                layer.light?.pointOfInterestZ = animated(v, fallback: 0) { Array($0.dropFirst(2).prefix(1)) }
+                layer.light?.pointOfInterest = animated(v, fallback: Vec2(Double(comp.width) / 2, Double(comp.height) / 2), spatial3D: true) { Array($0.prefix(2)) }
+                layer.light?.pointOfInterestZ = animated(v, fallback: 0, spatial3D: true) { Array($0.dropFirst(2).prefix(1)) }
             }
             let combined = val("ADBE Position")
             if let split = separatedPosition(tr, combined: combined, timebase: tb, layerStart: start) {
@@ -872,9 +888,9 @@ enum AEPImporter {
                     layer.transform.positionZ = animated(combined, fallback: layer.transform.positionZ.staticValue) { Array($0.dropFirst(2).prefix(1)) }
                 }
             } else if let v = combined {
-                layer.transform.position = animated(v, fallback: Vec2(Double(comp.width) / 2, Double(comp.height) / 2)) { Array($0.prefix(2)) }
+                layer.transform.position = animated(v, fallback: Vec2(Double(comp.width) / 2, Double(comp.height) / 2), spatial3D: layer.is3D) { Array($0.prefix(2)) }
                 if layer.is3D {
-                    layer.transform.positionZ = animated(v, fallback: layer.transform.positionZ.staticValue) { Array($0.dropFirst(2).prefix(1)) }
+                    layer.transform.positionZ = animated(v, fallback: layer.transform.positionZ.staticValue, spatial3D: true) { Array($0.dropFirst(2).prefix(1)) }
                 }
             }
             // Scale and opacity are stored as 0-1 fractions (py-aep `_PERCENT_MATCH_NAMES`).
@@ -883,10 +899,10 @@ enum AEPImporter {
             if layer.is3D, content != .camera, content != .light {
                 var depth = SourceDepth()
                 if let v = sourceScale, v.staticValue.count >= 3 || v.keys.contains(where: { $0.value.count >= 3 }) {
-                    depth.scale = animated(v, fallback: 100) { [($0[safe: 2] ?? 1) * 100] }
+                    depth.scale = scaleDepthTrack(v)
                 }
                 if let v = val("ADBE Anchor Point"), v.staticValue.count >= 3 || v.keys.contains(where: { $0.value.count >= 3 }) {
-                    depth.anchor = animated(v, fallback: 0) { [$0[safe: 2] ?? 0] }
+                    depth.anchor = animated(v, fallback: 0, spatial3D: true) { [$0[safe: 2] ?? 0] }
                 }
                 if depth != SourceDepth() { layer.transform.sourceDepth = depth }
             }
