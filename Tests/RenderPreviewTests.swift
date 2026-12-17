@@ -32,6 +32,9 @@ final class RenderPreviewTests: XCTestCase {
         estimate.budget = 32 * 1024 * 1024
         XCTAssertEqual(estimate.bestFit(frames: 20), .eighth)
         XCTAssertNil(estimate.bestFit(frames: 65))
+        XCTAssertNil(PreviewCapacity(width: 0, height: 64, baseScale: 1).bestFit(frames: 1))
+        XCTAssertNil(PreviewCapacity(width: 64, height: 64, baseScale: .infinity).bestFit(frames: 1))
+        XCTAssertNil(PreviewCapacity(width: Int.max / 4, height: 7, baseScale: 1).bestFit(frames: 1))
     }
 
     func testLosslessRandomAccessCleanupAndMidRunLowSpace() throws {
@@ -76,13 +79,13 @@ final class RenderPreviewTests: XCTestCase {
         let rowBytes = 513 * 8, height = 641
         let file = PreviewFrameFile(range: 10..<12, stride: rowBytes * height, available: { _ in .max })
         var writes = 0
-        func store(_ frame: Int, cancellingAfter limit: Int) throws {
+        func store(_ frame: Int, cancellingAfter limit: Int, tint: Int = 0) throws {
             writes = 0
             try file.storeRows(frame: frame, bytesPerRow: rowBytes, cancelled: { writes >= limit }) { rows, pointer in
                 XCTAssertLessThanOrEqual(rows.count * rowBytes, PreviewFrameFile.transferLimit)
                 for row in rows {
                     let start = pointer.advanced(by: (row - rows.lowerBound) * rowBytes)
-                    start.initializeMemory(as: UInt8.self, repeating: UInt8(truncatingIfNeeded: row + frame), count: rowBytes)
+                    start.initializeMemory(as: UInt8.self, repeating: UInt8(truncatingIfNeeded: row + frame + tint), count: rowBytes)
                 }
                 writes += 1
             }
@@ -97,8 +100,10 @@ final class RenderPreviewTests: XCTestCase {
         })
         XCTAssertEqual(partialBytes, 0, "A cancelled append must release its incomplete tail")
         try store(11, cancellingAfter: .max)
-        // A cancelled repair of an older frame must preserve the next one.
-        XCTAssertThrowsError(try store(10, cancellingAfter: 1)) { XCTAssertTrue($0 is CancellationError) }
+        // Cancel after one full chunk of different pixels made it to disk.
+        // Both the old frame and its neighbor must remain bit-identical.
+        XCTAssertThrowsError(try store(10, cancellingAfter: 2, tint: 87)) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertEqual(writes, 2)
         var reads = 0
         XCTAssertThrowsError(try file.loadRows(frame: 11, bytesPerRow: rowBytes, cancelled: { reads > 0 }) {
             _, _ in reads += 1
@@ -121,6 +126,48 @@ final class RenderPreviewTests: XCTestCase {
         }
         XCTAssertThrowsError(try file.loadRows(frame: 10, bytesPerRow: 0, cancelled: { false }) { _, _ in })
         XCTAssertThrowsError(try file.storeRows(frame: 10, bytesPerRow: rowBytes + 1, cancelled: { false }) { _, _ in })
+    }
+
+    func testResumeReclaimsUnpublishedSlotsAndNeverReadsSparseHoles() throws {
+        var free = PreviewFrameFile.reserve + 96
+        let file = PreviewFrameFile(range: 10..<13, stride: 32, available: { _ in free })
+        func store(_ frame: Int, _ color: UInt8, stopWhileFilling: Bool = false) throws {
+            var stop = false
+            try file.storeRows(frame: frame, bytesPerRow: 8, cancelled: { stop }) { rows, pointer in
+                pointer.initializeMemory(as: UInt8.self, repeating: color, count: rows.count * 8)
+                stop = stopWhileFilling
+            }
+        }
+        func color(_ frame: Int) throws -> UInt8 {
+            var result: UInt8 = 0
+            try file.loadRows(frame: frame, bytesPerRow: 8, cancelled: { false }) { rows, pointer in
+                result = pointer.load(as: UInt8.self)
+                XCTAssertTrue(UnsafeRawBufferPointer(start: pointer, count: rows.count * 8).allSatisfy { $0 == result })
+            }
+            return result
+        }
+        try store(12, 42)
+        XCTAssertThrowsError(try color(10), "Unwritten earlier frames must not look like black pixels")
+        XCTAssertThrowsError(try store(10, 7, stopWhileFilling: true)) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertThrowsError(try color(10))
+        // Stop won the race with the main-thread acknowledgement for frame 10.
+        try store(10, 11)
+        free = PreviewFrameFile.reserve + 32
+        try file.resume(keeping: IndexSet(integer: 12))
+        XCTAssertEqual(try file.capacityBudget(), 96)
+        XCTAssertThrowsError(try color(10))
+        try store(10, 88)
+        free -= 1
+        XCTAssertThrowsError(try store(11, 34))
+        XCTAssertEqual(try file.capacityBudget(), 95)
+        free += 1
+        try store(11, 34)
+        // A read repair at the disk reserve reuses the invalidated slot.
+        free = PreviewFrameFile.reserve
+        try file.resume(keeping: IndexSet([10, 12]))
+        try store(11, 67)
+        XCTAssertEqual(try [10, 11, 12].map { try color($0) }, [88, 67, 42])
+        XCTAssertEqual(try file.capacityBudget(), 96)
     }
 
     @MainActor func testEditsSeekClearQualityAndSupersededCompletionsStopPreparation() throws {
@@ -273,6 +320,36 @@ final class RenderPreviewTests: XCTestCase {
         cache.stop()
     }
 
+    @MainActor func testMidPreparationCapacityFailureUpdatesBudgetAndOnlyRendersMissingFrameOnRetry() async throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("Metal unavailable") }
+        let project = Project.new(name: "Low storage", width: 64, height: 64, fps: 30, duration: 1)
+        let stride = 64 * 64 * 8
+        var free = PreviewFrameFile.reserve + 2 * stride
+        let cache = RenderPreviewCache(key: key(project, range: 0..<2), renderer: renderer, available: { _ in free })
+        var budgets: [Int] = []
+        cache.budgetChanged = { budgets.append($0) }
+        let failed = expectation(description: "Space consumed by another process")
+        let run = RenderPreviewRun()
+        run.failed = { reason in XCTAssertEqual(reason, .capacity); failed.fulfill() }
+        run.ready = { XCTFail("A failed frame must never start playback"); failed.fulfill() }
+        cache.changed = { [weak cache] in
+            if cache?.frames.count == 1 { free = PreviewFrameFile.reserve + stride - 1 }
+        }
+        cache.prepare(run, project: project, mediaURL: { URL(fileURLWithPath: $0) })
+        await fulfillment(of: [failed], timeout: 20)
+        XCTAssertEqual(budgets, [2 * stride, 2 * stride - 1])
+        XCTAssertEqual(cache.frames, IndexSet(integer: 0))
+        XCTAssertTrue(cache.partial.isEmpty)
+        var restarted = IndexSet()
+        cache.changed = { [weak cache] in if let cache { restarted.formUnion(cache.partial) } }
+        free = PreviewFrameFile.reserve + stride
+        await prepare(cache, project)
+        XCTAssertEqual(budgets.last, 2 * stride)
+        XCTAssertEqual(restarted, IndexSet(integer: 1))
+        XCTAssertEqual(cache.frames, IndexSet(0..<2))
+        cache.discard()
+    }
+
     @MainActor func testPausedSeeksKeepOnlyLatestTextureAndInvalidationCancelsQueuedReads() async throws {
         guard let renderer = Renderer.shared else { throw XCTSkip("Metal unavailable") }
         var p = Project.new(name: "Seek", width: 128, height: 80, fps: 24, duration: 1)
@@ -301,7 +378,10 @@ final class RenderPreviewTests: XCTestCase {
         XCTAssertEqual(bytes(try XCTUnwrap(cache.texture(at: 7))), expected)
         cache.redraw = { XCTFail("Invalidated seek redrew the old project") }
         XCTAssertNil(cache.texture(at: 4))
+        var lastPublished = cache.frames
+        cache.changed = { [weak cache] in if let cache { lastPublished = cache.frames } }
         cache.discard()
+        XCTAssertTrue(lastPublished.isEmpty, "A discard must notify the monitor after evicting its frames")
         let drained = expectation(description: "Cache I/O and prior UI completions drained")
         PreviewFrameFile.io.async { DispatchQueue.main.async { drained.fulfill() } }
         await fulfillment(of: [drained], timeout: 5)

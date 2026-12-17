@@ -135,6 +135,7 @@ struct MetalPreview: UIViewRepresentable {
         private var previewRun: RenderPreviewRun?
         private var rendition: RenderPreviewCache?
         private var capacity: PreviewCapacity?
+        private var capacityTicket: UInt64 = 0
         private var proxyFrame: Int?
 
         private func estimateCapacity(project: Project, baseScale: Double) {
@@ -143,12 +144,20 @@ struct MetalPreview: UIViewRepresentable {
             capacity = estimate
             let revision = renderRevision
             let clear = clearID
-            PreviewFrameFile.io.async { [weak self] in
-                let free = try? PreviewFrameFile.freeBytes(FileManager.default.temporaryDirectory)
+            capacityTicket &+= 1
+            let ticket = capacityTicket
+            PreviewFrameFile.io.async { [weak self, weak rendition] in
+                let budget: Int?
+                if let rendition {
+                    budget = try? rendition.capacityBudget()
+                } else {
+                    let free = try? PreviewFrameFile.freeBytes(FileManager.default.temporaryDirectory)
+                    budget = free.map { min(PreviewFrameFile.limit, max(0, $0 - PreviewFrameFile.reserve)) }
+                }
                 DispatchQueue.main.async {
-                    guard let self, self.capacity == estimate, self.renderRevision == revision,
-                          self.clearID == clear, let free else { return }
-                    self.capacity?.budget = min(PreviewFrameFile.limit, max(0, free - PreviewFrameFile.reserve))
+                    guard let self, self.capacityTicket == ticket, self.capacity == estimate,
+                          self.renderRevision == revision, self.clearID == clear, let budget else { return }
+                    self.capacity?.budget = budget
                     self.publishCache()
                 }
             }
@@ -223,7 +232,13 @@ struct MetalPreview: UIViewRepresentable {
                 || isPlaying != playing || cacheEnabled != caching
             guard changed else { return false }
             cancelDeferredRendering()
-            if viewZoom != zoom || self.qualityCap != qualityCap { capacity = nil }
+            if viewZoom != zoom || self.qualityCap != qualityCap ||
+                (rendition != nil && (viewPan != pan || (cacheEnabled && !caching))) {
+                capacity = nil
+                // A pending completion can arrive before the next draw (or
+                // while the drawable is unavailable). Invalidate on the edit.
+                if rendition != nil { discardRendition() }
+            }
             if proxyFrame != nil { proxyFrame = nil; publishCache() }
             displayedRevision = renderRevision
             self.time = time
@@ -305,6 +320,7 @@ struct MetalPreview: UIViewRepresentable {
 
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
             capacity = nil
+            if let rendition, rendition.key.viewport != size { discardRendition() }
             cancelDeferredRendering()
             view.setNeedsDisplay()
         }
@@ -507,13 +523,13 @@ struct MetalPreview: UIViewRepresentable {
 
             var prepared: MTLTexture?
             if let renderArea {
-                estimateCapacity(project: project, baseScale: fullScale / qualityCap)
                 let key = RenderPreviewCache.Key(revision: renderRevision, clearID: clearID, frames: renderArea,
                     viewport: ds, pan: viewPan, zoom: viewZoom, scale: fullScale, width: fw, height: fh)
                 if rendition?.key != key || !cacheEnabled {
                     discardRendition()
                     publishCache()
                 }
+                estimateCapacity(project: project, baseScale: fullScale / qualityCap)
                 if let run = previewRun, !run.cancelled {
                     guard cacheEnabled, !renderArea.isEmpty else {
                         run.cancel()
@@ -524,6 +540,14 @@ struct MetalPreview: UIViewRepresentable {
                         let cache = RenderPreviewCache(key: key, renderer: r)
                         cache.changed = { [weak self] in self?.publishCache() }
                         cache.redraw = { [weak view] in view?.setNeedsDisplay() }
+                        cache.budgetChanged = { [weak self, weak cache] budget in
+                            guard let self, let cache, self.rendition === cache else { return }
+                            // The active writer sees low-space failures that a
+                            // one-time estimate at menu opening cannot predict.
+                            self.capacityTicket &+= 1
+                            self.capacity?.budget = budget
+                            self.publishCache()
+                        }
                         rendition = cache
                     }
                     rendition?.prepare(run, project: project, mediaURL: mediaURL)

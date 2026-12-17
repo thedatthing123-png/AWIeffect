@@ -56,6 +56,10 @@ final class PreviewFrameFile {
     private let available: (URL) throws -> Int
     private let range: Range<Int>
     let stride: Int
+    // Physical slots are private until every row has landed. A replacement
+    // never writes over a readable slot, even if it is cancelled mid-frame.
+    private var slots: [Int: Int] = [:]
+    private var vacant = IndexSet()
 
     init(range: Range<Int>, stride: Int, directory: URL = FileManager.default.temporaryDirectory,
          available: @escaping (URL) throws -> Int = PreviewFrameFile.freeBytes) {
@@ -73,14 +77,37 @@ final class PreviewFrameFile {
     func checkCapacity(remaining: Int) throws {
         guard stride > 0, !range.isEmpty, range.count <= Self.limit / stride,
               remaining >= 0, remaining <= range.count,
-              try available(directory) >= Self.reserve + remaining * stride else {
+              try available(directory) >= Self.reserve + max(0, remaining - vacant.count) * stride else {
             throw RenderPreviewFailure.capacity
         }
     }
 
-    private func writer(at frame: Int) throws -> FileHandle {
-        guard range.contains(frame) else { throw RenderPreviewFailure.render }
+    /// A disk write can finish just before Stop while its main-thread publish
+    /// is still queued. A failed read can also remove a previously ready frame.
+    /// Reuse those slots before estimating how much *new* space Play needs.
+    func resume(keeping ready: IndexSet) throws {
+        guard ready.count <= slots.count, ready.allSatisfy({ slots[$0] != nil }) else {
+            throw RenderPreviewFailure.read
+        }
+        if ready.count != slots.count {
+            for frame in slots.keys.filter({ !ready.contains($0) }) {
+                if let slot = slots.removeValue(forKey: frame) { vacant.insert(slot) }
+            }
+        }
+        try checkCapacity(remaining: range.count - ready.count)
+    }
+
+    /// Budget for the whole rendition, including slots already on disk. Read
+    /// on the same queue as writes so a frame cannot be counted twice.
+    func capacityBudget() throws -> Int {
+        let used = (slots.count + vacant.count) * stride
+        let free = max(0, try available(directory))
+        return min(Self.limit, min(Self.limit, max(0, free - Self.reserve)) + used)
+    }
+
+    private func writer(slot: Int) throws -> FileHandle {
         try checkCapacity(remaining: 1)
+        guard slot < Self.limit / stride else { throw RenderPreviewFailure.capacity }
         if file == nil {
             let url = directory.appendingPathComponent("awi-preview-\(UUID().uuidString)")
             guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
@@ -96,7 +123,7 @@ final class PreviewFrameFile {
             }
         }
         guard let file else { throw RenderPreviewFailure.capacity }
-        try file.seek(toOffset: UInt64((frame - range.lowerBound) * stride))
+        try file.seek(toOffset: UInt64(slot * stride))
         return file
     }
 
@@ -118,31 +145,33 @@ final class PreviewFrameFile {
     func storeRows(frame: Int, bytesPerRow: Int, cancelled: () -> Bool,
                    fill: (Range<Int>, UnsafeMutableRawPointer) -> Void) throws {
         guard !cancelled() else { throw CancellationError() }
-        let file = try writer(at: frame)
+        guard range.contains(frame) else { throw RenderPreviewFailure.render }
+        let spare = vacant.first
+        let slot = spare ?? slots.count
+        let file = try writer(slot: slot)
         var chunk = Data(count: min(stride, Self.transferLimit))
         do {
             try transferRows(bytesPerRow: bytesPerRow, cancelled: cancelled) { rows in
                 chunk.withUnsafeMutableBytes { (span: UnsafeMutableRawBufferPointer) in
                     fill(rows, span.baseAddress!)
                 }
+                guard !cancelled() else { throw CancellationError() }
                 try file.write(contentsOf: chunk.prefix(rows.count * bytesPerRow))
             }
+            guard !cancelled() else { throw CancellationError() }
+            if let spare { vacant.remove(spare) }
+            if let old = slots.updateValue(slot, forKey: frame) { vacant.insert(old) }
         } catch {
-            // A stopped append must not consume space counted as still needed
-            // on resume. An older frame may be a repair inside the file, in
-            // which case truncating it would also destroy later valid frames.
-            let start = UInt64((frame - range.lowerBound) * stride)
-            if let end = try? file.seekToEnd(), end > start, end < start + UInt64(stride) {
-                try? file.truncate(atOffset: start)
-            }
+            // Only an append extends the file. A spare is already invisible.
+            if spare == nil { try? file.truncate(atOffset: UInt64(slot * stride)) }
             throw error
         }
     }
 
     func loadRows(frame: Int, bytesPerRow: Int, cancelled: () -> Bool,
                   consume: (Range<Int>, UnsafeRawPointer) -> Void) throws {
-        guard range.contains(frame), let file else { throw RenderPreviewFailure.read }
-        try file.seek(toOffset: UInt64((frame - range.lowerBound) * stride))
+        guard let slot = slots[frame], let file else { throw RenderPreviewFailure.read }
+        try file.seek(toOffset: UInt64(slot * stride))
         try transferRows(bytesPerRow: bytesPerRow, cancelled: cancelled) { rows in
             let size = rows.count * bytesPerRow
             guard let data = try file.read(upToCount: size), data.count == size else {
@@ -160,6 +189,8 @@ final class PreviewFrameFile {
         Self.io.async { [self] in
             try? file?.close()
             file = nil
+            slots.removeAll()
+            vacant.removeAll()
         }
     }
 

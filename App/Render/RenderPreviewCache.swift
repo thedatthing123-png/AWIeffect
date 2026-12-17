@@ -11,8 +11,11 @@ struct PreviewCapacity: Equatable {
 
     func frameLimit(_ quality: PreviewQuality) -> Int {
         let scale = baseScale * quality.rawValue
-        let w = max(1, Int((Double(width) * scale).rounded()))
-        let h = max(1, Int((Double(height) * scale).rounded()))
+        guard width > 0, height > 0, scale > 0, budget > 0,
+              let roundedWidth = Int(exactly: (Double(width) * scale).rounded()),
+              let roundedHeight = Int(exactly: (Double(height) * scale).rounded()) else { return 0 }
+        let w = max(1, roundedWidth), h = max(1, roundedHeight)
+        guard w <= budget / 8 / h else { return 0 }
         return budget / (w * h * 8)
     }
 
@@ -64,13 +67,17 @@ final class RenderPreviewCache {
     private(set) var frames = IndexSet()
     var changed: () -> Void = {}
     var redraw: () -> Void = {}
+    var budgetChanged: (Int) -> Void = { _ in }
 
-    init(key: Key, renderer: Renderer) {
+    /// Called on PreviewFrameFile.io alongside free-space probes.
+    func capacityBudget() throws -> Int { try file.capacityBudget() }
+
+    init(key: Key, renderer: Renderer, available: @escaping (URL) throws -> Int = PreviewFrameFile.freeBytes) {
         self.key = key
         self.renderer = renderer
         self.cursor = key.frames.lowerBound
         let stride = key.width * key.height * 8
-        file = PreviewFrameFile(range: key.frames, stride: stride)
+        file = PreviewFrameFile(range: key.frames, stride: stride, available: available)
         windowSize = min(12, max(1, Self.ramBudget / stride))
     }
 
@@ -89,9 +96,9 @@ final class RenderPreviewCache {
     }
 
     func discard() {
-        stop(.viewport)
         textures.removeAll()
         frames.removeAll()
+        stop(.viewport)
         file.discard()
     }
 
@@ -126,18 +133,26 @@ final class RenderPreviewCache {
         cursor = key.frames.lowerBound
         cancelRead()
         trim(to: desired)
-        let remaining = key.frames.count - frames.count
-        if remaining == 0 {
+        let ready = frames
+        if key.frames.count == ready.count {
             validated = true
             warmWindow()
             return
         }
         PreviewFrameFile.io.async { [weak self, file] in
             guard !request.cancelled else { return }
-            let enough = (try? file.checkCapacity(remaining: remaining)) != nil
+            let failure: RenderPreviewFailure?
+            do {
+                try file.resume(keeping: ready)
+                failure = nil
+            } catch {
+                failure = (error as? RenderPreviewFailure) ?? .capacity
+            }
+            let budget = try? file.capacityBudget()
             DispatchQueue.main.async {
                 guard let self, self.isCurrent(request) else { return }
-                guard enough else { self.stop(.capacity); return }
+                if let budget { self.budgetChanged(budget) }
+                if let failure { self.stop(failure); return }
                 self.validated = true
                 self.renderNext(request, project: project, mediaURL: mediaURL)
             }
@@ -190,7 +205,12 @@ final class RenderPreviewCache {
                 } catch is CancellationError {
                     return
                 } catch {
-                    DispatchQueue.main.async { self?.fail(request, .capacity) }
+                    let budget = try? file.capacityBudget()
+                    DispatchQueue.main.async {
+                        guard let self, self.isCurrent(request) else { return }
+                        if let budget { self.budgetChanged(budget) }
+                        self.stop(.capacity)
+                    }
                     return
                 }
                 DispatchQueue.main.async {
@@ -229,8 +249,8 @@ final class RenderPreviewCache {
         let bytes = max(file.stride, texture.allocatedSize)
         windowSize = min(windowSize, max(1, Self.ramBudget / bytes))
         let window = desired
-        guard window.contains(index) else { return }
         trim(to: window)
+        guard window.contains(index) else { return }
         textures[index] = texture
     }
 
