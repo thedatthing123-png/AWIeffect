@@ -100,6 +100,8 @@ enum ImportedEffectRenderers {
         "ADBE Block Dissolve": sourceBlockDissolve,
         "ADBE Set Matte3": sourceSetMatte,
         "ADBE Motion Blur": sourceDirectionalBlur,
+        "Universe_Utilities_Unmult_Premi": sourceUnmult,
+        "Universe_Generators_Gradient_Ra": sourceColorRamp,
         "S_DropShadow": sourceShadow,
         "S_Vignette": sourceVignette,
         "S_EdgeDetect": sourceEdges,

@@ -1033,6 +1033,10 @@ enum AEPImporter {
             detail = "Approximate Basic, Creative adjustments and Vignette. LUTs, curves, wheels, split toning, HDR and secondary keys are stored only."
         case "PEDG":
             detail = "Approximate multiscale glow. Radius, exposure, threshold, softness, tint and source opacity are editable. External masks and advanced style settings are stored only."
+        case "Universe_Utilities_Unmult_Premi":
+            detail = "Approximate black or white background removal. Check the alpha of fine highlights and soft shadows."
+        case "Universe_Generators_Gradient_Ra":
+            detail = "Approximate two or three color gradient. Stops, falloff and alpha are editable. Non-normal blend modes are stored only."
         case "S_DropShadow":
             detail = "Approximate alpha shadow inside the layer bounds. Separate background and matte inputs, expansion and compositing switches are stored only."
         case "S_Vignette":

@@ -860,7 +860,8 @@ final class AEPImportTests: XCTestCase {
         var effects = [EffectInstance]()
         var report = ImportReport()
         let ids: Set<String> = ["BCC3Directional Blur", "PEDG", "S_BlurMoCurves",
-                                "S_DropShadow", "S_Invert", "S_EdgeDetect", "S_Vignette"]
+                                "S_DropShadow", "S_Invert", "S_EdgeDetect", "S_Vignette",
+                                "Universe_Generators_Gradient_Ra", "Universe_Utilities_Unmult_Premi"]
         func visit(_ chunk: RIFXChunk) {
             if chunk.key == "tdgp", chunk.children("tdmn").contains(where: { ids.contains($0.string) }) {
                 for prop in AEPImporter.walkGroup(chunk) where ids.contains(prop.matchName) {
@@ -871,9 +872,16 @@ final class AEPImportTests: XCTestCase {
             for child in chunk.children { visit(child) }
         }
         visit(root)
-        XCTAssertEqual(effects.count, 165)
+        XCTAssertEqual(effects.count, 187)
         let saved = try JSONDecoder().decode([EffectInstance].self, from: JSONEncoder().encode(effects))
         XCTAssertEqual(saved, effects)
+        let ramps = saved.filter { $0.typeID == "source.ae.v2.Universe_Generators_Gradient_Ra" }
+        XCTAssertEqual(ramps.count, 13)
+        XCTAssertTrue(ramps.contains { $0.point("to", 0).x > 1.2 })
+        XCTAssertTrue(ramps.contains { $0.point("to", 0).y < -0.09 })
+        let keys = saved.filter { $0.typeID == "source.ae.v2.Universe_Utilities_Unmult_Premi" }
+        XCTAssertEqual(keys.count, 9)
+        XCTAssertTrue(keys.contains { $0.bool("invert") })
         let shadows = saved.filter { $0.typeID == "source.ae.v2.S_DropShadow" }
         XCTAssertEqual(shadows.count, 11)
         XCTAssertTrue(shadows.contains { abs($0.number("opacity", 0) - 0.56) < 0.001 && $0.number("blur", 0) == 75 })
@@ -1085,6 +1093,18 @@ final class AEPImportTests: XCTestCase {
                                                         mediaURL: { URL(fileURLWithPath: $0) })).rgba
         }
         let center = (48 * 96 + 48) * 4
+        var key = ImportedEffectRenderers.sourceUnmult.makeInstance()
+        let opaque = try pixels(key)
+        XCTAssertEqual(opaque[center + 3], 255)
+        key.params["invert"] = .toggle(true)
+        let clear = try pixels(key)
+        XCTAssertEqual(clear[center + 3], 0)
+        var ramp = ImportedEffectRenderers.sourceColorRamp.makeInstance()
+        ramp.params["colors"] = .choice(1)
+        ramp.params["middleAlpha"] = .number(Animated(0))
+        let mask = try pixels(ramp)
+        XCTAssertLessThan(mask[center + 3], 10)
+        XCTAssertGreaterThan(mask[3], 240)
         var vignette = ImportedEffectRenderers.sourceVignette.makeInstance()
         vignette.params["soft"] = .number(Animated(0.1))
         vignette.params["radius"] = .number(Animated(0.3))
