@@ -276,7 +276,8 @@ final class EffectTests: XCTestCase {
         for family in [EffectRegistry.glassLab, EffectRegistry.signalLab, EffectRegistry.compLab,
                        EffectRegistry.inkBench, EffectRegistry.transitionBench, EffectRegistry.opticalBench,
                        EffectRegistry.spatialBench, EffectRegistry.mapBench,
-                       EffectRegistry.colorBench, EffectRegistry.typeBench, EffectRegistry.cutBench, EffectRegistry.surfaceBench] {
+                       EffectRegistry.colorBench, EffectRegistry.typeBench, EffectRegistry.cutBench, EffectRegistry.surfaceBench,
+                       EffectRegistry.signalBench, EffectRegistry.matteBench, EffectRegistry.lightBench] {
             ids.append(contentsOf: family.map(\.id))
         }
         for id in ids {
@@ -471,7 +472,8 @@ final class EffectTests: XCTestCase {
     }
 
     /// Effects that work from the layer's alpha shape (no visible change on an opaque adjustment layer, like in AE).
-    static let alphaShaped: Set<String> = ["awi.fringeRebuild", "awi.matteRepair", MotionTrail.id, "awi.volumetricBacklight", "awi.edgeCurrent", "awi.amref.e616b758142ef", "awi.amref.e7b0d60717ad7", "awi.amref.e656bf85e2a2e", "ae.dropShadow", "ae.simpleChoker", "ae.roughenEdges", "awi.outlineGlow", "awi.energyAura", "awi.rimLight", "awi.outerGlow", "awi.innerGlow", "awi.neonStroke", "awi.border", "awi8.longShadow", "awi11.featherEdges", "awi11.matteChoker", "awi11.alphaLevels", "awi11.edgeRefine", "awi10.bevelAlpha", "awi10.smoothBevel", "awi10.glass", "awi10.edgeAO", "awi10.innerShadow", "awi10.fresnel", "awi16.tornEdges", "awi17.extrudeFlat"]
+    static let alphaShaped: Set<String> = ["awi.coverageSplit", "awi.alphaRegister", "awi.matteDistance", "awi.shadowPlane",
+                                                "awi.fringeRebuild", "awi.matteRepair", MotionTrail.id, "awi.volumetricBacklight", "awi.edgeCurrent", "awi.amref.e616b758142ef", "awi.amref.e7b0d60717ad7", "awi.amref.e656bf85e2a2e", "ae.dropShadow", "ae.simpleChoker", "ae.roughenEdges", "awi.outlineGlow", "awi.energyAura", "awi.rimLight", "awi.outerGlow", "awi.innerGlow", "awi.neonStroke", "awi.border", "awi8.longShadow", "awi11.featherEdges", "awi11.matteChoker", "awi11.alphaLevels", "awi11.edgeRefine", "awi10.bevelAlpha", "awi10.smoothBevel", "awi10.glass", "awi10.edgeAO", "awi10.innerShadow", "awi10.fresnel", "awi16.tornEdges", "awi17.extrudeFlat"]
 
     private func renderer() throws -> Renderer {
         guard let r = Renderer.shared else { throw XCTSkip("SKIP-GPU: no Metal device available; effect tests not run") }
@@ -536,6 +538,14 @@ final class EffectTests: XCTestCase {
         switch id {
         case "awi.inkSeparate", "awi.inkAdaptive", "awi.inkDescreen", "awi.inkBridge":
             return InkBenchFixtures.study(id, effect)
+        case "awi.typeEnvelope", "awi.broadNib", "awi.inlineLettering", "awi.counterFill", "awi.stencilBridges":
+            // Exercise closed counters and wide strokes, and keep the
+            // control trial independent of the browser's showcase values.
+            guard let def = EffectRegistry.definition(id),
+                  var p = EffectRegistry.typeBenchPreview(def.makeInstance()) else { return nil }
+            p.layers[0].effects = effect.map { [$0] } ?? []
+            return p
+        case "awi.fieldRepair", "awi.chromaSiting", "awi.waveletGate": return SignalBenchFixtures.videoChart(effect)
         case "awi.chromaRepair": return ColorBenchFixtures.chromaChart(effect)
         case "awi.zebraMonitor": return CompLabFixtures.exposureRamp(effect)
         case "awi.fringeRebuild", "awi.matteRepair": return MatteProcessFixtures.damagedCutout(effect)

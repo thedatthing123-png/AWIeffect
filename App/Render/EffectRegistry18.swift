@@ -371,6 +371,7 @@ extension EffectRegistry {
 
     /// Effects that read another layer (chosen in the effect card; stored as text["layer"]).
     static let guideEffectIDs = compLabReferenceIDs.union(spatialBenchReferenceIDs).union(mapBenchReferenceIDs)
+        .union(matteBenchReferenceIDs).union(lightBenchReferenceIDs)
     static let layerRefIDs: Set<String> = Set([LandmarkMorph.id, "awi.cleanPlateKey", "awi.shadowExtract", "awi.projectedLight", "awi.fogBank", "awi18.displacementMap", "awi18.setMatte"] + ReferenceFragmentCatalog.promoted.filter { $0.referenceBinding != nil }.map(\.id)).union(guideEffectIDs)
     /// Effects that can use another layer's picture as their sprite (the layer itself, uncropped by position).
     static let spriteRefIDs: Set<String> = ["awi18.particles"]

@@ -295,6 +295,11 @@ final class EffectGPU {
         "fxSpatialBenchHoldout", "fxSpatialBenchDefocus", "fxSpatialBenchParallax", "fxSpatialBenchNormals", "fxSpatialBenchVelocity",
         "fxMapBenchCoordinates", "fxMapBenchSplice", "fxMapBenchGraft", "fxMapBenchRanges",
         "fxColorBenchTone", "fxColorBenchAdapt", "fxColorBenchHarmony", "fxColorBenchGamut", "fxColorBenchNegative", "fxColorBenchZone", "fxColorBenchChroma",
+        "fxSBField", "fxSBChroma", "fxSBWavelet", "fxSBReflection", "fxSBExposure",
+        "fxMatteBenchBoolean", "fxMatteBenchTrimap", "fxMatteBenchPeel", "fxMatteBenchSplit",
+        "fxMatteBenchRegister", "fxMatteBenchSeeds", "fxMatteBenchDistance",
+        "fxLightBenchShadow", "fxLightBenchOutside", "fxLightBenchSpill", "fxLightBenchWeights",
+        "fxLightBenchFusion", "fxLightBenchLog", "fxLightBenchSplit", "fxLightBenchMinimum", "fxLightBenchHaze", "fxLightBenchPanel",
         "fxCutDetail", "fxCutPalette", "fxCutPan", "fxCutRaster", "fxCutFlash",
         "fxSurfaceBenchWeave", "fxSurfaceBenchGuilloche", "fxSurfaceBenchLinear", "fxSurfaceBenchWax", "fxSurfaceBenchRake", "fxSurfaceBenchGlaze",
         "fxTypeBenchEnvelope", "fxTypeBenchNib", "fxTypeBenchInline", "fxTypeBenchExterior", "fxTypeBenchCounters", "fxTypeBenchBridges",
@@ -486,6 +491,7 @@ enum EffectRegistry {
             elementalEffects, [deskCRT], opticalProcesses, revealProcesses, [contourRedraw], temporalOptics,
             matteProcesses, spatialTransitions, glassLab, signalLab, compLab, opticalBench,
             transitionBench, inkBench, spatialBench, mapBench, colorBench, typeBench, cutBench, surfaceBench,
+            signalBench, matteBench, lightBench,
         ]
         return families.flatMap { $0 }
     }()

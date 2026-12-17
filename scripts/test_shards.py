@@ -33,6 +33,7 @@ SCOPES = {
                       'InkBenchTests', 'OpticalBenchTests', 'TransitionBenchTests', 'SignalLabTests',
                       'SpatialBenchTests', 'MapBenchTests', 'ColorBenchTests', 'TypeBenchTests',
                       'CutBenchTests', 'SurfaceBenchTests', 'TextOutlineTests', 'NestedAudioTests',
+                      'LightBenchTests', 'MatteBenchTests', 'SignalBenchTests',
                       'ShapeContentsTests', 'RenderPreviewTests', 'OrbitViewportTests', 'EditorPolishUITests'],
     'text-premades': ['TextPremadeTests', 'TextPresetLibraryTests', 'Text3DTests', 'TextWorkspaceUITests', 'AnimationTimingTests'],
     'text-studio': ['TextStudioTests', 'TextStudioEngineTests', 'TextGraphEditorTests', 'TextTests',
