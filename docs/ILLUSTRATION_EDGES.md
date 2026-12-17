@@ -265,3 +265,14 @@ Run `python -B scripts/check_soft_mattes.py` to evaluate all 27 low-resolution p
 | 8× | .14333 | .09002 | .13901 | .15263 | .14385 |
 
 Error is mean absolute alpha difference on uncertain input samples. Partial means reference alpha between .05 and .95. Neither correction beats an already correct mask. Prefer Original in that case. Ink Edges performs better overall at 8× degradation. No foreground decision changed. The 64-frame Swift check covered both responses over 3,056,448 pixels with maximum disagreement of one byte level. It excludes image decoding, Vision inference and temporal stability.
+
+### Illustration correction check
+
+Run `python -B scripts/check_illustration_clicks.py MODEL_DIR MANIFEST_DIRECTORY`. Keep the same EfficientSAM-Ti encoder and decoder, first-tap ranker and fixed selector weights from the DAVIS experiment. Use the 207 images in the illustration validation split, with the long side capped at 768 pixels. A simulated user taps inside the silhouette and then twice in the largest remaining error regions. The annotation determines the taps and the score. It does not select a prediction.
+
+| Selection policy | Initial overlap | After one correction | After two corrections |
+| --- | ---: | ---: | ---: |
+| Local change | .6131 | .7428 | .7844 |
+| Learned ranking | .6131 | .7301 | .7893 |
+
+Neither policy lost more than .10 intersection-over-union on a single correction in these 207 examples. One image per policy ended below its initial score. The learned ranker improved the second correction average but regressed after the first click. The DAVIS losses remain unresolved. Keep this candidate offline. Neither result tests body-part boundaries, tracking, or iOS Vision. The design considers [local mask refinement in FocalClick](https://openaccess.thecvf.com/content/CVPR2022/html/Chen_FocalClick_Towards_Practical_Interactive_Image_Segmentation_CVPR_2022_paper.html) and uses its own candidate filters.

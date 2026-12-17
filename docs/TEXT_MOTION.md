@@ -28,3 +28,16 @@ The [test composition](../Tests/TextStudioEngineTests.swift) uses two animated t
 | IMAGE | 0.45 → 1.65 s | −272, −305 | −108° | −56° | Reverse | 56% | 28% |
 
 The demo leaves the Cascade starting scale at zero. For its exit, each layer uses a second Cascade in Exit mode, center out, with zero rebound. Save each row separately if you want to retain the opposite directions. Saving just the entrance before adding the exit gives you an entrance-only template.
+
+## Save a complete title template
+
+Open **Text Studio → Presets → Templates** or **Animate → Add Animator → My Templates**. The built-in premades and the animator-only My Motion shelf stay separate.
+
+1. Choose **+** to save the current text layer and name it. Static looks work too.
+2. On another text layer, tap the saved name. Check your own lettering in the isolated preview. Drag the playback slider to pause and inspect a frame. Use **…** to rename or delete the template.
+3. **Adapt to new duration** is the only timing option. When checked, a 1.5 s effect key from a 3 s clip lands 2.5 s into a 5 s clip. The same key lands 4 s into an 8 s clip. When unchecked, the key stays 1.5 s from the new start. The end of a shorter clip can cut off later keys.
+4. Tap **Apply Template**. Use Undo to reverse the entire application, or edit the transferred controls normally.
+
+The destination keeps its words, base and per-letter fonts, layout, path, spacing and layer transforms. The template replaces paint, character color and stroke overrides, 3D material, repeats, text animators, temporary font cues, letter effects and ordinary layer effects. Letter assignments follow character positions, including emoji clusters. Missing positions are skipped. Keep required fonts installed. Puppet and CC Studio stay with the destination. Linked layers must be reselected. A saved effect can carry a file referenced by its file field. A template cannot supply a renderer for an unsupported effect.
+
+The preview isolates the title on a neutral canvas. It samples up to 72 frames and ignores original camera, other layers and scene lighting. Check the result in context on the editor timeline.
