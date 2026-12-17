@@ -94,6 +94,9 @@ enum ImportedEffectRenderers {
     // primitives are independent of the AWI effect browser and its defaults.
     private static let aeDefinitions: [String: EffectDefinition] = [
         "ADBE Ramp": sourceRamp,
+        "ADBE Linear Wipe": sourceLinearWipe,
+        "ADBE Radial Wipe": sourceRadialWipe,
+        "ADBE Venetian Blinds": sourceBlinds,
         "ADBE Block Dissolve": sourceBlockDissolve,
         "ADBE Set Matte3": sourceSetMatte,
         "ADBE Motion Blur": sourceDirectionalBlur,

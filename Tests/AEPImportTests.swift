@@ -945,6 +945,59 @@ final class AEPImportTests: XCTestCase {
         XCTAssertTrue(try pixels([ramp, blocks]).allSatisfy { $0 == 0 })
     }
 
+    func testSourceWipesUseLayerSpaceAndRemovePremultipliedColor() throws {
+        let renderer = try XCTUnwrap(Renderer.shared)
+        var project = Project.new(name: "Wipes", width: 112, height: 80, fps: 30, duration: 1,
+                                  background: RGBA(0,0,0,0))
+        var card = project.makeLayer(name: "Plate", content: .solid, size: Vec2(80,48))
+        card.fill = Animated(.white)
+        func pixels(_ fx: EffectInstance) throws -> [UInt8] {
+            card.effects = [fx]
+            project.layers = [card]
+            return try XCTUnwrap(renderer.renderPixels(project: project, time: 0, preserveAlpha: true,
+                                                       mediaURL: { URL(fileURLWithPath: $0) })).rgba
+        }
+        func alpha(_ frame: [UInt8], _ x: Int, _ y: Int) -> UInt8 { frame[(y * 112 + x) * 4 + 3] }
+        for source in ["ADBE Linear Wipe", "ADBE Radial Wipe", "ADBE Venetian Blinds"] {
+            let def = try XCTUnwrap(ImportedEffectRenderers.afterEffects(source))
+            var fx = def.makeInstance()
+            XCTAssertEqual(fx.typeID, ImportedEffectRenderers.afterEffectsTypeID(source))
+            XCTAssertEqual(alpha(try pixels(fx), 55, 38), 255)
+            fx.params["progress"] = .number(Animated(50))
+            if source == "ADBE Linear Wipe" {
+                let frame = try pixels(fx)
+                XCTAssertEqual(alpha(frame, 30, 40), 0)
+                XCTAssertEqual(alpha(frame, 75, 40), 255)
+                fx.params["feather"] = .number(Animated(24))
+                let soft = try pixels(fx)
+                XCTAssertTrue((1...126).contains(Int(alpha(soft, 51, 40))))
+                XCTAssertTrue((129...254).contains(Int(alpha(soft, 60, 40))))
+            } else if source == "ADBE Radial Wipe" {
+                fx.params["center"] = .point(Animated(Vec2(0.25, 0.5)))
+                let clockwise = try pixels(fx)
+                XCTAssertEqual(alpha(clockwise, 26, 36), 255)
+                XCTAssertEqual(alpha(clockwise, 46, 36), 0)
+                fx.params["direction"] = .choice(1)
+                XCTAssertEqual(alpha(try pixels(fx), 46, 36), 255)
+                fx.params["direction"] = .choice(2)
+                let both = try pixels(fx)
+                XCTAssertEqual(alpha(both, 26, 30), 0)
+                XCTAssertEqual(alpha(both, 46, 50), 255)
+            } else {
+                fx.params["width"] = .number(Animated(10))
+                let stripes = try pixels(fx)
+                for x in 0..<8 {
+                    XCTAssertEqual(alpha(stripes, 18 + 10 * x, 40), 0)
+                    XCTAssertEqual(alpha(stripes, 23 + 10 * x, 40), 255)
+                }
+                fx.params["width"] = .number(Animated(1))
+                XCTAssertEqual(Double(alpha(try pixels(fx), 52, 40)), 128, accuracy: 2)
+            }
+            fx.params["progress"] = .number(Animated(100))
+            XCTAssertTrue(try pixels(fx).allSatisfy { $0 == 0 })
+        }
+    }
+
     func testSourceStreakAxesAndGlowCoverage() throws {
         guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
         var project = Project.new(name: "Optics", width: 96, height: 96, fps: 30, duration: 1,

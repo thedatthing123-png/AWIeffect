@@ -2,6 +2,55 @@ import Foundation
 import Metal
 
 extension ImportedEffectRenderers {
+    static let sourceLinearWipe = EffectDefinition(
+        id: afterEffectsTypeID("ADBE Linear Wipe"), name: "Linear Wipe", category: .transition, aeMatchNames: [],
+        summary: "Reveal the layer below along a moving line. At 90° it travels from left to right.",
+        params: [.number("progress", "Transition Completion", 0, 0, 100, unit: "%", ae: 1),
+                 .angle("angle", "Wipe Angle", 90, ae: 2),
+                 .number("feather", "Feather", 0, 0, 5000, unit: "px", ae: 3)],
+        stage: .pixels { sourceWipe($0, mode: 0) })
+
+    static let sourceRadialWipe = EffectDefinition(
+        id: afterEffectsTypeID("ADBE Radial Wipe"), name: "Radial Wipe", category: .transition, aeMatchNames: [],
+        summary: "Sweep around the animated center from the start angle. Both opens in two directions.",
+        params: [.number("progress", "Transition Completion", 0, 0, 100, unit: "%", ae: 1),
+                 .angle("angle", "Start Angle", 0, ae: 2),
+                 .point("center", "Wipe Center", Vec2(0.5, 0.5), ae: 3),
+                 .choice("direction", "Wipe", ["Clockwise", "Counterclockwise", "Both"], 0, ae: 4),
+                 .number("feather", "Feather", 0, 0, 5000, unit: "px", ae: 5)],
+        stage: .pixels { sourceWipe($0, mode: 1) })
+
+    static let sourceBlinds = EffectDefinition(
+        id: afterEffectsTypeID("ADBE Venetian Blinds"), name: "Venetian Blinds", category: .transition, aeMatchNames: [],
+        summary: "Open parallel strips with adjustable spacing, direction and edge softness.",
+        params: [.number("progress", "Transition Completion", 0, 0, 100, unit: "%", ae: 1),
+                 .angle("angle", "Direction", 0, ae: 2),
+                 .number("width", "Width", 40, 1, 5000, unit: "px", ae: 3),
+                 .number("feather", "Feather", 0, 0, 5000, unit: "px", ae: 4)],
+        stage: .pixels { sourceWipe($0, mode: 2) })
+
+    private static func sourceWipe(_ ctx: EffectContext, mode: UInt32) -> MTLTexture {
+        let progress = min(1, max(0, ctx.num("progress") / 100))
+        guard progress > 0, ctx.effect.imported?.support != .unavailable else { return ctx.input }
+        var p = EffectParams()
+        p.c = EffectRegistry.layerRect(ctx)
+        if let origin = ctx.layerPixelOrigin { p.c.x = Float(origin.x); p.c.y = Float(origin.y) }
+        p.i.x = mode
+        let angle = ctx.num("angle").truncatingRemainder(dividingBy: 360) * .pi / 180
+        p.a = SIMD4(Float(progress), Float(max(0, ctx.num("feather")) * ctx.unit), Float(sin(angle)), Float(cos(angle)))
+        if mode == 1 {
+            let center = ctx.effect.point("center", ctx.time)
+            p.b.x = Float(center.x) * p.c.z
+            p.b.y = Float(center.y) * p.c.w
+            p.i.y = UInt32(clamping: ctx.effect.choice("direction"))
+        } else if mode == 2 {
+            p.b.z = Float(max(1, ctx.num("width")) * ctx.unit)
+        }
+        let output = ctx.temp()
+        ctx.gpu.run("fxSourceWipe", ctx.cb, textures: [ctx.input, output], params: p, grid: output)
+        return output
+    }
+
     static let sourceRamp = EffectDefinition(
         id: afterEffectsTypeID("ADBE Ramp"), name: "Gradient Ramp", category: .generate, aeMatchNames: [],
         summary: "Linear or radial color interpolation between two animated source points.",

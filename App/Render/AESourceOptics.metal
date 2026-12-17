@@ -75,6 +75,51 @@ static float aeCellOrder(float2 cell) {
     return float((h ^ (h >> 16)) >> 8) / 16777216.0f;
 }
 
+// Integral of one periodic opening. Filtering the area, including whole
+// periods, avoids alternating bars when preview resolution is below pitch.
+static float sourceWipeArea(float t, float fraction) {
+    return floor(t) * fraction + min(fract(t), fraction);
+}
+
+kernel void fxSourceWipe(texture2d<half, access::read> src [[texture(0)]],
+                         texture2d<half, access::write> dst [[texture(1)]],
+                         constant EffectParams& p [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    const float amount = p.a.x;
+    if (amount >= 1.0f) { dst.write(half4(0.0h), gid); return; }
+    const float2 pos = float2(gid) + 0.5f - p.c.xy;
+    const float2 forward = float2(p.a.z, -p.a.w);
+    const float2 across = p.a.wz;
+    float keep;
+    if (p.i.x == 0u) {
+        const float halfSpan = 0.5f * dot(abs(forward), p.c.zw);
+        const float width = max(p.a.y, abs(forward.x) + abs(forward.y));
+        const float boundary = (amount - 0.5f) * (2.0f * halfSpan + max(width - 1.0f, 0.0f));
+        const float distance = dot(pos - p.c.zw * 0.5f, forward) - boundary;
+        keep = smoothstep(-0.5f * width, 0.5f * width, distance);
+    } else {
+        float phase, period;
+        if (p.i.x == 1u) {
+            const float2 r = pos - p.b.xy;
+            const float radius = length(r);
+            phase = radius < 0.00001f ? 0.0f : atan2(dot(r, across), dot(r, forward)) / (2.0f * M_PI_F);
+            if (p.i.y == 1u) phase = -phase;
+            if (p.i.y == 2u) phase += 0.5f * amount;
+            period = radius * (2.0f * M_PI_F);
+        } else {
+            period = max(p.b.z, 0.0001f);
+            phase = dot(pos, across) / period;
+        }
+        const float footprint = max(1.0f, p.a.y) / max(0.0001f, period);
+        phase = fract(phase);
+        float halfSample = 0.5f * footprint;
+        float removed = footprint > 64.0f ? amount :
+            (sourceWipeArea(phase + halfSample, amount) - sourceWipeArea(phase - halfSample, amount)) / footprint;
+        keep = saturate(1.0f - removed);
+    }
+    dst.write(src.read(gid) * half(keep), gid);
+}
+
 kernel void fxSourceRampAndBlocks(texture2d<half, access::read> src [[texture(0)]],
                                   texture2d<half, access::write> dst [[texture(1)]],
                                   constant EffectParams& p [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
