@@ -884,7 +884,8 @@ enum AEPImporter {
         let displayName = custom ?? source ?? adapter?.name ?? PluginSwap.lookup(match)?.plugin ?? match
         var instance = adapter.map { effectInstance($0, from: effect, timebase: timebase, layerStart: layerStart) }
             ?? EffectInstance(typeID: ImportedEffectRenderers.afterEffectsTypeID(match), params: [:])
-        if match == "ADBE Layer Control", case .value(let chunk)? = effect.find("ADBE Layer Control-0001")?.kind,
+        if match == "ADBE Layer Control" || match == "ADBE Set Matte3",
+           case .value(let chunk)? = effect.find("\(match)-0001")?.kind,
            let n = readValue(chunk, timebase: timebase, layerStart: layerStart).staticValue.first,
            let slot = Int(exactly: n), slot > 0 {
             instance.text = ["ae.layerSlot": String(slot)]
@@ -924,7 +925,9 @@ enum AEPImporter {
     // once, after forward references and skipped records have been accounted for.
     static func resolveLayerControls(_ layers: inout [Layer], slots: [Int: UUID]) {
         for i in layers.indices {
-            for j in layers[i].effects.indices where layers[i].effects[j].imported?.matchName == "ADBE Layer Control" {
+            for j in layers[i].effects.indices {
+                let name = layers[i].effects[j].imported?.matchName
+                guard name == "ADBE Layer Control" || name == "ADBE Set Matte3" else { continue }
                 var text = layers[i].effects[j].text ?? [:]
                 guard let raw = text.removeValue(forKey: "ae.layerSlot") else { continue }
                 if let slot = Int(raw), let id = slots[slot] { text["layer"] = id.uuidString }

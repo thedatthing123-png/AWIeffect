@@ -97,6 +97,44 @@ final class Renderer {
         currentDepth = depth
         return tex
     }
+    // Set Matte reads the source plate, before its layer transform and effects.
+    // Render directly into the target footprint, avoiding a full-composition pass
+    // and recursion through an effect that references its own layer.
+    private func assignSourceMatte(_ ctx: inout EffectContext, project: Project, time: Double,
+                                   mediaURL: (String) -> URL) {
+        guard currentDepth < 6, ctx.effect.imported?.support != .unavailable,
+              let id = ctx.effect.text?["layer"].flatMap(UUID.init(uuidString:)),
+              let ref = project.layers.first(where: { $0.id == id }),
+              !ref.isAudioOnly, ref.content != .camera, ref.content != .light else { return }
+        let target = ctx.temp()
+        fx.run("fxClear", ctx.cb, textures: [target], grid: target)
+        ctx.reference = target
+        let half = Self.layerHalfSize(ref, time: time)
+        guard half.x > 0, half.y > 0 else { return }
+        let buffer = SIMD2(Double(ctx.width), Double(ctx.height))
+        let size = ctx.layerPixels ?? buffer
+        let center = ctx.layerPixelOrigin.map { $0 + size * 0.5 } ?? buffer * 0.5
+        let fit = ctx.effect.bool("stretch")
+        let x = fit ? size.x / (2 * half.x) : ctx.unit
+        let y = fit ? size.y / (2 * half.y) : ctx.unit
+        let density = max(x, y)
+        guard x > 0, y > 0, density.isFinite else { return }
+        let matrix = simd_double3x3(columns: (SIMD3(x, 0, 0), SIMD3(0, y, 0), SIMD3(center.x, center.y, 1)))
+        if let path = Self.shapePath(ref, time: time) {
+            drawShapePath(cb: ctx.cb, target: target, matrix: matrix, layer: ref, path: path, time: time,
+                          opacity: 1, blend: .normal, aa: 1 / density)
+        } else if case .text = ref.content {
+            drawText(cb: ctx.cb, target: target, matrix: matrix, density: density, layer: ref, time: time,
+                     opacity: 1, blend: .normal)
+        } else if let texture = sourceTexture(ref, sourceTime: ref.sourceTime(at: time), time: time,
+                                              density: density, cb: ctx.cb, mediaURL: mediaURL) {
+            drawQuad(cb: ctx.cb, target: target, matrix: matrix, halfSize: half, aa: 1 / density, opacity: 1,
+                     layer: ref, time: time, source: texture, premultipliedImage: false, blendOverride: .normal)
+        } else {
+            ctx.reference = nil
+        }
+    }
+
     /// Renders `ref` alone (comp space) and resamples it into another layer's effect buffer, so an effect can read
     /// it pixel-for-pixel where the two overlap on screen.
     private func layerInBuffer(_ ref: Layer, project: Project, time: Double, renderScale: Double, comp: MTLTexture,
@@ -175,7 +213,9 @@ final class Renderer {
             context.layerPixels = SIMD2(Double(comp.width), Double(comp.height))
             if effect.typeID == LandmarkMorph.id && (context.num("progress") <= 0 ||
                 LandmarkMorph.destination(effect, source: layer, project: project, time: time) == nil) { continue }
-            if let id = effect.text?["layer"].flatMap(UUID.init(uuidString:)), id != layer.id,
+            if effect.typeID == ImportedEffectRenderers.setMatteID {
+                assignSourceMatte(&context, project: project, time: time, mediaURL: mediaURL)
+            } else if let id = effect.text?["layer"].flatMap(UUID.init(uuidString:)), id != layer.id,
                let reference = project.layers.first(where: { $0.id == id }) {
                 context.reference = fullLayer(reference, project: project, time: time, renderScale: renderScale, comp: comp, cb: cb, pool: pool, mediaURL: mediaURL)
             } else if effect.typeID == "awi18.displacementMap" { context.reference = coverage }
@@ -715,7 +755,9 @@ final class Renderer {
             guard let d = EffectRegistry.definition(e.typeID), !d.isTransformEffect, case .pixels(let run) = d.stage else { continue }
             var context = EffectContext(gpu: fx, cb: cb, input: picture, effect: e, time: time, unit: unit,
                                         pool: pool, backgroundFollowsArtwork: true)
-            if e.typeID == LandmarkMorph.id {
+            if e.typeID == ImportedEffectRenderers.setMatteID {
+                assignSourceMatte(&context, project: project, time: time, mediaURL: mediaURL)
+            } else if e.typeID == LandmarkMorph.id {
                 guard currentDepth < 8, context.num("progress") > 0,
                       let destination = LandmarkMorph.destination(e, source: layer, project: project, time: time) else { continue }
                 // The scene has already been projected. Both endpoints must use the same
@@ -1216,7 +1258,9 @@ final class Renderer {
                 }
                 if e.typeID == LandmarkMorph.id && (ctx.num("progress") <= 0 ||
                     LandmarkMorph.destination(e, source: layer, project: project, time: time) == nil) { continue }
-                if EffectRegistry.layerRefIDs.contains(e.typeID), let rid = e.text?["layer"].flatMap(UUID.init(uuidString:)),
+                if e.typeID == ImportedEffectRenderers.setMatteID {
+                    assignSourceMatte(&ctx, project: project, time: time, mediaURL: mediaURL)
+                } else if EffectRegistry.layerRefIDs.contains(e.typeID), let rid = e.text?["layer"].flatMap(UUID.init(uuidString:)),
                    let refLayer = project.layers.first(where: { $0.id == rid }), rid != layer.id {
                     ctx.reference = layerInBuffer(refLayer, project: project, time: time, renderScale: renderScale, comp: comp,
                                                   placement: M, toLocal: toLocal, size: (current.width, current.height),
@@ -1628,7 +1672,9 @@ final class Renderer {
                 context.compositionPixels = context.layerPixels
                 if e.typeID == LandmarkMorph.id && (context.num("progress") <= 0 ||
                     LandmarkMorph.destination(e, source: layer, project: project, time: time) == nil) { continue }
-                if (e.typeID == "awi.projectedLight" || e.typeID == "awi.fogBank" || e.typeID == LandmarkMorph.id),
+                if e.typeID == ImportedEffectRenderers.setMatteID {
+                    assignSourceMatte(&context, project: project, time: time, mediaURL: mediaURL)
+                } else if (e.typeID == "awi.projectedLight" || e.typeID == "awi.fogBank" || e.typeID == LandmarkMorph.id),
                    let id = e.text?["layer"].flatMap(UUID.init(uuidString:)), id != layer.id,
                    let ref = project.layers.first(where: { $0.id == id }) {
                     if let cached = guides[id], cached.width == current.width, cached.height == current.height {

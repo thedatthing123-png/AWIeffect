@@ -584,6 +584,53 @@ final class AEPImportTests: XCTestCase {
         XCTAssertTrue(sharpened.allSatisfy { $0.number("creativeSat", 0) == 99 && $0.number("temperature", 0) == 0 })
     }
 
+    func testSetMatteResolvesForwardLinkWithoutMovingOrRevealingSource() throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
+        var project = Project.new(name: "Stencil", width: 96, height: 96, fps: 30, duration: 2,
+                                  background: RGBA(0, 0, 0, 0))
+        var art = project.makeLayer(name: "Art", content: .solid, size: Vec2(80, 80))
+        art.fill = Animated(.white)
+        var guide = project.makeLayer(name: "Red", content: .solid, size: Vec2(20, 20))
+        guide.isVisible = false
+        guide.fill = Animated(RGBA(1, 0, 0))
+        guide.transform.position = Animated(Vec2(500, 500))
+        var data = Data(count: 40)
+        withUnsafeBytes(of: Double(2).bitPattern.bigEndian) { data.replaceSubrange(0..<8, with: $0) }
+        var header = Data(count: 124)
+        header[3] = 1
+        let prop = RIFXChunk(id: "LIST", listType: "tdbs", data: Data(), children: [
+            RIFXChunk(id: "tdb4", listType: nil, data: header, children: []),
+            RIFXChunk(id: "cdat", listType: nil, data: data, children: [])])
+        let input = AEProp(matchName: "ADBE Set Matte3-0001", kind: .value(prop))
+        let group = AEProp(matchName: "ADBE Set Matte3", kind: .group([input]))
+        var report = ImportReport()
+        art.effects = [AEPImporter.importEffect(group, timebase: 24, layerStart: 0, layer: "Art", report: &report)]
+        project.layers = [art, guide]
+        AEPImporter.resolveLayerControls(&project.layers, slots: [2: guide.id])
+        var matte = try XCTUnwrap(project.layers.first?.effects.first)
+        XCTAssertEqual(matte.text?["layer"], guide.id.uuidString)
+        XCTAssertEqual(matte.choice("channel"), 3)
+        func alpha(_ x: Int) throws -> UInt8 {
+            project.layers[0].effects = [matte]
+            let pixels = try XCTUnwrap(renderer.renderPixels(project: project, time: 0.5, preserveAlpha: true,
+                                                              mediaURL: { URL(fileURLWithPath: $0) }))
+            return pixels.rgba[(48 * 96 + x) * 4 + 3]
+        }
+        XCTAssertEqual(try alpha(20), 255)
+        matte.params["stretch"] = .toggle(false)
+        XCTAssertEqual(try alpha(20), 0)
+        XCTAssertEqual(try alpha(48), 255)
+        matte.params["channel"] = .choice(1)
+        XCTAssertEqual(try alpha(48), 0)
+        matte.params["invert"] = .toggle(true)
+        XCTAssertEqual(try alpha(48), 255)
+        matte.params["channel"] = .choice(0)
+        XCTAssertEqual(try alpha(48), 0)
+        matte.text = nil
+        XCTAssertEqual(try alpha(48), 255)
+        XCTAssertFalse(project.layers[1].isVisible)
+    }
+
     func testSavedOperatorEnvelopesAndPickedScreens() throws {
         let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
         let ids: Set<String> = ["Keylight 906", "Videocopilot Twitch"]

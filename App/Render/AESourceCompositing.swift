@@ -2,6 +2,31 @@ import Foundation
 import Metal
 
 extension ImportedEffectRenderers {
+    static let setMatteID = afterEffectsTypeID("ADBE Set Matte3")
+    static let sourceSetMatte = EffectDefinition(
+        id: setMatteID, name: "Set Matte", category: .keying, aeMatchNames: [],
+        summary: "Take transparency from another layer’s source. The source is centered or stretched before its layer transform.",
+        params: [.choice("channel", "Use For Matte", ["Red", "Green", "Blue", "Alpha", "Luminance", "Hue",
+                                                     "Lightness", "Saturation", "Full", "Off"], 3, ae: 2),
+                 .toggle("invert", "Invert Matte", false, ae: 3),
+                 .toggle("stretch", "Stretch Matte To Fit", true, ae: 4),
+                 .toggle("composite", "Composite Matte With Original", true, ae: 5),
+                 .toggle("premultiply", "Premultiply Matte Layer", true, ae: 6)],
+        stage: .pixels { ctx in
+            guard ctx.effect.imported?.support != .unavailable, let source = ctx.reference else { return ctx.input }
+            let output = ctx.temp()
+            var p = EffectParams()
+            p.i.x = UInt32(max(0, min(9, ctx.effect.choice("channel"))))
+            p.i.y = ctx.effect.bool("invert") ? 1 : 0
+            p.i.z = ctx.effect.bool("composite") ? 1 : 0
+            p.i.w = ctx.effect.bool("premultiply") ? 1 : 0
+            let size = ctx.layerPixels ?? SIMD2(Double(ctx.width), Double(ctx.height))
+            let origin = ctx.layerPixelOrigin ?? (SIMD2(Double(ctx.width), Double(ctx.height)) - size) * 0.5
+            p.a = SIMD4(Float(origin.x), Float(origin.y), Float(size.x), Float(size.y))
+            ctx.gpu.run("fxSourceSetMatte", ctx.cb, textures: [ctx.input, output, source], params: p, grid: output)
+            return output
+        })
+
     static let sourceScreenKey = EffectDefinition(
         id: afterEffectsTypeID("Keylight 906"), name: "Keylight", category: .keying, aeMatchNames: [],
         summary: "Screen dominance matte with edge despill. Advanced bias, masks and correction groups are retained in the project.",

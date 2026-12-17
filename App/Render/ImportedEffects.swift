@@ -95,6 +95,7 @@ enum ImportedEffectRenderers {
     private static let aeDefinitions: [String: EffectDefinition] = [
         "ADBE Ramp": sourceRamp,
         "ADBE Block Dissolve": sourceBlockDissolve,
+        "ADBE Set Matte3": sourceSetMatte,
         "ADBE Motion Blur": sourceDirectionalBlur,
         "BCC3Directional Blur": sourceBCCDirection,
         "PEDG": sourceDeepGlow,

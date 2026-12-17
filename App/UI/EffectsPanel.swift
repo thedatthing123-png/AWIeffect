@@ -562,7 +562,7 @@ struct EffectsPanel: View {
                 SourceEffectInfo(source: source)
             }
             if isOpen, let def {
-                if def.id == ImportedEffectRenderers.layerControl.id || EffectRegistry.layerRefIDs.contains(def.id) || (EffectRegistry.spriteRefIDs.contains(def.id) && e.choice("sprite") == 6) { layerPicker(e) }
+                if def.id == ImportedEffectRenderers.layerControl.id || def.id == ImportedEffectRenderers.setMatteID || EffectRegistry.layerRefIDs.contains(def.id) || (EffectRegistry.spriteRefIDs.contains(def.id) && e.choice("sprite") == 6) { layerPicker(e) }
                 if def.id == SourceCurves.definition.id {
                     SourceCurveEditor(state: state, effect: e).id(e.id)
                 }
