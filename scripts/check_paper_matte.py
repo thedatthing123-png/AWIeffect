@@ -28,6 +28,13 @@ for width in [1,2,3,4] {
         precondition(a == truth, "point")
         let b = PaperMatte.extract(pixels, width:w, height:h, box:(mid-31,11,mid+32,74))
         precondition(b == truth, "box")
+        let positive = BoxedSubject.Mark(x: Double(mid)/Double(w), y: 42.0/Double(h), exclude: false)
+        let negative = BoxedSubject.Mark(x: 130.0/Double(w), y: 42.0/Double(h), exclude: true)
+        let conflict = BoxedSubject.Mark(x: positive.x, y: positive.y, exclude: true)
+        let guide = (0,0,w,h)
+        precondition(PaperMatte.extract(pixels, width:w, height:h, box:guide, marks:[positive,negative]) == truth)
+        precondition(PaperMatte.extract(pixels, width:w, height:h, box:guide, marks:[negative]) == truth)
+        precondition(PaperMatte.extract(pixels, width:w, height:h, box:guide, marks:[positive,conflict]) == nil)
         var gesture = [UInt8](repeating:0,count:w*h)
         let before = gesture
         gesture[pick] = 128
@@ -38,6 +45,6 @@ for width in [1,2,3,4] {
         precondition(all[pick] == 255 && all[40*w+120] == 255 && all[0] == 0)
     }
 }
-print("620 checks on 124 moving frames passed")
+print("992 checks on 124 moving frames passed")
 """
 subprocess.run(["swift", "-O", "-"], input=swift + cases, text=True, encoding="utf8", check=True)

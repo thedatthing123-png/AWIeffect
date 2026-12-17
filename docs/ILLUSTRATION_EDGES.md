@@ -317,3 +317,20 @@ Run `python -B scripts/check_photo_repair.py` for the same 27 photographs and ap
 Error is mean absolute RGB byte difference. Gradient error measures horizontal and vertical first differences including the seam. Smoothing can erase genuine detail. The 21-pixel video mean favored Ink slightly and Telea gave lower RGB error on the video set. Keep Smooth optional. The tests do not demonstrate semantic reconstruction or temporal consistency.
 
 Run `python -B scripts/check_repair_windows.py` for the 64 Ink and Texture comparisons plus seven smooth gradient sizes. Maximum channel error was two byte levels at 128 pixels. Replacing all selected paint with transparency left the output unchanged. A transparent rim was rejected. Run `python -B scripts/check_ink_repair.py` normally, with `--alternate` and with `--offsets`. Suppressing a fading outline only when both ends have paper beyond them reduced extra ink from 3,359 to 3,320, 4,554 to 4,453 and 4,193 to 4,116 pixels respectively. Misses stayed at 6,259, 6,204 and 6,296. The 9-pixel round paired subset improved from 569 to 525 extra ink pixels with 122 misses.
+
+## Guided Box on device
+
+Choose Object or Anime, then Guided Box on a still or video frame. Drag a box and tap **+ Subject** on one object or **− Exclude** on a distractor. Preview the result before choosing Apply Frame. Undo Tap removes the last mark and dragging a new box clears earlier marks. The preview stays in memory. Applying saves the frame, box and up to eight normalized taps. A later preview uses fresh instance labels. Applying again replaces this frame's matte, including any brush work, and project Undo restores the earlier version. A guided frame is protected from Auto Box tracking.
+
+This is an instance selector built on the existing Vision request and plain-paper fallback. A positive tap must hit an instance inside the box. An exclusion removes that label from overlap ranking. Background hits, incompatible positives or conflicting marks decline the edit. For a detail that shares one detected instance with the subject, use the local Cut brush. People mode has one combined mask. The existing automatic modes remain available. Guided Box needs no new model or runtime.
+
+Run `python -B scripts/check_boxed_subject.py --remote --guided` on frames 1 and 6 of 12 DAVIS clips. At one-third resolution, choose every instance of at least 32 pixels with an eligible neighbor. Draw one rectangle around it and the neighboring instance whose interior tap is nearest. Place taps at maximum distance from the label boundary. These are intentionally ambiguous boxes and idealized taps on labeled data.
+
+| Prompt | Intended label in 64 trials |
+| --- | ---: |
+| Box only | 35 |
+| Exclude neighbor | 61 |
+| Positive tap | 64 |
+| Both taps | 64 |
+
+No negative tap selected the excluded label. All 64 conflicting tap pairs declined the edit. Run `python -B scripts/check_paper_matte.py` for 992 checks on 124 synthetic moving outlines. These experiments isolate label choice and the flat-paper fallback. They do not measure Vision recognition, finger accuracy or temporal tracking.

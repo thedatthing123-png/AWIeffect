@@ -1,6 +1,11 @@
 /// Select a single instance from the *whole* user or tracker rectangle.
 /// Label numbers can change from frame to frame. Do not track them by ID.
 enum BoxedSubject {
+    struct Mark: Codable, Equatable {
+        let x, y: Double
+        let exclude: Bool
+    }
+
     /// Labels can be much smaller than the artwork. Sample all new paint,
     /// including strokes too fine to hit a label pixel's upper-left corner.
     static func brushed(_ labels: UnsafeBufferPointer<UInt8>, width w: Int, height h: Int, stride: Int,
@@ -31,9 +36,26 @@ enum BoxedSubject {
     }
 
     static func select(_ labels: UnsafeBufferPointer<UInt8>, width: Int, height: Int, stride: Int,
-                       left: Int, top: Int, right: Int, bottom: Int) -> Int? {
+                       left: Int, top: Int, right: Int, bottom: Int, marks: [Mark] = []) -> Int? {
         guard width > 0, height > 0, stride >= width, height <= labels.count / stride,
-              left >= 0, top >= 0, right <= width, bottom <= height, left < right, top < bottom else { return nil }
+              left >= 0, top >= 0, right <= width, bottom <= height, left < right, top < bottom,
+              marks.count <= 8 else { return nil }
+        // Resolve prompts against this exact label map. Never retain Vision
+        // IDs across frames, guess a nearby label, or ignore conflicting taps.
+        var required: Int?
+        var excluded = Set<Int>()
+        for mark in marks {
+            guard (0...1).contains(mark.x), (0...1).contains(mark.y) else { return nil }
+            let x = min(width-1, Int(mark.x*Double(width)))
+            let y = min(height-1, Int(mark.y*Double(height)))
+            guard x >= left, x < right, y >= top, y < bottom else { return nil }
+            let id = Int(labels[y*stride+x])
+            guard id > 0 else { return nil }
+            if mark.exclude { excluded.insert(id) }
+            else if required == nil || required == id { required = id }
+            else { return nil }
+        }
+        if let required { return excluded.contains(required) ? nil : required }
         var bounds = [Bounds](repeating: Bounds(), count: 256)
         for y in 0..<height {
             let row = y * stride
@@ -52,7 +74,7 @@ enum BoxedSubject {
         // ties between overlapping boxes without favoring a tiny central speck.
         let area = Double(right-left) * Double(bottom-top)
         var best: Int?, score = 0.0
-        for id in 1..<bounds.count where bounds[id].inside > 0 {
+        for id in 1..<bounds.count where bounds[id].inside > 0 && !excluded.contains(id) {
             let b = bounds[id]
             let intersection = Double(min(right,b.right+1) - max(left,b.left))
                              * Double(min(bottom,b.bottom+1) - max(top,b.top))

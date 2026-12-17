@@ -55,10 +55,23 @@ struct InlineCutoutControls: View {
                 mode("Cut", icon: "scissors", on: model.tool == .brush && !model.keepBrush) { model.state.pause(); model.tool = .brush; model.keepBrush = false; model.followPlayhead() }
                 mode("Auto Box", icon: "viewfinder", on: model.tool == .box) { model.state.pause(); model.tool = .box; model.followPlayhead() }
             }
+            if model.settings.mode != .realistic {
+                mode(model.tool == .guide ? "Close Guided Box" : "Guided Box · This Frame",
+                     icon: "scope", on: model.tool == .guide) {
+                    model.state.pause()
+                    model.tool = model.tool == .guide ? .none : .guide
+                    model.followPlayhead()
+                }
+                if model.tool == .guide { guideControls }
+            }
             if let progress = model.autoProgress {
                 HStack {
-                    ProgressView(value: progress).tint(Theme.accent)
-                    Text("\(Int(progress * 100))%").font(.caption.monospacedDigit())
+                    if model.tool == .guide {
+                        ProgressView("Finding subject").tint(Theme.accent)
+                    } else {
+                        ProgressView(value: progress).tint(Theme.accent)
+                        Text("\(Int(progress * 100))%").font(.caption.monospacedDigit())
+                    }
                     Button("Stop") { model.cancelAuto() }.frame(minWidth: 60, minHeight: 44)
                 }
             }
@@ -75,8 +88,10 @@ struct InlineCutoutControls: View {
             } else {
                 compare
             }
-            Text(model.tool == .none ? "Tap Auto Remove Background. Use Keep, Cut or Auto Box only when you want to refine the result." : model.tool == .box ? "Drag a box around the subject. Video adapts across frames and keeps your manual fixes." : "Paint to \(model.keepBrush ? "keep" : "remove"). The canvas shows the cut result as you work.")
-                .font(.caption).foregroundStyle(Theme.textDim)
+            if model.tool != .guide {
+                Text(model.tool == .none ? "Tap Auto Remove Background. Use Keep, Cut or Auto Box only when you want to refine the result." : model.tool == .box ? "Drag a box around the subject. Video adapts across frames and keeps your manual fixes." : "Paint to \(model.keepBrush ? "keep" : "remove"). The canvas shows the cut result as you work.")
+                    .font(.caption).foregroundStyle(Theme.textDim)
+            }
             Group {
                 edge("Choke / Grow", model.settings.choke, -20...20) { $0.choke = $1 }
                 edge("Edge Feather", model.settings.feather, 0...20) { $0.feather = $1 }
@@ -109,6 +124,27 @@ struct InlineCutoutControls: View {
             .onDisappear {
                 if model.state.cutoutPeekOriginal == model.layer.id { model.state.cutoutPeekOriginal = nil }
             }
+    }
+
+    private var guideControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(model.guide == nil ? "Draw a box around the subject. This changes only the current frame."
+                 : "Tap one subject with + or a different object with −. Drag a new box to start over. Apply replaces this frame’s matte.")
+                .font(.caption).foregroundStyle(Theme.textDim)
+            if let guide = model.guide {
+                TSSegmented(options: [(false, "+ Subject"), (true, "− Exclude")],
+                            selection: model.excluding) { model.excluding = $0 }
+                HStack {
+                    Button(guide.marks.isEmpty ? "Clear Box" : "Undo Tap") { model.undoGuideMark() }
+                    Spacer()
+                    if model.guidePreview == nil {
+                        Button("Preview") { model.previewGuide() }.disabled(guide.marks.isEmpty)
+                    } else {
+                        Button("Apply Frame") { model.applyGuide() }.buttonStyle(.borderedProminent)
+                    }
+                }.frame(minHeight: 44)
+            }
+        }.disabled(model.autoProgress != nil || model.frameLoading)
     }
 
     private var compare: some View {
@@ -159,6 +195,9 @@ struct InlineCutoutOverlay: View {
             ZStack(alignment: .topLeading) {
                 Color.clear.contentShape(Rectangle())
                 Canvas { context, _ in
+                    if model.tool == .guide, let guide = model.guide, boxStart == nil {
+                        drawGuide(guide, context: &context, matrix: m, half: hs, scale: scale)
+                    }
                     if !points.isEmpty {
                         var p = Path(); p.addLines(points)
                         context.stroke(p, with: .color((model.keepBrush ? Theme.ok : Theme.danger).opacity(0.7)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
@@ -185,12 +224,38 @@ struct InlineCutoutOverlay: View {
                     let a = uv(boxStart ?? g.startLocation, matrix: m, half: hs, scale: scale), b = uv(g.location, matrix: m, half: hs, scale: scale)
                     boxStart = nil; end = nil
                     let box = CGRect(x: min(a.x,b.x), y: min(a.y,b.y), width: abs(a.x-b.x), height: abs(a.y-b.y))
-                    if box.width > 0.02 && box.height > 0.02 { model.runAuto(box: box) }
+                    if model.tool == .guide {
+                        if hypot(g.translation.width, g.translation.height) < 8 { model.markGuide(b) }
+                        else { model.drawGuide(box) }
+                    } else if box.width > 0.02 && box.height > 0.02 { model.runAuto(box: box) }
                 }
             })
             .accessibilityIdentifier("inline-cutout-canvas")
         }
     }
+    private func drawGuide(_ guide: CutoutGuide, context: inout GraphicsContext,
+                           matrix: simd_double3x3, half: Vec2, scale: Double) {
+        func screen(_ x: Double, _ y: Double) -> CGPoint? {
+            let q = matrix * SIMD3((x-0.5)*half.x*2, (y-0.5)*half.y*2, 1)
+            guard abs(q.z) > 1e-8, q.x.isFinite, q.y.isFinite, q.z.isFinite else { return nil }
+            return CGPoint(x: fit.minX + q.x/q.z*scale, y: fit.minY + q.y/q.z*scale)
+        }
+        let b = guide.box
+        guard let a = screen(b.minX, b.minY), let c = screen(b.maxX, b.minY),
+              let d = screen(b.maxX, b.maxY), let e = screen(b.minX, b.maxY) else { return }
+        var border = Path()
+        border.addLines([a, c, d, e, a])
+        context.stroke(border, with: .color(.black.opacity(0.6)), lineWidth: 4)
+        context.stroke(border, with: .color(Theme.ok), lineWidth: 2)
+        for mark in guide.marks {
+            guard let p = screen(mark.x, mark.y) else { continue }
+            let disc = Path(ellipseIn: CGRect(x: p.x-10, y: p.y-10, width: 20, height: 20))
+            context.fill(disc, with: .color(mark.exclude ? Theme.danger : Theme.ok))
+            context.stroke(disc, with: .color(.white), lineWidth: 1)
+            context.draw(Text(mark.exclude ? "−" : "+").font(.system(size: 16, weight: .bold)).foregroundColor(.white), at: p)
+        }
+    }
+
     private func uv(_ p: CGPoint, matrix: simd_double3x3, half: Vec2, scale: Double) -> CGPoint {
         let q = matrix.inverse * SIMD3(Double(p.x - fit.minX) / scale, Double(p.y - fit.minY) / scale, 1)
         return CGPoint(x: min(1,max(0,q.x/q.z/max(1,half.x*2)+0.5)), y: min(1,max(0,q.y/q.z/max(1,half.y*2)+0.5)))

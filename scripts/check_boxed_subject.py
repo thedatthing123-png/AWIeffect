@@ -1,5 +1,6 @@
 """Replay Auto Box with DAVIS instance labels as a stand-in for Vision.
 Usage as for check_prompt_masks.py but only supply a DAVIS zip or --remote.
+Append --guided for loose boxes around two competing foreground instances.
 This evaluates instance selection, not Apple's foreground detector.
 """
 from io import BytesIO
@@ -26,13 +27,43 @@ while let line = readLine() {
     } }
     for _ in 0..<fields[2] {
         let f = readLine()!.split(separator:" ").map { Int($0)! }
+        var marks = [BoxedSubject.Mark]()
+        for i in stride(from: 4, to: f.count, by: 3) {
+            marks.append(.init(x: (Double(f[i])+0.5)/Double(w), y: (Double(f[i+1])+0.5)/Double(h),
+                               exclude: f[i+2] == 1))
+        }
         let result = bytes.withUnsafeBufferPointer {
-            BoxedSubject.select($0, width:w, height:h, stride:w+3, left:f[0], top:f[1], right:f[2], bottom:f[3])
+            BoxedSubject.select($0, width:w, height:h, stride:w+3, left:f[0], top:f[1], right:f[2], bottom:f[3], marks:marks)
         }
         print(result ?? 0)
     }
 }
 """
+
+
+def guided_cases(labels, boxes, trials):
+    import cv2
+    cv2.setNumThreads(1)
+    taps = {}
+    for target in np.unique(labels):
+        region = (labels == target).astype(np.uint8)
+        if not target or region.sum() < 32:
+            continue
+        dist = cv2.distanceTransform(np.pad(region, 1), cv2.DIST_L2, 5)[1:-1, 1:-1]
+        y, x = np.unravel_index(dist.argmax(), dist.shape)
+        taps[target] = (int(x), int(y))
+    if len(taps) < 2:
+        return
+    for subject, (x, y) in taps.items():
+        other = min((k for k in taps if k != subject),
+                    key=lambda k: (x-taps[k][0])**2+(y-taps[k][1])**2)
+        u, v = taps[other]
+        rows, cols = np.where((labels == subject) | (labels == other))
+        box = f"{cols.min()} {rows.min()} {cols.max()+1} {rows.max()+1}"
+        for name, marks in (("box", ""), ("subject", f"{x} {y} 0"), ("exclude", f"{u} {v} 1"),
+                            ("both", f"{x} {y} 0 {u} {v} 1"), ("conflict", f"{x} {y} 0 {x} {y} 1")):
+            boxes.append(f"{box} {marks}")
+            trials.append((name, subject, other))
 
 
 def evaluate(archive):
@@ -41,13 +72,21 @@ def evaluate(archive):
               "boat", "boxing-fisheye", "car-roundabout", "dog", "drift-chicane", "hike", "kite-surf",
               "libby", "motocross-jump", "paragliding-launch")
     frames, trials = [], []
+    guided = "--guided" in sys.argv
+    if guided:
+        scenes = ("bike-packing", "dogs-jump", "gold-fish", "india", "judo", "lab-coat",
+                  "loading", "pigs", "bmx-trees", "boat", "boxing-fisheye", "paragliding-launch")
     for scene in scenes:
-        for f in (0,3,7):
+        for f in ((1, 6) if guided else (0, 3, 7)):
             with Image.open(BytesIO(archive.read(f"DAVIS/Annotations/480p/{scene}/{f:05d}.png"))) as image:
                 labels = np.array(image.resize((image.width//3,image.height//3), Image.Resampling.NEAREST))
             labels[labels == 255] = 0
             h,w = labels.shape
             boxes = []
+            if guided:
+                guided_cases(labels, boxes, trials)
+                frames.extend([f"{w} {h} {len(boxes)}", labels.tobytes().hex(), *boxes])
+                continue
             for subject in np.unique(labels):
                 if not subject:
                     continue
@@ -76,6 +115,20 @@ def evaluate(archive):
             raise RuntimeError(out.stderr)
     ids = [int(s) for s in out.stdout.splitlines()]
     assert len(ids) == len(trials)
+    if guided:
+        assert trials
+        for case in ("box", "subject", "exclude", "both", "conflict"):
+            rows = [(subject == chosen, other == chosen, chosen == 0)
+                    for (kind, subject, other), chosen in zip(trials, ids) if case == kind]
+            hits, distractors, misses = np.array(rows).sum(axis=0)
+            print(case, len(rows), "target", hits, "distractor", distractors, "declined", misses)
+            if case in ("subject", "both"):
+                assert hits == len(rows)
+            if case == "exclude":
+                assert distractors == 0
+            if case == "conflict":
+                assert misses == len(rows)
+        return
     for case in ("loose","drift"):
         rows = [(subject==center,subject==chosen,center==0) for (kind,subject,center),chosen in zip(trials,ids) if case==kind]
         old,new,empty = np.array(rows).T

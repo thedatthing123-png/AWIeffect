@@ -5,6 +5,64 @@ import Metal
 final class CutoutStudioTests: XCTestCase {
     private func tempFile() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) }
 
+    func testGuidedBoxHonorsTapsAndRejectsMissesConflictsAndPaddedRows() {
+        let labels: [UInt8] = [1,1,1,1,0,2,9,9, 1,1,1,1,0,2,9,9]
+        typealias Mark = BoxedSubject.Mark
+        let tap = Mark(x: 0.93, y: 0.7, exclude: false)
+        let omit = Mark(x: 0.4, y: 0.1, exclude: true)
+        func pick(_ marks: [Mark], _ right: Int = 6) -> Int? {
+            labels.withUnsafeBufferPointer {
+                BoxedSubject.select($0, width: 6, height: 2, stride: 8, left: 0, top: 0,
+                                    right: right, bottom: 2, marks: marks)
+            }
+        }
+        XCTAssertEqual(pick([]), 1)
+        XCTAssertEqual(pick([tap]), 2)
+        XCTAssertEqual(pick([omit]), 2)
+        XCTAssertEqual(pick([tap, omit]), 2)
+        XCTAssertNil(pick([tap, Mark(x: 0.98, y: 0.1, exclude: true)]))
+        XCTAssertNil(pick([tap, Mark(x: 0.2, y: 0.1, exclude: false)]))
+        XCTAssertNil(pick([Mark(x: 0.7, y: 0.5, exclude: false)]))
+        XCTAssertNil(pick([Mark(x: .infinity, y: 0.5, exclude: false)]))
+        XCTAssertNil(pick([tap], 5))
+        XCTAssertNil(pick(Array(repeating: tap, count: 9)))
+    }
+
+    @MainActor func testGuidedPromptsReopenPerFrameAndUnappliedChangesStayLocal() throws {
+        let root = tempFile()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let box = CGRect(x: 0.1, y: 0.1, width: 0.75, height: 0.7)
+        let guide = CutoutGuide(box: box, marks: [.init(x: 0.45, y: 0.5, exclude: false)])
+        var saved = CutoutSettings(mode: .object)
+        saved.guides = ["0":guide]
+        saved.manualOnly = true
+        let reopened = try JSONDecoder().decode(CutoutSettings.self, from: JSONEncoder().encode(saved))
+        XCTAssertEqual(reopened.guides?["0"], guide)
+        XCTAssertNil(reopened.guides?["1"])
+        var project = Project.new(name: "Guide", width: 64, height: 64, fps: 30, duration: 1)
+        var layer = project.makeLayer(name: "Image", content: .image(fileName: "missing.png", pixelWidth: 64,
+                                                                     pixelHeight: 64), size: Vec2(64,64))
+        layer.cutout = reopened
+        project.layers = [layer]
+        let state = EditorState(project: project, store: ProjectStore(root: root))
+        state.select(layer.id)
+        let model = CutoutStudioModel(state: state, layer: layer, url: state.mediaURL("missing.png"))
+        defer { model.finish() }
+        model.tool = .guide
+        XCTAssertEqual(model.guide, guide)
+        model.excluding = true
+        model.markGuide(CGPoint(x: 0.65, y: 0.4))
+        XCTAssertEqual(model.guide?.marks.last?.exclude, true)
+        model.undoGuideMark()
+        XCTAssertEqual(model.guide, guide)
+        model.drawGuide(CGRect(x: 0, y: 0, width: 0.5, height: 0.5))
+        XCTAssertEqual(model.guide?.marks.count, 0)
+        model.tool = .brush
+        XCTAssertNil(model.guide)
+        XCTAssertEqual(state.selectedLayer?.cutout, reopened)
+        XCTAssertNil(state.cutoutPreview)
+    }
+
     func testSmartCutProtectsLastVisiblePartButAllowsDeliberateManualErase() throws {
         let n = 32
         var part = MatteFrame.filled(n, n, 0)

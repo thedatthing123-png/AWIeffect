@@ -20,6 +20,11 @@ enum CutoutMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+struct CutoutGuide: Codable, Equatable {
+    var box: CGRect
+    var marks: [BoxedSubject.Mark] = []
+}
+
 /// One refine-brush stroke on a cutout (AE Roto Brush style): points in source UV (0-1, top-left), radius in UV
 /// units of the longer side. A stroke with `time` fixes that moment of a video (plus/minus `span` s); nil = every frame.
 struct CutoutStroke: Codable, Equatable, Hashable {
@@ -43,7 +48,7 @@ struct CutoutSettings: Codable, Equatable {
     var draft: CutoutDraft? = nil
     private enum CodingKeys: String, CodingKey {
         case mode, refineIllustrationEdges, preserveSoftEdges, choke, feather, invert, stabilityStore, edgeContrastStore
-        case strokesStore, pick, bakeID, bakeOverrides, manualOnly, bakeRate, bakeRevision, manualFramesStore
+        case strokesStore, pick, bakeID, bakeOverrides, manualOnly, bakeRate, bakeRevision, manualFramesStore, guides
     }
     var mode: CutoutMode = .realistic
     var refineIllustrationEdges: Bool? = nil
@@ -79,6 +84,8 @@ struct CutoutSettings: Codable, Equatable {
     /// Immutable per-action matte namespaces. Empty value means use live auto for that frame.
     /// Nil preserves the original single bake namespace used by older projects.
     var bakeOverrides: [String: String]? = nil
+    /// Editable per-frame prompts. Rendering always reads the saved pixels.
+    var guides: [String: CutoutGuide]? = nil
     var manualOnly: Bool? = nil
     var bakeRate: Double? = nil
     var bakeRevision: Int? = nil
@@ -428,7 +435,9 @@ final class CutoutEngine {
 
     /// One-channel matte (0-1) for the image, at the image's resolution or the model's.
     /// `pick` (UV, top-left) keeps only the subject under that point (Object / Drawn modes).
-    static func mask(_ image: CGImage, mode: CutoutMode, pick: CGPoint? = nil, box: CGRect? = nil) -> CVPixelBuffer? {
+    static func mask(_ image: CGImage, mode: CutoutMode, pick: CGPoint? = nil, box: CGRect? = nil,
+                     marks: [BoxedSubject.Mark] = []) -> CVPixelBuffer? {
+        guard marks.isEmpty || (mode != .realistic && box != nil) else { return nil }
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
         switch mode {
         case .realistic:
@@ -441,13 +450,13 @@ final class CutoutEngine {
             let r = VNGenerateForegroundInstanceMaskRequest()
             try? handler.perform([r])
             guard let obs = r.results?.first, !obs.allInstances.isEmpty else {
-                return PaperMatte.buffer(image, pick: pick, box: box)
+                return PaperMatte.buffer(image, pick: pick, box: box, marks: marks)
             }
             var instances = obs.allInstances
             if let box {
                 // A box can have an empty center, or a different subject at its center.
                 // Only ask for the chosen instance so separated limbs keep their alpha.
-                guard let id = boxedInstance(obs.instanceMask, box: box), instances.contains(id) else { return nil }
+                guard let id = boxedInstance(obs.instanceMask, box: box, marks: marks), instances.contains(id) else { return nil }
                 instances = IndexSet(integer: id)
             } else if let pick {
                 // A missed point must never turn into the explicit All Subjects command.
@@ -466,11 +475,11 @@ final class CutoutEngine {
                 instances = IndexSet(integer: id)
             }
             return (try? obs.generateScaledMaskForImage(forInstances: instances, from: handler))
-                ?? PaperMatte.buffer(image, pick: pick, box: box)
+                ?? PaperMatte.buffer(image, pick: pick, box: box, marks: marks)
         }
     }
 
-    private static func boxedInstance(_ labels: CVPixelBuffer, box: CGRect) -> Int? {
+    private static func boxedInstance(_ labels: CVPixelBuffer, box: CGRect, marks: [BoxedSubject.Mark]) -> Int? {
         guard CVPixelBufferGetPixelFormatType(labels) == kCVPixelFormatType_OneComponent8,
               box.minX.isFinite, box.minY.isFinite, box.maxX.isFinite, box.maxY.isFinite,
               CVPixelBufferLockBaseAddress(labels, .readOnly) == kCVReturnSuccess else { return nil }
@@ -484,7 +493,7 @@ final class CutoutEngine {
         let t = Int(floor(max(0, min(1, box.minY)) * CGFloat(h)))
         let r = Int(ceil(max(0, min(1, box.maxX)) * CGFloat(w)))
         let b = Int(ceil(max(0, min(1, box.maxY)) * CGFloat(h)))
-        return BoxedSubject.select(bytes, width: w, height: h, stride: stride, left: l, top: t, right: r, bottom: b)
+        return BoxedSubject.select(bytes, width: w, height: h, stride: stride, left: l, top: t, right: r, bottom: b, marks: marks)
     }
 
     static func texture(from pb: CVPixelBuffer, device: MTLDevice) -> MTLTexture? {

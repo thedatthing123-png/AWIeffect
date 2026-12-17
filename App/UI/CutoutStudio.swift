@@ -39,7 +39,7 @@ private actor CutoutFrameReader {
 /// Auto: draw a box and it follows the subject through the clip. A bad frame gets fixed alone; no other frame changes.
 @MainActor
 final class CutoutStudioModel: ObservableObject, Identifiable {
-    enum Tool { case none, brush, box }
+    enum Tool { case none, brush, box, guide }
     enum Show: String, CaseIterable { case cut = "Cutout", overlay = "Overlay", original = "Original" }
 
     let state: EditorState
@@ -49,12 +49,21 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
     let lastFrame: Int
     let rate: Double
     @Published var settings: CutoutSettings
-    @Published var frame: Int
+    @Published var frame: Int {
+        didSet { if oldValue != frame, tool == .guide { reloadGuide() } }
+    }
     @Published var picture: UIImage?
     private var pictureCG: CGImage?
     @Published var matteImage: UIImage?
     @Published var dimImage: UIImage?
-    @Published var tool = Tool.none
+    @Published var tool = Tool.none {
+        didSet {
+            if oldValue != tool, oldValue == .guide || tool == .guide { reloadGuide() }
+        }
+    }
+    @Published private(set) var guide: CutoutGuide?
+    @Published private(set) var guidePreview: MatteFrame?
+    @Published var excluding = false
     @Published var show = Show.cut
     @Published var brushSize = 40.0
     @Published var snapEdges = true
@@ -122,7 +131,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         }
         if target != frame { go(to: target) }
         else if loadedFrame != frame && !frameLoading { load() }
-        if autoProgress != nil { state.cutoutPreview = (layer.id, settings) }
+        if autoProgress != nil, tool != .guide { state.cutoutPreview = (layer.id, settings) }
     }
     func sync(_ value: CutoutSettings?) {
         // Undo or another edit during an automatic pass takes precedence over
@@ -143,6 +152,10 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
             || previous?.pick != committedSettings?.pick || previous?.strokesStore != committedSettings?.strokesStore
             || previous?.edgeMode != committedSettings?.edgeMode
         settings = value
+        if tool == .guide {
+            if value.mode == .realistic { tool = .none }
+            else if matteChanged { reloadGuide() }
+        }
         if matteChanged { scanBaked(); load() }
     }
     /// The original live automatic matte path: one action, no box or brush required.
@@ -166,7 +179,9 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
     }
     func edge(_ label: String, _ change: (inout CutoutSettings) -> Void) {
         guard autoProgress == nil else { return }
+        if tool == .guide { clearGuidePreview() }
         change(&settings)
+        if tool == .guide, settings.mode == .realistic { tool = .none }
         guard active, state.project.layers.first(where: { $0.id == layer.id })?.cutout != nil else { return }
         let value = settings
         state.coalescedEdit(label) { $0.cutout = value }
@@ -251,6 +266,10 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
             return
         }
         previewTime = now
+        showDraft(m)
+    }
+
+    private func showDraft(_ m: MatteFrame) {
         var s = settings
         s.draft = CutoutDraft(frame: frame, matte: m)
         previewRevision += 1
@@ -263,10 +282,10 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
             if state.cutoutPreview?.layer == layer.id { state.cutoutPreview = nil }
         }
         guard let m = paintedFrame(points, radius: radius, snap: snapEdges) else { return }
-        store(m, label: keepBrush ? "Keep Brush" : "Cut Brush")
+        store(m, label: keepBrush ? "Keep Brush" : "Cut Brush", prompts: settings.guides?[String(frame)])
     }
 
-    private func store(_ m: MatteFrame, label: String = "Edit Cutout") {
+    private func store(_ m: MatteFrame, label: String = "Edit Cutout", prompts: CutoutGuide? = nil) {
         guard active else { return }
         let namespace = UUID().uuidString
         do { try CutoutBake.save(m, to: state.mediaURL(CutoutBake.fileName(namespace, frame: frame))) }
@@ -274,11 +293,14 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         matte = m
         if settings.bakeOverrides == nil { settings.bakeOverrides = [:] }
         settings.bakeOverrides?[String(frame)] = namespace
+        if prompts != nil, settings.guides == nil { settings.guides = [:] }
+        settings.guides?[String(frame)] = prompts
         bakedFrames.insert(frame)
         if !settings.manualFrames.contains(frame) { settings.manualFrames.append(frame) }
         settings.bakeRevision = (settings.bakeRevision ?? 0) + 1
         committedSettings = settings
         refreshMatte(); publish(label)
+        if tool == .guide { reloadGuide() }
     }
 
     func undoLast() {
@@ -301,25 +323,79 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         guard active, autoProgress == nil else { return }
         if settings.bakeOverrides == nil { settings.bakeOverrides = [:] }
         settings.bakeOverrides?[String(frame)] = ""
+        settings.guides?[String(frame)] = nil
+        if tool == .guide { reloadGuide() }
         bakedFrames.remove(frame); settings.manualFrames.removeAll { $0 == frame }
         settings.bakeRevision = (settings.bakeRevision ?? 0) + 1
         publish("Reset Cutout Frame"); load()
     }
 
-    func runAuto(box: CGRect) {
+    private func clearGuidePreview() {
+        if guidePreview != nil, state.cutoutPreview?.layer == layer.id { state.cutoutPreview = nil }
+        guidePreview = nil
+    }
+
+    private func reloadGuide() {
+        if autoTask != nil, autoProgress != nil {
+            autoTask?.cancel(); autoTask = nil; autoGeneration += 1; autoProgress = nil
+        }
+        clearGuidePreview()
+        guide = tool == .guide ? settings.guides?[String(frame)] : nil
+        excluding = false
+    }
+
+    func drawGuide(_ box: CGRect) {
+        guard tool == .guide, autoProgress == nil, box.width > 0.02, box.height > 0.02,
+              CGRect(x: 0, y: 0, width: 1, height: 1).contains(box) else { return }
+        clearGuidePreview()
+        guide = CutoutGuide(box: box)
+        excluding = false
+    }
+
+    func markGuide(_ p: CGPoint) {
+        guard tool == .guide, autoProgress == nil, let guide else { return }
+        guard guide.box.contains(p) else { state.recoveryNotice = "Tap inside the box or drag a new one."; return }
+        guard guide.marks.count < 8 else { state.recoveryNotice = "Undo a tap before adding another."; return }
+        clearGuidePreview()
+        self.guide?.marks.append(.init(x: Double(p.x), y: Double(p.y), exclude: excluding))
+    }
+
+    func undoGuideMark() {
+        guard tool == .guide, autoProgress == nil, let guide else { return }
+        clearGuidePreview()
+        if guide.marks.isEmpty { self.guide = nil }
+        else { self.guide?.marks.removeLast() }
+    }
+
+    func previewGuide() {
+        guard tool == .guide, settings.mode != .realistic, let guide, !guide.marks.isEmpty,
+              !frameLoading, loadedFrame == frame, !state.isPlaying else { return }
+        runAuto(box: guide.box, prompts: guide)
+    }
+
+    func applyGuide() {
+        guard tool == .guide, autoProgress == nil, let guide, let guidePreview,
+              loadedFrame == frame, !state.isPlaying else { return }
+        store(guidePreview, label: "Guided Cutout Frame", prompts: guide)
+    }
+
+    func runAuto(box: CGRect, prompts: CutoutGuide? = nil) {
         guard active, autoTask == nil else { return }
         autoGeneration += 1
         let generation = autoGeneration, namespace = UUID().uuidString
         let edges = settings.edgeMode
-        autoProgress = 0; tool = .brush
-        if !isVideo {
+        if prompts == nil { tool = .brush }
+        autoProgress = 0
+        if !isVideo || prompts != nil {
             guard let cg = pictureCG else { autoProgress = nil; return }
             let mode = settings.mode
             autoTask = Task.detached(priority: .userInitiated) { [weak self] in
-                guard let pb = CutoutEngine.mask(cg, mode: mode, box: box) else {
+                guard let pb = CutoutEngine.mask(cg, mode: mode, box: box, marks: prompts?.marks ?? []) else {
                     await MainActor.run {
                         guard let self, self.active, self.autoGeneration == generation else { return }
-                        self.state.recoveryNotice = "No subject found in this box. Try a wider box or use the Keep brush."
+                        self.state.recoveryNotice = prompts == nil
+                            ? "No subject found in this box. Try a wider box or use the Keep brush."
+                            : "Couldn’t separate these taps. Undo a tap, move it inside the subject or use the Cut brush."
                         self.autoProgress = nil; self.autoTask = nil
                     }; return
                 }
@@ -337,7 +413,10 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
                         self.state.recoveryNotice = "No subject found in this box. Try a wider box or use the Keep brush."
                         return
                     }
-                    self.store(matte, label: "Auto Cutout")
+                    if prompts != nil {
+                        self.guidePreview = matte
+                        self.showDraft(matte)
+                    } else { self.store(matte, label: "Auto Cutout") }
                 }
             }
             return
