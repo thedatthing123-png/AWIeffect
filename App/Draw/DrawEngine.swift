@@ -1657,6 +1657,7 @@ final class DrawEngine: ObservableObject {
     func repairInkSelection() { repairSelection(.ink) }
     func repairTextureSelection() { repairSelection(.texture) }
     func repairSmoothSelection() { repairSelection(.smooth) }
+    func repairEdgeSelection() { repairSelection(.edge) }
 
     private func repairSelection(_ mode: RepairMode) {
         guard let layer = activeLayer, hasSelection, !isFloating else {
@@ -1691,7 +1692,9 @@ final class DrawEngine: ObservableObject {
                     switch mode {
                     case .texture: result = TextureRepair.patch(source, mask: local, width: region.width, height: region.height)
                     case .ink: result = InkRepair.patch(source, mask: local, width: region.width, height: region.height)
-                    case .smooth: result = SmoothRepair.patch(source, mask: local, width: region.width, height: region.height)
+                    case .smooth, .edge:
+                        result = SmoothRepair.patch(source, mask: local, width: region.width, height: region.height,
+                                                    followEdge: mode == .edge)
                     }
                 }
             }
@@ -1707,6 +1710,7 @@ final class DrawEngine: ObservableObject {
                     case .texture: self.selectionMessage = "Select a smaller gap with unselected, opaque texture nearby."
                     case .ink: self.selectionMessage = "Choose a gap up to 128 px across with artwork on both sides."
                     case .smooth: self.selectionMessage = "Select up to 128 × 128 px surrounded by opaque paint on this layer."
+                    case .edge: self.selectionMessage = "Select a gap up to 24 × 24 px across one color boundary, surrounded by opaque paint on this layer."
                     }
                     return
                 }

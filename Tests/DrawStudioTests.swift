@@ -77,6 +77,92 @@ final class DrawStudioTests: XCTestCase {
         XCTAssertEqual(e.bytes(of: try XCTUnwrap(e.activeLayer))[3000*4+3], 255)
     }
 
+    func testEdgeRepairContinuesAColorBoundaryAcrossIrregularFeatheredGaps() throws {
+        let w = 23
+        for slope in [-0.8, 0, 0.6] {
+            var rgba = [UInt8](repeating: 255, count: w*w*4)
+            var mask = [UInt8](repeating: 0, count: w*w)
+            for i in mask.indices {
+                let x = i%w - 11, y = i/w - 11
+                let above = Double(y) < slope * Double(x) + 1.5
+                rgba[4*i] = above ? 225 : 20
+                rgba[4*i+1] = above ? 30 : 233
+                let radius = x*x + y*y
+                if radius < 100 { mask[i] = radius > 80 ? 93 : 255 }
+            }
+            let smooth = try XCTUnwrap(SmoothRepair.patch(rgba, mask: mask, width: w, height: w))
+            let edge = try XCTUnwrap(SmoothRepair.patch(rgba, mask: mask, width: w, height: w, followEdge: true))
+            var smoothError = 0, edgeError = 0
+            for i in mask.indices {
+                XCTAssertEqual(edge[4*i+3], mask[i])
+                for c in 0..<3 {
+                    let reference = (Int(rgba[4*i+c]) * Int(mask[i]) + 127) / 255
+                    smoothError += abs(Int(smooth[4*i+c]) - reference)
+                    edgeError += abs(Int(edge[4*i+c]) - reference)
+                    XCTAssertLessThanOrEqual(edge[4*i+c], mask[i])
+                }
+                if mask[i] != 0 { for c in 0..<4 { rgba[4*i+c] = 0 } }
+            }
+            XCTAssertLessThan(edgeError, smoothError)
+            XCTAssertEqual(SmoothRepair.patch(rgba, mask: mask, width: w, height: w, followEdge: true), edge)
+        }
+    }
+
+    func testEdgeRepairRejectsOversizedOpenAndTransparentBoundaries() {
+        let n = 28
+        var mask = [UInt8](repeating: 0, count: n*n)
+        mask[n+1] = 255
+        mask[24*n+24] = 1
+        XCTAssertEqual(RepairRegion.enclosing(mask, width: n, height: n, mode: .edge),
+                       RepairRegion(x: 0, y: 0, width: 26, height: 26))
+        mask[n+25] = 255
+        XCTAssertNil(RepairRegion.enclosing(mask, width: n, height: n, mode: .edge))
+        XCTAssertNotNil(RepairRegion.enclosing(mask, width: n, height: n, mode: .smooth))
+        mask[n+25] = 0
+        mask[1] = 255
+        XCTAssertNil(RepairRegion.enclosing(mask, width: n, height: n, mode: .edge))
+        var rgba = [UInt8](repeating: 255, count: 36)
+        rgba[4+3] = 254
+        XCTAssertNil(SmoothRepair.patch(rgba, mask: [0,0,0,0,255,0,0,0,0], width: 3, height: 3, followEdge: true))
+    }
+
+    @MainActor func testEdgeRepairIsAnIndependentEditableLayerWithUndo() async throws {
+        let w = 72, h = 64
+        let e = try engine(w, h)
+        let original = try XCTUnwrap(e.activeLayer)
+        var rgba = [UInt8](repeating: 255, count: w*h*4)
+        var mask = [UInt8](repeating: 0, count: w*h)
+        for i in mask.indices {
+            let x = i%w, y = i/w
+            rgba[4*i] = x < 40 ? 24 : 235
+            if (34...45).contains(x), (13...24).contains(y) {
+                mask[i] = y == 13 ? 80 : 255
+                for c in 0..<4 { rgba[4*i+c] = 0 }
+            }
+        }
+        e.setBytes(rgba, of: original)
+        e.restoreSelection(mask)
+        e.repairEdgeSelection()
+        for _ in 0..<250 {
+            if !e.isSelectingSubject { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertFalse(e.isSelectingSubject)
+        XCTAssertEqual(e.activeLayer?.name, "Edge repair")
+        XCTAssertEqual(e.layers.count, 2)
+        let patch = e.bytes(of: try XCTUnwrap(e.activeLayer))
+        XCTAssertLessThan(patch[4*(18*w+37)], 60)
+        XCTAssertGreaterThan(patch[4*(18*w+42)], 195)
+        XCTAssertEqual(alpha(e, 40, 13), 80)
+        XCTAssertEqual(alpha(e, 39, 12), 0)
+        XCTAssertEqual(e.bytes(of: original), rgba)
+        e.undo()
+        XCTAssertEqual(e.activeLayer?.id, original.id)
+        XCTAssertEqual(e.selectionBytes(), mask)
+        e.redo()
+        XCTAssertEqual(e.activeLayer?.name, "Edge repair")
+    }
+
     func testSmoothRepairUsesOnlyOpaqueRimAndRespectsFeatherAndSeparateHoles() throws {
         let w = 40, h = 19
         var pixels = [UInt8](repeating: 255, count: w*h*4)

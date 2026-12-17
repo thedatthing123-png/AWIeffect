@@ -335,6 +335,24 @@ Error is mean absolute RGB byte difference. Gradient error measures horizontal a
 
 Run `python -B scripts/check_repair_windows.py` for the 64 Ink and Texture comparisons plus seven smooth gradient sizes. Maximum channel error was two byte levels at 128 pixels. Replacing all selected paint with transparency left the output unchanged. A transparent rim was rejected. Run `python -B scripts/check_ink_repair.py` normally, with `--alternate` and with `--offsets`. Suppressing a fading outline only when both ends have paper beyond them reduced extra ink from 3,359 to 3,320, 4,554 to 4,453 and 4,193 to 4,116 pixels respectively. Misses stayed at 6,259, 6,204 and 6,296. The 9-pixel round paired subset improved from 569 to 525 extra ink pixels with 122 misses.
 
+## Edge Repair for a short color boundary
+
+In Art Studio, select the damaged area on one layer. Choose **Edge Repair** for a single clear boundary between two colors. Keep the selection within 24 × 24 pixels, with opaque paint around it. The result is a new editable layer. Undo brings back the original selection. Use Smooth for broad shading, Ink for narrow outlines and Texture for repeating patterns.
+
+The [image inpainting literature](https://epubs.siam.org/doi/10.1137/S0036139900368844) treats continuity of edges as a separate concern from smooth interpolation. This implementation estimates one direction per connected gap. It sums signed RGB differences on the one-pixel rim, estimates the dominant color change and weights diffusion along its tangent. All three channels use the same direction. Weak or contradictory evidence falls back to Smooth. The original Smooth command still runs its ordinary four-neighbor solve. The solver ignores the selected pixels, respects partial selection alpha and avoids sampling separate holes across a diagonal corner.
+
+Run `python -B scripts/check_edge_repair.py --artwork` to remove rectangular and round patches from generated antialiased color boundaries. Across 14 slopes, four offsets, two orientations, two shapes and four sizes, all 896 cases had lower mean absolute error in the changing channel. At 9, 15, 21 and 24 pixels the errors fell from 40.93, 40.06, 39.95 and 40.06 to 14.89, 14.82, 14.90 and 15.24. These examples each contain one straight boundary.
+
+Run `python -B scripts/check_edge_repair.py --remote --held-out` with remotezip, Pillow, NumPy, OpenCV and Swift. A local [DAVIS 2017 train/validation 480p ZIP](https://davischallenge.org/davis2017/code.html) can replace `--remote`. The held-out group uses frame 23 from twelve clips separate from the frame-16 development group. On each image, test the deepest foreground, the labeled contour nearest the center, the deepest background and the strongest luminance edge after Gaussian smoothing. Location selection uses the intact image. Both Swift solvers receive only the unselected rim and the same blank gap. Gradient error includes the seam. The comparison is against Smooth and uses RGB byte levels.
+
+| Gap | All 48 patches, RGB error | All 48 patches, gradient error | RGB wins / losses / ties | Strongest edge, RGB error | Strongest edge, RGB wins / 12 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 9 px | 14.74 → 10.19 | 8.09 → 6.49 | 27 / 8 / 13 | 29.02 → 16.02 | 12 |
+| 15 px | 17.95 → 14.14 | 7.33 → 6.69 | 23 / 14 / 11 | 33.60 → 22.89 | 11 |
+| 21 px | 19.79 → 16.90 | 6.86 → 6.54 | 26 / 10 / 12 | 36.75 → 30.26 | 9 |
+
+The foreground interiors had slightly worse gradient error across sizes, 3.72 → 3.79. A direction can continue the wrong feature when several edges meet, and the benefit fell as the test gap grew. The 24-pixel limit keeps the command focused on small repairs. It does not infer a hidden face, reconstruct arbitrary linework or check temporal consistency. These tests do not measure phone latency.
+
 ## Guided Box on device
 
 Choose Object or Anime, then Guided Box on a still or video frame. Drag a box and tap **+ Subject** on one object or **− Exclude** on a distractor. Preview the result before choosing Apply Frame. Undo Tap removes the last mark and dragging a new box clears earlier marks. The preview stays in memory. Applying saves the frame, box and up to eight normalized taps. A later preview uses fresh instance labels. Applying again replaces this frame's matte, including any brush work, and project Undo restores the earlier version. A guided frame is protected from Auto Box tracking.

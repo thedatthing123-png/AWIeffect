@@ -2,6 +2,7 @@ enum RepairMode: String, Sendable {
     case ink = "Ink repair"
     case texture = "Texture repair"
     case smooth = "Smooth repair"
+    case edge = "Edge repair"
 }
 
 /// Bound CPU work to the damaged region plus the largest donor footprint.
@@ -26,10 +27,11 @@ struct RepairRegion: Equatable {
             bottom = y
         }
         guard right >= left else { return nil }
-        if mode == .smooth {
+        if mode == .smooth || mode == .edge {
             // Reject oversized or open contours before reading any paint.
+            let limit = mode == .edge ? 24 : 128
             guard left > 0, top > 0, right < w-1, bottom < h-1,
-                  right-left < 128, bottom-top < 128 else { return nil }
+                  right-left < limit, bottom-top < limit else { return nil }
             return Self(x: left-1, y: top-1, width: right-left+3, height: bottom-top+3)
         }
         let texture = mode == .texture

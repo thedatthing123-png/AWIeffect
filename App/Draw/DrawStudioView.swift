@@ -1142,11 +1142,13 @@ struct DrawStudioView: View {
                     .accessibilityHint("Fill a small selection from nearby patterns on a new layer")
                 chip("Smooth Repair", "drop.halffull") { engine.repairSmoothSelection() }
                     .accessibilityHint("Blend surrounding colors across a small gap on a new layer")
+                chip("Edge Repair", "square.split.diagonal.2x2") { engine.repairEdgeSelection() }
+                    .accessibilityHint("Continue a color boundary across a gap up to 24 pixels wide and high on a new layer")
                 chip("Repair Help", "questionmark.circle") { showRepairHelp = true }
                     .alert("Choose a repair", isPresented: $showRepairHelp) {
                         Button("OK", role: .cancel) {}
                     } message: {
-                        Text("Use Ink for broken outlines and Texture for repeating patterns. Smooth blends colors across gentle shading and can blur fine details. Select up to 128 × 128 px surrounded by opaque paint for Smooth. Each repair adds an editable layer above the original.")
+                        Text("Use Ink for broken outlines and Texture for repeating patterns. Smooth blends gentle shading up to 128 × 128 px. Edge follows one clear color boundary up to 24 × 24 px and blends softly when the direction is unclear. Both need opaque paint around the selection. Each repair adds an editable layer above the original.")
                     }
             }
             chip("To New Layer", "square.on.square") { engine.liftSelectionToLayer() }
