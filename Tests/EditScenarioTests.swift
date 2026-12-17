@@ -208,6 +208,10 @@ final class EditScenarioTests: XCTestCase {
         }
         revised.layers[caret].outPoint += 0.4
         revised.layers[prompt].text?.string = "OSAKA"
+        // The prompt is drawn on the ticket itself before it expands. Move
+        // the expansion keys, keeping the collapsed backing visible from 0.
+        revised.layers[ticket].size.shift(by: 0.4)
+        revised.layers[ticket].transform.position.shift(by: 0.4)
         revised.layers[ticket].size.keyframes[1].value = Vec2(860,700)
         var glow = EffectRegistry.glow.makeInstance()
         glow.params["threshold"] = .number(Animated(5))
@@ -219,8 +223,13 @@ final class EditScenarioTests: XCTestCase {
         XCTAssertEqual(result.layers[prompt].text?.animators, first.layers[prompt].text?.animators)
         XCTAssertEqual(result.layers[button].transform.scale.value(at: 1.58).x, 83, accuracy: 0.01)
         XCTAssertEqual(result.layers[cursor].transform.scale, result.layers[button].transform.scale)
-        XCTAssertFalse(result.layers[ticket].isActive(at: 1.45))
-        XCTAssertTrue(result.layers[ticket].isActive(at: 1.65))
+        let paper = result.layers[ticket]
+        XCTAssertTrue(paper.isActive(at: 0))
+        XCTAssertEqual(paper.size.value(at: 1.45), Vec2(896,200))
+        XCTAssertEqual(paper.transform.position.value(at: 1.45), Vec2(540,505))
+        XCTAssertTrue(paper.isActive(at: 1.65))
+        XCTAssertGreaterThan(paper.size.value(at: 1.65).y, 200)
+        XCTAssertEqual(paper.size.value(at: 2.8), Vec2(860,700))
         XCTAssertTrue(try lab.pixels(result, 1.45) != lab.pixels(first, 1.45))
         let final = try lab.pixels(result, 2.8)
         try lab.still(result, 1.58, "tap")

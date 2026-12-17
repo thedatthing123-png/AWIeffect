@@ -463,6 +463,12 @@ final class RealAEPTests: XCTestCase {
             child = outer
         }
         child.precomps = library
+        // Only the inner backgrounds are discarded. Preserve the authored
+        // outer backing and check the transparent case independently.
+        let opaque = try XCTUnwrap(renderer.renderPixels(project: child, time: 0.25, preserveAlpha: true,
+                                                         mediaURL: { URL(fileURLWithPath: $0) }))
+        XCTAssertEqual(opaque.rgba[3], 255)
+        child.background = RGBA(0,0,0,0)
         let frame = try XCTUnwrap(renderer.renderPixels(project: child, time: 0.25, preserveAlpha: true,
                                                         mediaURL: { URL(fileURLWithPath: $0) }))
         let center = (24 * 48 + 24) * 4

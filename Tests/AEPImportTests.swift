@@ -839,12 +839,19 @@ final class AEPImportTests: XCTestCase {
         var burst = ImportedEffectRenderers.sourceTwitch.makeInstance()
         burst.params["slide"] = .toggle(true)
         XCTAssertEqual(try pixels(burst), original)
+        // Mirroring a constant green field cannot reveal the displacement.
+        // Use interior edges and nonzero red and blue for the channel split.
+        plate.content = .shape(.star)
+        plate.sides = Animated(5)
+        plate.fill = Animated(RGBA(1,0.45,0.8))
+        let stationary = try pixels(nil)
+        XCTAssertEqual(try pixels(burst), stationary)
         burst.params["amount"] = .number(Animated(100))
         burst.params["distance"] = .number(Animated(18))
         burst.params["split"] = .number(Animated(20))
         let first = try pixels(burst, 0.1)
-        XCTAssertNotEqual(first, original)
-        XCTAssertNotEqual(try pixels(burst, 0.7), first)
+        XCTAssertTrue(first != stationary, "Slide must move the subject")
+        XCTAssertTrue(try pixels(burst, 0.7) != first, "Source phase must advance")
         XCTAssertEqual(try pixels(burst, 0.1), first)
     }
 
