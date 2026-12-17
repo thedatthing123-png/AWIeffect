@@ -118,7 +118,7 @@ struct TitleTemplateShelf: View {
                                     .background(Theme.stage.opacity(0.65), in: RoundedRectangle(cornerRadius: 9))
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(item.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                    Text("\(item.duration, specifier: "%.2f")s  ·  \(item.animatorCount) animators  ·  \(item.effectCount) FX")
+                                    Text("\(item.duration, specifier: "%.2f")s  ·  \(item.treatmentLabel)")
                                         .font(.caption.monospacedDigit()).foregroundStyle(Theme.textDim)
                                 }
                                 Spacer(minLength: 2)

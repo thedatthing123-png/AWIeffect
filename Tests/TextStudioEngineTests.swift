@@ -295,6 +295,7 @@ final class TextStudioEngineTests: XCTestCase {
         source.text = t
         source.effects = [effect]
         let item = try XCTUnwrap(TitleTemplate(name: "Sunrise", layer: source))
+        XCTAssertEqual(item.treatmentLabel, "1 animator  ·  2 effects")
         let bytes = try JSONEncoder().encode(item)
         XCTAssertFalse(String(decoding: bytes, as: UTF8.self).contains("HELLO"))
         let saved = try JSONDecoder().decode(TitleTemplate.self, from: bytes)

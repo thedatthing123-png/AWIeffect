@@ -8,7 +8,16 @@ final class TitleTemplate: Codable, Identifiable {
     let duration: Double
     private let title: TextData
     private let effects: [EffectInstance]
-    var effectCount: Int { effects.count }
+    var effectCount: Int { effects.count + title.animators.reduce(0) { $0 + ($1.letterEffects?.count ?? 0) } }
+    var treatmentLabel: String {
+        var parts: [String] = []
+        if animatorCount > 0 { parts.append(animatorCount == 1 ? "1 animator" : "\(animatorCount) animators") }
+        if effectCount > 0 { parts.append(effectCount == 1 ? "1 effect" : "\(effectCount) effects") }
+        if parts.isEmpty && usesFontCues { parts.append("Font cues") }
+        if parts.isEmpty && title.letterRepeat != nil { parts.append("Repeat") }
+        if parts.isEmpty { parts.append(title.text3D == nil ? "Style" : "3D style") }
+        return parts.joined(separator: "  ·  ")
+    }
     var animatorCount: Int { title.animators.count }
     var usesFontCues: Bool { !(title.fontCues ?? []).isEmpty }
     var hasMotion: Bool {

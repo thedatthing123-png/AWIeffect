@@ -290,7 +290,7 @@ final class TextWorkspaceUITests: XCTestCase {
     func testSaveRenamePreviewAndApplyTitleTemplate() throws {
         continueAfterFailure = false
         addTeardownBlock { [weak self] in
-            if self?.testRun?.hasSucceeded == false { try self?.capture("text-template-failure") }
+            if (self?.testRun?.failureCount ?? 0) > 0 { try self?.capture("text-template-failure") }
         }
         let app = XCUIApplication()
         app.launchArguments = ["-uiTesting", "-uiTesting-letterAuthoring"]
