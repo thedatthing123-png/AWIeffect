@@ -9,6 +9,7 @@ struct TextAnimateTab: View {
     @State private var openID: UUID?
     @State private var splitUnit: TextUnit = .words
     @State private var showMotionLibrary = false
+    @State private var showTitleTemplates = false
     @State private var showCounter = false
 
     var body: some View {
@@ -36,6 +37,7 @@ struct TextAnimateTab: View {
                 .tint(Theme.accentGlow)
                 .padding(.vertical, 6)
             }
+            .fullScreenCover(isPresented: $showTitleTemplates) { TitleTemplateShelf(state: state) }
             .sheet(isPresented: $showMotionLibrary) {
                 TextMotionShelf(state: state) { openID = $0 }
             }
@@ -111,6 +113,7 @@ struct TextAnimateTab: View {
         HStack(spacing: 8) {
             TSSection(title: "Animators")
             Menu {
+                Button { showTitleTemplates = true } label: { Label("My Templates…", systemImage: "rectangle.stack") }
                 Button { showMotionLibrary = true } label: { Label("My Motion…", systemImage: "bookmark") }
                 Button { addCascade() } label: { Label("Cascade", systemImage: "textformat.abc") }
                 Divider()

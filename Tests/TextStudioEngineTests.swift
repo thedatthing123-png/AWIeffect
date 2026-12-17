@@ -263,6 +263,123 @@ final class TextStudioEngineTests: XCTestCase {
         XCTAssertEqual(Renderer.text3DGlyphs(layer, time: 3, beats: []).count, 4)
     }
 
+    func testTitleTemplateUsesClipLocalTimeAndKeepsDestinationType() throws {
+        var project = Project.new(name: "Library", width: 1080, height: 1920, fps: 60, duration: 20)
+        var source = project.makeLayer(name: "A", content: .text, size: Vec2(400, 300))
+        source.inPoint = 2
+        source.outPoint = 5
+        var t = TextData(string: "HELLO", fontName: "Avenir", fontSize: 108)
+        t.charIDs = [11, 12, 13, 14, 15]
+        let red = RGBA(hex: 0xff4400)
+        t.fill = Animated(red)
+        t.charStyles = [12: TextCharStyle(fontName: "Avenir", fill: red)]
+        t.colorSpans = [TextColorSpan(start: 0, end: 1, color: red)]
+        t.text3D = Text3DOptions()
+        var amount = Animated(0.0)
+        amount.insertKeyframe(Keyframe(time: 3.5, value: 44.0))
+        var fill = TextFillLayer()
+        fill.angle = amount
+        t.style = TextStyleStack(fills: [fill])
+        var slot = Animated(-1.0)
+        slot.insertKeyframe(Keyframe(time: 2, value: -1.0))
+        slot.insertKeyframe(Keyframe(time: 3.5, value: 0.0))
+        slot.insertKeyframe(Keyframe(time: 5, value: -1.0))
+        t.fontCues = [TextFontCue(fonts: ["Menlo-Regular"], slot: slot)]
+        let effect = EffectInstance(typeID: "awi.test", params: ["amount": .number(amount)])
+        var a = TextCascade.make(start: 2, end: 3.5, targets: [12, 15])
+        a.letterEffects = [effect]
+        t.animators = [a]
+        t.letterRepeat = LetterRepeat(targets: [15])
+        source.text = t
+        source.effects = [effect]
+        let item = try XCTUnwrap(TitleTemplate(name: "Sunrise", layer: source))
+        let bytes = try JSONEncoder().encode(item)
+        XCTAssertFalse(String(decoding: bytes, as: UTF8.self).contains("HELLO"))
+        let saved = try JSONDecoder().decode(TitleTemplate.self, from: bytes)
+        var dest = project.makeLayer(name: "B", content: .text, size: Vec2(600, 240))
+        dest.inPoint = 7
+        dest.outPoint = 12
+        var original = TextData(string: "A👋🏽B", fontName: "Georgia", fontSize: 188)
+        original.charIDs = [66, 77, 88]
+        original.charStyles = [77: TextCharStyle(fontName: "Courier", sizePercent: 80)]
+        original.boxWidth = 560
+        original.alignment = .right
+        original.tracking = Animated(24)
+        dest.text = original
+        let puppet = EffectInstance(typeID: "awi18.puppet", params: [:])
+        dest.effects = [puppet, EffectInstance(typeID: "replaceMe", params: [:])]
+        for fit in [true, false] {
+            var copy = dest
+            XCTAssertTrue(saved.apply(to: &copy, fit: fit))
+            let expected = fit ? 9.5 : 8.5
+            let title = try XCTUnwrap(copy.text)
+            XCTAssertEqual(title.string, original.string)
+            XCTAssertEqual(title.fontName, original.fontName)
+            XCTAssertEqual(title.fontSize, original.fontSize)
+            XCTAssertEqual(title.charStyles?[77]?.fontName, "Courier")
+            XCTAssertEqual(title.charStyles?[77]?.sizePercent, 80)
+            XCTAssertEqual(title.charStyles?[77]?.fill, red)
+            XCTAssertEqual(title.colorSpans.first?.ids, [66])
+            XCTAssertEqual(title.tracking, original.tracking)
+            XCTAssertEqual(title.alignment, original.alignment)
+            XCTAssertEqual(title.boxWidth, original.boxWidth)
+            XCTAssertEqual(title.animators.first?.selector.targetIDs, [77])
+            XCTAssertEqual(title.animators.first?.cascade?.progress.keyframeTimes, [7, expected])
+            XCTAssertEqual(title.animators.first?.letterEffects?.first?.keyframeTimes, [expected])
+            XCTAssertEqual(title.style?.fills.first?.angle.keyframeTimes, [expected])
+            XCTAssertEqual(title.fontCues?.first?.font(at: expected), "Menlo-Regular")
+            XCTAssertNil(title.letterRepeat)
+            XCTAssertNotNil(title.text3D)
+            XCTAssertEqual(copy.effects.map(\.typeID), ["awi18.puppet", "awi.test"])
+            XCTAssertEqual(copy.effects.first, puppet)
+            XCTAssertEqual(copy.effects.last?.keyframeTimes, [expected])
+            XCTAssertNotEqual(copy.effects.last?.id, effect.id)
+            XCTAssertNotEqual(title.style?.fills.first?.angle.keyframes.first?.id, amount.keyframes.first?.id)
+            XCTAssertTrue(saved.apply(to: &copy, fit: fit))
+            XCTAssertEqual(copy.effects.count, 2)
+            XCTAssertEqual(copy.text?.animators.count, 1)
+        }
+    }
+
+    func testTitleTemplateStaticLookPreviewAndIndependentAssets() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: tmp) }
+        let library = TitleTemplateStore(root: tmp.appendingPathComponent("Templates"))
+        let media = tmp.appendingPathComponent("Media")
+        try fm.createDirectory(at: media, withIntermediateDirectories: true)
+        var p = Project.new(name: "Title", width: 720, height: 1280, fps: 60, duration: 3)
+        var layer = p.makeLayer(name: "One", content: .text, size: Vec2(440, 200))
+        layer.text = TextData(string: "Hello")
+        layer.text?.fill = Animated(RGBA(hex: 0x88ff33))
+        let look = try XCTUnwrap(TitleTemplate(name: "Static", layer: layer))
+        var dst = layer
+        dst.text = TextData(string: "New")
+        let scene = try XCTUnwrap(TitleTemplatePreview.scene(look, on: dst, fit: true, markers: []))
+        XCTAssertEqual(scene.layers.first?.text?.string, "New")
+        XCTAssertEqual(scene.layers.first?.text?.fill, layer.text?.fill)
+        XCTAssertNotEqual(dst.text?.fill, layer.text?.fill)
+        let bytes = Data([23, 44, 82])
+        let original = media.appendingPathComponent("colors.cube")
+        try bytes.write(to: original)
+        layer.effects = [EffectInstance(typeID: "test", params: [:], text: ["file": "colors.cube"])]
+        let item = try XCTUnwrap(TitleTemplate(name: "Keep", layer: layer))
+        try library.save(item, media: media)
+        try fm.removeItem(at: original)
+        try library.rename(item, to: "New look")
+        let reloaded = try XCTUnwrap(library.load().first)
+        XCTAssertEqual(reloaded.name, "New look")
+        let files = try library.prepare(reloaded, media: media)
+        XCTAssertTrue(reloaded.apply(to: &dst, files: files))
+        try library.delete(reloaded.id)
+        let file = try XCTUnwrap(dst.effects.first?.text?["file"])
+        XCTAssertNotEqual(file, "colors.cube")
+        XCTAssertEqual(try Data(contentsOf: media.appendingPathComponent(file)), bytes)
+        XCTAssertTrue(try library.load().isEmpty)
+        dst.isLocked = true
+        XCTAssertFalse(look.apply(to: &dst))
+    }
+
     func testMotionShelfRetimeAndLetterTargetsAcrossProjects() throws {
         var project = Project.new(name: "Lyrics", width: 1080, height: 1350, fps: 60)
         var layer = project.makeLayer(name: "Phrase", content: .text, size: Vec2(900,300))

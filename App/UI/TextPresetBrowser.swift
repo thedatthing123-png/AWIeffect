@@ -10,6 +10,7 @@ struct TextPresetBrowser: View {
     @State private var category: String? = nil
     @State private var search = ""
     @State private var showClassic = false
+    @State private var showTitleTemplates = false
     @State private var selectedID: String?
     @State private var duration: Double?
     @State private var snapToBeats = false
@@ -31,7 +32,15 @@ struct TextPresetBrowser: View {
                 VStack(alignment: .leading, spacing: 9) {
                     TSSegmented(options: TextPresetKind.allCases.map { ($0, $0.title) }, selection: kind,
                                 label: "Text Premades") { kind = $0 }
-                    searchField
+                    HStack(spacing: 7) {
+                        searchField
+                        Button { showTitleTemplates = true } label: {
+                            Label("Templates", systemImage: "rectangle.stack")
+                                .font(.caption.weight(.semibold)).lineLimit(1).fixedSize()
+                                .padding(.horizontal, 10).frame(minHeight: 44)
+                                .background(Theme.accent.opacity(0.22), in: RoundedRectangle(cornerRadius: 10))
+                        }.foregroundStyle(Theme.accentGlow).accessibilityLabel("My Templates")
+                    }
                     chips
                     if kind != .look { timingControls }
                     grid
@@ -39,6 +48,7 @@ struct TextPresetBrowser: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
             }
+            .fullScreenCover(isPresented: $showTitleTemplates) { TitleTemplateShelf(state: state) }
             .accessibilityIdentifier("text-premades-scroll")
             .scrollDismissesKeyboard(.interactively)
             Divider().overlay(Theme.stroke)
