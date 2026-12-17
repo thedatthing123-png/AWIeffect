@@ -19,7 +19,7 @@ extension EditorState {
     /// Copies a video into the project (file copy, never the whole movie in memory) and adds it as a layer that
     /// fits the comp. Failures are shown to the user instead of silently doing nothing.
     @discardableResult
-    func addVideo(from url: URL) -> Bool {
+    func addVideo(from url: URL, startingAt: Double? = nil) -> Bool {
         let ext = url.pathExtension.isEmpty ? "mov" : url.pathExtension
         let name: String
         do { name = try store.importMedia(fileAt: url, ext: ext, into: rootProject.id) }
@@ -35,25 +35,75 @@ extension EditorState {
             return false
         }
         let size = track.naturalSize.applying(track.preferredTransform)
-        let w = Int(abs(size.width)), h = Int(abs(size.height))
         let duration = CMTimeGetSeconds(asset.duration)
+        guard duration.isFinite, duration > 0, (1...65536).contains(abs(size.width)), (1...65536).contains(abs(size.height)) else {
+            try? FileManager.default.removeItem(at: stored)
+            recoveryNotice = "Couldn't import the video. Check its duration and dimensions."
+            return false
+        }
+        let w = Int(abs(size.width)), h = Int(abs(size.height))
         let audio = !asset.tracks(withMediaType: .audio).isEmpty
-        let fit = min(Double(project.width) / Double(max(w, 1)), Double(project.height) / Double(max(h, 1)))
-        mutate("Add Video") { p in
-            var l = p.makeLayer(name: url.deletingPathExtension().lastPathComponent,
-                                content: .video(fileName: name, pixelWidth: w, pixelHeight: h, hasAudio: audio),
+        return insertImportedMedia(.video(fileName: name, pixelWidth: w, pixelHeight: h, hasAudio: audio),
+                                   title: url.deletingPathExtension().lastPathComponent,
+                                   duration: duration, startingAt: startingAt)
+    }
+
+    /// Photos movies and Files selections use the same off-thread file copy
+    /// and decode checks as relinking. Cancelled copies never become layers.
+    func addPickedFile(_ url: URL, title: String? = nil, startingAt: Double?) async throws {
+        let root = rootProject.id
+        let composition = project.id
+        let store = self.store
+        let worker = Task.detached(priority: .userInitiated) {
+            try await RelinkCopy.prepare(url, store: store, projectID: root)
+        }
+        let copy = try await withTaskCancellationHandler(operation: { try await worker.value },
+                                                         onCancel: { worker.cancel() })
+        var inserted = false
+        defer { if !inserted { try? FileManager.default.removeItem(at: copy.storedURL) } }
+        var seconds: Double?
+        if case .video = copy.content {
+            seconds = try await AVURLAsset(url: copy.storedURL).load(.duration).seconds
+        }
+        try Task.checkCancellation()
+        guard rootProject.id == root, project.id == composition else { throw CancellationError() }
+        inserted = insertImportedMedia(copy.content, title: title ?? url.deletingPathExtension().lastPathComponent,
+                                       duration: seconds, startingAt: startingAt)
+        if !inserted { throw CocoaError(.fileReadCorruptFile) }
+    }
+
+    func insertImportedMedia(_ content: LayerContent, title: String? = nil, duration: Double? = nil,
+                             startingAt: Double?) -> Bool {
+        let w: Int, h: Int
+        switch content {
+        case let .image(_, width, height):
+            guard duration == nil else { return false }
+            (w, h) = (width, height)
+        case let .video(_, width, height, _):
+            guard let duration, duration.isFinite, duration > 0 else { return false }
+            (w, h) = (width, height)
+        default: return false
+        }
+        guard w > 0, h > 0 else { return false }
+        // Preserve the direct Media shortcut's defaults when Add supplied no offset.
+        let start = startingAt.map { project.insertionTime($0) } ?? (duration == nil ? 0 : currentTime)
+        let fit = min(Double(project.width) / Double(w), Double(project.height) / Double(h),
+                      duration == nil ? 1 : .infinity)
+        mutate(duration == nil ? "Add Image" : "Add Video") { p in
+            var l = p.makeLayer(name: title ?? "Image \(p.layers.count + 1)", content: content,
                                 size: Vec2(Double(w), Double(h)))
             l.transform.scale = Animated(Vec2(fit * 100, fit * 100))
-            l.inPoint = currentTime
-            l.outPoint = min(p.duration, currentTime + duration)
+            l.inPoint = start
             l.fill = Animated(.white)
-            // Grow the comp if the clip is longer than it.
-            if currentTime + duration > p.duration { p.duration = currentTime + duration; l.outPoint = p.duration }
+            if let duration {
+                l.outPoint = start + duration
+                p.duration = max(p.duration, l.outPoint)
+            }
             p.layers.insert(l, at: 0)
             selectedLayerID = l.id
         }
-        panel = .clip
-        AudioPreview.shared.invalidate()
+        panel = duration == nil ? .transform : .clip
+        if duration != nil { AudioPreview.shared.invalidate() }
         return true
     }
 

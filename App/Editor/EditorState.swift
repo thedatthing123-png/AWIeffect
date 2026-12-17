@@ -634,21 +634,12 @@ final class EditorState: ObservableObject {
         panel = .transform
     }
 
-    func addImage(data: Data, ext: String) {
-        guard let ui = UIImage(data: data), let cg = ui.cgImage else { return }
-        guard let name = try? store.importMedia(data: data, ext: ext, into: rootProject.id) else { return }
-        let pw = cg.width, ph = cg.height
-        // Fit inside the comp like Alight Motion does.
-        let fit = min(Double(project.width) / Double(pw), Double(project.height) / Double(ph), 1)
-        mutate("Add Image") { p in
-            var l = p.makeLayer(name: "Image \(p.layers.count + 1)", content: .image(fileName: name, pixelWidth: pw, pixelHeight: ph),
-                                size: Vec2(Double(pw), Double(ph)))
-            l.transform.scale = Animated(Vec2(fit * 100, fit * 100))
-            l.fill = Animated(.white)
-            p.layers.insert(l, at: 0)
-            selectedLayerID = l.id
-        }
-        panel = .transform
+    @discardableResult
+    func addImage(data: Data, ext: String, startingAt: Double = 0) -> Bool {
+        guard let ui = UIImage(data: data), let cg = ui.cgImage else { return false }
+        guard let name = try? store.importMedia(data: data, ext: ext, into: rootProject.id) else { return false }
+        return insertImportedMedia(.image(fileName: name, pixelWidth: cg.width, pixelHeight: cg.height),
+                                   startingAt: startingAt)
     }
 
     func deleteSelected() {

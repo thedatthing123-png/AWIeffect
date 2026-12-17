@@ -30,7 +30,7 @@ struct BottomPanel: View {
     @ViewBuilder private var panelContent: some View {
             Group {
                 switch state.panel {
-                case .add, .addShapes: AddPanel(state: state, showPhotoPicker: $showPhotoPicker, startPen: startPen)
+                case .add, .addShapes: AddPanel(state: state, startPen: startPen)
                 case .transform: TransformPanel(state: state)
                 case .motionPath: MotionPathPanel(state: state)
                 case .fill: FillPanel(state: state)
@@ -148,7 +148,6 @@ struct PanelHeader: View {
 struct AddPanel: View {
     @ObservedObject var state: EditorState
     @ObservedObject private var layerClipboard = LayerClipboard.shared
-    @Binding var showPhotoPicker: Bool
     var startPen: (PenTarget, PenStyle) -> Void = { _, _ in }
     @EnvironmentObject private var drawLauncher: DrawLauncher
     @EnvironmentObject private var mediaLauncher: MediaLauncher
@@ -181,7 +180,12 @@ struct AddPanel: View {
                             }
                         }.font(.caption.weight(.semibold)).foregroundStyle(Theme.textDim)
                         LazyVGrid(columns: columns, spacing: 4) {
-                            ToolTile(icon: "photo.on.rectangle", title: "Media") { showPhotoPicker = true }
+                            ToolTile(icon: "photo.on.rectangle", title: "Media") {
+                                state.pause()
+                                mediaLauncher.mediaInsertion = (state.project.id, start)
+                                mediaLauncher.pickVideo = true
+                            }
+                            .accessibilityIdentifier("add-panel-media")
                             ToolTile(icon: "music.note", title: "Audio") { mediaLauncher.pickAudio = true }
                             ToolTile(icon: "sun.haze", title: "Overlays") { state.panel = .overlays }
                             ToolTile(icon: "paintbrush.pointed.fill", title: "Draw Studio") { drawLauncher.open(nil) }
@@ -189,19 +193,35 @@ struct AddPanel: View {
                         .padding(.vertical, 3)
                         .background(Theme.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 12))
                     }
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.up.to.line").foregroundStyle(Theme.textDim)
-                        Text("Add on top").font(.caption.weight(.semibold)).foregroundStyle(Theme.textDim)
-                        Spacer(minLength: 0)
-                        startButton(false, title: "Start", icon: "backward.end.fill")
-                        startButton(true, title: formatTimecode(state.project.insertionTime(state.currentTime), fps: state.project.fps),
-                                    icon: "clock")
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 4) {
+                            orderLabel.fixedSize()
+                            Spacer(minLength: 0)
+                            startControls.fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 0) {
+                            orderLabel
+                            startControls
+                        }
                     }
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("Layer start")
                     layerGrid
                 }.padding(.horizontal, 12).padding(.bottom, 14)
             }
+        }
+    }
+
+    private var orderLabel: some View {
+        Label("Add on top", systemImage: "arrow.up.to.line")
+            .font(.caption.weight(.semibold)).foregroundStyle(Theme.textDim)
+    }
+
+    private var startControls: some View {
+        HStack(spacing: 4) {
+            startButton(false, title: "Start", icon: "backward.end.fill")
+            startButton(true, title: formatTimecode(state.project.insertionTime(state.currentTime), fps: state.project.fps),
+                        icon: "clock")
         }
     }
 
@@ -214,7 +234,7 @@ struct AddPanel: View {
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(selected ? Theme.text : Theme.textDim)
-            .padding(.horizontal, 9).frame(height: 32)
+            .padding(.horizontal, 9).frame(minHeight: 32)
             .background(selected ? Theme.accent.opacity(0.34) : Theme.raised, in: Capsule())
             .frame(minHeight: 44).contentShape(Rectangle())
         }

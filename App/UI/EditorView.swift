@@ -276,7 +276,12 @@ struct EditorView: View {
         .awiSheet(isPresented: $state.showLightBrowser) { LightBrowser(state: state).presentationDetents([.large]) }
         .environmentObject(mediaLauncher)
         .environmentObject(trackLauncher)
-        .awiSheet(isPresented: $mediaLauncher.pickVideo) { MediaPickerView(state: state, isPresented: $mediaLauncher.pickVideo) }
+        .awiSheet(isPresented: $mediaLauncher.pickVideo) {
+            MediaPickerView(state: state, isPresented: $mediaLauncher.pickVideo, insertion: mediaLauncher.mediaInsertion)
+        }
+        .onChange(of: mediaLauncher.pickVideo) { _, shown in
+            if !shown { mediaLauncher.mediaInsertion = nil }
+        }
         .onChange(of: videoItem) { _, item in
             guard let item else { return }
             Task {
