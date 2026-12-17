@@ -151,7 +151,7 @@ enum EditScenarioFixtures {
         base.transform.rotationX = Animated(74)
         base.extrude = Animated(8)
         base.castsShadows = true
-        var dial = card(p, "Chrome dial", 83, 244, 74, 74, .white, depth: -146)
+        var dial = card(p, "Chrome dial", 112, 218, 62, 62, .white, depth: -146)
         dial.content = .model
         var material = Model3DOptions()
         material.shapePath = BezierPath.ellipse(size: Vec2(62,62))
@@ -159,6 +159,9 @@ enum EditScenarioFixtures {
         material.metalness = 0.94
         material.roughness = 0.2
         material.extrusion = 22
+        material.yaw = track(-54.0, 18, from: 1, to: 11)
+        material.pitch = Animated(28)
+        material.lightAngle = track(-40.0, 55, from: 3, to: 12)
         dial.model3D = material
         p.layers = [cam, key, dial, screen, caseback, base]
         for i in 0..<15 {

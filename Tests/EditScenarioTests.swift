@@ -183,9 +183,27 @@ final class EditScenarioTests: XCTestCase {
             XCTAssertEqual(hinge.y, pivot.y, accuracy: 0.01)
         }
         p.layers[screen].content = .image(fileName: "revision.png", pixelWidth: 196, pixelHeight: 131)
-        XCTAssertTrue(try lab.pixels(p, 9) != before)
+        let replaced = try lab.pixels(p, 9)
+        XCTAssertTrue(replaced != before)
         p.layers[dial].model3D?.metalness = 0.07
         p.layers[dial].model3D?.roughness = 0.88
+        // The material must change the actual dial, independent of the camera
+        // and replacement. A clipped dial used to touch two edges at once.
+        let matte = try lab.pixels(p, 9)
+        XCTAssertEqual(matte.count, 480 * 320 * 4)
+        guard matte.count == replaced.count, matte.count == 480 * 320 * 4 else { return XCTFail("Invalid frame") }
+        var changed = 0, border = 0
+        for y in 0..<320 {
+            for x in 0..<480 {
+                let i = (y * 480 + x) * 4
+                let delta = (0..<3).map { abs(Int(matte[i + $0]) - Int(replaced[i + $0])) }.max() ?? 0
+                if delta <= 3 { continue }
+                if x < 134 && y > 160 { changed += 1 }
+                if x < 3 || y >= 317 { border += 1 }
+            }
+        }
+        XCTAssertGreaterThan(changed, 40)
+        XCTAssertEqual(border, 0)
         p.layers[camera].transform.position = Fixtures.track(Vec2(257,160), Vec2(218,160), from: 0, to: 13)
         let updated = try lab.reopen(p, "fold-matte")
         XCTAssertEqual(updated.layers[dial].model3D?.roughness, 0.88)
