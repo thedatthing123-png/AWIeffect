@@ -175,6 +175,11 @@ def selectors(scope, shard):
             chosen = [test for test in chosen if test[1:] != (
                 'ContainerInteractionUITests', 'testPositionFieldSelectsPadWithoutExtraButtonsAndNumberStillEdits')]
         assert {test[1] for test in chosen} == set(SCOPES[scope]), 'A scoped test class disappeared'
+        if scope == 'native-review':
+            # Keep the entire text and optics suite on this simulator as well.
+            # Only one Mac slot is needed for this review after compilation.
+            covered = set(chosen)
+            chosen.extend(test for test in tests if test not in covered and shard_for(*test) == 'effects-b')
     assert chosen, f'Empty test shard: {scope}/{shard}'
     return ['-only-testing:' + '/'.join(test) for test in chosen]
 
