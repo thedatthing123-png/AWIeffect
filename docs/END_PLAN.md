@@ -287,3 +287,12 @@ The owner accepts simulator qualification for this pass. This supersedes the ear
 - [x] Train and compare the [adaptive alpha response and windowed repair](ILLUSTRATION_EDGES.md). Keep correction strokes authoritative. Assess selection, tracking and reconstruction independently.
 - [ ] Check [AEP Contents, layer stretch, reversal and source-time remapping](SOURCE_ROUTES.md) against rendered originals, including nested transforms, masks, text, paint order and relinked footage. Prioritize AEP before additional XML coverage. Preserve unresolved source identifiers and parameters.
 - [ ] Keep packaging off until the open production and validation work is complete.
+
+### Title templates and verification notes
+
+- [x] Keep the existing premades. In [My Templates](TEXT_MOTION.md), save and rename editable styles, 3D looks, animators, temporary font cues and effects. Use the destination text, font, paragraph layout and layer placement. The [focused simulator run](https://github.com/thedatthing123-png/AWIeffect/actions/runs/49944791578) passed 122 tests including the save, rename, preview and apply sequence.
+- [x] Adapt from the original layer start to the new layer start. A key 1.5 seconds into a 3-second title lands 2.5 seconds into a 5-second title or 4 seconds into an 8-second title. With adaptation off it stays 1.5 seconds from the new start. The selected preview has its own memory budget.
+- [x] Compare [1,200 measured AE timing samples](SOURCE_ROUTES.md) for position, opacity and both edges of a hold. This is a timing check. Pixel comparisons still require a matching render and all source assets.
+- [ ] Verify the expanded title render comparisons, source clock on letter effects, AEP lighting, light target overrides, split distortion pipelines and backward video tracking in the full simulator run. Check shot changes and occlusion on video separately from frame scheduling.
+- [ ] Preserve the current correction policy. The [207-image comparison](ILLUSTRATION_EDGES.md) found that the experimental ranker lost accuracy on the first corrective tap. Require improvement on real strokes, isolated parts and moving footage before enabling it.
+- [ ] Keep the release checks above open until the remaining authored projects, effect reviews, independent cutout and redraw comparisons, performance and source fidelity are demonstrated. Do not create an interim IPA.
