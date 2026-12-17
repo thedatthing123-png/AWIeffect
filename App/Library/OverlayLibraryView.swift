@@ -7,6 +7,9 @@ struct MyLibrarySection: View {
     @ObservedObject var state: EditorState
     @ObservedObject private var pack = OverlayPackInstall.shared
     @State private var library = UserLibrary.Snapshot()
+    @State private var listingRevision = 0
+    @State private var listingReady = false
+    @State private var openInstalledPack = false
     @State private var location: UUID?
     @State private var showPhotos = false
     @State private var showFiles = false
@@ -74,7 +77,7 @@ struct MyLibrarySection: View {
                     .font(.subheadline)
                     .disabled(pack.stopping)
                 }
-            } else if library.installedPack == nil, location == nil, !findingOverlay {
+            } else if listingReady, library.installedPack == nil, location == nil, !findingOverlay {
                 HStack(spacing: 4) {
                     Button { pack.start() } label: {
                         HStack {
@@ -109,7 +112,9 @@ struct MyLibrarySection: View {
                 folderRow(folder)
             }
             let items = library.matches(query, folder: location, sounds: sounds)
-            if items.isEmpty, !folders.contains(where: { $0.parent == location }) || !query.isEmpty {
+            if !listingReady {
+                ProgressView("Reading library…").frame(maxWidth: .infinity, minHeight: 44)
+            } else if items.isEmpty, !folders.contains(where: { $0.parent == location }) || !query.isEmpty {
                 Text(sounds ? (search.isEmpty ? "Use + to import audio files or a folder of sounds." : "No sounds match this search.")
                      : (query.isEmpty ? "Import photos or videos into \(currentFolder?.name ?? "your library")." : "No overlays match this search."))
                     .font(.caption).foregroundStyle(Theme.textDim).padding(.vertical, 8)
@@ -125,7 +130,26 @@ struct MyLibrarySection: View {
             }
         }
         .foregroundStyle(Theme.text)
-        .onAppear { reload(); pack.refresh(installed: library.installedPack != nil) }
+        .task(id: listingRevision) {
+            // Directory scans can touch hundreds of files and contend with a
+            // concurrent publish. Do not block the editor or install stale lists.
+            do {
+                let snapshot = try await Self.readLibrary()
+                guard !Task.isCancelled else { return }
+                library = snapshot
+                listingReady = true
+                pack.refresh(installed: snapshot.installedPack != nil)
+                if openInstalledPack, !sounds, !findingOverlay, location == nil,
+                   !showFiles, !showPhotos, !importing, !adding {
+                    location = snapshot.installedPack
+                }
+                openInstalledPack = false
+            } catch {
+                guard !Task.isCancelled else { return }
+                listingReady = true
+                self.error = error.localizedDescription
+            }
+        }
         .alert("Discard pack download?", isPresented: $confirmDiscard) {
             Button("Discard Download", role: .destructive) {
                 if pack.status != nil { pack.stop(discard: true) }
@@ -144,10 +168,8 @@ struct MyLibrarySection: View {
         .onChange(of: audition.error) { _, message in if let message { error = message } }
         .onChange(of: pack.finished) { _, complete in
             if complete {
+                openInstalledPack = true
                 reload()
-                if !sounds, !findingOverlay, location == nil, !showFiles, !showPhotos, !importing, !adding {
-                    location = library.installedPack
-                }
             }
         }
         .onChange(of: pack.error) { _, message in error = message }
@@ -392,10 +414,12 @@ struct MyLibrarySection: View {
         }
     }
 
-    private func reload() {
-        do { library = try UserLibrary.snapshot() }
-        catch { self.error = error.localizedDescription }
+    nonisolated private static func readLibrary() async throws -> UserLibrary.Snapshot {
+        try Task.checkCancellation()
+        return try UserLibrary.snapshot()
     }
+
+    private func reload() { listingRevision &+= 1 }
 
     private func perform(_ action: () throws -> Void) {
         do { try action(); reload() }
