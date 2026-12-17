@@ -178,6 +178,11 @@ final class EffectThumbnails {
         // Match both position and speed where the browser loop wraps.
         let demo: (String, Double, Double)?
         switch definition.id {
+        case "awi.paniniProjection": demo = ("compression", 0, 150)
+        case "awi.stereoAnaglyph": demo = ("convergence", -14, 14)
+        case "awi.fieldAstigmatism": demo = ("focus", -100, 100)
+        case "awi.focusBreathing": demo = ("focus", 0.32, 1.6)
+        case "awi.inkSeparate", "awi.inkAdaptive", "awi.inkDescreen", "awi.inkBridge": demo = ("mix", 0, 100)
         case "awi.diffractionGrating": demo = ("axis", -28, 52)
         case "awi.glassFissure": demo = ("progress", 0, 100)
         case "awi.dovePrism": demo = ("angle", 0, 180)
@@ -232,6 +237,8 @@ final class EffectThumbnails {
     static func previewProject(effect: EffectInstance?) -> Project {
         if let effect, let demo = EffectPlates.example(effect) { return demo }
         if let effect, let demo = EffectRegistry.matteProcessPreview(effect) { return demo }
+        if let effect, let demo = EffectRegistry.opticalBenchPreview(effect) { return demo }
+        if let effect, let demo = EffectRegistry.inkBenchPreview(effect) { return demo }
         var p = Project.new(name: "thumb", width: 360, height: 360, fps: 30, duration: 2, background: RGBA(0.05, 0.04, 0.08))
         var l = p.makeLayer(name: "img", content: .image(fileName: "preview", pixelWidth: 720, pixelHeight: 720), size: Vec2(720, 720))
         l.transform.scale = Animated(Vec2(50, 50))
@@ -309,6 +316,18 @@ final class EffectThumbnails {
             l.effects = [effect]
         }
         p.layers = [l]
+        if let effect, EffectRegistry.transitionBench.contains(where: { $0.id == effect.typeID }) {
+            // Show the second shot through the moving alpha. The study stays
+            // in the browser and never becomes a layer in the user's edit.
+            var negative = p.makeLayer(name: "Paper", content: .solid, size: Vec2(360, 360))
+            negative.fill = Animated(RGBA(hex: 0xffd8af))
+            var word = p.makeLayer(name: "Next shot", content: .text, size: Vec2(338, 129))
+            var title = TextData(string: "CUT", fontSize: 118)
+            title.fontName = "HelveticaNeue-CondensedBlack"
+            title.fill = Animated(RGBA(hex: 0x291e37))
+            word.text = title
+            p.layers += [word, negative]
+        }
         return p
     }
 

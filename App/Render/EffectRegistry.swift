@@ -292,6 +292,9 @@ final class EffectGPU {
         "fxCleanPlateKey", "fxShadowExtract", "fxFringeRebuild", "fxMatteRepair",
         "fxSpatialContourSeed", "fxSpatialContourJump", "fxSpatialContourRetreat", "fxSpatialStandingWave", "fxSpatialMobius",
         "fxSourceCurves", "fxSourceHueRanges", "fxSourceStreak", "fxSourceScatter", "fxSourceSetMatte", "fxSourceScreenKey", "fxSourceTwitch", "fxSourceMotionCurves", "fxSourceBCCFastLensBlur", "fxSourceToner", "fxSourceJaws", "fxSourceColorRamp", "fxSourceUnmult", "fxSourceFinishing", "fxSourceWipe", "fxSourceRampAndBlocks", "fxSourceExtrema", "fxSourceTurbulence", "fxSourceAEGradient", "fxSourceXML",
+        "fxOpticalBenchPanini", "fxOpticalBenchStereo", "fxOpticalBenchAstigmatism", "fxOpticalBenchBreathing",
+        "fxBenchFocusHandoff", "fxBenchFilmPulldown", "fxBenchDyeWashout", "fxBenchVortexWake",
+        "fxInkBenchSeparate", "fxInkBenchMoments", "fxInkBenchAdaptive", "fxInkBenchDescreen", "fxInkBenchBridge",
         "fxGlassLabFissure", "fxGlassLabDove", "fxGlassLabCalcite", "fxGlassLabEmitters", "fxGlassLabAxicon", "fxGlassLabComa",
         "fxSignalPredictor", "fxSignalBayer", "fxSignalInterleave", "fxSignalBandStop", "fxSignalBitplane",
         "fxCompLabDualBacking", "fxCompLabIDCoverage", "fxCompLabGuideFit", "fxCompLabGuideResolve", "fxCompLabUndoOver", "fxCompLabZebras",
@@ -461,12 +464,25 @@ enum EffectRegistry {
         return out
     }()
 
-    static let all: [EffectDefinition] = [
-        gaussianBlur, directionalBlur, radialBlur,
-        exposure, brightnessContrast, hueSaturation, tint, levels, invert, fill, vignette,
-        glow, rgbSplit, fractalNoise, chromaKey, shake, motionTrail,
-    ] + [letterSpacing] + batch2 + batch3 + batch4 + batch5 + batch6 + batch7 + batch8 + batch9 + batch10 + batch11 + batch12 + batch13 + batch14 + batch15 + batch16 + batch17 + batch18 + batch19 + batch20 + batch21 + batch22 + batch23 + batchR4 + batchAM35 + referenceTransitions + reviewedReferenceEffects + ghostEffects + motionFinishEffects + remadeEffects + elementalEffects + [deskCRT] + opticalProcesses + revealProcesses + [contourRedraw] + temporalOptics + matteProcesses + spatialTransitions
-        + glassLab + signalLab + compLab
+    static let all: [EffectDefinition] = {
+        let base: [EffectDefinition] = [
+            gaussianBlur, directionalBlur, radialBlur,
+            exposure, brightnessContrast, hueSaturation, tint, levels, invert, fill, vignette,
+            glow, rgbSplit, fractalNoise, chromaKey, shake, motionTrail,
+        ]
+        let families: [[EffectDefinition]] = [
+            base,
+            [letterSpacing], batch2, batch3, batch4, batch5, batch6,
+            batch7, batch8, batch9, batch10, batch11, batch12,
+            batch13, batch14, batch15, batch16, batch17, batch18,
+            batch19, batch20, batch21, batch22, batch23, batchR4,
+            batchAM35, referenceTransitions, reviewedReferenceEffects, ghostEffects, motionFinishEffects, remadeEffects,
+            elementalEffects, [deskCRT], opticalProcesses, revealProcesses, [contourRedraw], temporalOptics,
+            matteProcesses, spatialTransitions, glassLab, signalLab, compLab, opticalBench,
+            transitionBench, inkBench,
+        ]
+        return families.flatMap { $0 }
+    }()
 
     private static let byID: [String: EffectDefinition] = Dictionary(uniqueKeysWithValues:
         (all + [importedOscillate, importedRandomDisplacement, xmlShake, xmlScale, xmlDisplace]).map { ($0.id, EffectStackR4.wrap($0)) })

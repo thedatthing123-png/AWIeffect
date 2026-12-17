@@ -269,11 +269,14 @@ final class EffectTests: XCTestCase {
         let url = PreviewImage.url()
         let output = URL(fileURLWithPath: "/tmp/awi-authoring/motion-review", isDirectory: true)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let ids = ["awi.impactGlass", "awi.edgeCurrent", "awi.leafGustReveal", "awi.waterlineReveal",
+        var ids = ["awi.impactGlass", "awi.edgeCurrent", "awi.leafGustReveal", "awi.waterlineReveal",
                    "awi.amref.ec69cd2450d1e", "awi.projectedLight", "awi.ignition", "awi.volumetricBacklight",
                    "awi.mobiusFlow", "awi.contourRetreat", "awi.standingWaveRelease", "awi.catEyeBokeh",
                    "awi.photoelasticStress", "awi.diffractionGrating", "awi.rollingShutter"]
-            + EffectRegistry.glassLab.map(\.id) + EffectRegistry.signalLab.map(\.id) + EffectRegistry.compLab.map(\.id)
+        for family in [EffectRegistry.glassLab, EffectRegistry.signalLab, EffectRegistry.compLab,
+                       EffectRegistry.inkBench, EffectRegistry.transitionBench, EffectRegistry.opticalBench] {
+            ids.append(contentsOf: family.map(\.id))
+        }
         for id in ids {
             let definition = try XCTUnwrap(EffectRegistry.definition(id))
             var project = EffectThumbnails.previewProject(effect: EffectThumbnails.showcase(definition))
@@ -529,6 +532,8 @@ final class EffectTests: XCTestCase {
     // A dark silhouette and the standard pale star differ even at zero strength.
     private func specialPlate(_ id: String, effect: EffectInstance?) -> Project? {
         switch id {
+        case "awi.inkSeparate", "awi.inkAdaptive", "awi.inkDescreen", "awi.inkBridge":
+            return InkBenchFixtures.study(id, effect)
         case "awi.zebraMonitor": return CompLabFixtures.exposureRamp(effect)
         case "awi.fringeRebuild", "awi.matteRepair": return MatteProcessFixtures.damagedCutout(effect)
         case MotionTrail.id: return motionPlate(effect)
