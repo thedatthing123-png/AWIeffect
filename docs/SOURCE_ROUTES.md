@@ -8,18 +8,18 @@ Run `python scripts/audit_source_routes.py` at the repository root. Add `--json`
 
 | Files | Route | Instances |
 | --- | --- | ---: |
-| 24 AEP | AE effect or controller implementation | 850 |
+| 24 AEP | AE effect or controller implementation | 851 |
 | | No implementation for an ADBE ID | 1 |
-| | Other unresolved IDs | 85 |
+| | Other unresolved IDs | 84 |
 | 3 XML | Bundled fragment | 346 |
 | | Host or layer control path | 204 |
 | | Custom Black Bars, approximate | 2 |
 
-One project accounts for 917 of the 936 AE entries. The sample cannot predict general compatibility. There are 57 registered AE match names and 49 appear in these files. Count audio and controllers separately from image effects. Third-party entries include Twitch, BCC, Keylight and Deep Glow. Preserve the source data when a renderer is missing.
+One project accounts for 917 of the 936 AE entries. The sample cannot predict general compatibility. There are 58 registered AE match names and 50 appear in these files. Count audio and controllers separately from image effects. Third-party entries include Twitch, BCC, Keylight and Deep Glow. Preserve the source data when a renderer is missing.
 
 ## What the counts cover
 
-The 850 include 33 controls and 32 audio effects. A control contributes its keyed value to another property and has no visible output of its own. AEP records describe an effect and its parameters. They do not normally contain a copy of its renderer. XML can address a shader in the bundled reference catalog or a host operation. Appearance still requires matching coordinates, timing, color and sampling.
+The 851 include 33 controls and 32 audio effects. A control contributes its keyed value to another property and has no visible output of its own. AEP records describe an effect and its parameters. They do not normally contain a copy of its renderer. XML can address a shader in the bundled reference catalog or a host operation. Appearance still requires matching coordinates, timing, color and sampling.
 
 - [Expression controls](https://helpx.adobe.com/after-effects/desktop/work-with-expressions/expression-controls/expression-controls.html) support Slider, Checkbox, Color, Point, 3D Point and Angle. Reference a control by its saved instance name, source ID or stack index. Read the value on this layer or a named controller layer at the current time. Duplicate names resolve to the first supported match. The snapshot precedes expression evaluation. 3D Point exposes the layer-relative point and a separate Z track scaled to the layer height. Verify nondefault depth against a reference export. Layer Control resolves a one-based source slot to a stable project identity and follows changes to layer order. None and deleted links return null. The real fixture contains an unassigned control. Verify populated binary references and chained expressions separately.
 - [Transform and Turbulent Displace](https://helpx.adobe.com/after-effects/desktop/apply-effects-and-animation-presets/list-of-effects/distort-effects.html) use the source fields, including scale linking, anchor, skew axis, sampling, pinning and evolution. The built-in wiggle controller supplies frequency and pixel amplitude. This uses deterministic local noise. Noise, displacement fields, sampling, motion blur and trajectories still need visual comparisons.
@@ -30,7 +30,7 @@ The 850 include 33 controls and 32 audio effects. A control contributes its keye
 - [Set Matte](https://helpx.adobe.com/after-effects/desktop/apply-effects-and-animation-presets/list-of-effects/channel-effects.html) resolves a source layer after all slots are known. The ten channel names, alpha default and enabled stretch, composite and premultiply flags were checked against [the property writes sample](https://github.com/forticheprod/py-aep/tree/main/samples/models/property). Check a hidden, translated layer with unequal dimensions. The reference samples the centered plate before transform. Render-order overrides and animated source swapping still need coverage.
 - [Keylight](https://thefoundry.s3.amazonaws.com/downloads/Keylight1.2v8_AECS3.pdf#page=30) stores an ARGB screen sample, gain and balance. The approximation compares the dominant channel to a weighted combination of the other two. Check hair against green and blue, including fractional alpha. Screen Pre-blur changes the sampled colors. Screen Softness filters the clipped matte. Bias, masks and color correction groups remain stored only.
 - [Twitch](https://www.videocopilot.net/products/twitch/) synchronizes operators. The local compatible renderer samples a seeded burst clock shared across Slide, Blur, Light, Scale and Color. It keeps the amount curve and phase across seeks. Timing of random events, transfer modes, lens blur and edge behavior differ. Time jumps and advanced overrides remain stored only.
-- The one remaining unresolved ADBE instance in these samples is FreePin3. Other IDs account for another 85 entries.
+- The one remaining unresolved ADBE instance in these samples is FreePin3. Other IDs account for another 84 entries.
 
 ### Source-specific additions
 
@@ -158,3 +158,7 @@ Two CC Toner instances and one CC Jaws instance bring the sample to 850 routed s
 ### Returning motion between identical values
 
 A scalar can leave zero and return to zero with nonzero velocity. Preserve the AE handle offsets in property units when the endpoint difference vanishes. For example, the real Rotate Y track at ticks 28672 to 45568 on a 30720 Hz clock has outgoing speed 3.8802660754 and influence 41/62. Its outgoing control height is 1.41129° and the incoming one is zero. The peak at Bézier parameter 1/3 is 0.62724°. Save, reopen and reverse the segment without losing this movement. A replacement endpoint, a custom curve, a hold or a changed vertical ease takes precedence.
+
+### CC Sphere
+
+The sphere in `effects.aep` has a 200 px radius, centered offset and −85° light direction. Its stored parameter table defines all six rotation orders and the Full, Outside and Inside menu. AWI samples the front and back of the source texture with a wrapped seam, retains transparency and lights them separately. The outer face composites over the inner face in Full mode. External reflection maps, transparency falloff and internal shadow controls remain stored only. Projection and shading are approximations pending a reference render. See the [Cycore manual, pages 45–46](https://cycorefx.com/downloads/cfx_hd_std/CycoreFX%201.7%20Manual.pdf#page=45).

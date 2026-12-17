@@ -291,7 +291,7 @@ final class EffectGPU {
         "fxTemporalGrating", "fxTemporalShutter", "fxTemporalStress", "fxTemporalBokeh",
         "fxCleanPlateKey", "fxShadowExtract", "fxFringeRebuild", "fxMatteRepair",
         "fxSpatialContourSeed", "fxSpatialContourJump", "fxSpatialContourRetreat", "fxSpatialStandingWave", "fxSpatialMobius",
-        "fxSourceCurves", "fxSourceHueRanges", "fxSourceStreak", "fxSourceScatter", "fxSourceSetMatte", "fxSourceScreenKey", "fxSourceTwitch", "fxSourceMotionCurves", "fxSourceBCCFastLensBlur", "fxSourceToner", "fxSourceJaws", "fxSourceColorRamp", "fxSourceUnmult", "fxSourceFinishing", "fxSourceWipe", "fxSourceRampAndBlocks", "fxSourceExtrema", "fxSourceTurbulence", "fxSourceAEGradient", "fxSourceXML",
+        "fxSourceCurves", "fxSourceHueRanges", "fxSourceStreak", "fxSourceScatter", "fxSourceSetMatte", "fxSourceScreenKey", "fxSourceTwitch", "fxSourceMotionCurves", "fxSourceBCCFastLensBlur", "fxSourceToner", "fxSourceJaws", "fxSourceSphere", "fxSourceColorRamp", "fxSourceUnmult", "fxSourceFinishing", "fxSourceWipe", "fxSourceRampAndBlocks", "fxSourceExtrema", "fxSourceTurbulence", "fxSourceAEGradient", "fxSourceXML",
         "fxOpticalBenchPanini", "fxOpticalBenchStereo", "fxOpticalBenchAstigmatism", "fxOpticalBenchBreathing",
         "fxBenchFocusHandoff", "fxBenchFilmPulldown", "fxBenchDyeWashout", "fxBenchVortexWake",
         "fxInkBenchSeparate", "fxInkBenchMoments", "fxInkBenchAdaptive", "fxInkBenchDescreen", "fxInkBenchBridge",

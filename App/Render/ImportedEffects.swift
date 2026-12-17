@@ -102,6 +102,7 @@ enum ImportedEffectRenderers {
         "ADBE Motion Blur": sourceDirectionalBlur,
         "Universe_Utilities_Unmult_Premi": sourceUnmult,
         "Universe_Generators_Gradient_Ra": sourceColorRamp,
+        "CC Sphere": sourceSphere,
         "CC Jaws": sourceJaws,
         "CC Toner": sourceToner,
         "S_DropShadow": sourceShadow,

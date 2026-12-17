@@ -1052,6 +1052,8 @@ enum AEPImporter {
             detail = "Approximate black or white background removal. Check the alpha of fine highlights and soft shadows."
         case "Universe_Generators_Gradient_Ra":
             detail = "Approximate two or three color gradient. Stops, falloff and alpha are editable. Non-normal blend modes are stored only."
+        case "CC Sphere":
+            detail = "Approximate sphere projection, rotation order, face selection and material lighting. External reflections, internal shadows and transparency falloff are retained only."
         case "CC Jaws":
             detail = "Approximate split wipe. Tooth shape, spacing and the feathered seam may differ."
         case "CC Toner":

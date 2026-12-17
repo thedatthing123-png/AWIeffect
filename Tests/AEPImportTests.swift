@@ -1182,6 +1182,67 @@ final class AEPImportTests: XCTestCase {
         XCTAssertLessThan(connected[2], 10)
     }
 
+    func testRealCCSphereUsesSourceDefaultsAndRotatesAllSixWays() throws {
+        let root = try RIFXParser.parse(Data(contentsOf: fixture("effects")))
+        var report = ImportReport()
+        var spheres = [EffectInstance]()
+        func visit(_ chunk: RIFXChunk) {
+            if chunk.key == "tdgp", chunk.children("tdmn").contains(where: { $0.string == "CC Sphere" }) {
+                for prop in AEPImporter.walkGroup(chunk) where prop.matchName == "CC Sphere" {
+                    spheres.append(AEPImporter.importEffect(prop, timebase: 30720, layerStart: 0,
+                                                            layer: "Sphere", report: &report))
+                }
+            }
+            for child in chunk.children { visit(child) }
+        }
+        visit(root)
+        let sphere = try XCTUnwrap(spheres.first)
+        XCTAssertEqual(sphere.typeID, "source.ae.v2.CC Sphere")
+        XCTAssertEqual(sphere.number("radius", 0), 200)
+        XCTAssertEqual(sphere.number("direction", 0), -85)
+        XCTAssertEqual(sphere.point("offset", 0), Vec2(0.5, 0.5))
+        XCTAssertEqual(try JSONDecoder().decode(EffectInstance.self, from: JSONEncoder().encode(sphere)), sphere)
+        var seen = [SIMD4<Float>]()
+        for order in 0..<6 {
+            let inverse = ImportedEffectRenderers.sphereInverse(x: 0.4, y: -1.2, z: 0.79, order: order)
+            let normal = inverse * SIMD4<Float>(0, 0, 1, 0)
+            XCTAssertEqual(simd_length(normal), 1, accuracy: 0.00001)
+            XCTAssertTrue(seen.allSatisfy { simd_distance($0, normal) > 0.00001 })
+            seen.append(normal)
+        }
+    }
+
+    func testSourceSphereSamplesBothSidesAndKeepsTheOffsetInLayerSpace() throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
+        var p = Project.new(name: "Wrap", width: 96, height: 96, fps: 30, duration: 1,
+                            background: RGBA(0, 0, 0, 0))
+        var strip = p.makeLayer(name: "Strip", content: .solid, size: Vec2(48, 96))
+        strip.fill = Animated(.white)
+        p.layers = [strip]
+        var scene = Project.new(name: "Sphere", width: 96, height: 96, fps: 30, duration: 1,
+                                background: RGBA(0, 0, 0, 0))
+        scene.precomps = [p]
+        var globe = scene.makeLayer(name: "Globe", content: .precomp(id: p.id), size: Vec2(96, 96))
+        var fx = ImportedEffectRenderers.sourceSphere.makeInstance()
+        fx.params["radius"] = .number(Animated(22))
+        fx.params["offset"] = .point(Animated(Vec2(0.25,0.5)))
+        func alpha(_ face: Int, _ rotation: Double, _ x: Int = 24) throws -> UInt8 {
+            fx.params["render"] = .choice(face)
+            fx.params["ry"] = .number(Animated(rotation))
+            globe.effects = [fx]
+            scene.layers = [globe]
+            let pixels = try XCTUnwrap(renderer.renderPixels(project: scene, time: 0, preserveAlpha: true,
+                                                               mediaURL: { URL(fileURLWithPath: $0) }))
+            return pixels.rgba[(48 * 96 + x) * 4 + 3]
+        }
+        XCTAssertEqual(try alpha(1, 0), 255)
+        XCTAssertEqual(try alpha(2, 0), 0)
+        XCTAssertEqual(try alpha(1, 180), 0)
+        XCTAssertEqual(try alpha(2, 180), 255)
+        XCTAssertEqual(try alpha(0, 180), 255)
+        XCTAssertEqual(try alpha(0, 0, 48), 0)
+    }
+
     func testSourceFinishingRespectsOpacityCenterAndMode() throws {
         guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
         var project = Project.new(name: "Finishing", width: 96, height: 96, fps: 30, duration: 1,
