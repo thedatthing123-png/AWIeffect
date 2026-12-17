@@ -255,6 +255,46 @@ import simd
         XCTAssertEqual(s.project.layers.first, camera)
     }
 
+    func testCameraViewKeepsDefaultFramingAndPreviewRevisionBetweenTrimmedShots() {
+        let s = editor()
+        var p = s.project
+        p.duration = 3
+        var first = p.makeLayer(name: "First", content: .camera, size: Vec2(1, 1))
+        first.camera = CameraOptions(zoom: Animated(320))
+        first.outPoint = 1
+        var last = p.makeLayer(name: "Last", content: .camera, size: Vec2(1, 1))
+        last.camera = CameraOptions(zoom: Animated(600))
+        last.inPoint = 2
+        let grade = p.makeLayer(name: "Grade", content: .adjustment, size: Vec2(300, 300))
+        p.layers.insert(contentsOf: [first, last, grade], at: 0)
+        s.project = p
+        s.chooseViewport(.orbit)
+        s.cameraView = true
+
+        let preview = MetalPreview.Coordinator()
+        preview.updateProject(p, redrawToken: s.redrawToken, contentRevision: s.geometryRevision)
+        let revision = preview.renderRevision
+        for t in [29.0 / 30, 1, 1.5, 2, 2.5, 1.5, 0] {
+            s.currentTime = t
+            let inGap = (1.0..<2.0).contains(t)
+            XCTAssertEqual(s.looksThroughCamera, !inGap)
+            XCTAssertEqual(s.canvasMode, .comp)
+            let shown = s.viewportRenderProject(s.project, at: t)
+            XCTAssertEqual(shown, p)
+            let camera = Renderer.activeCamera(shown, time: t)
+            XCTAssertEqual(camera.zoom, inGap ? CameraState.defaultZoom(p) : (t < 1 ? 320 : 600))
+            preview.updateProject(shown, redrawToken: s.redrawToken,
+                                  contentRevision: s.canvasMode == .orbit ? nil : s.geometryRevision,
+                                  isFreeView: !s.cameraView)
+            XCTAssertEqual(preview.renderRevision, revision)
+        }
+        s.currentTime = 1.5
+        s.cameraView = false
+        XCTAssertEqual(s.canvasMode, .orbit)
+        XCTAssertEqual(s.viewportRenderProject(s.project, at: 1.5), OrbitView.scene(p, orbit: s.orbit, time: 1.5))
+        XCTAssertEqual(s.project, p)
+    }
+
     func testOverlayCameraMatchesRenderedOrbitWithExistingCamerasAndLayers() {
         var p = editor().project
         var camera = p.makeLayer(name: "Shot", content: .camera, size: Vec2(1, 1))

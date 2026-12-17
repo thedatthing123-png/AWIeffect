@@ -244,8 +244,7 @@ struct EditorView: View {
                 let time = state.currentTime
                 let cut = state.cutoutDisplayProject(state.boneMeshDisplayProject(state.live.project ?? state.project))
                 let project = state.projectComparingRelight(cut)
-                let displayed = state.viewMode == .orbit && !state.looksThroughCamera
-                    ? OrbitView.scene(project, orbit: state.orbit, time: time) : (state.cameraView ? project : state.freeViewProject(project))
+                let displayed = state.viewportRenderProject(project, at: time)
                 return Renderer.shared?.renderImage(project: displayed, time: time, maxDimension: 1600, mediaURL: { state.mediaURL($0) })
             }
             CrashReporter.editorStage("Editor services attached", projectID: state.project.id)
@@ -617,9 +616,8 @@ struct EditorView: View {
                     let cutProject = state.cutoutDisplayProject(state.boneMeshDisplayProject(lp ?? state.project))
                     let previewProject = state.projectComparingRelight(cutProject)
                     let mediaFolder = state.store.mediaFolder(for: state.compStack.first?.project.id ?? state.project.id)
-                    let orbiting = state.viewMode == .orbit && !state.looksThroughCamera
-                    MetalPreview(project: orbiting ? OrbitView.scene(previewProject, orbit: state.orbit, time: t)
-                                    : (state.cameraView ? previewProject : state.freeViewProject(previewProject)),
+                    let orbiting = state.canvasMode == .orbit
+                    MetalPreview(project: state.viewportRenderProject(previewProject, at: t),
                                  time: t, redrawToken: state.redrawToken,
                                  contentRevision: !orbiting && state.cutoutPreview == nil && state.cutoutPeekOriginal == nil && state.rigRestArtworkID == nil && state.relightComparisonLayer == nil && state.relightPreview == nil
                                     ? state.geometryRevision &+ state.live.revision : nil,
@@ -634,7 +632,7 @@ struct EditorView: View {
                                  clearID: state.previewClearID, previewRun: state.previewRun)
                 }
                 }
-                if state.viewMode == .orbit && !state.looksThroughCamera {
+                if state.canvasMode == .orbit {
                     LiveReader(live: state.live) { lp in
                         ClockReader(clock: state.clock) { t in OrbitGrid(project: lp ?? state.project, orbit: state.orbit, time: t, fit: fit) }
                     }

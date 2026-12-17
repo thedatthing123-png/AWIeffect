@@ -9,8 +9,15 @@ extension EditorState {
 
     /// Camera view with a camera in the shot: you look through it, in the 2D and the 3D viewport alike.
     var looksThroughCamera: Bool { cameraView && activeCameraLayer != nil }
-    /// What the canvas behaves like: the 3D orbit viewer only while not looking through a camera.
-    var canvasMode: ViewMode { viewMode == .orbit && !looksThroughCamera ? .orbit : .comp }
+    /// Camera View follows the composition's default camera between shots.
+    /// Keep the chosen free view for the next explicit switch back to it.
+    var canvasMode: ViewMode { cameraView ? .comp : viewMode }
+
+    /// Keep the preview and eyedropper on the same camera and adjustment stack.
+    func viewportRenderProject(_ project: Project, at time: Double) -> Project {
+        if canvasMode == .orbit { return OrbitView.scene(project, orbit: orbit, time: time) }
+        return cameraView ? project : freeViewProject(project)
+    }
 
     static func cameraIs3D(_ l: Layer) -> Bool { !(l.camera?.affects2D ?? false) }
 
