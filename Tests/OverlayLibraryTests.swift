@@ -68,6 +68,22 @@ final class OverlayLibraryTests: XCTestCase {
     }
     #endif
 
+    func testLibrarySearchUsesNestedFoldersWordsAndFormatsWithoutCrossingShelves() throws {
+        let pack = UserLibrary.Folder(name: "Pack")
+        let fx = UserLibrary.Folder(name: "Éclairs", parent: pack.id)
+        let loose = UserLibrary.Folder(name: "Elsewhere")
+        func item(_ file: String, _ folder: UUID?) -> UserLibrary.Item {
+            .init(url: URL(fileURLWithPath: "/tmp/" + file), name: "Soft pulse", folder: folder)
+        }
+        let library = UserLibrary.Snapshot(folders: [pack, fx, loose],
+            items: [item("a.mp4", fx.id), item("b.mov", loose.id), item("d.mov", nil), item("c.wav", nil)])
+        XCTAssertTrue(library.matches(" ", folder: pack.id, sounds: false).isEmpty)
+        XCTAssertEqual(library.matches("Eclairs  pulse", folder: pack.id, sounds: false).map(\.id), ["a.mp4"])
+        XCTAssertEqual(library.matches("soft", folder: pack.id, sounds: false).map(\.id), ["a.mp4"])
+        XCTAssertEqual(library.matches("MOV", folder: nil, sounds: false).map(\.id), ["b.mov", "d.mov"])
+        XCTAssertEqual(library.matches("soft", folder: nil, sounds: true).map(\.id), ["c.wav"])
+    }
+
     func testLibraryKeepsLegacyMediaAndPersistsNamesAndMoves() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

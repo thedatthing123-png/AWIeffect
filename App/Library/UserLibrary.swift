@@ -39,6 +39,36 @@ enum UserLibrary {
     }
 
     struct Snapshot: Sendable {
+        /// A folder normally lists only its own media. A search also reaches
+        /// its descendants, so a pack and its subfolders can be searched together.
+        func matches(_ query: String, folder: UUID?, sounds: Bool) -> [Item] {
+            let tokens = query.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            guard !tokens.isEmpty else {
+                return items.filter { $0.sound == sounds && (folder == nil || $0.folder == folder) }
+            }
+            let byID = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            var paths: [UUID: String] = [:]
+            for group in folders where (group.sounds == true) == sounds {
+                var visited = Set<UUID>()
+                var names = [String]()
+                var id: UUID? = group.id
+                while let key = id, visited.insert(key).inserted, let current = byID[key] {
+                    names.append(current.name)
+                    if key == folder { break }
+                    id = current.parent
+                }
+                if let folder, !visited.contains(folder) { continue }
+                paths[group.id] = names.joined(separator: " ")
+            }
+            return items.filter { item in
+                guard item.sound == sounds else { return false }
+                let path = item.folder.flatMap { paths[$0] }
+                if folder != nil && path == nil { return false }
+                let fields = [item.name, path ?? "", item.url.pathExtension].joined(separator: " ")
+                return tokens.allSatisfy { fields.localizedStandardContains($0) }
+            }
+        }
+
         var folders: [Folder] = []
         var items: [Item] = []
         var installedPack: UUID?

@@ -38,23 +38,28 @@ struct MyLibrarySection: View {
 
     private var currentFolder: UserLibrary.Folder? { library.folders.first { $0.id == location } }
     private var folders: [UserLibrary.Folder] { library.folders.filter { ($0.sounds == true) == sounds } }
-    private var visibleItems: [UserLibrary.Item] {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return library.items.filter {
-            $0.sound == sounds && (location == nil || $0.folder == location) &&
-            (!sounds || query.isEmpty || $0.name.localizedCaseInsensitiveContains(query))
-        }
-    }
+    @State private var findingOverlay = false
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             TSSegmented(options: [(false, "Overlays"), (true, "Sounds")], selection: sounds) { value in
                 guard value != sounds else { return }
                 audition.stop()
-                search = ""; location = nil; sounds = value
+                findingOverlay = false; search = ""; location = nil; sounds = value
             }
             .disabled(importing || adding)
             toolbar
+            if findingOverlay && !sounds {
+                HStack(spacing: 8) {
+                    TextField("Find by name, folder or format", text: $search)
+                        .textFieldStyle(.roundedBorder).focused($searchFocused)
+                        .autocorrectionDisabled().submitLabel(.search)
+                    Button("Done") { findingOverlay = false; search = "" }
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .onAppear { searchFocused = true }
+            }
             if sounds { soundControls }
             else if let status = pack.status {
                 VStack(alignment: .leading, spacing: 2) {
@@ -69,7 +74,7 @@ struct MyLibrarySection: View {
                     .font(.subheadline)
                     .disabled(pack.stopping)
                 }
-            } else if library.installedPack == nil, location == nil {
+            } else if library.installedPack == nil, location == nil, !findingOverlay {
                 HStack(spacing: 4) {
                     Button { pack.start() } label: {
                         HStack {
@@ -97,15 +102,16 @@ struct MyLibrarySection: View {
                 .glass(radius: 10)
                 .buttonStyle(.plain)
             }
-            ForEach(folders.filter { $0.parent == location && (!sounds || search.isEmpty) }.sorted {
+            let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+            ForEach(folders.filter { $0.parent == location && query.isEmpty }.sorted {
                 $0.name.localizedStandardCompare($1.name) == .orderedAscending
             }) { folder in
                 folderRow(folder)
             }
-            let items = visibleItems
-            if items.isEmpty, !folders.contains(where: { $0.parent == location }) || !search.isEmpty {
+            let items = library.matches(query, folder: location, sounds: sounds)
+            if items.isEmpty, !folders.contains(where: { $0.parent == location }) || !query.isEmpty {
                 Text(sounds ? (search.isEmpty ? "Use + to import audio files or a folder of sounds." : "No sounds match this search.")
-                     : "Import photos or videos into \(currentFolder?.name ?? "your library").")
+                     : (query.isEmpty ? "Import photos or videos into \(currentFolder?.name ?? "your library")." : "No overlays match this search."))
                     .font(.caption).foregroundStyle(Theme.textDim).padding(.vertical, 8)
             }
             if sounds {
@@ -139,7 +145,7 @@ struct MyLibrarySection: View {
         .onChange(of: pack.finished) { _, complete in
             if complete {
                 reload()
-                if !sounds, location == nil, !showFiles, !showPhotos, !importing, !adding {
+                if !sounds, !findingOverlay, location == nil, !showFiles, !showPhotos, !importing, !adding {
                     location = library.installedPack
                 }
             }
@@ -190,6 +196,17 @@ struct MyLibrarySection: View {
                 Text(sounds ? "All Sounds" : "All Overlays").font(.subheadline.weight(.semibold))
             }
             Spacer(minLength: 2)
+            if !sounds {
+                Button {
+                    findingOverlay.toggle()
+                    if !findingOverlay { search = "" }
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(findingOverlay ? Theme.accentGlow : Theme.text)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(findingOverlay ? "Close Overlay Search" : "Search Overlays")
+            }
             Button {
                 draft = ""
                 naming = .newFolder
@@ -409,18 +426,57 @@ private struct LibraryThumbnail: View {
                 }
             }
             .task(id: url) {
-                let source = url
-                let result = await Task.detached(priority: .utility) { Self.thumbnail(source) }.value
-                if !Task.isCancelled { preview = result }
+                preview = nil
+                let image = await LibraryPosters.shared.poster(url)
+                if !Task.isCancelled { preview = image.map { UIImage(cgImage: $0) } }
             }
     }
+}
 
-    nonisolated private static func thumbnail(_ url: URL) -> UIImage? {
+/// Keep no more than two movie generators live during a fast scroll. Cancelled
+/// SwiftUI tile tasks waiting for a slot pass it on without opening a decoder.
+actor LibraryPosters {
+    static let shared = LibraryPosters()
+    private var cache = FrameBudgetCache<URL, CGImage>(bytes: 6 << 20, entries: 64)
+    private var running = 0
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func poster(_ url: URL) async -> CGImage? {
+        if Task.isCancelled { return nil }
+        if let image = cache.lookup(url) { return image }
+        if running < 2 {
+            running += 1
+        } else {
+            await withCheckedContinuation { waiting.append($0) }
+        }
+        defer {
+            if waiting.isEmpty { running -= 1 }
+            else { waiting.removeFirst().resume() }
+        }
+        if Task.isCancelled { return nil }
+        if let image = cache.lookup(url) { return image }
+        guard let image = await Self.decode(url), !Task.isCancelled else { return nil }
+        cache.store(image, key: url, cost: image.bytesPerRow * image.height)
+        return image
+    }
+
+    private static func decode(_ url: URL) async -> CGImage? {
         if UserLibrary.isVideo(url) {
-            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+            let asset = AVURLAsset(url: url)
+            guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+                  let range = try? await track.load(.timeRange), !Task.isCancelled else { return nil }
+            let generator = AVAssetImageGenerator(asset: asset)
             generator.appliesPreferredTrackTransform = true
             generator.maximumSize = CGSize(width: 220, height: 140)
-            return (try? generator.copyCGImage(at: .zero, actualTime: nil)).map { UIImage(cgImage: $0) }
+            let offset = min(0.35, range.duration.seconds * 0.2)
+            let time = offset.isFinite && offset > 0
+                ? CMTimeAdd(range.start, CMTime(seconds: offset, preferredTimescale: 600)) : range.start
+            return await withTaskCancellationHandler {
+                if Task.isCancelled { return nil }
+                if let frame = try? await generator.image(at: time) { return frame.image }
+                guard !Task.isCancelled, time != range.start else { return nil }
+                return try? await generator.image(at: range.start).image
+            } onCancel: { generator.cancelAllCGImageGeneration() }
         }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
@@ -428,7 +484,7 @@ private struct LibraryThumbnail: View {
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: 220
               ] as CFDictionary) else { return nil }
-        return UIImage(cgImage: image)
+        return image
     }
 }
 
