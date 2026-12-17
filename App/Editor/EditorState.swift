@@ -437,14 +437,16 @@ final class EditorState: ObservableObject {
     func select(_ id: UUID?) {
         if linkPicking { endLinkPick(parent: id); return }
         selectedLayerID = id
-        if id == nil { panel = .none } else if panel == .none || panel == .add || panel == .addShapes { panel = .transform }
+        if id == nil { panel = .none } else if panel == .none || panel == .add || panel == .addShapes { panel = .layerHome }
     }
 
     /// Tap on a clip or its row: select it and show its menu (the tile grid of everything that layer has).
     func openLayer(_ id: UUID) {
+        guard project.layers.contains(where: { $0.id == id }) else { return }
         if linkPicking { endLinkPick(parent: id); return }
-        selectedLayerID = id
-        panel = .layerHome
+        if isMultiSelecting { toggleInMulti(id); return }
+        if selectedLayerID != id { selectedLayerID = id }
+        if panel != .layerHome { panel = .layerHome }
     }
 
     // MARK: Undo

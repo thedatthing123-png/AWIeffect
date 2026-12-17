@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Tapping a clip opens this: every section the layer has as big tiles, grouped by what you want to do,
-/// so anything is one tap away (no long lists).
+/// Contextual shortcuts stay within reach even when the inspector is short.
 struct LayerHomePanel: View {
     @ObservedObject var state: EditorState
     @EnvironmentObject private var drawLauncher: DrawLauncher
@@ -20,69 +19,104 @@ struct LayerHomePanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PanelHeader(state: state, title: state.selectedLayer?.name ?? "Layer")
-            if let selected = state.selectedLayer, let missing = selected.importedFootage {
-                Button { mediaLauncher.relinkFileTarget = FootageBatch(missing, in: state.project.id, layer: selected.id) } label: {
-                    HStack {
-                        Label("Relink Footage", systemImage: "link")
-                        Spacer()
-                        Text(missing.name).lineLimit(1).foregroundStyle(Theme.textDim)
-                    }
-                    .font(.caption.bold()).padding(.horizontal, 10).frame(minHeight: 44).glass(radius: 9)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Theme.text)
-                .disabled(selected.isLocked)
-                .accessibilityIdentifier("relink-imported-footage")
-                .padding(.horizontal, 12)
-            }
-            if let selected = state.selectedLayer, case .precomp = selected.content {
-                PrecompRenderControls(state: state).padding(.horizontal, 12)
-            }
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(groups, id: \.0) { g in
-                        if !g.1.isEmpty {
-                            Text(g.0.uppercased()).font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.textDim)
-                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                                ForEach(g.1) { tile($0) }
+            PanelHeader(state: state, title: state.selectedLayer?.name ?? "Layer", showKeyNav: false)
+            if let selected = state.selectedLayer {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        let sections = groups
+                        if let primary = sections.first {
+                            HStack(spacing: 6) {
+                                ForEach(primary.1) { tool in tile(tool, primary: true) }
+                            }
+                        }
+                        if let missing = selected.importedFootage {
+                            Button {
+                                mediaLauncher.relinkFileTarget = FootageBatch(missing, in: state.project.id, layer: selected.id)
+                            } label: {
+                                HStack {
+                                    Label("Relink Footage", systemImage: "link")
+                                    Spacer()
+                                    Text(missing.name).lineLimit(1).foregroundStyle(Theme.textDim)
+                                }
+                                .font(.caption.bold()).padding(.horizontal, 10).frame(minHeight: 44).glass(radius: 9)
+                            }
+                            .buttonStyle(.plain).foregroundStyle(Theme.text).disabled(selected.isLocked)
+                            .accessibilityIdentifier("relink-imported-footage")
+                        }
+                        if case .precomp = selected.content { PrecompRenderControls(state: state) }
+                        ForEach(Array(sections.dropFirst()), id: \.0) { section in
+                            if !section.1.isEmpty {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 8) {
+                                        Text(section.0.uppercased()).font(.caption2.bold()).tracking(0.8)
+                                            .foregroundStyle(Theme.textDim)
+                                        Rectangle().fill(Theme.stroke).frame(height: 1)
+                                    }
+                                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 144), spacing: 6)], spacing: 6) {
+                                        ForEach(section.1) { tile($0, primary: false) }
+                                    }
+                                }
                             }
                         }
                     }
+                    .padding(.horizontal, 12).padding(.vertical, 6).padding(.bottom, 6)
                 }
-                .padding(.horizontal, 12).padding(.bottom, 12)
+                .id(selected.id)
+                .accessibilityIdentifier("layer-overview")
             }
         }
         .sheet(item: $captionsSource) { src in CaptionsStudio(state: state, sourceLayerID: src.id) }
     }
 
-    private func tile(_ t: Tile) -> some View {
-        Button {
+    private func tile(_ t: Tile, primary: Bool) -> some View {
+        let layout = primary ? AnyLayout(VStackLayout(spacing: 5)) : AnyLayout(HStackLayout(spacing: 8))
+        return Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             if let p = t.panel { state.panel = p }
             t.action?()
         } label: {
-            VStack(spacing: 6) {
-                Image(systemName: t.icon).font(.system(size: 19, weight: .medium))
-                Text(t.id).font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+            layout {
+                Image(systemName: t.icon).font(.system(size: primary ? 17 : 14, weight: .medium))
+                    .frame(width: 20).foregroundStyle(primary ? Theme.accentGlow : Theme.textDim)
+                Text(t.id).font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.text).lineLimit(2).minimumScaleFactor(0.89)
+                    .multilineTextAlignment(primary ? .center : .leading)
             }
-            .frame(maxWidth: .infinity, minHeight: 62)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.raised))
-            .foregroundStyle(Theme.text)
+            .padding(.horizontal, primary ? 4 : 9)
+            .frame(maxWidth: .infinity, minHeight: primary ? 60 : 44, alignment: primary ? .center : .leading)
+            .background {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(LinearGradient(colors: [primary ? Theme.accent.opacity(0.34) : Theme.raised, Theme.raised.opacity(0.7)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(primary ? Theme.accent.opacity(0.5) : Theme.stroke, lineWidth: 0.6))
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(t.id)
+        .accessibilityIdentifier("overview-" + t.id)
     }
 
     private var groups: [(String, [Tile])] {
         guard let l = state.selectedLayer else { return [] }
         let c = l.content
         let visual = c != .camera && c != .light && !l.isAudioOnly
-        var move: [Tile] = [Tile(id: c == .camera ? "Camera" : "Move & Transform", icon: "arrow.up.and.down.and.arrow.left.and.right", panel: .transform)]
+        var move: [Tile] = []
+        if !l.isAudioOnly {
+            move.append(Tile(id: c == .camera ? "Camera" : "Move & Transform",
+                             icon: "arrow.up.and.down.and.arrow.left.and.right", panel: .transform))
+            if (visual && c != .adjustment) || c == .camera {
+                move.append(Tile(id: "Motion Path", icon: "point.topleft.down.to.point.bottomright.curvepath", panel: .motionPath))
+            }
+        }
         var look: [Tile] = []
         var fx: [Tile] = []
         var timing: [Tile] = []
         var layer: [Tile] = []
+        var quick: [Tile] = []
+        if l.supportsMediaReplacement && !l.isLocked {
+            quick.append(Tile(id: "Replace Media", icon: "arrow.triangle.2.circlepath") { mediaLauncher.replaceTarget = l.id })
+        }
         if l.isGroup {
             layer.append(Tile(id: "Open Group", icon: "folder") { state.openGroup() })
             layer.append(Tile(id: "Ungroup", icon: "folder.badge.minus") { state.ungroupSelected() })
@@ -123,14 +157,42 @@ struct LayerHomePanel: View {
         if visual && c != .text { move.append(Tile(id: "Puppet", icon: "hand.point.up.braille", panel: .puppet)) }
         if visual { move.append(Tile(id: "Rig Studio", icon: "figure.arms.open", panel: .rig)) }
         if visual && c != .adjustment { move.append(Tile(id: "Physics", icon: "atom", panel: .physics)) }
+        if c == .light || c == .camera {
+            move.append(Tile(id: "3D Scene", icon: "view.3d", panel: .scene3D))
+        }
         var hasSound = l.isAudioOnly
         if case .video(_, _, _, let a) = c { hasSound = a }
         if hasSound { timing.append(Tile(id: "Captions", icon: "captions.bubble") { captionsSource = CaptionsSource(id: l.id) }) }
-        timing.append(Tile(id: "Speed & Reverse", icon: "speedometer", panel: .clip))
+        if !l.isGroup { timing.append(Tile(id: "Speed & Reverse", icon: "speedometer", panel: .clip)) }
         if case .video = c { timing.append(Tile(id: "Twixtor", icon: "tortoise.fill", panel: .clip)) }
         if visual { timing.append(Tile(id: "Time", icon: "timer", panel: .time)) }
         layer.append(Tile(id: "Duplicate", icon: "plus.square.on.square") { state.duplicateSelected() })
         layer.append(Tile(id: "Parent & More", icon: "square.3.layers.3d", panel: .layerMenu))
-        return [("Move", move), ("Look", look), ("Effects", fx), ("Timing", timing), ("Layer", layer)]
+        // Promote the relevant tools without duplicating them below.
+        if l.isLocked {
+            quick.append(Tile(id: "Unlock", icon: "lock.open") { state.toggleLock(l.id) })
+        }
+        if let index = layer.firstIndex(where: { $0.id == "Open Group" || $0.id == "Open Precomp" }) {
+            quick.append(layer.remove(at: index))
+        }
+        if c == .light, let index = move.firstIndex(where: { $0.panel == .threeD }) {
+            quick.append(move.remove(at: index))
+        }
+        if !move.isEmpty { quick.append(move.removeFirst()) }
+        if c == .camera {
+            if let i = move.firstIndex(where: { $0.panel == .threeD }), quick.count < 3 {
+                quick.append(move.remove(at: i))
+            }
+        }
+        if l.mediaFile == nil, !look.isEmpty, quick.count < 3, !l.isGroup {
+            quick.append(look.removeFirst())
+        }
+        if let i = fx.firstIndex(where: { $0.panel == .effects }), quick.count < 3 {
+            quick.append(fx.remove(at: i))
+        }
+        while quick.count < 3 && !move.isEmpty { quick.append(move.removeFirst()) }
+        while quick.count < 3 && !timing.isEmpty { quick.append(timing.removeFirst()) }
+        return [("Quick", quick), ("Motion & space", move), ("Appearance", look),
+                ("Effects & masking", fx), ("Timing & audio", timing), ("Layer & links", layer)]
     }
 }

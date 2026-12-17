@@ -147,7 +147,7 @@ struct NavStrip: View {
         if !l.isAudioOnly { out.append(Item(id: c == .camera ? "Lens" : (c == .light ? "Light" : "3D"), icon: c == .camera ? "camera.aperture" : (c == .light ? "lightbulb.fill" : "cube"), panel: .threeD)) }
         out.append(Item(id: "Graph", icon: "point.topleft.down.to.point.bottomright.curvepath", panel: .graph))
         if visual && c != .adjustment { out.append(Item(id: "Physics", icon: "atom", panel: .physics)) }
-        out.append(Item(id: "Layer", icon: "square.3.layers.3d", panel: .layerMenu))
+        out.insert(Item(id: "Tools", icon: "square.grid.2x2", panel: .layerHome), at: 0)
         return out
     }
 

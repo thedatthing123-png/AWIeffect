@@ -7,6 +7,34 @@ final class ContainerInteractionUITests: XCTestCase {
         app.launch(); return app
     }
 
+    func testMediaAndCameraOverviewShortcuts() {
+        for camera in [false, true] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-uiTesting"] + (camera ? ["-uiTesting-smoothScene", "-uiTesting-smoothSceneCamera"] : ["-uiTesting-relight"])
+            app.launch()
+            let name = camera ? "Camera" : "Artwork"
+            let clip = app.descendants(matching: .any)["timeline-clip-" + name].firstMatch
+            XCTAssertTrue(clip.waitForExistence(timeout: 20))
+            clip.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 35, dy: 0)).tap()
+            let overview = app.scrollViews["layer-overview"].firstMatch
+            XCTAssertTrue(overview.waitForExistence(timeout: 6))
+            let shortcut = overview.buttons[camera ? "overview-Lens & 3D" : "overview-Replace Media"].firstMatch
+            XCTAssertTrue(shortcut.isHittable)
+            save(camera ? "overview-camera" : "overview-artwork")
+            if camera {
+                XCTAssertTrue(overview.buttons["overview-Motion Path"].firstMatch.isHittable)
+                XCTAssertFalse(overview.buttons["overview-Replace Media"].firstMatch.exists)
+            } else {
+                shortcut.tap()
+                XCTAssertTrue(app.buttons["Photo Library"].firstMatch.waitForExistence(timeout: 5))
+                XCTAssertTrue(app.buttons["Files"].firstMatch.exists)
+                app.buttons["Cancel"].firstMatch.tap()
+                XCTAssertTrue(shortcut.waitForExistence(timeout: 4))
+            }
+            app.terminate()
+        }
+    }
+
     func testGroupShowsOneRowAndOpensItsChildren() {
         let app = launch()
         let group = app.descendants(matching: .any)["timeline-clip-Group Test"].firstMatch
@@ -27,7 +55,7 @@ final class ContainerInteractionUITests: XCTestCase {
         let app = launch()
         let outside = app.descendants(matching: .any)["timeline-clip-Outside"].firstMatch
         XCTAssertTrue(outside.waitForExistence(timeout: 15)); outside.tap()
-        let transform = app.buttons["Move & Transform"].firstMatch
+        let transform = app.buttons["overview-Move & Transform"].firstMatch
         XCTAssertTrue(transform.waitForExistence(timeout: 5)); transform.tap()
         let z = app.descendants(matching: .any)["position-field-Z"].firstMatch
         XCTAssertTrue(z.waitForExistence(timeout: 5))

@@ -31,7 +31,6 @@ struct EditorView: View {
     @StateObject private var trackLauncher = TrackLauncher()
     @StateObject private var cutoutSession = CutoutSession()
     @State private var videoItem: PhotosPickerItem?
-    @State private var replaceItem: PhotosPickerItem?
 
     init(state: EditorState, close: @escaping () -> Void) {
         #if DEBUG
@@ -283,20 +282,7 @@ struct EditorView: View {
 
     private func mediaImportControls(_ content: AnyView) -> AnyView {
         let relinkControls = AnyView(content
-        .photosPicker(isPresented: Binding(get: { mediaLauncher.replaceTarget != nil },
-                                           set: { if !$0 && replaceItem == nil { mediaLauncher.replaceTarget = nil } }),
-                      selection: $replaceItem, matching: .any(of: [.images, .videos]))
-        .onChange(of: replaceItem) { _, item in
-            guard let item, let target = mediaLauncher.replaceTarget else { return }
-            Task {
-                if let movie = try? await item.loadTransferable(type: PickedMovie.self) {
-                    await MainActor.run { state.replaceMedia(layerID: target, url: movie.url, imageData: nil) }
-                } else if let data = try? await item.loadTransferable(type: Data.self) {
-                    await MainActor.run { state.replaceMedia(layerID: target, url: nil, imageData: data) }
-                }
-                await MainActor.run { replaceItem = nil; mediaLauncher.replaceTarget = nil }
-            }
-        }
+        .overlay { MediaReplacementPicker(state: state, launcher: mediaLauncher) }
         .overlay { FootageFilePicker(state: state, launcher: mediaLauncher) })
         // Each file importer sits on its own view: SwiftUI only honours one .fileImporter per view.
         return AnyView(relinkControls
@@ -540,6 +526,11 @@ struct EditorView: View {
                 }
                 Button { state.mutate("Solo Layer") { p in if let i = state.selectedIndex { p.layers[i].isSolo.toggle() } } } label: {
                     Label(l.isSolo ? "Unsolo" : "Solo", systemImage: "s.circle")
+                }
+                if l.supportsMediaReplacement {
+                    Button { mediaLauncher.replaceTarget = l.id } label: {
+                        Label("Replace Media", systemImage: "arrow.triangle.2.circlepath")
+                    }.disabled(l.isLocked)
                 }
                 Button { state.panel = .layerMenu } label: { Label("Parent, Tag & More…", systemImage: "ellipsis.circle") }
                 Divider()
@@ -947,7 +938,7 @@ struct EditorView: View {
             .compactMap { l in LayerPlacement.bounds(l, project: view, time: t).map { (l.id, $0) } }
         let ids = CanvasPick.marquee(compRect, bounds: bounds)
         guard let first = ids.first else { return }
-        if ids.count == 1 { state.select(first); return }
+        if ids.count == 1 { state.openLayer(first); return }
         state.beginMultiSelect(first)
         state.multiSelection = Set(ids)
     }
@@ -1100,7 +1091,11 @@ struct EditorView: View {
         }
         let same = lastTapPoint.map { hypot($0.x - point.x, $0.y - point.y) < 14 } ?? false
         lastTapPoint = point
-        state.select(CanvasPick.next(hits: hits, current: state.selectedLayerID, sameSpot: same))
+        if let hit = CanvasPick.next(hits: hits, current: state.selectedLayerID, sameSpot: same) {
+            state.openLayer(hit)
+        } else {
+            state.select(nil)
+        }
     }
 }
 

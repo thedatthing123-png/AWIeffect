@@ -581,7 +581,7 @@ struct LayerMenuPanel: View {
                     ToolTile(icon: "folder.badge.plus", title: "Group") { state.groupSelected() }
                     ToolTile(icon: "square.stack.3d.up", title: "Pre-compose") { state.precomposeSelected() }
                 }
-                if state.selectedLayer?.isMedia == true || state.selectedLayer?.isImage == true {
+                if state.selectedLayer?.supportsMediaReplacement == true, state.selectedLayer?.isLocked == false {
                     ToolTile(icon: "arrow.triangle.2.circlepath", title: "Replace Media") { mediaLauncher.replaceTarget = state.selectedLayerID }
                 }
                 if case .video(_, _, _, true)? = state.selectedLayer?.content {

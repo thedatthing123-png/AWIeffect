@@ -360,6 +360,15 @@ struct TimelineView: View, Equatable {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(open ? "Close property lanes" : "Open property lanes")
+            } else {
+                Image(systemName: layer.content.symbol)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(state.selectedLayerID == layer.id ? Theme.accentGlow : Theme.textDim)
+                    .frame(width: 40, height: rowHeight).contentShape(Rectangle())
+                    .onTapGesture { state.tapTimelineLayer(layer.id) }
+                    .accessibilityElement().accessibilityAddTraits(.isButton)
+                    .accessibilityLabel("Open tools for \(layer.name)")
+                    .accessibilityAction { state.tapTimelineLayer(layer.id) }
             }
         }
         .frame(width: headerWidth, height: rowHeight, alignment: .leading)
@@ -378,8 +387,6 @@ struct TimelineView: View, Equatable {
         .accessibilityIdentifier("timeline-header-\(layer.name)")
         .accessibilityValue(state.multiSelection?.contains(layer.id) == true ? "Selected" : "Not selected")
         .contentShape(Rectangle())
-        // Tap in multi-select toggles; otherwise the left column only reacts to a hold (multi-select).
-        .onTapGesture { if state.isMultiSelecting { state.toggleInMulti(layer.id) } }
         .gesture(TimelineHold(onMove: { point, delta in
             guard !compact, let index = state.project.timelineLayers.firstIndex(where: { $0.id == layer.id }) else { return }
             if multiDragStart == nil {
@@ -624,7 +631,7 @@ struct TimelineView: View, Equatable {
             .contentShape(Rectangle())
             .position(x: offset + CGFloat(t) * zoom, y: shortClip ? rowHeight / 4 : rowHeight / 2)
             .highPriorityGesture(keyDrag(layer, t, effect: effect), including: editable ? .all : .subviews)
-            .onTapGesture { if editable { state.seek(t) } else { state.select(layer.id) } }
+            .onTapGesture { if editable { state.seek(t) } else { state.openLayer(layer.id) } }
             .accessibilityLabel(effect != nil ? "Effect keyframe at \(String(format: "%.2f", t)) seconds" : "Keyframe at \(String(format: "%.2f", t)) seconds")
     }
 

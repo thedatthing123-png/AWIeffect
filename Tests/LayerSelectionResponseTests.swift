@@ -8,6 +8,83 @@ import XCTest
                   p.makeLayer(name:"Second",content:.shape(.star),size:Vec2(100,100))]
         return EditorState(project:p)
     }
+    func testLayerOverviewAfterSwitchingToolsAndSelectingCamera() {
+        let state = editor()
+        let ids = state.project.layers.map(\.id)
+        state.project.layers[0].content = .camera
+        state.select(ids[0])
+        XCTAssertEqual(state.panel, .layerHome)
+        for panel: ToolPanel in [.transform, .threeD, .effects, .clip, .layerMenu] {
+            state.panel = panel
+            state.openLayer(ids[1])
+            XCTAssertEqual(state.panel, .layerHome)
+            state.panel = .transform
+            state.tapTimelineLayer(ids[0])
+            XCTAssertEqual(state.selectedLayerID, ids[0])
+            XCTAssertEqual(state.panel, .layerHome)
+        }
+        state.beginMultiSelect(ids[0])
+        state.openLayer(ids[1])
+        XCTAssertEqual(state.multiSelection, Set(ids))
+        XCTAssertEqual(state.panel, .multi)
+    }
+
+    func testReplaceExactlyOneSourceKeepsAnimatedFramingAndUndo() throws {
+        for missing in [false, true] {
+            let state = editor()
+            var layer = state.project.layers[0]
+            layer.content = missing ? .solid : .image(fileName: "original.png", pixelWidth: 120, pixelHeight: 90)
+            if missing { layer.importedFootage = ImportedFootage(name: "shot", sourceReference: "91") }
+            layer.size.insertKeyframe(Keyframe(time: 0, value: Vec2(120, 90), interpolation: .linear))
+            layer.size.set(Vec2(160, 95), at: 1)
+            layer.transform.scale.insertKeyframe(Keyframe(time: 0, value: Vec2(-125, 82), interpolation: .linear))
+            layer.transform.scale.set(Vec2(-160, 74), at: 1.5)
+            layer.speed = 1.75
+            layer.sourceStart = 0.1
+            layer.parentID = state.project.layers[1].id
+            layer.relight = RelightSurface()
+            state.project.layers[0] = layer
+            state.project.layers[1].content = layer.content
+            state.project.layers[1].importedFootage = layer.importedFootage
+            let before = state.project.layers
+            state.openLayer(layer.id)
+            let source = try XCTUnwrap(MediaReplacement(state, layerID: layer.id))
+            let movie = LayerContent.video(fileName: "new.mov", pixelWidth: 720, pixelHeight: 1280, hasAudio: true)
+            XCTAssertTrue(state.replaceMedia(source, with: movie))
+            var expected = layer
+            expected.content = movie
+            expected.relight = nil
+            expected.importedFootage = nil
+            if missing { expected.fill = Animated(.white) }
+            XCTAssertEqual(state.project.layers, [expected, before[1]])
+            XCTAssertFalse(state.replaceMedia(source, with: movie))
+            state.undo()
+            XCTAssertEqual(state.project.layers, before)
+            state.redo()
+            XCTAssertEqual(state.project.layers, [expected, before[1]])
+        }
+    }
+
+    func testReplacementRejectsInvalidAndStaleTargets() throws {
+        let state = editor()
+        let layer = state.project.layers[0]
+        state.openLayer(layer.id)
+        XCTAssertNil(MediaReplacement(state, layerID: layer.id))
+        state.project.layers[0].content = .audio(fileName: "one.wav", duration: 3)
+        let source = try XCTUnwrap(MediaReplacement(state, layerID: layer.id))
+        let next = LayerContent.audio(fileName: "two.wav", duration: 6)
+        XCTAssertFalse(state.replaceMedia(source, with: .image(fileName: "test", pixelWidth: 1, pixelHeight: 1)))
+        state.project.layers[0].isLocked = true
+        XCTAssertFalse(state.replaceMedia(source, with: next))
+        state.project.layers[0].isLocked = false
+        state.openLayer(state.project.layers[1].id)
+        XCTAssertFalse(state.replaceMedia(source, with: next))
+        XCTAssertFalse(state.canUndo)
+        state.openLayer(layer.id)
+        XCTAssertTrue(state.replaceMedia(source, with: next))
+        XCTAssertEqual(state.selectedLayer?.content, next)
+    }
+
     func testSingleTapOpensImmediatelyWithoutChangingProjectOrUndo() {
         let state=editor(),original=state.project,id=original.layers[1].id
         state.tapTimelineLayer(id,timestamp:1)
