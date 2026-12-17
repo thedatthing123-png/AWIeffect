@@ -584,6 +584,68 @@ final class AEPImportTests: XCTestCase {
         XCTAssertTrue(sharpened.allSatisfy { $0.number("creativeSat", 0) == 99 && $0.number("temperature", 0) == 0 })
     }
 
+    func testImportedOpticsKeepSourceControlsAndRealOverRangeKeys() throws {
+        let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
+        var effects = [EffectInstance]()
+        var report = ImportReport()
+        let ids: Set<String> = ["BCC3Directional Blur", "PEDG"]
+        func visit(_ chunk: RIFXChunk) {
+            if chunk.key == "tdgp", chunk.children("tdmn").contains(where: { ids.contains($0.string) }) {
+                for prop in AEPImporter.walkGroup(chunk) where ids.contains(prop.matchName) {
+                    effects.append(AEPImporter.importEffect(prop, timebase: 30720, layerStart: 0,
+                                                            layer: "Optics", report: &report))
+                }
+            }
+            for child in chunk.children { visit(child) }
+        }
+        visit(root)
+        XCTAssertEqual(effects.count, 113)
+        let saved = try JSONDecoder().decode([EffectInstance].self, from: JSONEncoder().encode(effects))
+        XCTAssertEqual(saved, effects)
+        let glows = saved.filter { $0.typeID == "source.ae.v2.PEDG" }
+        XCTAssertEqual(glows.count, 61)
+        XCTAssertTrue(glows.allSatisfy { $0.imported?.support == .approximation })
+        let warm = try XCTUnwrap(glows.first { $0.number("radius", 0) == 260 && abs($0.number("exposure", 0) - 0.49) < 0.001 })
+        XCTAssertEqual(warm.number("threshold", 0), 50)
+        XCTAssertTrue(glows.contains { $0.bool("tintOn") })
+        let streaks = saved.filter { $0.typeID == "source.ae.v2.BCC3Directional Blur" }
+        XCTAssertEqual(streaks.count, 52)
+        XCTAssertTrue(streaks.contains { item in
+            guard case .number(let amount)? = item.params["amount"] else { return false }
+            return amount.keyframes.map(\.value) == [211, 0]
+        })
+    }
+
+    func testSourceStreakAxesAndGlowCoverage() throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
+        var project = Project.new(name: "Optics", width: 96, height: 96, fps: 30, duration: 1,
+                                  background: RGBA(0, 0, 0, 0))
+        var dot = project.makeLayer(name: "Dot", content: .solid, size: Vec2(8, 8))
+        dot.fill = Animated(.white)
+        func pixels(_ effect: EffectInstance) throws -> [UInt8] {
+            dot.effects = [effect]
+            project.layers = [dot]
+            return try XCTUnwrap(renderer.renderPixels(project: project, time: 0.5, preserveAlpha: true,
+                                                        mediaURL: { URL(fileURLWithPath: $0) })).rgba
+        }
+        let x = (48 * 96 + 58) * 4 + 3, y = (58 * 96 + 48) * 4 + 3
+        var horizontal = ImportedEffectRenderers.sourceBCCDirection.makeInstance()
+        horizontal.params["amount"] = .number(Animated(18))
+        let h = try pixels(horizontal)
+        XCTAssertGreaterThan(h[x], h[y])
+        var vertical = ImportedEffectRenderers.sourceDirectionalBlur.makeInstance()
+        vertical.params["length"] = .number(Animated(36))
+        let v = try pixels(vertical)
+        XCTAssertGreaterThan(v[y], v[x])
+        var glow = ImportedEffectRenderers.sourceDeepGlow.makeInstance()
+        glow.params["radius"] = .number(Animated(24))
+        let g = try pixels(glow)
+        XCTAssertGreaterThan(g[x], 0)
+        XCTAssertLessThan(abs(Int(g[x]) - Int(g[y])), 4)
+        glow.params["exposure"] = .number(Animated(0))
+        XCTAssertEqual(try pixels(glow)[x], 0)
+    }
+
     func testRealWarpEffectsRetainStyleKeysAndSourceIdentity() throws {
         let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
         let match = "ADBE WRPMESH"

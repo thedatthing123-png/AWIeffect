@@ -899,9 +899,17 @@ enum AEPImporter {
         let support: ImportedEffect.Support = adapter == nil ? .unavailable : .approximation
         instance.imported = ImportedEffect(format: .afterEffects, matchName: match, displayName: displayName,
                                            support: support, version: 2, properties: [capture(effect)], sourceCurves: curves)
-        let detail = match == "ADBE Lumetri"
-            ? "Approximate Basic, Creative adjustments and Vignette. LUTs, curves, wheels, split toning, HDR and secondary keys are stored only."
-            : "Source controls loaded. Pixel parity is unverified."
+        let detail: String
+        switch match {
+        case "ADBE Lumetri":
+            detail = "Approximate Basic, Creative adjustments and Vignette. LUTs, curves, wheels, split toning, HDR and secondary keys are stored only."
+        case "PEDG":
+            detail = "Approximate multiscale glow. Radius, exposure, threshold, softness, tint and source opacity are editable. External masks and advanced style settings are stored only."
+        case "BCC3Directional Blur":
+            detail = "Approximate directional blur. Amount, angle, thin, spread, threshold and original mix are editable. Advanced compositing and displacement are stored only."
+        default:
+            detail = "Source controls loaded. Pixel parity is unverified."
+        }
         report.add(layer, displayName, adapter == nil ? .missing : .approximate,
                    adapter == nil ? "Source parameters retained. A compatible renderer is unavailable." : detail)
         return instance

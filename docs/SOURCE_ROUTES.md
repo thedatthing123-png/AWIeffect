@@ -8,18 +8,18 @@ Run `python scripts/audit_source_routes.py` at the repository root. Add `--json`
 
 | Files | Route | Instances |
 | --- | --- | ---: |
-| 24 AEP | AE effect or controller implementation | 507 |
+| 24 AEP | AE effect or controller implementation | 620 |
 | | No implementation for an ADBE ID | 1 |
-| | Other unresolved IDs | 428 |
+| | Other unresolved IDs | 315 |
 | 3 XML | Bundled fragment | 346 |
 | | Host or layer control path | 204 |
 | | Custom Black Bars, approximate | 2 |
 
-One project accounts for 917 of the 936 AE entries. The sample cannot predict general compatibility. There are 36 registered AE match names and 35 appear in these files. Count audio and controllers separately from image effects. Third-party entries include Twitch, BCC, Keylight and Deep Glow. Preserve the source data when a renderer is missing.
+One project accounts for 917 of the 936 AE entries. The sample cannot predict general compatibility. There are 39 registered AE match names and 37 appear in these files. Count audio and controllers separately from image effects. Third-party entries include Twitch, BCC, Keylight and Deep Glow. Preserve the source data when a renderer is missing.
 
 ## What the counts cover
 
-The 507 include 33 controls and 32 audio effects. A control contributes its keyed value to another property and has no visible output of its own. AEP records describe an effect and its parameters. They do not normally contain a copy of its renderer. XML can address a shader in the bundled reference catalog or a host operation. Appearance still requires matching coordinates, timing, color and sampling.
+The 620 include 33 controls and 32 audio effects. A control contributes its keyed value to another property and has no visible output of its own. AEP records describe an effect and its parameters. They do not normally contain a copy of its renderer. XML can address a shader in the bundled reference catalog or a host operation. Appearance still requires matching coordinates, timing, color and sampling.
 
 - [Expression controls](https://helpx.adobe.com/after-effects/desktop/work-with-expressions/expression-controls/expression-controls.html) support Slider, Checkbox, Color, Point, 3D Point and Angle. Reference a control by its saved instance name, source ID or stack index. Read the value on this layer or a named controller layer at the current time. Duplicate names resolve to the first supported match. The snapshot precedes expression evaluation. 3D Point exposes the layer-relative point and a separate Z track scaled to the layer height. Verify nondefault depth against a reference export. Layer Control resolves a one-based source slot to a stable project identity and follows changes to layer order. None and deleted links return null. The real fixture contains an unassigned control. Verify populated binary references and chained expressions separately.
 - [Transform and Turbulent Displace](https://helpx.adobe.com/after-effects/desktop/apply-effects-and-animation-presets/list-of-effects/distort-effects.html) use the source fields, including scale linking, anchor, skew axis, sampling, pinning and evolution. The built-in wiggle controller supplies frequency and pixel amplitude. This uses deterministic local noise. Noise, displacement fields, sampling, motion blur and trajectories still need visual comparisons.
@@ -27,7 +27,7 @@ The 507 include 33 controls and 32 audio effects. A control contributes its keye
 - Curves reads five 256-entry tables from the live 1644-byte v1 record. The factory table is different. Draw and restore channels separately. Compare the order of channel and composite operations, intermediate precision and alpha against exported frames. Unknown formats and multiple records stay unavailable.
 - All 13 Lumetri Color instances in the sample use the source field suffixes. [Basic correction](https://helpx.adobe.com/premiere/desktop/correct-color/color-correction-fundamentals/basic-color-correction-options.html), Creative fade, sharpening, vibrance, both saturation controls and Vignette have an approximate SDR renderer. Active switches gate the three groups. LUTs, custom curves, wheels, split toning, HDR and secondary keys are retained without rendering. The ordering of the descriptor list differs from the saved field numbers.
 - [Lens Flare](https://helpx.adobe.com/after-effects/desktop/apply-effects-and-animation-presets/list-of-effects/generate-effects.html) reads the layer-relative centre, brightness, three lens options and original mix. Its three optical profiles are local approximations. Compare highlight shape, reflections and color against source frames before treating an imported shot as matched.
-- The one remaining unresolved ADBE instance in these samples is FreePin3. Other vendor IDs account for another 428 entries.
+- The one remaining unresolved ADBE instance in these samples is FreePin3. Other vendor IDs account for another 315 entries.
 
 ### Source-specific additions
 
@@ -105,3 +105,13 @@ For imported 3D parent chains, evaluate the nulls in local space, including thei
 ### Default lens reference
 
 Use 50 mm on a 36 mm gate for square-pixel AE compositions without an explicit lens. Compare three points on the tilted plane in camera_rigs.aep with the [AE source-point probe](https://github.com/forticheprod/py-aep/blob/main/samples/models/layer/camera_rigs_probe.json) under no_camera / conv / t0. The independent projection calculation differed by less than 0.00003 pixels. The simulator test accepts 0.001 pixels. This only verifies default-camera projection. Source-point measurements are independent of the active camera, so an animated camera still needs rendered frames. Non-square pixel aspect ratios need separate coverage.
+
+## Path, matte and optics checks
+
+AEP path timing and coordinates were inspected against the [py-aep property samples](https://github.com/forticheprod/py-aep/tree/main/samples/models/property). The two animated paths in property_path_orientation_ease.aep each pair two snapshots with two 64-byte time records. Preserve the original [vertex order](https://helpx.adobe.com/after-effects/using/animating-shape-paths-masks.html) and relative tangents. The sample uses 49,152 ticks for two seconds. The shape and text fixture stores signed layer pixels for text and vectors while a solid uses fractional bounds. Changing vertex counts, auto-roto tangents, changing closure and expressions on a path still need coverage.
+
+Real XML groups in am_effects.xml use four mask rows and one exclude row. These keep or cut coverage from the accumulated layers in the current scene, separate from the Exclusion color blend. The same stack operation handles AE stencil and silhouette alpha or luma modes. Change it under Blending & Opacity → Mask Layers Below. Verify mixed stack and track mattes separately.
+
+- PEDG and BCC3Directional Blur controls come from the project descriptors and per-instance tracks. All 61 and 52 occurrences respectively count as **approximations**. Older unavailable slots stay bypassed. Reimport for decoded controls. PEDG2 is a different ID.
+- [BCC Directional Blur](https://cdn.borisfx.com/borisfx/Documentation/BCCOFX/BCC%20Directional%20Blur.pdf) has a horizontal zero angle. AE Directional Blur uses a vertical zero. Source keys above the displayed 100 slider range occur in the project, including a 211 to 0 transition. Verify distance and spread from reference frames. Displacement, advanced channel modes and pixel chooser are unrendered.
+- For Deep Glow the current implementation thresholds luminance before tint and exposure, accumulates at multiple scales, and restores original opacity independently. Color-space handling, falloff and opacity require reference renders. Advanced mask inputs, aberration, dither and plug-in quality modes are retained only. No third-party binary is executed.

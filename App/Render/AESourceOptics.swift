@@ -1,0 +1,102 @@
+import Foundation
+import Metal
+
+extension ImportedEffectRenderers {
+    // These two angle conventions differ by a quarter turn. Keep their
+    // separate source IDs and control spaces even when pasted into native work.
+    static let sourceDirectionalBlur = EffectDefinition(
+        id: afterEffectsTypeID("ADBE Motion Blur"), name: "Directional Blur", category: .blur, aeMatchNames: [],
+        summary: "AE direction in degrees from vertical and total streak length in layer pixels.",
+        params: [.angle("direction", "Direction", 0, ae: 1),
+                 .number("length", "Blur Length", 0, 0, 4000, unit: "px", ae: 2)],
+        margin: { e, t in min(2000, max(0, e.number("length", t) * 0.5)) },
+        stage: .pixels { streak($0, boris: false) })
+
+    static let sourceBCCDirection = EffectDefinition(
+        id: afterEffectsTypeID("BCC3Directional Blur"), name: "BCC Directional Blur", category: .blur, aeMatchNames: [],
+        summary: "Compatible streak with a horizontal zero angle. The plug-in’s advanced displacement and compositing are retained as source data.",
+        params: [.number("amount", "Blur Amount", 0, 0, 2000, ae: 2, scrubTravel: 100),
+                 .angle("angle", "Angle", 0, ae: 3),
+                 .number("thin", "Thin", 0, 0, 100, ae: 4),
+                 .number("spread", "Spread", 50, 0, 100, ae: 5),
+                 .number("threshold", "Blur Threshold", 0, 0, 100, unit: "%", ae: 6),
+                 .number("original", "Mix with Original", 0, 0, 100, unit: "%", ae: 13)],
+        margin: { e, t in min(2000, max(0, e.number("amount", t))) },
+        stage: .pixels { streak($0, boris: true) })
+
+    private static func streak(_ ctx: EffectContext, boris: Bool) -> MTLTexture {
+        guard ctx.effect.imported?.support != .unavailable else { return ctx.input }
+        let length = boris ? ctx.num("amount") : ctx.num("length") * 0.5
+        let radius = min(2000, max(0, length)) * ctx.unit
+        let mix = boris ? min(1, max(0, ctx.num("original") / 100)) : 0
+        guard radius > 0.01, radius.isFinite, mix < 1 else { return ctx.input }
+        let degrees = ctx.num(boris ? "angle" : "direction")
+        let angle = (degrees.truncatingRemainder(dividingBy: 360) - (boris ? 0 : 90)) * .pi / 180
+        let thin = boris ? min(100, max(0, ctx.num("thin"))) : 0
+        let spread = boris ? min(1, max(0, ctx.num("spread") / 100)) : 1
+        let threshold = boris ? min(1, max(0, ctx.num("threshold") / 100)) : 0
+        var p = EffectParams()
+        p.a = SIMD4(Float(cos(angle) * radius), Float(sin(angle) * radius), Float(spread), Float(threshold))
+        p.b.x = Float(mix)
+        p.i.x = UInt32(max(1, min(128, ceil(radius / (1 + thin * 0.2)))))
+        let output = ctx.temp()
+        ctx.gpu.run("fxSourceStreak", ctx.cb, textures: [ctx.input, output], params: p, grid: output)
+        return output
+    }
+
+    static let sourceDeepGlow = EffectDefinition(
+        id: afterEffectsTypeID("PEDG"), name: "Deep Glow", category: .color, aeMatchNames: [],
+        summary: "Compatible luminance scatter. Exposure multiplies the glow after thresholding. Advanced plug-in controls remain stored only.",
+        params: [.number("radius", "Radius", 250, 0, 2000, unit: "px", ae: 1, scrubTravel: 500),
+                 .number("exposure", "Exposure", 1, 0, 20, step: 0.01, ae: 2, scrubTravel: 5),
+                 .number("threshold", "Threshold", 0, 0, 200, unit: "%", ae: 4),
+                 .number("soft", "Threshold Smooth", 50, 0, 100, unit: "%", ae: 5),
+                 .toggle("tintOn", "Enable Tint", false, ae: 37),
+                 .color("tint", "Tint Color", .white, ae: 38),
+                 .number("tintMix", "Tint Mix", 100, 0, 100, unit: "%", ae: 41),
+                 .number("original", "Source Opacity", 100, 0, 100, unit: "%", ae: 24)],
+        margin: { e, t in min(2000, max(0, e.number("radius", t))) },
+        stage: .pixels { scatter($0) })
+
+    private static func scatter(_ ctx: EffectContext) -> MTLTexture {
+        guard ctx.effect.imported?.support != .unavailable else { return ctx.input }
+        func percent(_ key: String) -> Float { Float(min(1, max(0, ctx.num(key) / 100))) }
+        let opacity = percent("original")
+        let exposure = Float(min(20, max(0, ctx.num("exposure"))))
+        guard exposure > 0 || opacity < 1 else { return ctx.input }
+        let radius = min(2000, max(0, ctx.num("radius"))) * ctx.unit
+        let mark = ctx.pool.beginEncodingScope()
+        let output = ctx.temp()
+        defer { ctx.pool.recycleScratch(since: mark, keeping: { $0 === output }) }
+        var p = EffectParams()
+        p.a = SIMD4(Float(min(2, max(0, ctx.num("threshold") / 100))), percent("soft"), exposure, opacity)
+        p.b = ctx.effect.color("tint", ctx.time).simd
+        p.b.w = ctx.effect.bool("tintOn") ? percent("tintMix") : 0
+        func pass(_ mode: UInt32, _ source: MTLTexture, _ aux: MTLTexture, _ target: MTLTexture) {
+            p.i.x = mode
+            ctx.gpu.run("fxSourceScatter", ctx.cb, textures: [source, target, aux], params: p, grid: target)
+        }
+        // Threshold at native resolution first so one-pixel type survives downsampling.
+        let emission = ctx.temp()
+        pass(0, ctx.input, ctx.input, emission)
+        var levels = [emission]
+        while let last = levels.last, min(last.width, last.height) > 4, levels.count < 12,
+              Double(1 << (levels.count - 1)) < radius {
+            let next = ctx.pool.acquire(width: (last.width + 1) / 2, height: (last.height + 1) / 2)
+            pass(1, last, last, next)
+            levels.append(next)
+        }
+        var halo = levels.removeLast()
+        // Fade in the final octave continuously as animated radii cross powers of two.
+        var fraction = min(1, max(0, radius / Double(1 << max(0, levels.count - 1)) - 1))
+        while let finer = levels.popLast() {
+            let target = ctx.pool.acquire(width: finer.width, height: finer.height)
+            p.c.x = Float(0.82 * fraction)
+            pass(2, finer, halo, target)
+            fraction = 1
+            halo = target
+        }
+        pass(3, ctx.input, halo, output)
+        return output
+    }
+}
