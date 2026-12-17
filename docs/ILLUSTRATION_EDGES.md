@@ -113,6 +113,27 @@ Use scripts/check_smart_strokes.py with the DAVIS ZIP path. Append --held-out fo
 
 The previous 2.5 radius candidate corrected 17,666 and damaged 2,559 pixels on held-out Keep taps. We chose the tighter radius for local corrections. Longer intentional strokes can cover a larger area. Tap positions came from the annotations, so these results do not estimate the success rate of freehand corrections.
 
+### Multi-point correction on independent photographs
+
+The two editing surfaces pass Smart strokes to `CutoutEngine.applyCorrections`. The flood in `VisionTools.swift` compares each candidate pixel with the mean color of all sampled points. A single unusual color anywhere on a long stroke can raise the allowed RGB difference from 60 to 180. We tested whether also limiting the sum of absolute RGB differences between adjacent flood pixels to 90 or 65 would protect edges. Both candidates keep the original local reach, touch seeds, painted footprint and smoothing.
+
+Run `python -B scripts/check_cutout_strokes.py --remote` for the pilot and repeat with `--held-out` for the independent comparison. Use NumPy, Pillow, OpenCV, requests and Swift. The script inserts the experimental checks into a temporary Swift copy and replays the app's actual correction code. With the check disabled, a separate comparison against the unmodified source produced byte-identical masks on 24 synthetic gestures. No dataset or experimental gate ships with the app.
+
+The [DIS5K test set](https://xuebinqin.github.io/dis/index.html) has four groups by shape complexity. Use the [hosted image and mask previews](https://huggingface.co/datasets/nobg/DIS5K/tree/3c632dedee16afc4f9c3285d12f7413f616cecfe) under the dataset terms. In each group take the first eligible pair within 25 rows of each requested offset. Require at least 200 px on the short side, at most 3.2 megapixels and at most 2.5 MB per preview. Pilot offsets were 30 and 275, held-out offsets 90, 190, 385 and 475. The held-out rows were 91/193/385/475, 91/194/385/478, 94/190/391/479 and 91/200/395/479 for groups 1 through 4 respectively. They include furniture, vehicles, graphics, a musical instrument, a sailboat and intricate structures. All 16 photos were separate from the pilot and the earlier DAVIS brush study.
+
+Resize to at most 512 px on the long side. Erode or dilate the target by 9 px to simulate missing or extra coverage. Trace a contour 3 px inside that error band with seven points spaced four contour steps apart. Add independent 0.8 px standard deviation Gaussian jitter in both axes. Alternate brush radii of 4 and 6 px. For each direction, choose up to eight 65 × 65 windows per photo. One photo had no eligible Keep stroke. Ignore ambiguous grayscale labels from 96 through 159. A correction fixes an initially incorrect threshold decision at 128. Damage changes a previously correct decision. Net counts each fix as +1 and each damaged pixel as −1. Overlapping windows contribute separate trials.
+
+| Held-out replay | Keep fixed / damaged | Remove fixed / damaged | Net across 248 strokes |
+| --- | ---: | ---: | ---: |
+| Manual brush | 29,499 / 3,337 | 28,615 / 6,379 | 48,398 |
+| Shipping Smart brush | 43,145 / 8,210 | 36,574 / 8,846 | 62,663 |
+| Adjacent difference ≤ 90 | 42,457 / 7,712 | 36,313 / 8,550 | 62,508 |
+| Adjacent difference ≤ 65 | 41,730 / 7,225 | 35,958 / 8,202 | 62,261 |
+
+Only the 65 limit on Keep improved net corrections in the eight-photo pilot, by 56 pixels. On 120 held-out Keep strokes it lost 430 net pixels. It won on three photos, tied on one and lost on eleven. The 95% percentile interval for mean paired net change was −65.67 to +9.87 pixels per contributing photo, resampling whole photographs 10,000 times with seed 51246. Across both directions the strict limit avoided 1,629 damaged pixels but gave up 2,031 fixes. Keep the current Smart behavior. The manual brush damaged fewer correct pixels when preserving a nearby edge mattered more than filling the gap.
+
+The test isolates the correction step. It uses annotation-guided simulated gestures and compressed previews. It does not measure real finger placement, initial Vision masks, the full-frame erasure guard, temporal tracking, native-resolution hair or device speed.
+
 ## Auto Box subject choice
 
 When the center falls on a gap or a second object, one sample is a poor indicator of the intended foreground. Auto Box in Object and Drawn now ranks detected instances by overlap with the rectangle. Its score is the sum of the bounding-box IoU and the visible-pixel IoU against the user or tracker rectangle. The [Vision label map](https://developer.apple.com/documentation/vision/vninstancemaskobservation/instancemask) is read once with its own row stride. Soft and separated parts of a selected instance survive the final crop. People mode still has a combined mask and uses connected components. Direct tap selection is unchanged.
