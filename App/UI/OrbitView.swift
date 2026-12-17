@@ -87,11 +87,12 @@ enum OrbitView {
     /// stay out of the way (they're drawn as gizmos by `OrbitGrid`).
     static func scene(_ p: Project, orbit o: OrbitCamera, time: Double) -> Project {
         var s = p
-        s.layers.removeAll { $0.content == .camera }
         for i in s.layers.indices {
             switch s.layers[i].content {
             case .audio: break
-            case .adjustment: s.layers[i].isVisible = false
+            // Keep the shot camera in the transform hierarchy. Removing it
+            // disconnects camera-parented artwork when switching to Orbit.
+            case .camera, .adjustment: s.layers[i].isVisible = false
             default: s.layers[i].is3D = true
             }
         }
@@ -121,6 +122,63 @@ enum OrbitView {
     }
 }
 
+/// Corner rays of the active shot. Both the free-view frame and the orbit
+/// wireframe use this lens, including its parent pose at the current playhead.
+struct ShotFrustum {
+    let eye: SIMD3<Double>
+    let directions: [SIMD3<Double>]
+    private let near: Double
+
+    init?(project: Project, time: Double) {
+        guard let shot = project.layers.first(where: { $0.content == .camera && $0.isActive(at: time) }) else { return nil }
+        let tr = shot.transform
+        let needsPose = shot.parentID != nil || tr.positionFollow != nil || tr.autoOrient
+        let posed = needsPose ? Renderer.resolveParenting(project, time: time) : project
+        let camera = Renderer.activeCamera(posed, time: time)
+        guard camera.zoom.isFinite, camera.zoom > 0.0001 else { return nil }
+        let half = camera.center / camera.zoom
+        let corners = [SIMD2(-half.x, -half.y), SIMD2(half.x, -half.y),
+                       SIMD2(half.x, half.y), SIMD2(-half.x, half.y)]
+        let origin = camera.world.columns.3
+        if camera.options?.affects2D == true {
+            // Invert the scale/roll used for flat layers, then account for
+            // the camera-to-plane distance when intersecting the rays below.
+            guard abs(camera.view2D.determinant) > 1e-10 else { return nil }
+            let inverse = camera.view2D.inverse
+            let center = inverse * SIMD3(camera.center.x, camera.center.y, 1)
+            eye = SIMD3(center.x, center.y, origin.z)
+            directions = corners.map { corner in
+                let axis = inverse * SIMD3(corner.x, corner.y, 0)
+                return SIMD3(axis.x, axis.y, 1)
+            }
+            near = max(1, camera.zoom * 0.01)
+        } else {
+            eye = SIMD3(origin.x, origin.y, origin.z)
+            directions = corners.map { corner in
+                let axis = camera.world * SIMD4(corner.x, corner.y, 1, 0)
+                return SIMD3(axis.x, axis.y, axis.z)
+            }
+            near = 0.001
+        }
+        guard simd_length_squared(eye).isFinite,
+              directions.allSatisfy({ simd_length_squared($0).isFinite }) else { return nil }
+    }
+
+    /// Only a complete forward intersection forms a finite frame on the artwork plane.
+    var artworkFrame: [Vec2]? {
+        var points: [Vec2] = []
+        for ray in directions {
+            guard abs(ray.z) > 1e-9 else { return nil }
+            let distance = -eye.z / ray.z
+            guard distance.isFinite, distance > near else { return nil }
+            let p = eye + ray * distance
+            guard p.x.isFinite, p.y.isFinite else { return nil }
+            points.append(Vec2(p.x, p.y))
+        }
+        return points
+    }
+}
+
 /// Floor grid, comp frame and the real camera, projected through the orbit camera.
 struct OrbitGrid: View {
     let project: Project
@@ -146,12 +204,14 @@ struct OrbitGrid: View {
             // Comp frame at z = 0.
             let c = [SIMD3(0, 0, 0.0), SIMD3(W, 0, 0), SIMD3(W, H, 0), SIMD3(0, H, 0)]
             for i in 0..<4 { line(c[i], c[(i + 1) % 4], Theme.accentGlow, 1.5) }
-            // The comp's real camera as a little pyramid pointing at the frame.
-            let real = Renderer.activeCamera(project, time: time)
-            let eye = real.world * SIMD4(0, 0, 0, 1)
-            let e3 = SIMD3(eye.x, eye.y, eye.z)
-            for corner in c { line(e3, e3 + (corner - e3) * 0.12, Theme.warning, 1.5) }
-            if let p = projector.point(e3), CGRect(origin: .zero, size: size).insetBy(dx: -5, dy: -5).contains(p) {
+            guard let shot = ShotFrustum(project: project, time: time) else { return }
+            let length = CameraState.defaultZoom(project) * 0.12
+            let rim = shot.directions.map { shot.eye + $0 * length }
+            for i in rim.indices {
+                line(shot.eye, rim[i], Theme.warning, 1.5)
+                line(rim[i], rim[(i + 1) % rim.count], Theme.warning, 1)
+            }
+            if let p = projector.point(shot.eye), CGRect(origin: .zero, size: size).insetBy(dx: -5, dy: -5).contains(p) {
                 ctx.fill(Path(ellipseIn: CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)), with: .color(Theme.warning))
             }
         }

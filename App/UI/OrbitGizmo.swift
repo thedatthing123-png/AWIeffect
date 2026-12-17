@@ -125,9 +125,11 @@ extension EditorState {
         let view = project.layers.contains { $0.parentID != nil } ? Renderer.resolveParenting(project, time: t) : project
         var best: (id: UUID, depth: Double)?
         for l in view.layers where l.isActive(at: t) && Self.isSceneArtwork(l) {
-            let hs = Renderer.layerHalfSize(l, time: t), W = Renderer.layerWorld(l, time: t), a = l.transform.anchor.value(at: t)
+            let hs = Renderer.layerHalfSize(l, time: t), W = Renderer.layerWorld(l, time: t)
+            // layerWorld already subtracts the anchor. Local bounds stay
+            // centered on the artwork even when its pivot lies outside it.
             let corners = [(-hs.x, -hs.y), (hs.x, -hs.y), (hs.x, hs.y), (-hs.x, hs.y)].map { c -> SIMD3<Double> in
-                let q = W * SIMD4(a.x + c.0, a.y + c.1, 0, 1); return SIMD3(q.x, q.y, q.z)
+                let q = W * SIMD4(c.0, c.1, 0, 1); return SIMD3(q.x, q.y, q.z)
             }
             let screen = corners.compactMap(projector.point)
             guard screen.count == 4, Self.contains(screen, point) else { continue }

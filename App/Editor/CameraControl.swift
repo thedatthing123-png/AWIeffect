@@ -28,7 +28,7 @@ extension EditorState {
     }
 
     func beginCameraGesture() -> CameraDragStart? {
-        guard let cam = activeCameraLayer else { return nil }
+        guard let cam = activeCameraLayer, !cam.isLocked else { return nil }
         pause()
         beginEdit("Move Camera")
         if !isLiveGesture { beginLiveGesture() }
@@ -131,30 +131,9 @@ struct CameraFrameOverlay: View {
 
     var body: some View {
         Canvas { ctx, size in
-            guard let cam = project.layers.first(where: { $0.content == .camera && $0.isActive(at: time) }) else { return }
-            let w = Double(project.width), h = Double(project.height)
-            let s = Double(fit.width) / max(w, 1)
-            var pts: [CGPoint] = []
-            if EditorState.cameraIs3D(cam) {
-                // Where the camera's view hits the z = 0 plane (the plane the free view shows at 100%).
-                let st = Renderer.activeCamera(project, time: time)
-                let camPos = st.world * SIMD4(0, 0, 0, 1)
-                for c in [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)] {
-                    let dir = st.world * SIMD4((c.0 - st.center.x) / st.zoom, (c.1 - st.center.y) / st.zoom, 1, 0)
-                    guard abs(dir.z) > 1e-6 else { return }
-                    let k = -camPos.z / dir.z
-                    guard k > 0 else { return }
-                    let x = camPos.x + dir.x * k, y = camPos.y + dir.y * k
-                    pts.append(CGPoint(x: fit.minX + CGFloat(x * s), y: fit.minY + CGFloat(y * s)))
-                }
-            } else {
-                let v = Renderer.view2D(cam, project: project, time: time)
-                let inv = v.inverse
-                for c in [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)] {
-                    let q = inv * SIMD3(c.0, c.1, 1)
-                    pts.append(CGPoint(x: fit.minX + CGFloat(q.x / q.z * s), y: fit.minY + CGFloat(q.y / q.z * s)))
-                }
-            }
+            guard let corners = ShotFrustum(project: project, time: time)?.artworkFrame else { return }
+            let scale = fit.width / CGFloat(max(1, project.width))
+            let pts = corners.map { CGPoint(x: fit.minX + CGFloat($0.x) * scale, y: fit.minY + CGFloat($0.y) * scale) }
             guard pts.count == 4, pts.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { return }
             let frame = ViewportStroke.path((pts + [pts[0]]).map(Optional.some), in: size)
             let cross = ViewportStroke.path([pts[0], pts[2], nil, pts[1], pts[3]], in: size)
@@ -241,11 +220,10 @@ extension EditorState {
         let R = s.rotation(at: t)
         let r = R * SIMD4(1, 0, 0, 0), u = R * SIMD4(0, 1, 0, 0)
         let p = SIMD3(s.position.x, s.position.y, s.z) - SIMD3(r.x, r.y, r.z) * d.x - SIMD3(u.x, u.y, u.z) * d.y
-        guard var lp = live.project, let i = lp.layers.firstIndex(where: { $0.id == s.id }) else { return }
-        lp.layers[i].transform.position.set(Vec2((p.x * 10).rounded() / 10, (p.y * 10).rounded() / 10), at: t)
-        lp.layers[i].transform.positionZ.set((p.z * 10).rounded() / 10, at: t)
-        lp.modifiedAt = Date()
-        live.project = lp
+        mutateCamera(s.id) { layer in
+            layer.transform.position.set(Vec2((p.x * 10).rounded() / 10, (p.y * 10).rounded() / 10), at: t)
+            layer.transform.positionZ.set((p.z * 10).rounded() / 10, at: t)
+        }
     }
 }
 

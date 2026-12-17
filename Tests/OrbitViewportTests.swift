@@ -32,6 +32,120 @@ import simd
         XCTAssertNil(s.selectedLayerID)
     }
 
+    func testOrbitPreservesCameraParentAndPicksArtworkAwayFromItsPivot() throws {
+        let s = editor()
+        var p = s.project
+        var camera = p.makeLayer(name: "Shot", content: .camera, size: Vec2(1, 1))
+        camera.is3D = true
+        camera.camera = CameraOptions(zoom: Animated(350))
+        camera.transform.position = Animated(Vec2(215, 150))
+        camera.transform.positionZ = Animated(-350)
+        var card = p.makeLayer(name: "Card", content: .solid, size: Vec2(40, 40))
+        card.is3D = true
+        card.parentID = camera.id
+        card.transform.position = Animated(.zero)
+        card.transform.positionZ = Animated(350)
+        card.transform.anchor = Animated(Vec2(60, 0))
+        p.layers = [camera, card]
+        s.project = p
+        let orbit = OrbitView.scene(p, orbit: s.orbit, time: 0)
+        let posed = Renderer.resolveParenting(orbit, time: 0)
+        let visible = try XCTUnwrap(posed.layers.first { $0.id == card.id })
+        let center = Renderer.layerWorld(visible, time: 0) * SIMD4(0, 0, 0, 1)
+        XCTAssertEqual(center, SIMD4(155, 150, 0, 1))
+        let projector = OrbitProjector(project: p, orbit: s.orbit, time: 0, fit: fit)
+        s.orbitSelect(at: try XCTUnwrap(projector.point(SIMD3(155, 150, 0))), fit: fit)
+        XCTAssertEqual(s.selectedLayerID, card.id)
+        s.orbitSelect(at: try XCTUnwrap(projector.point(SIMD3(215, 150, 0))), fit: fit)
+        XCTAssertNil(s.selectedLayerID)
+        XCTAssertEqual(s.project.layers, [camera, card])
+    }
+
+    func testFreeFrameAndOrbitRaysFollowParentedLensAcrossReverseSeek() throws {
+        var p = editor().project
+        var rig = p.makeLayer(name: "Rig", content: .solid, size: Vec2(1, 1))
+        rig.isNull = true
+        rig.transform.position.keyframes = [Keyframe(time: 0, value: Vec2(25, 45)),
+                                             Keyframe(time: 1, value: Vec2(66, 58))]
+        var shot = p.makeLayer(name: "Shot", content: .camera, size: Vec2(1, 1))
+        shot.is3D = true
+        shot.parentID = rig.id
+        shot.transform.position = Animated(Vec2(110, 99))
+        shot.transform.positionZ = Animated(-450)
+        shot.transform.rotationX = Animated(11)
+        shot.transform.rotationY = Animated(-19)
+        shot.transform.rotation = Animated(23)
+        shot.camera = CameraOptions(zoom: Animated(320))
+        shot.camera?.zoom.keyframes = [Keyframe(time: 0, value: 320), Keyframe(time: 1, value: 700)]
+        p.layers = [shot, rig]
+        let frame = [Vec2(0, 0), Vec2(300, 0), Vec2(300, 300), Vec2(0, 300)]
+        for t in [0.0, 1.0, 0.0] {
+            let lens = try XCTUnwrap(ShotFrustum(project: p, time: t))
+            let state = Renderer.activeCamera(Renderer.resolveParenting(p, time: t), time: t)
+            XCTAssertEqual(lens.eye.x, t == 0 ? 135 : 176, accuracy: 1e-6)
+            let corners = try XCTUnwrap(lens.artworkFrame)
+            for i in frame.indices {
+                let corner = corners[i]
+                let camera = state.view * SIMD4(corner.x, corner.y, 0, 1)
+                XCTAssertEqual(camera.x * state.zoom / camera.z + state.center.x, frame[i].x, accuracy: 1e-6)
+                XCTAssertEqual(camera.y * state.zoom / camera.z + state.center.y, frame[i].y, accuracy: 1e-6)
+                let ray = state.view * SIMD4(lens.directions[i], 0)
+                XCTAssertEqual(ray.z, 1, accuracy: 1e-6)
+                XCTAssertEqual(ray.x * state.zoom + state.center.x, frame[i].x, accuracy: 1e-6)
+            }
+        }
+    }
+
+    func testFreeFrameInvertsFlatCameraDollyScaleAndRoll() throws {
+        var p = editor().project
+        var camera = p.makeLayer(name: "Flat", content: .camera, size: Vec2(1, 1))
+        camera.camera = CameraOptions(zoom: Animated(400))
+        camera.camera?.affects2D = true
+        camera.transform.positionZ = Animated(-200)
+        camera.transform.rotation = Animated(35)
+        camera.transform.scale = Animated(Vec2(150, 80))
+        var plane = p.makeLayer(name: "Plane", content: .solid, size: Vec2(300, 300))
+        plane.transform.position = Animated(.zero)
+        p.layers = [camera, plane]
+        let corners = try XCTUnwrap(ShotFrustum(project: p, time: 0)?.artworkFrame)
+        let matrix = Renderer.placementMatrix(plane, camera: Renderer.activeCamera(p, time: 0), time: 0, renderScale: 1)
+        for (point, target) in zip(corners, [Vec2(0, 0), Vec2(300, 0), Vec2(300, 300), Vec2(0, 300)]) {
+            let rendered = try XCTUnwrap(LayerPlacement.projected(point, by: matrix))
+            XCTAssertEqual(rendered.x, target.x, accuracy: 1e-6)
+            XCTAssertEqual(rendered.y, target.y, accuracy: 1e-6)
+        }
+        p.layers[0].transform.positionZ = Animated(10)
+        XCTAssertNil(ShotFrustum(project: p, time: 0)?.artworkFrame)
+        p.layers[0].isVisible = false
+        XCTAssertNil(ShotFrustum(project: p, time: 0))
+    }
+
+    func testCameraPanHonorsLockAndKeepsThePreviousDepthOutsideTheNewKey() throws {
+        let s = editor()
+        var p = s.project
+        var camera = p.makeLayer(name: "Shot", content: .camera, size: Vec2(1, 1))
+        camera.camera = CameraOptions(zoom: Animated(400))
+        camera.isLocked = true
+        camera.transform.rotationY = Animated(30)
+        camera.transform.positionZ = Animated(-400)
+        camera.transform.position.keyframes = [Keyframe(time: 0, value: Vec2(150, 150)),
+                                               Keyframe(time: 1, value: Vec2(150, 150))]
+        p.layers = [camera]
+        s.project = p
+        s.seek(0.5)
+        XCTAssertNil(s.beginCameraGesture())
+        XCTAssertFalse(s.isLiveGesture)
+        p.layers[0].isLocked = false
+        s.project = p
+        let start = try XCTUnwrap(s.beginCameraGesture())
+        s.updateCameraPan(start, delta: Vec2(40, 0))
+        s.endCameraGesture()
+        let transform = try XCTUnwrap(s.activeCameraLayer).transform
+        XCTAssertEqual(transform.position.keyframeTimes, [0, 0.5, 1])
+        XCTAssertEqual(transform.positionZ.keyframeTimes, transform.position.keyframeTimes)
+        XCTAssertEqual(transform.positionZ.keyframes.map(\.value), [-400, -380, -400])
+    }
+
     func testMoveHandleChangesOnlyItsAxisAndDepthMakesTheLayer3D() throws {
         let s = editor()
         s.selectedLayerID = s.project.layers[2].id
