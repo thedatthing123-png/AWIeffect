@@ -10,6 +10,7 @@ struct MyLibrarySection: View {
     @State private var location: UUID?
     @State private var showPhotos = false
     @State private var showFiles = false
+    @State private var confirmDiscard = false
     @State private var importing = false
     @State private var adding = false
     @State private var error: String?
@@ -56,26 +57,44 @@ struct MyLibrarySection: View {
             toolbar
             if sounds { soundControls }
             else if let status = pack.status {
-                HStack {
-                    ProgressView()
+                VStack(alignment: .leading, spacing: 2) {
                     Text(status).font(.caption).foregroundStyle(Theme.textDim)
-                    Spacer()
-                    Button("Cancel") { pack.cancel() }.frame(minHeight: 44)
+                    ProgressView(value: pack.fraction).accessibilityLabel(status)
+                    HStack {
+                        Button("Pause") { pack.stop(discard: false) }.frame(minHeight: 44)
+                        Spacer()
+                        Button("Cancel and Discard", role: .destructive) { confirmDiscard = true }
+                            .frame(minHeight: 44)
+                    }
+                    .font(.subheadline)
+                    .disabled(pack.stopping)
                 }
             } else if library.installedPack == nil, location == nil {
-                Button { pack.start() } label: {
-                    HStack {
-                        Image(systemName: "arrow.down.circle")
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Install Molob Overlay Pack").font(.subheadline.weight(.semibold))
-                            Text("181 files · 2.43 GB download").font(.caption).foregroundStyle(Theme.textDim)
+                HStack(spacing: 4) {
+                    Button { pack.start() } label: {
+                        HStack {
+                            Image(systemName: pack.savedBytes > 0 ? "play.circle" : "arrow.down.circle")
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(pack.savedBytes > 0 ? "Resume Molob Overlay Pack" : "Install Molob Overlay Pack")
+                                    .font(.subheadline.weight(.semibold))
+                                Text(pack.hasArchive ? "Download complete · Organize 181 files" :
+                                       pack.savedBytes > 0 ? "\(pack.savedSize) of 2.43 GB saved" :
+                                       "181 files · 2.43 GB download · 5.4 GB free")
+                                    .font(.caption).foregroundStyle(Theme.textDim)
+                            }
+                            Spacer()
                         }
-                        Spacer()
+                        .padding(10)
+                        .frame(minHeight: 44)
                     }
-                    .padding(10)
-                    .frame(minHeight: 44)
-                    .glass(radius: 10)
+                    if pack.savedBytes > 0 {
+                        Button(role: .destructive) { confirmDiscard = true } label: {
+                            Image(systemName: "trash").frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("Discard saved pack download")
+                    }
                 }
+                .glass(radius: 10)
                 .buttonStyle(.plain)
             }
             ForEach(folders.filter { $0.parent == location && (!sounds || search.isEmpty) }.sorted {
@@ -100,7 +119,16 @@ struct MyLibrarySection: View {
             }
         }
         .foregroundStyle(Theme.text)
-        .onAppear(perform: reload)
+        .onAppear { reload(); pack.refresh(installed: library.installedPack != nil) }
+        .alert("Discard pack download?", isPresented: $confirmDiscard) {
+            Button("Discard Download", role: .destructive) {
+                if pack.status != nil { pack.stop(discard: true) }
+                else { pack.discard() }
+            }
+            Button("Keep", role: .cancel) {}
+        } message: {
+            Text("The temporary ZIP will be removed. Your library and projects stay intact.")
+        }
         .onDisappear { audition.stop(); placement?.cancel() }
         .onChange(of: location) { _, _ in audition.stop(); search = "" }
         .onChange(of: search) { _, _ in if audition.active != nil { audition.stop() } }
@@ -111,7 +139,9 @@ struct MyLibrarySection: View {
         .onChange(of: pack.finished) { _, complete in
             if complete {
                 reload()
-                if !sounds { location = library.installedPack }
+                if !sounds, location == nil, !showFiles, !showPhotos, !importing, !adding {
+                    location = library.installedPack
+                }
             }
         }
         .onChange(of: pack.error) { _, message in error = message }

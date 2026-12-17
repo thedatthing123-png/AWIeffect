@@ -190,11 +190,25 @@ enum UserLibrary {
     }
 
     static func installPack(from file: URL, in root: URL = folder, progress: Progress) throws {
-        let archive = try Archive(url: file, accessMode: .read)
+        if progress.isCancelled { throw CancellationError() }
+        // A stale UI or repeat install must not unpack another 2.83 GB. Check
+        // again at publication in case another installer won the race.
+        guard try lock.withLock({ try readIndex(in: root).installedPack == nil }) else {
+            throw Failure.alreadyInstalled
+        }
+        let archive: Archive
+        do { archive = try Archive(url: file, accessMode: .read) }
+        catch { throw Failure.unexpectedPack }
         var counts: [String: Int] = [:]
         var files: [(Entry, String)] = []
         let supportedRoot = "Molob 300k FREE overlay pack"
-        for entry in archive where entry.type == .file {
+        let limit = UInt64(OverlayPackCache.current.installedBytes)
+        var total: UInt64 = 0
+        for entry in archive {
+            if progress.isCancelled { throw CancellationError() }
+            if entry.type == .directory { continue }
+            guard entry.type == .file, entry.uncompressedSize <= limit - total else { throw Failure.unexpectedPack }
+            total += entry.uncompressedSize
             let parts = entry.path.split(separator: "/", omittingEmptySubsequences: false)
             guard parts.count == 3, parts[0] == supportedRoot,
                   packCategories[String(parts[1])] != nil,
@@ -202,6 +216,7 @@ enum UserLibrary {
                   supported(URL(fileURLWithPath: String(parts[2]))) else { throw Failure.unexpectedPack }
             let category = String(parts[1])
             counts[category, default: 0] += 1
+            guard counts[category, default: 0] <= packCategories[category, default: 0] else { throw Failure.unexpectedPack }
             files.append((entry, category))
         }
         guard counts == packCategories else { throw Failure.unexpectedPack }
@@ -209,7 +224,9 @@ enum UserLibrary {
         let collection = Folder(name: "Molob 300k FREE Overlay Pack")
         let categories = packCategories.keys.sorted().map { Folder(name: $0, parent: collection.id) }
         let categoryIDs = Dictionary(uniqueKeysWithValues: categories.map { ($0.name, $0.id) })
-        let staging = fm.temporaryDirectory.appendingPathComponent("awi-overlay-pack-" + collection.id.uuidString, isDirectory: true)
+        let cache = OverlayPackCache.current
+        let staging = file == cache.file ? cache.staging :
+            fm.temporaryDirectory.appendingPathComponent("awi-overlay-pack-" + collection.id.uuidString, isDirectory: true)
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: staging) }
 
@@ -219,8 +236,25 @@ enum UserLibrary {
             if progress.isCancelled { throw CancellationError() }
             let original = URL(fileURLWithPath: entry.path)
             let id = UUID().uuidString + "." + original.pathExtension
-            let checksum = try archive.extract(entry, to: staging.appendingPathComponent(id))
-            guard checksum == entry.checksum else { throw Failure.unexpectedPack }
+            let output = staging.appendingPathComponent(id)
+            guard fm.createFile(atPath: output.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+            let writer = try FileHandle(forWritingTo: output)
+            var remaining = entry.uncompressedSize
+            do {
+                let checksum = try archive.extract(entry, bufferSize: 256 * 1024) { data in
+                    if progress.isCancelled { throw CancellationError() }
+                    guard UInt64(data.count) <= remaining else { throw Failure.unexpectedPack }
+                    try writer.write(contentsOf: data)
+                    remaining -= UInt64(data.count)
+                }
+                try writer.close()
+                guard remaining == 0, checksum == entry.checksum else { throw Failure.unexpectedPack }
+            } catch {
+                try? writer.close()
+                if progress.isCancelled { throw CancellationError() }
+                if error is Archive.ArchiveError { throw Failure.unexpectedPack }
+                throw error
+            }
             details[id] = .init(name: original.deletingPathExtension().lastPathComponent, folder: categoryIDs[category])
             progress.completedUnitCount += 1
         }
@@ -230,10 +264,12 @@ enum UserLibrary {
                 guard index.installedPack == nil else { throw Failure.alreadyInstalled }
                 if progress.isCancelled { throw CancellationError() }
                 for id in details.keys {
+                    if progress.isCancelled { throw CancellationError() }
                     let destination = root.appendingPathComponent(id)
                     try fm.moveItem(at: staging.appendingPathComponent(id), to: destination)
                     promoted.append(destination)
                 }
+                if progress.isCancelled { throw CancellationError() }
                 index.folders.append(contentsOf: [collection] + categories)
                 index.details.merge(details) { _, new in new }
                 index.installedPack = collection.id
