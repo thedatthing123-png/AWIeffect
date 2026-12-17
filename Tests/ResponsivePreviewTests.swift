@@ -47,6 +47,32 @@ final class ResponsivePreviewTests:XCTestCase {
         measure { for _ in 0..<1000 { coordinator.updateProject(project,redrawToken:0,contentRevision:1) } }
     }
     @MainActor
+    func testCachedFramesBelongOnlyToTheirActiveViewAndEditor() async {
+        let a = PreviewCacheMonitor(), b = PreviewCacheMonitor()
+        let old = UUID(), fresh = UUID()
+        let cached = PreviewCacheMonitor.Snapshot(project: UUID(), frames: IndexSet(0..<8), fps: 60)
+        let next = PreviewCacheMonitor.Snapshot(project: UUID(), frames: IndexSet(3..<6), fps: 24)
+        a.attach(old)
+        await Task.yield()
+        a.publish(cached, from: old)
+        XCTAssertEqual(a.snapshot, cached)
+        XCTAssertTrue(b.snapshot.frames.isEmpty)
+        a.attach(fresh)
+        a.detach(old)
+        a.publish(next, from: fresh)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { done.resume() }
+        }
+        a.publish(cached, from: old)
+        XCTAssertEqual(a.snapshot, next)
+        a.detach(fresh)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { done.resume() }
+        }
+        XCTAssertTrue(a.snapshot.frames.isEmpty)
+    }
+
+    @MainActor
     func testPreviewSkipsUnchangedDrawsAndInvalidatesWhenSwitchingCameraView() {
         let coordinator = MetalPreview.Coordinator()
         var project = Project.new(name: "Preview", width: 160, height: 160, fps: 60, duration: 2)

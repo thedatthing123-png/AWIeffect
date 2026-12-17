@@ -425,7 +425,7 @@ struct TimelineView: View, Equatable {
     }
 
     private func ruler(width: CGFloat, offset: CGFloat) -> some View {
-        RulerCanvas(width: width, offset: offset, zoom: zoom, duration: state.project.duration, cache: PreviewCacheMonitor.shared) { ctx, size in
+        RulerCanvas(width: width, offset: offset, zoom: zoom, duration: state.project.duration, projectID: state.project.id, cache: state.previewCache) { ctx, size in
             let dur = state.project.duration
             // Choose a tick step that keeps labels readable.
             let fps = state.project.fps
@@ -718,18 +718,22 @@ struct RulerCanvas: View {
     let offset: CGFloat
     let zoom: CGFloat
     let duration: Double
+    let projectID: UUID
     @ObservedObject var cache: PreviewCacheMonitor
     let draw: (inout GraphicsContext, CGSize) -> Void
 
     var body: some View {
         Canvas { ctx, size in
-            // Green bar: contiguous runs of cached frames.
-            let fps = max(cache.fps, 1)
-            for range in cache.frames.rangeView {
-                let x0 = offset + CGFloat(Double(range.lowerBound) / fps) * zoom
-                let x1 = offset + CGFloat(Double(range.upperBound) / fps) * zoom
-                guard x1 >= 0, x0 <= size.width else { continue }
-                ctx.fill(Path(CGRect(x: max(0, x0), y: 0, width: min(size.width, x1) - max(0, x0), height: 3)), with: .color(Color.green.opacity(0.85)))
+            let ready = cache.snapshot
+            if ready.project == projectID {
+                let fps = max(ready.fps, 1)
+                for range in ready.frames.rangeView {
+                    let x0 = max(0, offset + CGFloat(Double(range.lowerBound) / fps) * zoom)
+                    let end = min(duration, Double(range.upperBound) / fps)
+                    let x1 = min(size.width, offset + CGFloat(end) * zoom)
+                    guard x1 > x0 else { continue }
+                    ctx.fill(Path(CGRect(x: x0, y: 0, width: x1 - x0, height: 3)), with: .color(Color.green.opacity(0.85)))
+                }
             }
             draw(&ctx, size)
         }

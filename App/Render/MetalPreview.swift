@@ -12,9 +12,41 @@ func fitRect(compWidth: Int, compHeight: Int, in size: CGSize) -> CGRect {
 /// Which frames are ready in the RAM preview (AE's green bar on the timeline ruler).
 @MainActor
 final class PreviewCacheMonitor: ObservableObject {
-    static let shared = PreviewCacheMonitor()
-    @Published var frames = IndexSet()
-    @Published var fps: Double = 30
+    struct Snapshot: Equatable {
+        var project: UUID?
+        var frames = IndexSet()
+        var fps: Double = 30
+    }
+
+    @Published private(set) var snapshot = Snapshot()
+    private var owner: UUID?
+    private var hasPublished = false
+
+    // A coordinator can outlive its view until a pending GPU frame finishes.
+    // Never let that completion repaint another editor or replacement view.
+    func attach(_ id: UUID) {
+        owner = id
+        hasPublished = false
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.hasPublished else { return }
+            self.publish(Snapshot(), from: id)
+        }
+    }
+
+    func publish(_ next: Snapshot, from id: UUID) {
+        guard owner == id else { return }
+        hasPublished = true
+        if snapshot != next { snapshot = next }
+    }
+
+    func detach(_ id: UUID) {
+        guard owner == id else { return }
+        owner = nil
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.owner == nil, self.snapshot != Snapshot() else { return }
+            self.snapshot = Snapshot()
+        }
+    }
 }
 
 /// Live Metal preview of the composition. Renders at a proxy resolution matched to the on-screen size.
@@ -35,11 +67,14 @@ struct MetalPreview: UIViewRepresentable {
     var cacheEnabled = true
     var suspended = false
     var startupProjectID: UUID? = nil
+    var cacheMonitor: PreviewCacheMonitor? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> MTKView {
         context.coordinator.startupProjectID = startupProjectID
+        context.coordinator.cacheMonitor = cacheMonitor
+        cacheMonitor?.attach(context.coordinator.cacheOwner)
         if let startupProjectID { CrashReporter.editorStage("Metal preview view creation", projectID: startupProjectID) }
         let v = MTKView(frame: .zero, device: Renderer.shared?.device)
         v.colorPixelFormat = .bgra8Unorm
@@ -69,11 +104,14 @@ struct MetalPreview: UIViewRepresentable {
 
     static func dismantleUIView(_ view: MTKView, coordinator: Coordinator) {
         view.delegate = nil
+        coordinator.cacheMonitor?.detach(coordinator.cacheOwner)
         coordinator.setSuspended(true)
     }
 
     final class Coordinator: NSObject, MTKViewDelegate {
         var startupProjectID: UUID?
+        weak var cacheMonitor: PreviewCacheMonitor?
+        let cacheOwner = UUID()
         private(set) var project: Project?
         private(set) var renderRevision = 0
         private var lastRedrawToken: Int?
@@ -280,10 +318,11 @@ struct MetalPreview: UIViewRepresentable {
             DispatchQueue.main.asyncAfter(deadline:.now()+0.1) { [weak self] in
                 guard let self else { return }
                 self.cachePublishScheduled=false
-                let set=IndexSet(self.cache.keys),fps=self.project?.fps ?? 30
-                let monitor=PreviewCacheMonitor.shared
-                if monitor.frames != set { monitor.frames=set }
-                if monitor.fps != fps { monitor.fps=fps }
+                guard let monitor = self.cacheMonitor else { return }
+                let snapshot = PreviewCacheMonitor.Snapshot(project: self.project?.id,
+                                                            frames: IndexSet(self.cache.keys),
+                                                            fps: self.project?.fps ?? 30)
+                monitor.publish(snapshot, from: self.cacheOwner)
             }
         }
 

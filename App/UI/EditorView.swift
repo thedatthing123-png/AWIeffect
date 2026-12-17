@@ -612,7 +612,8 @@ struct EditorView: View {
                                  qualityCap: state.previewQuality.rawValue, isPlaying: state.isPlaying,
                                  // No RAM-cache writes mid-gesture: every frame changes, caching only churned memory.
                                  cacheEnabled: state.canvasMode == .comp && lp == nil && state.cutoutPreview == nil && state.cutoutPeekOriginal == nil && state.boneWeightArtworkID == nil && state.relightComparisonLayer == nil && state.relightPreview == nil,
-                                 suspended: showExport || drawLauncher.session != nil, startupProjectID: state.project.id)
+                                 suspended: showExport || drawLauncher.session != nil, startupProjectID: state.project.id,
+                                 cacheMonitor: state.previewCache)
                 }
                 }
                 if state.viewMode == .orbit && !state.looksThroughCamera {

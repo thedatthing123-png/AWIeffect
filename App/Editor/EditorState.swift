@@ -86,6 +86,7 @@ final class EditorState: ObservableObject {
     let propertyLaneCache = PropertyLaneCache()
     let clock = PlayClock()
     let live = LiveCanvas()
+    let previewCache = PreviewCacheMonitor()
     /// Puppet: drags keyframe pins at the playhead.
     @Published var remapDragging = false
     @Published var puppetAnimate = true
