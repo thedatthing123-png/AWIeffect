@@ -153,6 +153,11 @@ struct EditorView: View {
         return VStack(spacing: 0) {
             topBar
             preview
+                .overlay(alignment: .bottomLeading) {
+                    if state.renderPreviewEnabled {
+                        RenderPreviewStatus(state: state, monitor: state.previewCache)
+                    }
+                }
                 .anchorPreference(key: EyedropperCanvasAnchor.self, value: .bounds) { $0 }
                 .frame(maxWidth: .infinity)
                 .background(Theme.stage)
@@ -217,6 +222,9 @@ struct EditorView: View {
             })
         }
         .onDisappear { containerTapMonitor.detach() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            if state.renderPreviewEnabled { state.pause() }
+        }
         .onPreferenceChange(TimelineContainerFramesKey.self) {
             state.timelineContainerFrames = $0
             containerTapMonitor.recordFrames($0)
@@ -575,7 +583,10 @@ struct EditorView: View {
             QuickMenu(state: state)
             ViewModeSwitch(state: state).fixedSize()
 
-            Button { showExport = true } label: {
+            Button {
+                if state.renderPreviewEnabled { state.pause() }
+                showExport = true
+            } label: {
                 Image(systemName: "square.and.arrow.up").font(.system(size: 16, weight: .bold))
                     .foregroundStyle(.white)
                     .frame(width: 36, height: 36)
@@ -613,7 +624,9 @@ struct EditorView: View {
                                  // No RAM-cache writes mid-gesture: every frame changes, caching only churned memory.
                                  cacheEnabled: state.canvasMode == .comp && lp == nil && state.cutoutPreview == nil && state.cutoutPeekOriginal == nil && state.boneWeightArtworkID == nil && state.relightComparisonLayer == nil && state.relightPreview == nil,
                                  suspended: showExport || drawLauncher.session != nil, startupProjectID: state.project.id,
-                                 cacheMonitor: state.previewCache)
+                                 cacheMonitor: state.previewCache,
+                                 renderArea: state.renderPreviewEnabled ? state.previewFrames : nil,
+                                 clearID: state.previewClearID, previewRun: state.previewRun)
                 }
                 }
                 if state.viewMode == .orbit && !state.looksThroughCamera {
@@ -1237,16 +1250,16 @@ struct TransportBar: View {
             button("backward.end.fill") { state.pause(); state.seek(0) }.accessibilityLabel("Go to Start")
             button("chevron.left") { state.stepFrame(-1) }.accessibilityLabel("Previous Frame")
             Button { state.togglePlay() } label: {
-                Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
+                Image(systemName: state.preparingPreview ? "stop.fill" : state.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(state.isPlaying ? Theme.playhead : Theme.text)
+                    .foregroundStyle(state.isPlaying || state.preparingPreview ? Theme.playhead : Theme.text)
                     .frame(width: 36, height: 32)
                     .background(Theme.raised, in: RoundedRectangle(cornerRadius: 8))
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(state.isPlaying ? "Pause" : "Play")
+            .accessibilityLabel(state.preparingPreview ? "Stop Render Preview" : state.isPlaying ? "Pause" : "Play")
             button("chevron.right") { state.stepFrame(1) }.accessibilityLabel("Next Frame")
             button("forward.end.fill") { state.pause(); state.seek(state.project.duration) }.accessibilityLabel("Go to End")
         }

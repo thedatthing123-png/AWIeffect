@@ -16,6 +16,10 @@ final class PreviewCacheMonitor: ObservableObject {
         var project: UUID?
         var frames = IndexSet()
         var fps: Double = 30
+        var partial = IndexSet()
+        var workArea: Range<Int>?
+        var clearID: UInt64 = 0
+        var capacity: PreviewCapacity?
     }
 
     @Published private(set) var snapshot = Snapshot()
@@ -68,6 +72,9 @@ struct MetalPreview: UIViewRepresentable {
     var suspended = false
     var startupProjectID: UUID? = nil
     var cacheMonitor: PreviewCacheMonitor? = nil
+    var renderArea: Range<Int>? = nil
+    var clearID: UInt64 = 0
+    var previewRun: RenderPreviewRun? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -95,6 +102,7 @@ struct MetalPreview: UIViewRepresentable {
         coordinator.updateProject(project, redrawToken: redrawToken, contentRevision: contentRevision, isFreeView: isFreeView)
         coordinator.mediaURL = mediaURL
         coordinator.setSuspended(suspended)
+        coordinator.configureRenderPreview(area: renderArea, clearID: clearID, run: previewRun)
         let pan = CGSize(width: viewPan.width * v.contentScaleFactor, height: viewPan.height * v.contentScaleFactor)
         if coordinator.updateDisplay(time: time, zoom: viewZoom, pan: pan, qualityCap: qualityCap,
                                      playing: isPlaying, caching: cacheEnabled) {
@@ -122,6 +130,50 @@ struct MetalPreview: UIViewRepresentable {
         private var memoryObserver: NSObjectProtocol?
         private var suppressFullUntil: TimeInterval = 0
         private var prerenderInFlight = false
+        private var renderArea: Range<Int>?
+        private var clearID: UInt64 = 0
+        private var previewRun: RenderPreviewRun?
+        private var rendition: RenderPreviewCache?
+        private var capacity: PreviewCapacity?
+        private var proxyFrame: Int?
+
+        private func estimateCapacity(project: Project, baseScale: Double) {
+            guard capacity == nil else { return }
+            let estimate = PreviewCapacity(width: project.width, height: project.height, baseScale: baseScale)
+            capacity = estimate
+            let revision = renderRevision
+            let clear = clearID
+            PreviewFrameFile.io.async { [weak self] in
+                let free = try? PreviewFrameFile.freeBytes(FileManager.default.temporaryDirectory)
+                DispatchQueue.main.async {
+                    guard let self, self.capacity == estimate, self.renderRevision == revision,
+                          self.clearID == clear, let free else { return }
+                    self.capacity?.budget = min(PreviewFrameFile.limit, max(0, free - PreviewFrameFile.reserve))
+                    self.publishCache()
+                }
+            }
+        }
+
+        func configureRenderPreview(area: Range<Int>?, clearID: UInt64, run: RenderPreviewRun?) {
+            guard renderArea != area || self.clearID != clearID || previewRun !== run else { return }
+            if renderArea != area || self.clearID != clearID {
+                capacity = nil
+                proxyFrame = nil
+                releasePreviewResources()
+            } else if previewRun !== run {
+                rendition?.stop()
+            }
+            renderArea = area
+            self.clearID = clearID
+            previewRun = run
+            displayedRevision = nil
+            publishCache()
+        }
+
+        private func discardRendition(_ reason: RenderPreviewFailure) {
+            rendition?.stop(reason)
+            rendition = nil
+        }
 
         func updateProject(_ next: Project, redrawToken: Int, contentRevision: UInt64? = nil, isFreeView: Bool = false) {
             let changed:Bool
@@ -133,6 +185,9 @@ struct MetalPreview: UIViewRepresentable {
             }
             if changed || lastFreeView != isFreeView {
                 renderRevision += 1
+                capacity = nil
+                proxyFrame = nil
+                discardRendition(.viewport)
                 cache.removeAll(); cacheOrder.removeAll(); cacheBytes = 0
                 cacheToken = ""
                 cancelDeferredRendering()
@@ -165,6 +220,8 @@ struct MetalPreview: UIViewRepresentable {
                 || isPlaying != playing || cacheEnabled != caching
             guard changed else { return false }
             cancelDeferredRendering()
+            if viewZoom != zoom || self.qualityCap != qualityCap { capacity = nil }
+            if proxyFrame != nil { proxyFrame = nil; publishCache() }
             displayedRevision = renderRevision
             self.time = time
             viewZoom = zoom
@@ -232,7 +289,8 @@ struct MetalPreview: UIViewRepresentable {
             memoryObserver = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification,
                                                                       object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
-                self.releasePreviewResources()
+                self.rendition?.memoryWarning()
+                self.releasePreviewResources(keepDisk: true)
                 self.suppressFullUntil = ProcessInfo.processInfo.systemUptime + 10
                 self.quality = min(self.quality, 0.5)
             }
@@ -243,6 +301,7 @@ struct MetalPreview: UIViewRepresentable {
         }
 
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+            capacity = nil
             cancelDeferredRendering()
             view.setNeedsDisplay()
         }
@@ -267,7 +326,8 @@ struct MetalPreview: UIViewRepresentable {
             forceFull = false
         }
 
-        private func releasePreviewResources() {
+        private func releasePreviewResources(keepDisk: Bool = false) {
+            if !keepDisk { discardRendition(.viewport) }
             cancelDeferredRendering()
             cache.removeAll()
             cacheOrder.removeAll()
@@ -319,9 +379,14 @@ struct MetalPreview: UIViewRepresentable {
                 guard let self else { return }
                 self.cachePublishScheduled=false
                 guard let monitor = self.cacheMonitor else { return }
-                let snapshot = PreviewCacheMonitor.Snapshot(project: self.project?.id,
-                                                            frames: IndexSet(self.cache.keys),
-                                                            fps: self.project?.fps ?? 30)
+                let ready = self.renderArea == nil ? IndexSet(self.cache.keys) : self.rendition?.frames ?? IndexSet()
+                var partial = self.rendition?.partial ?? IndexSet()
+                if let proxy = self.proxyFrame, self.renderArea?.contains(proxy) == true, !ready.contains(proxy) {
+                    partial.insert(proxy)
+                }
+                let snapshot = PreviewCacheMonitor.Snapshot(project: self.project?.id, frames: ready,
+                    fps: self.project?.fps ?? 30, partial: partial,
+                    workArea: self.renderArea, clearID: self.clearID, capacity: self.capacity)
                 monitor.publish(snapshot, from: self.cacheOwner)
             }
         }
@@ -331,7 +396,7 @@ struct MetalPreview: UIViewRepresentable {
         private var prerenderPool: TexturePool?
 
         private func schedulePrerender(from start: Int, size: (Int, Int), scale: Double) {
-            guard allowsLookahead, cacheEnabled, !isPlaying, !suspended,
+            guard renderArea == nil, allowsLookahead, cacheEnabled, !isPlaying, !suspended,
                   ProcessInfo.processInfo.systemUptime >= suppressFullUntil, let project else { return }
             let fps = max(project.fps, 1)
             guard let count = Int(exactly: (project.duration * fps).rounded(.up)),
@@ -436,6 +501,39 @@ struct MetalPreview: UIViewRepresentable {
             }
             let generation = requestGeneration
 
+            var prepared: MTLTexture?
+            if let renderArea {
+                estimateCapacity(project: project, baseScale: fullScale / qualityCap)
+                let key = RenderPreviewCache.Key(revision: renderRevision, clearID: clearID, frames: renderArea,
+                    viewport: ds, pan: viewPan, zoom: viewZoom, scale: fullScale, width: fw, height: fh)
+                if rendition?.key != key || !cacheEnabled {
+                    discardRendition(.viewport)
+                    publishCache()
+                }
+                if let run = previewRun, !run.cancelled {
+                    guard cacheEnabled, !renderArea.isEmpty else {
+                        run.cancel()
+                        DispatchQueue.main.async { run.failed(.unavailable) }
+                        return
+                    }
+                    if rendition == nil {
+                        let cache = RenderPreviewCache(key: key, renderer: r)
+                        cache.changed = { [weak self] in self?.publishCache() }
+                        cache.redraw = { [weak view] in view?.setNeedsDisplay() }
+                        rendition = cache
+                    }
+                    rendition?.prepare(run, project: project, mediaURL: mediaURL)
+                    // Warm the beginning, independent of where the user last scrubbed.
+                    guard isPlaying else { return }
+                }
+                if let rendition, rendition.frames.contains(frameIdx) {
+                    guard let texture = rendition.texture(at: frameIdx) else { return }
+                    prepared = texture
+                } else if isPlaying, previewRun != nil {
+                    return
+                }
+            }
+
             // Never block the main thread waiting on the GPU: skip this frame and redraw when one finishes.
             if inFlight.wait(timeout: .now()) == .timedOut {
                 pendingRedraw = true
@@ -452,7 +550,7 @@ struct MetalPreview: UIViewRepresentable {
             if !playing { playQuality = nil; wasPlaying = false }
             let useCache = cacheEnabled && (!playing || (!wasPlaying &&
                 Self.canPlayFromCache(duration: project.duration, fps: project.fps, keys: cache.keys)))
-            var shown: MTLTexture? = useCache ? cache[frameIdx] : nil
+            var shown: MTLTexture? = prepared ?? (useCache ? cache[frameIdx] : nil)
             var renderedFull = false
             var rendered = false
             var cacheCandidate: MTLTexture?
@@ -500,7 +598,7 @@ struct MetalPreview: UIViewRepresentable {
                     if pool.allocationFailed { return "Could not allocate preview textures" }
                     return r.fx.failure(for: cb)
                 }
-                if renderedFull && cacheEnabled { cacheCandidate = target }
+                if renderedFull && cacheEnabled && renderArea == nil { cacheCandidate = target }
                 shown = target
                 rendered = true
             }
@@ -565,6 +663,10 @@ struct MetalPreview: UIViewRepresentable {
                         }
                         if completed, let cacheCandidate, self.cacheEnabled && self.cacheToken == tk && self.requestGeneration == generation {
                             self.remember(cacheCandidate, frame: frameIdx)
+                        }
+                        if completed, rendered, self.renderArea != nil, self.requestGeneration == generation {
+                            self.proxyFrame = full ? nil : frameIdx
+                            self.publishCache()
                         }
                         if !completed {
                             self.releasePreviewResources()

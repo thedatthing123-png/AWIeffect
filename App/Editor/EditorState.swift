@@ -79,7 +79,13 @@ final class PlayClock: ObservableObject {
 @MainActor
 final class EditorState: ObservableObject {
     @Published var project: Project {
-        didSet { geometryRevision &+= 1; propertyLaneCache.invalidate(old: oldValue, new: project); scheduleAutosave() }
+        didSet {
+            geometryRevision &+= 1
+            propertyLaneCache.invalidate(old: oldValue, new: project)
+            if project.id != oldValue.id || project.fps != oldValue.fps { previewArea = PreviewWorkArea() }
+            if renderPreviewEnabled { clearRenderPreview() }
+            scheduleAutosave()
+        }
     }
     private(set) var geometryRevision: UInt64 = 0
     var rigGeometryCache: RigGeometryFrame?
@@ -313,7 +319,9 @@ final class EditorState: ObservableObject {
     static let focusColors: [Color] = [Theme.ok, Color(red: 0.35, green: 0.75, blue: 1), Theme.warning, Color(red: 1, green: 0.45, blue: 0.75), Color(red: 0.75, green: 0.55, blue: 1)]
     @Published private(set) var undoStack: [(label: String, project: Project)] = []
     @Published private(set) var redoStack: [(label: String, project: Project)] = []
-    @Published var redrawToken = 0
+    @Published var redrawToken = 0 {
+        didSet { if oldValue != redrawToken && renderPreviewEnabled { clearRenderPreview() } }
+    }
     /// Canvas drag mode (Move / Scale / Rotate / Pivot) and whether scale keeps proportions.
     @Published var transformTool: TransformTool = .move
     @Published var scaleLinked = true
@@ -335,7 +343,25 @@ final class EditorState: ObservableObject {
         let duration: Double
     }
     @Published var snapGuides = SnapGuides()
-    @Published var previewQuality: PreviewQuality = .full
+    @Published var previewQuality: PreviewQuality = .full {
+        didSet { if previewQuality != oldValue && renderPreviewEnabled { clearRenderPreview() } }
+    }
+    @Published var renderPreviewEnabled = false {
+        didSet {
+            guard oldValue != renderPreviewEnabled else { return }
+            let resume = isPlaying && !renderPreviewEnabled
+            if isPlaying || previewRun != nil { pause() }
+            clearRenderPreview()
+            if resume { play() }
+        }
+    }
+    @Published private(set) var previewArea = PreviewWorkArea()
+    @Published private(set) var previewRun: RenderPreviewRun?
+    @Published private(set) var previewClearID: UInt64 = 0
+    @Published private(set) var previewError: String?
+    private let renderedAudio = RenderPreviewAudio()
+    var preparingPreview: Bool { previewRun != nil && !isPlaying }
+    var previewFrames: Range<Int> { previewArea.frames(duration: project.duration, fps: project.fps) }
     @Published var orbit = OrbitCamera.home
     /// A 3D-view handle is being dragged (the view itself must not orbit meanwhile).
     @Published var orbitHandleDrag = false
@@ -956,6 +982,7 @@ final class EditorState: ObservableObject {
     // MARK: Playback
 
     func seek(_ t: Double) {
+        if previewRun != nil { pause() }
         currentTime = project.snapToFrame(t)
     }
 
@@ -964,16 +991,68 @@ final class EditorState: ObservableObject {
         seek(currentTime + Double(delta) * project.frameDuration)
     }
 
-    func togglePlay() { isPlaying ? pause() : play() }
+    func setPreviewBoundary(first: Bool) {
+        let all = PreviewWorkArea().frames(duration: project.duration, fps: project.fps)
+        guard !all.isEmpty, let frame = Int(exactly: (currentTime * project.fps).rounded()) else { return }
+        clearRenderPreview()
+        previewArea.setBoundary(first: first, frame: min(all.upperBound - 1, max(0, frame)))
+    }
+
+    func resetPreviewArea() {
+        clearRenderPreview()
+        previewArea = PreviewWorkArea()
+    }
+
+    func clearRenderPreview() {
+        if previewRun != nil { pause() }
+        previewClearID &+= 1
+        if previewError != nil { previewError = nil }
+    }
+
+    private func failPreview(_ reason: RenderPreviewFailure) {
+        pause()
+        previewError = reason.message
+    }
+
+    private func prepareRenderPreview() {
+        let area = previewFrames
+        guard !area.isEmpty, canvasMode == .comp, live.project == nil, rigRestArtworkID == nil else {
+            previewError = RenderPreviewFailure.unavailable.message
+            return
+        }
+        previewError = nil
+        let request = RenderPreviewRun()
+        request.failed = { [weak self, weak request] reason in
+            guard let self, let request, self.previewRun === request else { return }
+            self.failPreview(reason)
+        }
+        request.ready = { [weak self, weak request] in
+            guard let self, let request, self.previewRun === request, !request.cancelled else { return }
+            let media = self.store.mediaFolder(for: self.compStack.first?.project.id ?? self.project.id)
+            self.renderedAudio.prepare(self.project, area: area, media: media, ready: { [weak self, weak request] in
+                guard let self, let request, self.previewRun === request, !request.cancelled else { return }
+                self.currentTime = Double(area.lowerBound) / self.project.fps
+                self.startPlaybackClock()
+            }, failed: { [weak request] in request?.failed(.audio) })
+        }
+        previewRun = request
+    }
+
+    func togglePlay() { isPlaying || preparingPreview ? pause() : play() }
 
     func play() {
-        guard !isPlaying else { return }
+        guard !isPlaying, !preparingPreview else { return }
+        if renderPreviewEnabled { prepareRenderPreview(); return }
         if currentTime >= project.duration - project.frameDuration / 2 { currentTime = 0 }
+        let pid = rootProject.id, st = store
+        AudioPreview.shared.play(project, from: currentTime, mediaURL: { st.mediaURL($0, projectID: pid) })
+        startPlaybackClock()
+    }
+
+    private func startPlaybackClock() {
         isPlaying = true
         playStartWall = CACurrentMediaTime()
         playStartTime = currentTime
-        let pid = rootProject.id, st = store
-        AudioPreview.shared.play(project, from: currentTime, mediaURL: { st.mediaURL($0, projectID: pid) })
         let link = CADisplayLink(target: DisplayLinkProxy { [weak self] in self?.tick() }, selector: #selector(DisplayLinkProxy.fire))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: Float(min(120, max(30, project.fps))))
         link.add(to: .main, forMode: .common)
@@ -981,6 +1060,11 @@ final class EditorState: ObservableObject {
     }
 
     func pause() {
+        if let previewRun {
+            previewRun.cancel()
+            self.previewRun = nil
+            renderedAudio.stop()
+        }
         AudioPreview.shared.pause()
         if isPlaying { objectWillChange.send() }
         isPlaying = false
@@ -991,6 +1075,35 @@ final class EditorState: ObservableObject {
 
     private func tick() {
         var t = playStartTime + (CACurrentMediaTime() - playStartWall)
+        if let request = previewRun {
+            guard !request.cancelled else { return }
+            let area = previewFrames
+            let start = Double(area.lowerBound) / project.fps
+            let end = Double(area.upperBound) / project.fps
+            let audioTime: Double?
+            do { audioTime = try renderedAudio.time() }
+            catch { failPreview(.audio); return }
+            if let audioTime { t = audioTime }
+            if t >= end {
+                guard loop else {
+                    currentTime = Double(area.upperBound - 1) / project.fps
+                    pause()
+                    return
+                }
+                if audioTime != nil {
+                    t = start
+                    renderedAudio.restart(ready: {}, failed: { [weak request] in request?.failed(.audio) })
+                } else {
+                    t = start + (t - start).truncatingRemainder(dividingBy: end - start)
+                }
+                playStartTime = t
+                playStartWall = CACurrentMediaTime()
+            }
+            let sample = max(area.lowerBound, min(area.upperBound - 1, Int((t * project.fps).rounded(.down))))
+            let q = Double(sample) / project.fps
+            if currentTime != q { currentTime = q }
+            return
+        }
         if t >= project.duration {
             if loop {
                 t = t.truncatingRemainder(dividingBy: max(project.duration, 0.001))

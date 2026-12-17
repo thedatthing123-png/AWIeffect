@@ -712,7 +712,7 @@ struct TimelineView: View, Equatable {
 }
 
 
-/// The ruler plus the green "frames ready" bar of the RAM preview.
+/// Offscreen frames are clipped to the visible ruler. Only completed frames turn green.
 struct RulerCanvas: View {
     let width: CGFloat
     let offset: CGFloat
@@ -727,13 +727,16 @@ struct RulerCanvas: View {
             let ready = cache.snapshot
             if ready.project == projectID {
                 let fps = max(ready.fps, 1)
-                for range in ready.frames.rangeView {
+                func span(_ range: Range<Int>, color: Color, thickness: CGFloat) {
                     let x0 = max(0, offset + CGFloat(Double(range.lowerBound) / fps) * zoom)
                     let end = min(duration, Double(range.upperBound) / fps)
                     let x1 = min(size.width, offset + CGFloat(end) * zoom)
-                    guard x1 > x0 else { continue }
-                    ctx.fill(Path(CGRect(x: x0, y: 0, width: x1 - x0, height: 3)), with: .color(Color.green.opacity(0.85)))
+                    guard x1 > x0 else { return }
+                    ctx.fill(Path(CGRect(x: x0, y: 0, width: max(1, x1 - x0), height: thickness)), with: .color(color))
                 }
+                if let area = ready.workArea { span(area, color: .gray.opacity(0.65), thickness: 3) }
+                for range in ready.frames.rangeView { span(range, color: .green.opacity(0.85), thickness: 3) }
+                for range in ready.partial.rangeView { span(range, color: .blue, thickness: 4) }
             }
             draw(&ctx, size)
         }

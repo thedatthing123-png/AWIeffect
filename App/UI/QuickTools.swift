@@ -118,6 +118,17 @@ struct PreviewQualityMenu: View {
             Picker("Preview Quality", selection: $state.previewQuality) {
                 ForEach(PreviewQuality.allCases) { q in Text(q.title).tag(q) }
             }
+            Toggle("Render Preview", isOn: $state.renderPreviewEnabled)
+            if state.renderPreviewEnabled {
+                Section("Work Area · Frames \(state.previewFrames.lowerBound + 1)–\(state.previewFrames.upperBound)") {
+                    Button("Set Start at Playhead") { state.setPreviewBoundary(first: true) }
+                    Button("Set End at Playhead") { state.setPreviewBoundary(first: false) }
+                    Button("Use Whole Edit") { state.resetPreviewArea() }
+                }
+                PreviewCapacityMenu(state: state, monitor: state.previewCache)
+                Button("Clear Render Preview", systemImage: "trash") { state.clearRenderPreview() }
+                Text("Play prepares the work area. Stop or scrub to pause. Press Play again to resume.")
+            }
             Text("Lower = smoother playback while editing. Export is always full quality.")
         } label: {
             Text(state.previewQuality.title).font(.system(size: 11, weight: .bold, design: .monospaced))
@@ -126,6 +137,62 @@ struct PreviewQualityMenu: View {
                 .foregroundStyle(state.previewQuality == .full ? Theme.text : Theme.warning)
         }
         .accessibilityLabel("Preview Quality")
+    }
+}
+
+private struct PreviewCapacityMenu: View {
+    @ObservedObject var state: EditorState
+    @ObservedObject var monitor: PreviewCacheMonitor
+
+    var body: some View {
+        let snapshot = monitor.snapshot
+        if snapshot.project == state.project.id, snapshot.clearID == state.previewClearID,
+           let capacity = snapshot.capacity {
+            let maximum = capacity.frameLimit(state.previewQuality)
+            let count = state.previewFrames.count
+            Text("\(state.previewQuality.title) fits up to \(maximum) frames. Work area has \(count).")
+            if count > maximum, let fit = capacity.bestFit(frames: count) {
+                Button("Use \(fit.title) to Fit Work Area") { state.previewQuality = fit }
+            }
+        }
+    }
+}
+
+/// Isolate progress updates from the canvas, gesture overlays and inspector.
+struct RenderPreviewStatus: View {
+    @ObservedObject var state: EditorState
+    @ObservedObject var monitor: PreviewCacheMonitor
+
+    var body: some View {
+        let snapshot = monitor.snapshot
+        let area = state.previewFrames
+        let valid = snapshot.project == state.project.id && snapshot.workArea == area && snapshot.clearID == state.previewClearID
+        let count = valid ? snapshot.frames.count : 0
+        let phase = state.isPlaying ? "Playing" : state.preparingPreview
+            ? (count == area.count ? "Starting" : "Rendering")
+            : count == area.count ? "Ready" : count > 0 ? "Paused" : "Render Preview"
+        let status = state.previewError ?? "\(phase) · \(count)/\(area.count) frames"
+        let warning = valid && state.previewRun == nil ? limitMessage(snapshot.capacity, frames: area.count) : nil
+        let message = warning ?? status
+        Text(message)
+            .font(.caption2.weight(.semibold).monospacedDigit())
+            .foregroundStyle(state.previewError == nil && warning == nil ? Color.white : Theme.warning)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(.black.opacity(0.76), in: RoundedRectangle(cornerRadius: 6))
+            .padding(6)
+            .allowsHitTesting(false)
+            .accessibilityLabel("Render Preview")
+            .accessibilityValue(warning ?? state.previewError ?? "\(phase), \(count) of \(area.count) frames ready")
+            .accessibilityIdentifier("render-preview-status")
+    }
+
+    private func limitMessage(_ capacity: PreviewCapacity?, frames: Int) -> String? {
+        guard let capacity else { return nil }
+        let maximum = capacity.frameLimit(state.previewQuality)
+        guard frames > maximum else { return nil }
+        let action = capacity.bestFit(frames: frames).map { "Choose \($0.title) in Preview Quality." }
+            ?? "Shorten the work area or free up storage."
+        return "\(state.previewQuality.title) fits \(maximum) of \(frames) frames. \(action)"
     }
 }
 
