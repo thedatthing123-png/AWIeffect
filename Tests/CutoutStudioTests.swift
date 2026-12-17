@@ -84,6 +84,26 @@ final class CutoutStudioTests: XCTestCase {
         XCTAssertEqual(IllustrationEdgeModel.predict(sharp, rgba: rgba, width: w, height: h), sharp)
     }
 
+    func testBackwardTrackSeedsFromChosenFrameAndWritesEachFrameOnce() {
+        for last in [0, 1, 2, 8, 65] {
+            for start in 0...last {
+                let passes = CutoutBake.trackingPasses(start: start, last: last)
+                XCTAssertEqual(passes.count, start == 0 ? 1 : 2)
+                var written = [Int]()
+                for pass in passes {
+                    let frames = Array(pass.frames)
+                    XCTAssertEqual(frames.first, start)
+                    written += frames.filter { $0 != pass.seedOnly }
+                }
+                XCTAssertEqual(written.sorted(), Array(0...last))
+                XCTAssertEqual(written.first, start)
+            }
+        }
+        XCTAssertTrue(CutoutBake.trackingPasses(start: -1, last: 1).isEmpty)
+        XCTAssertTrue(CutoutBake.trackingPasses(start: 2, last: 1).isEmpty)
+        XCTAssertTrue(CutoutBake.trackingPasses(start: 0, last: Int.max).isEmpty)
+    }
+
     func testTrackingIncludesEndpointsAndDoesNotSmoothAcrossHoles() {
         for frames in [[0], [0, 1], [0, 1, 2], [6, 5, 4, 3], [0, 1, 7, 8]] {
             var window = CutoutBake.MatteWindow()

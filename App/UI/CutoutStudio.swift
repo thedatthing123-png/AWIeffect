@@ -315,7 +315,9 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
             return
         }
         let mode: CutoutMode = settings.mode
-        var job = CutoutBake.AutoJob(url: url, bakeID: namespace, folder: { [state] in state.mediaURL($0) }, box: box,
+        // Keep the original project destination even if the user leaves the editor.
+        let media = state.store.mediaFolder(for: state.rootProject.id)
+        var job = CutoutBake.AutoJob(url: url, bakeID: namespace, folder: { media.appendingPathComponent($0) }, box: box,
                                     startFrame: frame, lastFrame: lastFrame, rate: rate, mode: mode, locked: manualFrames)
         job.edgeMode = edges
         job.didWrite = { [weak self] f in

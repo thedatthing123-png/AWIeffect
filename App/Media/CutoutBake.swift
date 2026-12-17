@@ -239,21 +239,35 @@ enum CutoutBake {
         var didWrite: ((Int) -> Void)? = nil
     }
 
-    /// Follows the box through the clip from the current frame in both directions and writes a matte per frame.
+    // Each Vision sequence must see the exact frame the editor drew on.
+    // The second pass uses it to establish a track only, never to write twice.
+    struct TrackingPass {
+        let frames: StrideThrough<Int>
+        let seedOnly: Int?
+    }
+
+    static func trackingPasses(start: Int, last: Int) -> [TrackingPass] {
+        guard start >= 0, start <= last, last < Int.max else { return [] }
+        var passes = [TrackingPass(frames: stride(from: start, through: last, by: 1), seedOnly: nil)]
+        if start > 0 {
+            passes.append(TrackingPass(frames: stride(from: start, through: 0, by: -1), seedOnly: start))
+        }
+        return passes
+    }
+
     static func runAuto(_ job: AutoJob, progress: @escaping (Double) -> Void) -> Set<Int> {
+        guard job.rate.isFinite, job.rate > 0 else { return [] }
         var written = Set<Int>()
-        let forward = Array(job.startFrame...max(job.startFrame, job.lastFrame))
-        let backward = job.startFrame > 0 ? Array((0..<job.startFrame).reversed()) : []
-        let total = Double(max(1, forward.count + backward.count))
+        let total = Double(job.lastFrame) + 1
         var done = 0.0
-        for frames in [forward, backward] where !frames.isEmpty {
+        for plan in trackingPasses(start: job.startFrame, last: job.lastFrame) {
             if Task.isCancelled { break }
-            written.formUnion(pass(job, frames: frames) { done += 1; progress(done / total) })
+            written.formUnion(pass(job, plan: plan) { done += 1; progress(done / total) })
         }
         return written
     }
 
-    private static func pass(_ job: AutoJob, frames: [Int], step: () -> Void) -> Set<Int> {
+    private static func pass(_ job: AutoJob, plan: TrackingPass, step: () -> Void) -> Set<Int> {
         let seq = VNSequenceRequestHandler()
         var box = job.box
         var observation = VNDetectedObjectObservation(boundingBox: CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height))
@@ -263,15 +277,17 @@ enum CutoutBake {
         var written = Set<Int>()
 
         func emit(_ index: Int, _ m: MatteFrame) {
-            guard !job.locked.contains(index) else { return }
+            guard !Task.isCancelled, !job.locked.contains(index) else { return }
             if (try? save(m, to: job.folder(fileName(job.bakeID, frame: index)))) != nil { written.insert(index); job.didWrite?(index) }
         }
 
-        for f in frames {
-            if Task.isCancelled { break }
-            defer { step() }
-            guard let cg = VideoSources.shared.cgImage(url: job.url, time: (Double(f) + 0.5) / job.rate, maxSize: 768) else { continue }
-            let thumb = thumbnail(cg)
+        func process(_ f: Int, seedOnly: Bool) {
+            guard let cg = VideoSources.shared.cgImage(url: job.url, time: (Double(f) + 0.5) / job.rate, maxSize: 768) else {
+                lastThumb = []
+                lastMatte = nil
+                return
+            }
+            let thumb = seedOnly ? [] : thumbnail(cg)
             var matte: MatteFrame?
             if let lastMatte, isHeldFrame(thumb, lastThumb) {
                 matte = lastMatte
@@ -283,6 +299,7 @@ enum CutoutBake {
                     let b = res.boundingBox
                     box = CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
                 }
+                guard !seedOnly, !Task.isCancelled else { return }
                 if let pb = CutoutEngine.mask(cg, mode: job.mode, box: box) {
                     let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
                     var bytes = [UInt8](repeating: 0, count: w * h)
@@ -295,12 +312,18 @@ enum CutoutBake {
                     matte = m
                 }
             }
-            guard let matte else { lastThumb = []; lastMatte = nil; continue }
+            guard let matte else { lastThumb = []; lastMatte = nil; return }
             // Compare future frames to the image that produced this matte.
             // Comparing each held frame to its immediate neighbour can freeze
             // a slow pan indefinitely when every small step passes the test.
             lastMatte = matte
             window.push(f, matte, emit: emit)
+        }
+        for f in plan.frames {
+            if Task.isCancelled { break }
+            let seedOnly = plan.seedOnly == f
+            autoreleasepool { process(f, seedOnly: seedOnly) }
+            if !seedOnly { step() }
         }
         if !Task.isCancelled { window.finish(emit: emit) }
         return written
