@@ -65,7 +65,7 @@ struct TitleTemplateShelf: View {
                 ToolbarItem(placement: .primaryAction) {
                     Button { beginNaming(nil) } label: {
                         Label("Save Current Title", systemImage: "plus")
-                    }.disabled(loading || busy || state.selectedLayer?.text == nil)
+                    }.accessibilityLabel("Save Current Title").disabled(loading || busy || state.selectedLayer?.text == nil)
                 }
             }
             .task {
@@ -149,6 +149,7 @@ struct TitleTemplateShelf: View {
                         .font(.caption.monospacedDigit())
                 }.frame(minHeight: 42).contentShape(Rectangle())
             }
+            .accessibilityLabel("Adapt to new duration")
             .accessibilityValue(fit ? "On" : "Off")
             Text(item.needsLink ? "Layer links need a new source. Your words, font and layout stay." :
                  "Replaces styling, animators and effects. Keeps words, font and layout.")

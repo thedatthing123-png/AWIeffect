@@ -102,9 +102,10 @@ final class TitleTemplate: Codable, Identifiable {
         target.text3DPremadeBackups = nil
         let style = source.style
         if var stack = style {
-            for i in stack.fills.indices { stack.fills[i].id = UUID() }
-            for i in stack.strokes.indices { stack.strokes[i].id = UUID() }
-            for i in stack.shadows.indices { stack.shadows[i].id = UUID() }
+            for i in stack.fills.indices { stack.fills[i].id = UUID(); stack.fills[i].group = nil }
+            for i in stack.strokes.indices { stack.strokes[i].id = UUID(); stack.strokes[i].group = nil }
+            for i in stack.shadows.indices { stack.shadows[i].id = UUID(); stack.shadows[i].group = nil }
+            stack.glow?.group = nil
             target.style = stack
         } else { target.style = nil }
         target.colorSpans = source.colorSpans.compactMap { span in
@@ -157,8 +158,9 @@ final class TitleTemplate: Codable, Identifiable {
             target.animators.append(copy)
         }
         layer.text = target
+        let insertAt = layer.effects.prefix { EffectsPresentation.studioIDs.contains($0.typeID) }.count
         layer.effects.removeAll { !EffectsPresentation.studioIDs.contains($0.typeID) }
-        layer.effects.append(contentsOf: carrier.effects.map(instance))
+        layer.effects.insert(contentsOf: carrier.effects.map(instance), at: insertAt)
         return true
     }
 }

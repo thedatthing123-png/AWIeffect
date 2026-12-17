@@ -28,7 +28,7 @@ enum TitleTemplatePreview {
 
     static func render(_ item: TitleTemplate, on layer: Layer, fit: Bool, markers: [Double],
                        assets: URL, request: TextPresetPreviewRequest,
-                       completion: @escaping ([UIImage]) -> Void) {
+                       poster: @escaping (UIImage) -> Void, completion: @escaping ([UIImage]) -> Void) {
         TextPresetBrowserPreviews.renderStack.submit {
             guard !request.isCancelled else { return }
             guard let renderer = Renderer.shared,
@@ -41,19 +41,26 @@ enum TitleTemplatePreview {
             sample.traverseAnimations(&inspection)
             let moving = item.hasMotion || item.effectCount > 0 || !inspection.times.isEmpty
             let count = moving ? Int(min(72, max(2, (span * 20).rounded()))) : 1
-            var frames: [UIImage] = []
+            var frames = [UIImage?](repeating: nil, count: count)
             let names = item.files
-            for i in 0..<count {
+            // Show the settled lettering while the rest of the loop renders.
+            let middle = count / 2
+            let order = [middle] + (0..<count).filter { $0 != middle }
+            for i in order {
                 guard !request.isCancelled else { return }
                 let t = sample.inPoint + span * Double(i) / Double(count)
                 autoreleasepool {
                     let image = renderer.renderImage(project: p, time: t, maxDimension: 320) { file in
                         names.contains(file) ? assets.appendingPathComponent(file) : URL(fileURLWithPath: "/dev/null")
                     }
-                    if let image { frames.append(image) }
+                    frames[i] = image
+                    if i == middle, count > 1, let image {
+                        DispatchQueue.main.async { if !request.isCancelled { poster(image) } }
+                    }
                 }
             }
-            let result = frames
+            // Never compress the timeline around failed frames.
+            let result = frames.contains(where: { $0 == nil }) ? [] : frames.compactMap { $0 }
             DispatchQueue.main.async { if !request.isCancelled { completion(result) } }
         }
     }
@@ -105,6 +112,7 @@ struct TitleTemplateStage: View {
     let assets: URL
     @State private var request: TextPresetPreviewRequest?
     @State private var images: [UIImage]?
+    @State private var still: UIImage?
     var body: some View {
         ZStack {
             Theme.stage
@@ -115,7 +123,13 @@ struct TitleTemplateStage: View {
                     TitlePreviewPlayer(frames: images, duration: layer.outPoint - layer.inPoint)
                 }
             } else {
-                ProgressView("Rendering preview").font(.caption)
+                if let still {
+                    Image(uiImage: still).resizable().scaledToFit()
+                    ProgressView().padding(10).background(.ultraThinMaterial, in: Circle())
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(9)
+                } else {
+                    ProgressView("Rendering preview").font(.caption)
+                }
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 16))
@@ -124,7 +138,7 @@ struct TitleTemplateStage: View {
             let job = TextPresetPreviewRequest()
             request = job
             TitleTemplatePreview.render(template, on: layer, fit: fit, markers: markers,
-                                        assets: assets, request: job) { images = $0 }
+                                        assets: assets, request: job, poster: { still = $0 }) { still = nil; images = $0 }
         }
         .onDisappear { request?.cancel() }
     }

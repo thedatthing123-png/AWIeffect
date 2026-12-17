@@ -287,6 +287,57 @@ final class TextWorkspaceUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Remove"].firstMatch.isEnabled)
     }
 
+    func testSaveRenamePreviewAndApplyTitleTemplate() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTesting", "-uiTesting-letterAuthoring"]
+        app.launch()
+        let tab = app.buttons["Text Studio Tab Presets"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        app.buttons["Expand Text Studio"].tap()
+        tab.tap()
+        let templates = app.buttons["My Templates"].firstMatch
+        XCTAssertTrue(templates.waitForExistence(timeout: 8))
+        let motion = app.buttons["Page Rise"].firstMatch
+        XCTAssertTrue(motion.waitForExistence(timeout: 6))
+        if !motion.isHittable { app.scrollViews["text-premades-scroll"].swipeUp() }
+        XCTAssertTrue(motion.isHittable)
+        motion.tap()
+        app.buttons["text-premade-apply"].tap()
+        if !templates.isHittable { app.scrollViews["text-premades-scroll"].swipeDown() }
+        templates.tap()
+        let save = app.buttons["Save Current Title"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 7))
+        let name = "Rise " + String(UUID().uuidString.prefix(5))
+        save.tap()
+        let field = app.alerts.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.tap()
+        field.typeText(String(name))
+        app.alerts.buttons["Save"].tap()
+        let adapt = app.buttons["Adapt to new duration"].firstMatch
+        XCTAssertTrue(adapt.waitForExistence(timeout: 10))
+        let menu = app.buttons["Manage \(name)"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        app.buttons["Rename"].firstMatch.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
+        field.typeText(" II")
+        app.alerts.buttons["Rename"].tap()
+        XCTAssertTrue(app.buttons["Manage \(name) II"].firstMatch.waitForExistence(timeout: 5))
+        let apply = app.buttons["Apply Template"].firstMatch
+        XCTAssertTrue(apply.isHittable && adapt.isHittable)
+        let y = apply.frame.midY
+        adapt.tap()
+        XCTAssertEqual(adapt.value as? String, "Off")
+        XCTAssertTrue(app.sliders["Preview time"].firstMatch.waitForExistence(timeout: 45))
+        XCTAssertEqual(apply.frame.midY, y, accuracy: 1)
+        try capture("text-my-templates")
+        apply.tap()
+        XCTAssertTrue(templates.waitForExistence(timeout: 8))
+    }
+
     func testScopedFontsAndWorkspaceTabsKeepOneTextLayer() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
