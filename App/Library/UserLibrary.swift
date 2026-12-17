@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import UniformTypeIdentifiers
 import ZIPFoundation
 
@@ -52,10 +53,30 @@ enum UserLibrary {
         fm.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("MyLibrary", isDirectory: true)
     }
 
+    private static func packDirectory(in root: URL) -> URL {
+        root.appendingPathComponent(".awi-molob-2434113483", isDirectory: true)
+    }
+
     private static func readIndex(in root: URL) throws -> Index {
         let url = root.appendingPathComponent(".library.json")
-        guard fm.fileExists(atPath: url.path) else { return Index() }
-        return try JSONDecoder().decode(Index.self, from: Data(contentsOf: url))
+        var index = fm.fileExists(atPath: url.path)
+            ? try JSONDecoder().decode(Index.self, from: Data(contentsOf: url)) : Index()
+        // Publishing the directory makes all 181 files and their names visible
+        // together. If the process stopped then, merge its pack-only index.
+        // Once the library index carries the pack ID, later user edits win.
+        if index.installedPack == nil {
+            let manifest = packDirectory(in: root).appendingPathComponent(".pack.json")
+            if fm.fileExists(atPath: manifest.path) {
+                let pack = try JSONDecoder().decode(Index.self, from: Data(contentsOf: manifest))
+                guard let id = pack.installedPack, pack.folders.contains(where: { $0.id == id }) else {
+                    throw Failure.unexpectedPack
+                }
+                index.folders.append(contentsOf: pack.folders)
+                index.details.merge(pack.details) { existing, _ in existing }
+                index.installedPack = id
+            }
+        }
+        return index
     }
 
     private static func update(in root: URL, _ change: (inout Index) throws -> Void) throws {
@@ -71,7 +92,12 @@ enum UserLibrary {
         try lock.withLock {
             let index = try readIndex(in: root)
             guard fm.fileExists(atPath: root.path) else { return Snapshot() }
-            let files = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: .skipsHiddenFiles)
+            // Older installs and all ordinary user imports live directly in root.
+            var files = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: .skipsHiddenFiles)
+            let pack = packDirectory(in: root)
+            if index.installedPack != nil, fm.fileExists(atPath: pack.path) {
+                files += try fm.contentsOfDirectory(at: pack, includingPropertiesForKeys: [.isRegularFileKey], options: .skipsHiddenFiles)
+            }
             let items = files.filter { (supported($0) || isSound($0)) && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }.map { url in
                 let details = index.details[url.lastPathComponent]
                 return Item(url: url, name: details?.name ?? legacyName(url), folder: details?.folder)
@@ -258,25 +284,24 @@ enum UserLibrary {
             details[id] = .init(name: original.deletingPathExtension().lastPathComponent, folder: categoryIDs[category])
             progress.completedUnitCount += 1
         }
-        var promoted: [URL] = []
-        do {
-            try update(in: root) { index in
-                guard index.installedPack == nil else { throw Failure.alreadyInstalled }
-                if progress.isCancelled { throw CancellationError() }
-                for id in details.keys {
-                    if progress.isCancelled { throw CancellationError() }
-                    let destination = root.appendingPathComponent(id)
-                    try fm.moveItem(at: staging.appendingPathComponent(id), to: destination)
-                    promoted.append(destination)
-                }
-                if progress.isCancelled { throw CancellationError() }
-                index.folders.append(contentsOf: [collection] + categories)
-                index.details.merge(details) { _, new in new }
-                index.installedPack = collection.id
+        let pack = Index(folders: [collection] + categories, details: details, installedPack: collection.id)
+        try JSONEncoder().encode(pack).write(to: staging.appendingPathComponent(".pack.json"), options: .atomic)
+        try lock.withLock {
+            try fm.createDirectory(at: root, withIntermediateDirectories: true)
+            guard try readIndex(in: root).installedPack == nil else { throw Failure.alreadyInstalled }
+            let destination = packDirectory(in: root)
+            guard !fm.fileExists(atPath: destination.path) else { throw Failure.unexpectedPack }
+            if progress.isCancelled { throw CancellationError() }
+            // Both locations are in the application container. A failed rename
+            // must never fall back to copying gigabytes across volumes.
+            guard Darwin.rename(staging.path, destination.path) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
-        } catch {
-            for url in promoted { try? fm.removeItem(at: url) }
-            throw error
+            // The pack is now committed. Failure to consolidate (e.g. low
+            // storage) is recoverable on every read until the next edit.
+            if let index = try? readIndex(in: root) {
+                try? JSONEncoder().encode(index).write(to: root.appendingPathComponent(".library.json"), options: .atomic)
+            }
         }
     }
 
