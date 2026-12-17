@@ -140,6 +140,7 @@ struct ThreeDPanel: View {
                             }))
                             .tint(Theme.accent).foregroundStyle(Theme.text)
                         }
+                        SpatialRepeaterPanel(state: state, layer: l).id(l.id)
                         if l.content != .camera && l.content != .model && l.content != .light && l.content != .adjustment {
                             Button { state.makeSelected3DObject() } label: {
                                 Label(Self.convertTitle(l), systemImage: "cube.transparent.fill").frame(maxWidth: .infinity)

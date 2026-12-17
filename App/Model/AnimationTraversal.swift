@@ -115,6 +115,10 @@ extension Layer {
             options.traverseLight(&visit)
             if case .inspect = visit.operation {} else { light = options }
         }
+        if var array = spatialRepeater {
+            array.traverse(&visit)
+            if case .inspect = visit.operation {} else { spatialRepeater = array }
+        }
         if model3D != nil {
             visit.apply(&model3D!.yaw)
             visit.apply(&model3D!.pitch)

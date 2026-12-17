@@ -380,6 +380,7 @@ struct Layer: Codable, Equatable, Identifiable {
     var cutout: CutoutSettings? = nil
     /// AE 3D layer switch.
     var is3D = false
+    @StudioPayload var spatialRepeater: SpatialRepeater? = nil
     /// Locked layers can't be picked or dragged on the canvas. Solo hides every non-solo layer.
     var isLocked = false
     var isSolo = false
@@ -483,6 +484,7 @@ struct Layer: Codable, Equatable, Identifiable {
         frameBlending = try c.decodeIfPresent(Bool.self, forKey: .frameBlending) ?? false
         cutout = try c.decodeIfPresent(CutoutSettings.self, forKey: .cutout)
         is3D = try c.decodeIfPresent(Bool.self, forKey: .is3D) ?? false
+        spatialRepeater = try c.decodeIfPresent(SpatialRepeater.self, forKey: .spatialRepeater)
         isLocked = try c.decodeIfPresent(Bool.self, forKey: .isLocked) ?? false
         isSolo = try c.decodeIfPresent(Bool.self, forKey: .isSolo) ?? false
         motionBlur = try c.decodeIfPresent(Bool.self, forKey: .motionBlur) ?? false

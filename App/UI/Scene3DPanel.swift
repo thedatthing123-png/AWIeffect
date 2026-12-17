@@ -161,7 +161,10 @@ struct Scene3DPanel: View {
                                 .disabled(layer.isLocked)
                         }
                     }
-                    if chosen { placement(layer) }
+                    if chosen {
+                        placement(layer)
+                        SpatialRepeaterPanel(state: state, layer: layer).id(layer.id)
+                    }
                 }
                 .padding(8)
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))

@@ -370,6 +370,7 @@ final class Renderer {
                 var c = l
                 c.id = UUID()
                 c.timeFX?.echoCount = 0
+                c.spatialRepeater = nil // Echoes must not acquire independent array slots.
                 c.trackMatte = .none
                 if l.boneMesh != nil,meshSource != nil { c.boneMesh = binding(l.id,at: time-Double(k)*fx.echoDelay) }
                 c.shiftTiming(by: Double(k) * fx.echoDelay, duration: p.duration)
@@ -411,6 +412,42 @@ final class Renderer {
                             falloff: SIMD4(radius.isFinite ? max(0, radius) : 0, o.castsShadows ? Float(o.shadowDarkness / 100) : 0,
                                            Float(o.shadowBlur), Float(min(100, max(0, o.shadowSpread?.value(at: time) ?? 0)))),
                             profile: SIMD4(mode, fade.isFinite ? max(0, fade) : 0, 0, 0))
+        }
+    }
+
+    private func prepareShadowCasters(project: Project, time: Double, lights: [LightGPU], spatialSources: Set<UUID>,
+                                      cb: MTLCommandBuffer, pool: TexturePool, mediaURL: (String) -> URL) {
+        shadowCasters = []
+        if lights.contains(where: { $0.falloff.y > 0 }) {
+            for l in project.layers where l.is3D && l.castsShadows && l.isActive(at: time) && l.isVisible {
+                // A receiver reads at most four casters and can skip itself.
+                if shadowCasters.count == 5 { break }
+                let localTime = spatialSources.contains(l.id) ? (l.timeFX?.localTime(time) ?? time) : time
+                guard let (tex, hs) = shadowCoverage(for: l, time: localTime, cb: cb, pool: pool, mediaURL: mediaURL) else { continue }
+                var worlds = [Self.layerWorld(l, time: localTime)]
+                if spatialSources.contains(l.id), let array = l.spatialRepeater {
+                    let tr = l.transform
+                    let anchor = tr.anchor.value(at: localTime)
+                    let center = SIMD3(anchor.x, anchor.y, tr.sourceDepth?.anchor.value(at: localTime) ?? 0)
+                    let base = worlds[0] * CameraState.translation(center)
+                    let half = Self.layerHalfSize(l, time: localTime)
+                    worlds = array.localTransforms(time: localTime, halfSize: half).prefix(5 - shadowCasters.count).map {
+                        base * $0 * CameraState.translation(-center)
+                    }
+                }
+                for W in worlds {
+                    guard W.determinant.isFinite, abs(W.determinant) > 1e-12 else { continue }
+                    let inv = W.inverse
+                    var n = W * SIMD4(0, 0, 1, 0)
+                    n /= max(simd_length(SIMD3(n.x, n.y, n.z)), 1e-9)
+                    let o = W * SIMD4(0, 0, 0, 1)
+                    let gpu = ShadowCasterGPU(inv0: SIMD4(Float(inv[0][0]), Float(inv[1][0]), Float(inv[2][0]), Float(inv[3][0])),
+                                              inv1: SIMD4(Float(inv[0][1]), Float(inv[1][1]), Float(inv[2][1]), Float(inv[3][1])),
+                                              plane: SIMD4(Float(n.x), Float(n.y), Float(n.z), Float(n.x * o.x + n.y * o.y + n.z * o.z)),
+                                              halfSize: SIMD4(Float(hs.x), Float(hs.y), 0, 0))
+                    shadowCasters.append((l.id, gpu, tex))
+                }
+            }
         }
     }
 
@@ -883,24 +920,6 @@ final class Renderer {
         // Bottom-up, with runs of 3D layers depth-sorted through the active camera (AE behaviour).
         let camera = Self.activeCamera(project, time: time)
         let lights = Self.lightsGPU(project, time: time)
-        shadowCasters = []
-        if lights.contains(where: { $0.falloff.y > 0 }) {
-            for l in project.layers where l.is3D && l.castsShadows && l.isActive(at: time) && l.isVisible {
-                // A receiver reads at most four casters and can skip itself.
-                if shadowCasters.count == 5 { break }
-                let W = Self.layerWorld(l, time: time)
-                let inv = W.inverse
-                var n = W * SIMD4(0, 0, 1, 0)
-                n /= max(simd_length(SIMD3(n.x, n.y, n.z)), 1e-9)
-                let o = W * SIMD4(0, 0, 0, 1)
-                guard let (tex, hs) = shadowCoverage(for: l, time: time, cb: cb, pool: pool, mediaURL: mediaURL) else { continue }
-                let gpu = ShadowCasterGPU(inv0: SIMD4(Float(inv[0][0]), Float(inv[1][0]), Float(inv[2][0]), Float(inv[3][0])),
-                                          inv1: SIMD4(Float(inv[0][1]), Float(inv[1][1]), Float(inv[2][1]), Float(inv[3][1])),
-                                          plane: SIMD4(Float(n.x), Float(n.y), Float(n.z), Float(n.x * o.x + n.y * o.y + n.z * o.z)),
-                                          halfSize: SIMD4(Float(hs.x), Float(hs.y), 0, 0))
-                shadowCasters.append((l.id, gpu, tex))
-            }
-        }
         let anySolo = project.layers.contains { $0.isSolo }
         // Layers used as a track matte by the layer below them don't draw themselves.
         var matteSources: [UUID: Layer] = [:], hiddenMattes = Set<UUID>()
@@ -936,10 +955,34 @@ final class Renderer {
             if let g = l.groupID, groupIDs.contains(g) { return false }
             return l.isActive(at: time) && !hiddenMattes.contains(l.id) && (!anySolo || l.isSolo || l.content == .camera)
         }
+        let spatialSources = SpatialDraw.sources(in: active, time: time)
+        prepareShadowCasters(project: project, time: time, lights: lights, spatialSources: spatialSources,
+                             cb: cb, pool: pool, mediaURL: mediaURL)
         let globalTime = time
-        for layer in Self.drawOrder(active, camera: camera, time: time) {
+        let ordered = Self.drawOrder(active, camera: camera, time: time)
+        let queue = SpatialDraw.queue(ordered, sources: spatialSources, camera: camera, time: time, renderScale: renderScale)
+        let arrayScope = pool.beginEncodingScope()
+        var plates: [Int: SpatialPlate] = [:]
+        for index in 0..<(queue?.count ?? ordered.count) {
+            let entry = queue?[index]
+            let sourceIndex = entry?.source ?? index
+            let layer = SpatialDraw.placed(ordered[sourceIndex], pose: entry?.pose)
+            let repeated = entry?.pose != nil
             let scratchScope = pool.beginEncodingScope()
-            defer { pool.endEncodingScope(scratchScope) }
+            defer {
+                if repeated {
+                    if entry?.finalUse == true { plates[sourceIndex] = nil }
+                    // A different scene layer may be between two instances.
+                    // Keep only their unlit plates across the depth-sorted draws.
+                    if plates.isEmpty {
+                        pool.endEncodingScope(arrayScope)
+                    } else {
+                        pool.recycleScratch(since: arrayScope) { t in plates.values.contains { $0.texture === t } }
+                    }
+                } else {
+                    pool.endEncodingScope(scratchScope)
+                }
+            }
             // Posterize time / freeze frame evaluate this layer at its own clock.
             let time = layer.timeFX?.localTime(globalTime) ?? globalTime
             if case .audio = layer.content { continue }
@@ -1110,7 +1153,7 @@ final class Renderer {
                 $0.isEnabled && ($0.sceneSmoothing == 0 || project.smoothMotionStore == true)
                     && (EffectRegistry.definition($0.typeID)?.isTransformEffect ?? false)
             }
-            if (explicitBlur || autoSmooth) && extrude <= 0.5 {
+            if !repeated && (explicitBlur || autoSmooth) && extrude <= 0.5 {
                 let shutter = project.shutterAngle / 360 / max(project.fps, 1)
                 // Automatic smoothing stays centered; real motion blur follows the shutter phase.
                 let open = explicitBlur ? project.shutterOpen.start : -shutter / 2
@@ -1141,7 +1184,15 @@ final class Renderer {
             let lit = (useRelight || layer.receivesLight) && !layerLights.isEmpty && layer.content != .model && layer.text?.text3D == nil
             let inspectRelight = layer.activeRelight?.preview != nil
             let compositeFrame = layer.text?.style?.frame?.isEnabled == true && (opacity < 1 || layer.blendMode != .normal)
-            let needsLocal = inspectRelight || compositeFrame || layer.boneMesh != nil || !pixelFX.isEmpty || !masks.isEmpty || layer.cutout != nil || dof > 0.5 || extrude > 0.5 || !blurMatrices.isEmpty || lit
+            if repeated, let tile = plates[sourceIndex] {
+                guard SpatialDraw.intersects(M, extent: tile.extent, aa: 1 / pxPerLocal,
+                                             width: comp.width, height: comp.height) else { continue }
+                drawSpatialPlate(tile, layer: layer, matrix: M, halfSize: hs, opacity: opacity, pxPerLocal: pxPerLocal,
+                                 dof: dof, camera: camera, lights: lit ? lights : [], time: time,
+                                 target: comp, cb: cb, pool: pool, mediaURL: mediaURL)
+                continue
+            }
+            let needsLocal = repeated || inspectRelight || compositeFrame || layer.boneMesh != nil || !pixelFX.isEmpty || !masks.isEmpty || layer.cutout != nil || dof > 0.5 || extrude > 0.5 || !blurMatrices.isEmpty || lit
             if !needsLocal, let path = Self.shapePath(layer, time: time) {
                 drawShapePath(cb: cb, target: comp, matrix: M, layer: layer, path: path, time: time,
                               opacity: opacity, blend: layer.blendMode, aa: 1 / pxPerLocal)
@@ -1165,7 +1216,10 @@ final class Renderer {
                       definition.id != "ae.motionTile" || e.bool("manualOutput") else { return acc }
                 return acc + (definition.expandedMargin?(e, time, hs * 2) ?? definition.margin(e, time))
             }
-                + (dof > 0.5 ? dof * 3 / max(pxPerLocal, 1e-4) : 0)
+                + (repeated ? 0 : (dof > 0.5 ? dof * 3 / max(pxPerLocal, 1e-4) : 0))
+            if repeated, camera.options?.depthOfField == true {
+                rawMargin += 24 / max(0.05, entry?.density ?? pxPerLocal)
+            }
             if pixelFX.contains(where: { EffectRegistry.definition($0.typeID)?.id == "ae.motionTile" && !$0.bool("manualOutput") }) {
                 let width = Double(project.width) * renderScale, height = Double(project.height) * renderScale
                 let corners = [SIMD3(0.0, 0, 1), SIMD3(width, 0, 1), SIMD3(0.0, height, 1), SIMD3(width, height, 1)]
@@ -1186,14 +1240,17 @@ final class Renderer {
                 rawMargin += max(0,bounds.x-hs.x,bounds.y-hs.y)
             }
             // Glow / shadow room beyond what the screen can show is never seen: cap it to the comp size.
-            let compReach = Double(max(project.width, project.height)) / max(pxPerLocal, 1e-4)
+            let marginScale = repeated ? (entry?.density ?? pxPerLocal) : pxPerLocal
+            let compReach = Double(max(project.width, project.height)) / max(marginScale, 1e-4)
             // Glow room past half a screen is never visible and only costs memory (big glows crashed phones).
             let hasExpandedOutput = layer.boneMesh != nil || pixelFX.contains { EffectRegistry.definition($0.typeID)?.expandedMargin != nil }
             let marginLimit = hasExpandedOutput ? 20000 : compReach * 0.5
             let margin = rawMargin.isFinite ? min(max(0, rawMargin), 20000, marginLimit) : 0
             guard hs.x.isFinite, hs.y.isFinite, pxPerLocal.isFinite else { continue }
             let ext = Vec2(min(max(reach.x, 0.5), 1e6) + margin, min(max(reach.y, 0.5), 1e6) + margin)
-            var density = min(1.5, max(0.05, pxPerLocal))
+            if repeated && !SpatialDraw.intersects(M, extent: ext, aa: 1 / pxPerLocal,
+                                                     width: comp.width, height: comp.height) { continue }
+            var density = repeated ? (entry?.density ?? 1) : min(1.5, max(0.05, pxPerLocal))
             if let samples = previewBlurSampleCap, samples <= 6, !pixelFX.isEmpty {
                 let tiles = pixelFX.contains {
                     $0.imported?.matchName == ImportedEffectRenderers.tilesSourceID ||
@@ -1203,7 +1260,8 @@ final class Renderer {
                     previewSamples: samples, tiles: tiles, imported: pixelFX.contains { $0.imported != nil })
             }
             let maxSide = max(ext.x, ext.y) * 2 * density
-            if maxSide > Double(Self.maxLayerTexture) { density *= Double(Self.maxLayerTexture) / maxSide }
+            let sideLimit = Double(repeated ? SpatialRepeater.maximumSide : Self.maxLayerTexture)
+            if maxSide > sideLimit { density *= sideLimit / maxSide }
             let tw = max(1, Int(ceil(ext.x * 2 * density))), th = max(1, Int(ceil(ext.y * 2 * density)))
             let local = pool.acquire(width: tw, height: th)
             fx.run("fxClear", cb, textures: [local], grid: local)
@@ -1216,7 +1274,7 @@ final class Renderer {
                 drawText(cb: cb, target: local, matrix: toLocal.inverse, density: density, layer: layer, time: time,
                          opacity: 1, blend: .normal)
             } else {
-                guard let source = sourceTexture(layer, sourceTime: layer.sourceTime(at: time), time: time, density: pxPerLocal, cb: cb, mediaURL: mediaURL) else { continue }
+                guard let source = sourceTexture(layer, sourceTime: layer.sourceTime(at: time), time: time, density: repeated ? density : pxPerLocal, cb: cb, mediaURL: mediaURL) else { continue }
                 drawQuad(cb: cb, target: local, matrix: toLocal.inverse, halfSize: hs, aa: 1 / density, opacity: 1,
                          layer: layer, time: time, source: source, premultipliedImage: false, blendOverride: .normal)
             }
@@ -1309,6 +1367,14 @@ final class Renderer {
                 fx.run("maskMix", cb, textures: [beforeEffects, mixed, current, cov], grid: mixed)
                 current = mixed
             }
+            if repeated {
+                let tile = SpatialPlate(texture: current, extent: ext, density: density)
+                if entry?.finalUse == false { plates[sourceIndex] = tile }
+                drawSpatialPlate(tile, layer: layer, matrix: M, halfSize: hs, opacity: opacity, pxPerLocal: pxPerLocal,
+                                 dof: dof, camera: camera, lights: lit ? lights : [], time: time,
+                                 target: comp, cb: cb, pool: pool, mediaURL: mediaURL)
+                continue
+            }
             // 3D lights shade the layer per pixel (AE: 3D layers accept lights once the comp has any).
             if lit && !useRelight {
                 let litTex = pool.acquire(width: current.width, height: current.height)
@@ -1395,6 +1461,35 @@ final class Renderer {
                 fx.run("fxCopy", cb, textures: [current, comp], grid: comp)
             }
         }
+    }
+
+    private struct SpatialPlate {
+        let texture: MTLTexture
+        let extent: Vec2
+        let density: Double
+    }
+
+    /// Lighting and focus depend on the individual pose. The source, masks,
+    /// cutout, text and pixel stack are shared for this frame.
+    private func drawSpatialPlate(_ tile: SpatialPlate, layer: Layer, matrix: simd_double3x3, halfSize: Vec2,
+                                  opacity: Double, pxPerLocal: Double, dof: Double, camera: CameraState,
+                                  lights: [LightGPU], time: Double, target: MTLTexture,
+                                  cb: MTLCommandBuffer, pool: TexturePool, mediaURL: (String) -> URL) {
+        var value = tile.texture
+        if !lights.isEmpty {
+            let shaded = pool.acquire(width: value.width, height: value.height)
+            encodeLights(cb: cb, src: value, dst: shaded, layer: layer, time: time, camera: camera,
+                         lights: lights, density: tile.density, ext: tile.extent, halfSize: halfSize, mediaURL: mediaURL)
+            value = shaded
+        }
+        if dof > 0.5 {
+            let sigma = min(8, dof * tile.density / max(pxPerLocal, 1e-4))
+            let ctx = EffectContext(gpu: fx, cb: cb, input: value, effect: EffectInstance(typeID: "dof", params: [:]),
+                                    time: time, unit: tile.density, pool: pool)
+            value = fx.gaussian(ctx, input: value, sigma: sigma)
+        }
+        drawQuad(cb: cb, target: target, matrix: matrix, halfSize: tile.extent, aa: 1 / pxPerLocal, opacity: opacity,
+                 layer: layer, time: time, source: .image(value), premultipliedImage: true)
     }
 
     enum Source { case shape, solid, image(MTLTexture), model(MTLTexture) }
