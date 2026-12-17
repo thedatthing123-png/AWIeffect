@@ -218,20 +218,21 @@ enum CutoutBake {
                 let column = i % width, row = i / width
                 let sign = difference > 0 ? 1 : -1
                 let threshold = max(16, abs(difference) / 4)
-                var support = 0
+                // On a narrow moving part the trailing edge can support one
+                // transition and the leading edge the other. Requiring the
+                // exact same neighbours in both can cut the part in half.
+                var incoming = 0, outgoing = 0
                 neighbors: for v in max(0, row-1)...min(height-1, row+1) {
                     for u in max(0, column-1)...min(width-1, column+1) {
                         let j = v*width+u
                         if j == i { continue }
                         let current = Int(b.bytes[j])
-                        if sign*(current-Int(a.bytes[j])) >= threshold &&
-                           sign*(current-Int(c.bytes[j])) >= threshold {
-                            support += 1
-                            if support == 2 { break neighbors }
-                        }
+                        if sign*(current-Int(a.bytes[j])) >= threshold { incoming += 1 }
+                        if sign*(current-Int(c.bytes[j])) >= threshold { outgoing += 1 }
+                        if incoming >= 2 && outgoing >= 2 { break neighbors }
                     }
                 }
-                if support >= 2 { continue }
+                if incoming >= 2 && outgoing >= 2 { continue }
             }
             out.bytes[i] = value
         }

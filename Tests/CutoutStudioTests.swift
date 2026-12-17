@@ -500,6 +500,33 @@ final class CutoutStudioTests: XCTestCase {
         XCTAssertEqual(m.bytes[36 * 40 + 36], 0, "outside the box goes")
     }
 
+    func testTemporalMedianKeepsNarrowMovingPartsAndGapsInBothDirections() {
+        // The center column has just one other pixel that changes twice.
+        // Its two sides each support a different transition.
+        for (background, detail) in [(0,255), (255,0), (0,96), (255,159)] {
+            func bar(_ x: Int) -> MatteFrame {
+                var mask = MatteFrame.filled(7, 4, UInt8(background))
+                for y in 1...2 {
+                    for u in x..<(x+3) { mask.bytes[y*7+u] = UInt8(detail) }
+                }
+                return mask
+            }
+            let a = bar(0), b = bar(2), c = bar(4)
+            XCTAssertEqual(CutoutBake.median(a, b, c), b)
+            XCTAssertEqual(CutoutBake.median(c, b, a), b)
+        }
+    }
+
+    func testTemporalMedianRequiresEvidenceOnBothSidesOfTheCurrentFrame() {
+        var incoming = MatteFrame.filled(5,5,0)
+        for i in [11,12,13] { incoming.bytes[i] = 255 }
+        var outgoing = incoming
+        outgoing.bytes[12] = 0
+        let empty = MatteFrame.filled(5,5,0)
+        XCTAssertEqual(CutoutBake.median(empty, incoming, outgoing), outgoing)
+        XCTAssertEqual(CutoutBake.median(outgoing, incoming, empty), outgoing)
+    }
+
     func testMedianDropsOneFrameFlickerButKeepsSteadyPixels() {
         let a = MatteFrame(width: 2, height: 1, bytes: [0, 255])
         let b = MatteFrame(width: 2, height: 1, bytes: [255, 255])

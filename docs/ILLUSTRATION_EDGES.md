@@ -70,7 +70,7 @@ every sample. These checks omit image decoding, mask selection and tracking.
 
 ## Motion and local corrections
 
-Run `python scripts/check_temporal_masks.py path/to/DAVIS-2017-trainval-480p.zip` with the [DAVIS dataset](https://davischallenge.org/davis2017/code.html). The checker extracts the Swift temporal cleanup from CutoutBake. In each of 12 sequences it chooses the largest first-frame instance, halves both dimensions, discards void pixels across three frames and scores six center frames. The total is 7,418,880 valid pixels per condition. For the noisy run it flips each label independently with probability 0.004 and seed 806.
+The original motion-aware cleanup was measured with `python scripts/check_temporal_masks.py path/to/DAVIS-2017-trainval-480p.zip` and the [DAVIS dataset](https://davischallenge.org/davis2017/code.html). The checker extracts the current Swift temporal cleanup from CutoutBake. In each of 12 sequences it chooses the largest first-frame instance, halves both dimensions, discards void pixels across three frames and scores six center frames. The total is 7,418,880 valid pixels per condition. For the noisy run it flips each label independently with probability 0.004 and seed 806. The later moving-edge test below compares against this version.
 
 | Input | Initial errors | Three-frame median | Motion-aware cleanup |
 | --- | ---: | ---: | ---: |
@@ -82,6 +82,23 @@ On noisy input the new filter corrected 7,881 misses from the median and introdu
 New Keep and Remove gestures limit their search around the stroke. Replay mixed manual and assisted corrections in chronological order. A reopened earlier project retains the prior reach when the optional local flag is absent.
 
 Run `python scripts/check_ink_repair.py` for parallel lines and isolated lines at varied angles and gap sizes. The smallest paired round selection improved from about 0.57 F1 to 0.924 after using the incoming line tangents. Check neighboring paper and thin parallel gaps at full size. The method fills continuing strokes inside the selection. Reconstructing unseen objects and textures needs a separate model and evaluation.
+
+### Preserving narrow moving edges
+
+The three-frame cleanup used to require the same two neighboring pixels to change with the center on both sides of a frame. A three-pixel-wide part moving two pixels per frame could develop a slit. Now the leading and trailing edges can support separate transitions. Each transition still needs two neighbors changing in the same direction. Isolated specks and changes supported on only one side still receive the median. This affects new Auto Box mattes. Saved pixels, live automatic masks and hand corrections keep their existing behavior.
+
+Run `python -B scripts/check_moving_edges.py --remote --held-out` to compare both Swift implementations. Use a local DAVIS 2017 train/validation 480p ZIP instead of `--remote` if available. A shallow checkout can pass `--baseline PATH` to the CutoutBake.swift from bb355f1. The comparison uses the largest instance of frame 17 in eight clips held out of this motion experiment and scores frames 18–20. Each pixel averages a 2 × 2 annotation block. Exclude blocks with a void label in any of the three frames. Coverage approximates antialiasing. Binary masks threshold it at 128. Each condition scores 2,479,680 valid pixels with seed 50931.
+
+| Input | Total absolute alpha error in byte levels, before → after | Improved pixels | Worse pixels | Threshold errors, before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Binary | 217,515 → 189,210 | 111 | 0 | 853 → 742 |
+| Binary with 0.4% random flips | 514,590 → 485,010 | 116 | 0 | 2,018 → 1,902 |
+| Coverage | 61,723 → 47,437 | 143 | 0 | 247 → 198 |
+| Coverage with 0.4% flips and ±15 jitter | 8,135,230 → 8,120,378 | 150 | 0 | 4,316 → 4,276 |
+| Binary with 12% flips along the contour | 1,577,430 → 1,526,175 | 208 | 7 | 6,186 → 5,985 |
+| Coverage with ±56 jitter along the contour | 885,281 → 872,358 | 158 | 15 | 3,220 → 3,175 |
+
+The contour includes any pixel whose 3 × 3 neighborhood crosses the binary boundary. The clips improved in aggregate in all six conditions. Individual errors remain possible when nearby noise mimics motion. These are [annotated video silhouettes](https://davischallenge.org/davis2017/code.html) with synthetic corruption. They do not measure Vision detection, true hair transparency or phone performance.
 
 ## Small brush benchmark
 
