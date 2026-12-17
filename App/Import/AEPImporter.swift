@@ -94,7 +94,7 @@ enum AEPImporter {
 
     struct Footage {
         let id: UInt32
-        let name: String
+        var name: String
         var kind: String          // "Soli", "png!", "MOoV", ...
         var width: Int, height: Int
         var solidColor: RGBA?
