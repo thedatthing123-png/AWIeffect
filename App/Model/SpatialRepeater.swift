@@ -234,7 +234,8 @@ struct SpatialDraw {
                 let size = max(simd_length(mv[0]), simd_length(mv[1]))
                 // The renderer culls the entire card if any corner is behind
                 // the lens. Such cards must not choose the shared raster size.
-                let minDepth = mv[3].z - abs(mv[0].z * half.x) - abs(mv[1].z * half.y)
+                let centerDepth = (mv * SIMD4(-anchor.x, -anchor.y, -az, 1)).z
+                let minDepth = centerDepth - abs(mv[0].z * half.x) - abs(mv[1].z * half.y)
                 if minDepth > 0.001, depth > 0.001 {
                     let projected = camera.zoom * renderScale * size / depth
                     if projected.isFinite { density = max(density, min(1.5, projected)) }

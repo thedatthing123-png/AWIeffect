@@ -26,7 +26,7 @@ SCOPES = {
                    'VideoEnhanceRetimingTests', 'EditScenarioTests', 'PreviewPerformanceTests',
                    'RenderPreviewTests', 'RelightStudioTests', 'Model3DSceneTests', 'OrbitViewportTests',
                    'NestedAudioTests', 'RenewMediaTests', 'SoundCueTests', 'EssentialRegressionTests',
-                   'SpatialRepeaterTests', 'ContourMorphTests', 'RenewCanvasTests', 'OverlayLibraryTests', 'OverlayPackTests'],
+                   'SpatialProjectTests', 'SpatialRepeaterTests', 'ContourMorphTests', 'RenewCanvasTests', 'OverlayLibraryTests', 'OverlayPackTests'],
     'effect-polish': ['EffectTests','ResponsivePreviewTests','GlowLightRemakeTests',
                       'DistortTransitionRemakeTests','RenewColorEffectsTests','ExportTests'],
     'text-premades': ['TextPremadeTests', 'TextPresetLibraryTests', 'Text3DTests', 'TextWorkspaceUITests', 'AnimationTimingTests'],
