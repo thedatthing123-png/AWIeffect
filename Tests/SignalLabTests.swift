@@ -203,7 +203,11 @@ final class SignalLabTests: XCTestCase {
         var title = art.makeLayer(name: "Title", content: .text, size: Vec2(184, 84))
         title.text = TextData(string: "EDIT", fontSize: 56)
         title.text?.fill = Animated(.white)
-        art.layers = [title]
+        // Precomps omit the project background. Give the decoder a real
+        // residual to predict across the edges of otherwise constant white ink.
+        var paper = art.makeLayer(name: "Paper", content: .solid, size: Vec2(192, 128))
+        paper.fill = Animated(RGBA(0.05, 0.1, 0.2))
+        art.layers = [title, paper]
         for def in EffectRegistry.signalLab {
             var fx = def.makeInstance()
             var mix = Animated(0.0)

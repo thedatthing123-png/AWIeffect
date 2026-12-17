@@ -146,6 +146,18 @@ import simd
         XCTAssertEqual(transform.positionZ.keyframes.map(\.value), [-400, -380, -400])
     }
 
+    func testPairingWithAnimatedDepthKeepsTheNewXYOnItsFirstKey() throws {
+        let s = editor()
+        var original = s.project.layers[0].transform
+        original.position = Animated(Vec2(45, 60))
+        original.positionZ.keyframes = [Keyframe(time: 0, value: -80), Keyframe(time: 1, value: 80)]
+        var edited = original
+        edited.position.set(Vec2(20, 35), at: 0.5)
+        edited.pairPositionKeys(previous: original, at: 0.5)
+        XCTAssertEqual(edited.position.keyframes.map(\.value), [Vec2(45, 60), Vec2(20, 35), Vec2(45, 60)])
+        XCTAssertEqual(edited.positionZ.keyframeTimes, edited.position.keyframeTimes)
+    }
+
     func testMoveHandleChangesOnlyItsAxisAndDepthMakesTheLayer3D() throws {
         let s = editor()
         s.selectedLayerID = s.project.layers[2].id

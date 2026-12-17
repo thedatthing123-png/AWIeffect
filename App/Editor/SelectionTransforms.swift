@@ -52,13 +52,17 @@ extension LayerTransform {
     /// Keep the saved XY/Z channels compatible while exposing one position-keyframe group.
     mutating func pairPositionKeys(previous: LayerTransform, at time: Double) {
         guard position.isAnimated || positionZ.isAnimated else { return }
+        // Sample before filling the other axis. Inserting an earlier key into
+        // a static track changes its value at every subsequent time.
+        let editedXY = position.value(at: time)
+        let editedZ = positionZ.value(at: time)
         let times = Set(position.keyframeTimes + positionZ.keyframeTimes + [time]).sorted()
         for t in times {
             if !position.hasKeyframe(at: t) {
-                position.insertKeyframe(Keyframe(time: t, value: abs(t - time) < 1e-6 ? position.value(at: t) : previous.position.value(at: t), interpolation: .linear))
+                position.insertKeyframe(Keyframe(time: t, value: abs(t - time) < 1e-6 ? editedXY : previous.position.value(at: t), interpolation: .linear))
             }
             if !positionZ.hasKeyframe(at: t) {
-                positionZ.insertKeyframe(Keyframe(time: t, value: abs(t - time) < 1e-6 ? positionZ.value(at: t) : previous.positionZ.value(at: t), interpolation: .linear))
+                positionZ.insertKeyframe(Keyframe(time: t, value: abs(t - time) < 1e-6 ? editedZ : previous.positionZ.value(at: t), interpolation: .linear))
             }
         }
     }
