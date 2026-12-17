@@ -294,6 +294,19 @@ final class EffectTests: XCTestCase {
         }
     }
 
+    func testThumbnailOverridesStayOutOfTheAppliedEffect() throws {
+        let glass = EffectRegistry.glassFissure
+        XCTAssertEqual(EffectThumbnails.showcase(glass).number("slip", 0), 24)
+        XCTAssertEqual(glass.makeInstance().number("slip", 0), 7)
+        let retreat = EffectRegistry.contourRetreat
+        var demo = EffectThumbnails.previewProject(effect: retreat.makeInstance())
+        EffectThumbnails.animateReveal(&demo, definition: retreat)
+        let tile = try XCTUnwrap(demo.layers.first { $0.effects.first?.typeID == retreat.id }?.effects.first)
+        XCTAssertEqual(tile.number("progress", 0.1 + 7.0 / 12), 62, accuracy: 0.01)
+        XCTAssertLessThan(tile.number("progress", 1.1), 25)
+        XCTAssertEqual(retreat.makeInstance().number("progress", 0), 36)
+    }
+
     func testBrowserRevealUsesLocalClockAndPreservesAppliedSetting() throws {
         let definition = EffectRegistry.impactGlass
         let original = definition.makeInstance()

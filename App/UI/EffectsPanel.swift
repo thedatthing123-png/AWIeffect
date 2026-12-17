@@ -264,6 +264,9 @@ final class EffectThumbnails {
         case "awi.focusBreathing": demo = ("focus", 0.32, 1.6)
         case "awi.inkSeparate", "awi.inkAdaptive", "awi.inkDescreen", "awi.inkBridge": demo = ("mix", 0, 100)
         case "awi.diffractionGrating": demo = ("axis", -28, 52)
+        // The thin ECHO study has already disappeared by about 60%.
+        // Show the edge return rather than holding on an empty thumbnail.
+        case "awi.contourRetreat": demo = ("progress", 3, 62)
         case "awi.glassFissure": demo = ("progress", 0, 100)
         case "awi.dovePrism": demo = ("angle", 0, 180)
         case "awi.calciteDisplacer": demo = ("analyzer", 0, 180)
@@ -434,6 +437,10 @@ final class EffectThumbnails {
         var inst = def.makeInstance()
         // Make subtle defaults visible in a thumbnail.
         switch def.id {
+        case "awi.glassFissure":
+            inst.params["width"] = .number(Animated(47))
+            inst.params["spread"] = .number(Animated(22))
+            inst.params["slip"] = .number(Animated(24))
         case "awi.bandStop": inst.params["period"] = .number(Animated(14))
         case "awi.bayerPhase": inst.params["pitch"] = .number(Animated(10))
         case "awi.volumetricBacklight":
