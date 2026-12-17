@@ -17,13 +17,14 @@ enum RetimedAudio {
     }()
     private static let rate = 48_000.0
 
-    static func source(for layer: Layer, source: URL, isCancelled: () -> Bool = { false }) throws -> Source {
+    static func source(for layer: Layer, source: URL, backwards: Bool = false, isCancelled: () -> Bool = { false }) throws -> Source {
         lock.lock(); defer { lock.unlock() }
         if isCancelled() || Task.isCancelled { throw ExportError.cancelled }
         let attributes = try FileManager.default.attributesOfItem(atPath: source.path)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         var key = try encoder.encode(layer)
+        key.append(backwards ? UInt8(1) : UInt8(0))
         key.append(Data("\(source.path)|\(attributes[.size] ?? 0)|\(attributes[.modificationDate] ?? "")".utf8))
         if let source = cache.object(forKey: key as NSData), FileManager.default.fileExists(atPath: source.asset.url.path) { return source }
         let decoded = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
@@ -68,7 +69,10 @@ enum RetimedAudio {
                 }
                 buffer.frameLength = n
                 for i in 0..<Int(n) {
-                    let t = layer.inPoint + Double(offset + Int64(i)) / rate
+                    let sampleIndex = offset + Int64(i)
+                    // Reverse the same half-open sample interval as forward playback.
+                    // Reading the out point itself would add one silent sample.
+                    let t = layer.inPoint + Double(backwards ? count - 1 - sampleIndex : sampleIndex) / rate
                     let seconds = layer.sourceTime(at: t)
                     let next = layer.sourceTime(at: t + 1 / rate)
                     let position = (seconds - origin) * rate

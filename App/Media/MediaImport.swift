@@ -296,10 +296,11 @@ final class AudioPreview {
             if isCancelled() || Task.isCancelled { throw ExportError.cancelled }
             // Tape-style speed (Keep Pitch off) resamples like a remap, so the pitch follows the speed.
             let tapeSpeed = l.audioFX?.keepPitch == false && abs(l.speed - 1) > 1e-3
-            let retimed = l.timeRemap != nil || l.speed < 0 || l.timeFX?.freezeAt != nil || tapeSpeed
+            let backwards = placement.clock.rate < 0
+            let retimed = backwards || l.timeRemap != nil || l.speed < 0 || l.timeFX?.freezeAt != nil || tapeSpeed
             var asset: AVURLAsset
             if retimed {
-                let source = try RetimedAudio.source(for: l, source: mediaURL(file), isCancelled: isCancelled)
+                let source = try RetimedAudio.source(for: l, source: mediaURL(file), backwards: backwards, isCancelled: isCancelled)
                 retainedSources.append(source)
                 asset = source.asset
             } else { asset = AVURLAsset(url: mediaURL(file)) }
@@ -307,10 +308,10 @@ final class AudioPreview {
             let sourceEffects = SourceSoundPlan.active(l)
             let fx = l.audioFX ?? LayerAudioFX()
             if fx.needsProcessing || !sourceEffects.isEmpty {
-                let begin = max(0, l.inPoint)
-                let first = retimed ? begin - l.inPoint : l.sourceTime(at: begin)
-                let rate = retimed ? 1 : l.speed
-                guard first.isFinite, rate.isFinite, rate > 0 else { continue }
+                let begin = backwards ? l.outPoint - 1.0 / 48000 : max(0, l.inPoint)
+                let first = backwards ? 0 : (retimed ? begin - l.inPoint : l.sourceTime(at: begin))
+                let rate = backwards ? -1 : (retimed ? 1 : l.speed)
+                guard first.isFinite, rate.isFinite, rate != 0 else { continue }
                 let plan = sourceEffects.isEmpty ? nil : SourceSoundPlan(effects: sourceEffects, clipStart: begin,
                                                                         sourceStart: first, speed: rate)
                 let processed = try AudioFXRender.process(asset, fx: fx, sourceSound: plan, isCancelled: isCancelled)

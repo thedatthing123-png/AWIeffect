@@ -153,6 +153,57 @@ final class NestedAudioTests: XCTestCase {
         XCTAssertThrowsError(try NestedAudio.placements(root, isCancelled: { true }))
     }
 
+    func testReverseParentUsesDistinctPCMAndDoubleReverseRestoresOrder() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try wave(at: url)
+        var root = scene("Sequence"), child = scene("Clip"), middle = scene("Reverse")
+        var sound = audio(&child)
+        sound.inPoint = 0.25
+        sound.outPoint = 1.25
+        child.layers = [sound]
+        var outer = instance(&root, child)
+        outer.sourceStart = 1.5
+        outer.speed = -1
+        outer.outPoint = 1
+        root.layers = [outer]
+        root.precomps = [child]
+        let reverse = try XCTUnwrap(NestedAudio.placements(root).first)
+        XCTAssertEqual(reverse.range, 0.25..<1)
+        XCTAssertEqual(reverse.clock.rate, -1)
+        let slice = try XCTUnwrap(reverse.slice(retimed: true, available: 0..<1))
+        XCTAssertEqual(slice.source, 0)
+        XCTAssertEqual(slice.length, 0.75)
+        let forward = try RetimedAudio.source(for: sound, source: url)
+        let reversed = try RetimedAudio.source(for: sound, source: url, backwards: true)
+        XCTAssertNotEqual(forward.asset.url, reversed.asset.url)
+        func channel(_ asset: AVURLAsset) throws -> [Float] {
+            let input = try AVAudioFile(forReading: asset.url, commonFormat: .pcmFormatFloat32, interleaved: false)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: 48000))
+            try input.read(into: buffer)
+            let data = try XCTUnwrap(buffer.floatChannelData)
+            return Array(UnsafeBufferPointer(start: data[0], count: Int(buffer.frameLength)))
+        }
+        let a = try channel(forward.asset), b = try channel(reversed.asset)
+        XCTAssertEqual(a.count, 48000)
+        XCTAssertGreaterThan(a.max() ?? 0, 0.2)
+        XCTAssertEqual(Array(a.reversed()), b)
+        let mix = try XCTUnwrap(AudioPreview.buildComposition(root, mediaURL: { _ in url }))
+        let track = try XCTUnwrap(mix.composition.tracks(withMediaType: .audio).first)
+        XCTAssertEqual(track.timeRange.end.seconds, 1, accuracy: 1.0 / 48000)
+        middle.layers = [outer]
+        var back = instance(&root, middle)
+        back.sourceStart = 1
+        back.outPoint = 1
+        back.speed = -1
+        root.layers = [back]
+        root.precomps = [child, middle]
+        let twice = try XCTUnwrap(NestedAudio.placements(root).first)
+        XCTAssertEqual(twice.range, 0..<0.75)
+        XCTAssertEqual(twice.clock.rate, 1)
+        XCTAssertEqual(twice.clock.local(0), 0.5)
+    }
+
     func testAdvancingLinearRemapOmitsHoldsAndPreservesTheFirstAudibleSample() throws {
         var root = scene("Master"), child = scene("Child")
         var music = audio(&child)

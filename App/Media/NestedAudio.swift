@@ -10,8 +10,9 @@ enum NestedAudio {
         func root(_ local: Double) -> Double { (local - offset) / rate }
 
         func clip(_ window: Range<Double>, from start: Double, to end: Double) -> Range<Double>? {
-            guard start.isFinite, end.isFinite, rate.isFinite, rate > 0, offset.isFinite else { return nil }
-            let a = max(window.lowerBound, root(start)), b = min(window.upperBound, root(end))
+            guard start.isFinite, end.isFinite, rate.isFinite, rate != 0, offset.isFinite, end > start else { return nil }
+            let a = max(window.lowerBound, root(rate > 0 ? start : end))
+            let b = min(window.upperBound, root(rate > 0 ? end : start))
             return b > a ? a..<b : nil
         }
     }
@@ -67,8 +68,10 @@ enum NestedAudio {
         func slice(retimed: Bool, available: Range<Double>) -> (start: Double, source: Double, length: Double, speed: Double)? {
             let l = layer
             let local = clock.local(range.lowerBound)
-            let first = retimed ? local - l.inPoint : l.sourceTime(at: local)
-            let speed = clock.rate * (retimed ? 1 : l.speed)
+            guard retimed || clock.rate > 0 else { return nil }
+            let baked = clock.rate < 0 ? l.outPoint - local : local - l.inPoint
+            let first = retimed ? baked : l.sourceTime(at: local)
+            let speed = abs(clock.rate) * (retimed ? 1 : l.speed)
             guard first.isFinite, speed.isFinite, speed > 0 else { return nil }
             let source = max(available.lowerBound, first)
             let end = min(available.upperBound, first + (range.upperBound - range.lowerBound) * speed)
@@ -196,15 +199,15 @@ enum NestedAudio {
                                        range: window, clock: clock, gains: scene.gains + [Gain(layer, scene.clock)]))
                 }
                 if let remap = layer.timeRemap {
-                    // Forward linear runs map exactly to trimmed AVFoundation
-                    // segments. Frozen, reversed and eased parent clocks are
-                    // omitted. Leaf remaps still use the full RetimedAudio path.
+                    // Each linear run owns its source interval. Descending runs
+                    // read the leaf backwards. Holds are silent. Eased parent
+                    // intervals still require a nonlinear, composed time map.
                     guard !remap.hasActiveExpression, remap.sceneSmoothing == 0 else { continue }
                     for (a, b) in zip(remap.keyframes, remap.keyframes.dropFirst()) {
                         visits += 1
                         guard visits <= 250_000 else { throw limit }
                         if visits % 256 == 0 && (isCancelled() || Task.isCancelled) { throw ExportError.cancelled }
-                        guard a.interpolation == .linear, b.value > a.value,
+                        guard a.interpolation == .linear, b.value != a.value,
                               let span = scene.clock.clip(range, from: a.time, to: b.time) else { continue }
                         try descend(span, origin: a.time, source: a.value, rate: (b.value - a.value) / (b.time - a.time))
                     }
