@@ -97,6 +97,8 @@ enum ImportedEffectRenderers {
         "ADBE Block Dissolve": sourceBlockDissolve,
         "ADBE Set Matte3": sourceSetMatte,
         "ADBE Motion Blur": sourceDirectionalBlur,
+        "S_BlurMoCurves": sourceMotionCurves,
+        "BCC Fast Lens Blur": sourceBCCFastLensBlur,
         "BCC3Directional Blur": sourceBCCDirection,
         "PEDG": sourceDeepGlow,
         "Keylight 906": sourceScreenKey,

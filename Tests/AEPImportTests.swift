@@ -803,7 +803,7 @@ final class AEPImportTests: XCTestCase {
         let root = try RIFXParser.parse(Data(contentsOf: fixture("yuta_edit")))
         var effects = [EffectInstance]()
         var report = ImportReport()
-        let ids: Set<String> = ["BCC3Directional Blur", "PEDG"]
+        let ids: Set<String> = ["BCC3Directional Blur", "PEDG", "S_BlurMoCurves"]
         func visit(_ chunk: RIFXChunk) {
             if chunk.key == "tdgp", chunk.children("tdmn").contains(where: { ids.contains($0.string) }) {
                 for prop in AEPImporter.walkGroup(chunk) where ids.contains(prop.matchName) {
@@ -814,9 +814,19 @@ final class AEPImportTests: XCTestCase {
             for child in chunk.children { visit(child) }
         }
         visit(root)
-        XCTAssertEqual(effects.count, 113)
+        XCTAssertEqual(effects.count, 139)
         let saved = try JSONDecoder().decode([EffectInstance].self, from: JSONEncoder().encode(effects))
         XCTAssertEqual(saved, effects)
+        let moves = saved.filter { $0.typeID == "source.ae.v2.S_BlurMoCurves" }
+        XCTAssertEqual(moves.count, 26)
+        for effect in moves {
+            XCTAssertEqual(effect.imported?.support, .approximation)
+            XCTAssertEqual(effect.choice("wrapX"), 2)
+            XCTAssertEqual(effect.choice("wrapY"), 2)
+            XCTAssertEqual(effect.number("z", 0), 1)
+            guard case .number(let x)? = effect.params["x"] else { return XCTFail("Missing Shift X") }
+            XCTAssertEqual(x.keyframes.map(\.value), [200,-50,10,0])
+        }
         let glows = saved.filter { $0.typeID == "source.ae.v2.PEDG" }
         XCTAssertEqual(glows.count, 61)
         XCTAssertTrue(glows.allSatisfy { $0.imported?.support == .approximation })
@@ -829,6 +839,63 @@ final class AEPImportTests: XCTestCase {
             guard case .number(let amount)? = item.params["amount"] else { return false }
             return amount.keyframes.map(\.value) == [211, 0]
         })
+    }
+
+    func testCurveExposureFollowsSourceFrameRateAndLeavesStaticPoseSharp() throws {
+        var e = ImportedEffectRenderers.sourceMotionCurves.makeInstance()
+        func taps() -> [SIMD4<Float>] {
+            ImportedEffectRenderers.motionCurveTaps(e, time: 0.5, size: SIMD2(640,360), origin: SIMD2(10,9), unit: 1)
+        }
+        XCTAssertEqual(taps(), [SIMD4(1,0,0,0)])
+        e.params["x"] = .number(Animated(50))
+        XCTAssertEqual(taps(), [SIMD4(1,0,-50,0)])
+        var x = Animated(0.0)
+        x.keyframes = [Keyframe(time: 0, value: 0), Keyframe(time: 1, value: 600)]
+        e.params["x"] = .number(x)
+        e.text = ["ae.sourceFPS": "60"]
+        let samples = taps()
+        XCTAssertGreaterThan(samples.count, 1)
+        XCTAssertEqual((samples.first!.z + samples.last!.z) / 2, -300, accuracy: 0.001)
+        e.params["mode"] = .choice(1)
+        let blur = taps()
+        XCTAssertEqual(blur.first!.z, -blur.last!.z, accuracy: 0.001)
+        e.text = ["ae.sourceFPS": "30"]
+        XCTAssertGreaterThan(taps().first!.z, blur.first!.z * 1.8)
+        e.params["offset"] = .number(Animated(0.5))
+        XCTAssertLessThan(taps().first!.z, 0)
+        e.params["shutter"] = .number(Animated(0))
+        XCTAssertEqual(taps(), [SIMD4(1,0,0,0)])
+        e.params["shutter"] = .number(Animated(2))
+        e.params["offset"] = .number(Animated(0))
+        // A reversal can have identical endpoints but still produce an exposure.
+        x.keyframes = [Keyframe(time: 0.48, value: 0), Keyframe(time: 0.49, value: 150),
+                       Keyframe(time: 0.5, value: 0)]
+        e.params["x"] = .number(x)
+        XCTAssertEqual(taps().count, 48)
+        XCTAssertLessThan(taps().map(\.z).min()!, -120)
+    }
+
+    func testCurveExposureUsesSourceEdgesOnMetal() throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
+        var p = Project.new(name: "Travel", width: 96, height: 96, fps: 30, duration: 2, background: RGBA(0,0,0,0))
+        var item = p.makeLayer(name: "Card", content: .solid, size: Vec2(64,64))
+        item.fill = Animated(RGBA(0.4,0.6,1,1))
+        var e = ImportedEffectRenderers.sourceMotionCurves.makeInstance()
+        func pixels() throws -> [UInt8] {
+            item.effects = [e]
+            p.layers = [item]
+            return try XCTUnwrap(renderer.renderPixels(project: p, time: 0.5, preserveAlpha: true,
+                                                       mediaURL: { URL(fileURLWithPath: $0) })).rgba
+        }
+        let initial = try pixels()
+        let index = (48*96+24)*4+3
+        XCTAssertEqual(initial[index], 255)
+        e.params["x"] = .number(Animated(16))
+        XCTAssertEqual(try pixels()[index], 0)
+        e.params["wrapX"] = .choice(2)
+        XCTAssertEqual(try pixels()[index], 255)
+        e.params["mode"] = .choice(1)
+        XCTAssertEqual(try pixels(), initial)
     }
 
     func testGradientAndBlocksUseSourceScaleAndRetainArtworkCoverage() throws {

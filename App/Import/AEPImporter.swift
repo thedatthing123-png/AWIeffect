@@ -808,6 +808,11 @@ enum AEPImporter {
         if let parade = tree.first(where: { $0.matchName == "ADBE Effect Parade" }) {
             for e in parade.children {
                 var instance = importEffect(e, timebase: comp.timebase, layerStart: start, layer: name, report: &report)
+                if e.matchName == "S_BlurMoCurves" {
+                    var data = instance.text ?? [:]
+                    data["ae.sourceFPS"] = String(comp.fps)
+                    instance.text = data
+                }
                 if e.matchName == "ADBE Geometry2" {
                     var data = instance.text ?? [:]
                     data["ae.positionSeed"] = String(UInt64(ldta.u32(0)) * 101 + UInt64(layer.effects.count))
@@ -912,6 +917,10 @@ enum AEPImporter {
             detail = "Approximate Basic, Creative adjustments and Vignette. LUTs, curves, wheels, split toning, HDR and secondary keys are stored only."
         case "PEDG":
             detail = "Approximate multiscale glow. Radius, exposure, threshold, softness, tint and source opacity are editable. External masks and advanced style settings are stored only."
+        case "S_BlurMoCurves":
+            detail = "Approximate curve-based motion exposure. Shift, zoom, rotation, pivot, shutter, bias and wrapping are editable. Mocha, crop and quality options are stored only."
+        case "BCC Fast Lens Blur":
+            detail = "Approximate iris defocus. Scale, aspect, iris shape, curvature, rotation, shading, gamma, alpha and mix are editable. Depth map, Mocha, noise and post modes are stored only."
         case "BCC3Directional Blur":
             detail = "Approximate directional blur. Amount, angle, thin, spread, threshold and original mix are editable. Advanced compositing and displacement are stored only."
         default:

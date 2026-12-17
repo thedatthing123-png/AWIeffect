@@ -8,18 +8,18 @@ Run `python scripts/audit_source_routes.py` at the repository root. Add `--json`
 
 | Files | Route | Instances |
 | --- | --- | ---: |
-| 24 AEP | AE effect or controller implementation | 744 |
+| 24 AEP | AE effect or controller implementation | 799 |
 | | No implementation for an ADBE ID | 1 |
-| | Other unresolved IDs | 191 |
+| | Other unresolved IDs | 136 |
 | 3 XML | Bundled fragment | 346 |
 | | Host or layer control path | 204 |
 | | Custom Black Bars, approximate | 2 |
 
-One project accounts for 917 of the 936 AE entries. The sample cannot predict general compatibility. There are 44 registered AE match names and 39 appear in these files. Count audio and controllers separately from image effects. Third-party entries include Twitch, BCC, Keylight and Deep Glow. Preserve the source data when a renderer is missing.
+One project accounts for 917 of the 936 AE entries. The sample cannot predict general compatibility. There are 46 registered AE match names and 41 appear in these files. Count audio and controllers separately from image effects. Third-party entries include Twitch, BCC, Keylight and Deep Glow. Preserve the source data when a renderer is missing.
 
 ## What the counts cover
 
-The 744 include 33 controls and 32 audio effects. A control contributes its keyed value to another property and has no visible output of its own. AEP records describe an effect and its parameters. They do not normally contain a copy of its renderer. XML can address a shader in the bundled reference catalog or a host operation. Appearance still requires matching coordinates, timing, color and sampling.
+The 799 include 33 controls and 32 audio effects. A control contributes its keyed value to another property and has no visible output of its own. AEP records describe an effect and its parameters. They do not normally contain a copy of its renderer. XML can address a shader in the bundled reference catalog or a host operation. Appearance still requires matching coordinates, timing, color and sampling.
 
 - [Expression controls](https://helpx.adobe.com/after-effects/desktop/work-with-expressions/expression-controls/expression-controls.html) support Slider, Checkbox, Color, Point, 3D Point and Angle. Reference a control by its saved instance name, source ID or stack index. Read the value on this layer or a named controller layer at the current time. Duplicate names resolve to the first supported match. The snapshot precedes expression evaluation. 3D Point exposes the layer-relative point and a separate Z track scaled to the layer height. Verify nondefault depth against a reference export. Layer Control resolves a one-based source slot to a stable project identity and follows changes to layer order. None and deleted links return null. The real fixture contains an unassigned control. Verify populated binary references and chained expressions separately.
 - [Transform and Turbulent Displace](https://helpx.adobe.com/after-effects/desktop/apply-effects-and-animation-presets/list-of-effects/distort-effects.html) use the source fields, including scale linking, anchor, skew axis, sampling, pinning and evolution. The built-in wiggle controller supplies frequency and pixel amplitude. This uses deterministic local noise. Noise, displacement fields, sampling, motion blur and trajectories still need visual comparisons.
@@ -30,7 +30,7 @@ The 744 include 33 controls and 32 audio effects. A control contributes its keye
 - [Set Matte](https://helpx.adobe.com/after-effects/desktop/apply-effects-and-animation-presets/list-of-effects/channel-effects.html) resolves a source layer after all slots are known. The ten channel names, alpha default and enabled stretch, composite and premultiply flags were checked against [the property writes sample](https://github.com/forticheprod/py-aep/tree/main/samples/models/property). Check a hidden, translated layer with unequal dimensions. The reference samples the centered plate before transform. Render-order overrides and animated source swapping still need coverage.
 - [Keylight](https://thefoundry.s3.amazonaws.com/downloads/Keylight1.2v8_AECS3.pdf#page=30) stores an ARGB screen sample, gain and balance. The approximation compares the dominant channel to a weighted combination of the other two. Check hair against green and blue, including fractional alpha. Screen Pre-blur changes the sampled colors. Screen Softness filters the clipped matte. Bias, masks and color correction groups remain stored only.
 - [Twitch](https://www.videocopilot.net/products/twitch/) synchronizes operators. The local compatible renderer samples a seeded burst clock shared across Slide, Blur, Light, Scale and Color. It keeps the amount curve and phase across seeks. Timing of random events, transfer modes, lens blur and edge behavior differ. Time jumps and advanced overrides remain stored only.
-- The one remaining unresolved ADBE instance in these samples is FreePin3. Other vendor IDs account for another 191 entries.
+- The one remaining unresolved ADBE instance in these samples is FreePin3. Other vendor IDs account for another 136 entries.
 
 ### Source-specific additions
 
@@ -132,3 +132,9 @@ Use the [auto-orient project and measured points](https://github.com/fortichepro
 Keep the 3D artwork facing flag separate from path orientation and camera points of interest. Re-evaluate the camera position, including its parent mount, before posing the artwork. When a camera is itself attached to a facing layer the unrotated mount determines the eye for that evaluation. Preserve layer rotations on top. Near vertical, retain azimuth until the direction actually reaches the pole.
 
 The [AE coordinate log](https://github.com/forticheprod/py-aep/blob/main/samples/models/layer/auto_orient_probe.json) supplies two points for the default-camera test. For an independent moving camera test the forward axis is checked against the current lens, including after a reverse seek. The two ORIENT_CAM points match when aiming at its two-node camera and measuring with the default projection. That verifies the facing basis. An export through the active lens still requires an independent render comparison. Per-character camera facing is separate and remains open.
+
+### Imported blur and camera motion
+
+- [S_BlurMoCurves](https://borisfx.com/documentation/sapphire/ae/blurmocurves/) has 26 instances in the fixture. All use the same four X values (200, −50, 10, 0) and reflected X and Y. Sample the keyed inverse transform across the shutter at the original comp rate. Transform and Blur follows the authored pose. Blur Only cancels the current transform. Static transforms need one sample. Up to 48 samples follow eased, rotating and reversing motion. This local approximation keeps mask, crop, subpixel, opacity mode and plug-in resolution settings as source data only.
+- [BCC Fast Lens Blur](https://borisfx.com/documentation/continuum/bcc-fast-lens-blur/) has 29 layer instances. The 28 animated iris tracks use 0 → 40 → 0. The other entry uses the descriptor’s default 15. Match numeric suffixes even when longer than four digits. The local lens approximates radius and highlight response. Mocha, depth-map variation and advanced finishing controls still need reference work.
+- [Alight Motion camera objects](https://support.alightmotion.com/hc/en-us/articles/10536993608977-Camera-Objects-Guide) measure the view angle across the longer side. Twelve camera samples match their source distance within 0.001 px. Zoom keys remain editable. At playback, reconstruct the endpoint angles, evaluate the segment in degrees and project with the resulting focal distance. The new convention applies only to newly imported XML lenses. Existing native and saved cameras retain their prior interpolation. Zero-only Z channels in animated XYZ tuples stay planar.
