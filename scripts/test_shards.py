@@ -8,8 +8,9 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SHARDS = ['core', 'effects-a', 'effects-b', 'renders', 'ui', 'text-core',
-          'text-motion-a', 'text-motion-b', 'general-premades']
+# Text and preset renders share the second effects host. Boot one simulator
+# for these suites instead of reserving a Mac for a single contact sheet.
+SHARDS = ['core', 'effects-a', 'effects-b', 'renders', 'ui']
 EFFECT_A = {'EffectTests', 'GlowLightRemakeTests', 'ShakeBlurRemakeTests',
             'DistortTransitionRemakeTests', 'DeskCRTEffectTests', 'StylizeRetroRemakeTests',
             'EffectsPhaseOneTests', 'RenewColorEffectsTests', 'BackgroundColorRemakeTests'}
@@ -134,16 +135,11 @@ def inventory():
 
 def shard_for(target, cls, method):
     if target == 'AWIeffectUITests': return 'ui'
-    if cls == 'TextPresetSheetTests':
-        if method.startswith('testGeneral'): return 'general-premades'
-        if method in {'testTextIn', 'testTextOut', 'testTextLoop', 'testTextEmphasis',
-                      'testTextGlitch', 'testTextTypewriter', 'testTextKinetic'}: return 'text-motion-a'
-        return 'text-motion-b'
+    if cls in TEXT or cls == 'TextPresetSheetTests': return 'effects-b'
     if cls in EFFECT_A: return 'effects-a'
     if cls in EFFECT_B or cls.endswith('BenchTests'): return 'effects-b'
     if cls == 'LongMixTests': return 'renders'
     if cls in RENDERS: return 'renders'
-    if cls in TEXT: return 'text-core'
     return 'core'
 
 def selectors(scope, shard):

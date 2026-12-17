@@ -200,6 +200,8 @@ jobs:
           expected=len(json.loads(Path('test-inventory.json').read_text())['selectors'])
           assert summary['totalTestCount']==expected, f"Executed {summary['totalTestCount']} of {expected} assigned tests"
           assert 'SKIP-GPU' not in Path('test.log').read_text(), 'GPU coverage was skipped'
+          if json.loads(Path('test-inventory.json').read_text())['scope'] == 'all':
+              assert summary['passedTests'] == expected, 'Full validation requires every assigned test to pass'
           PY
             python3 scripts/compact_test_summary.py test-summary.json
             python3 scripts/compact_test_summary.py test-summary.json >> "$GITHUB_STEP_SUMMARY"
