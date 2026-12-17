@@ -3,6 +3,15 @@ import SwiftUI
 /// Only the selected template gets a frame buffer. The library never holds
 /// one render per row. Use the existing large-stack, serial title renderer.
 enum TitleTemplatePreview {
+    // The title preview is always 2:1. Trade resolution for cadence on longer
+    // clips and budget decoded RGBA bytes independently of the library size.
+    static func samples(span: Double, moving: Bool) -> (count: Int, width: Int) {
+        guard moving, span.isFinite, span > 0 else { return (1, 640) }
+        let count = Int(min(192, max(2, (span * 24).rounded())))
+        let limit = Int(sqrt(Double(16 * 1024 * 1024) / (2 * Double(count))))
+        return (count, min(384, (limit / 16) * 16))
+    }
+
     static func scene(_ template: TitleTemplate, on target: Layer, fit: Bool,
                       markers: [Double]) -> Project? {
         let span = target.outPoint - target.inPoint
@@ -16,7 +25,9 @@ enum TitleTemplatePreview {
         l.text = target.text
         if target.text?.onPath == true { l.masks = target.masks }
         guard template.apply(to: &l, fit: fit) else { return nil }
-        if let rect = Renderer.textBounds(l, time: l.inPoint + span / 2), !rect.isEmpty,
+        // Frame the same authored pose in both modes, even with a font cue.
+        let framingTime = l.inPoint + (fit ? span : min(span, template.duration)) / 2
+        if let rect = Renderer.textBounds(l, time: framingTime), !rect.isEmpty,
            rect.width.isFinite, rect.height.isFinite {
             let factor = min(4.0, 800 / Double(rect.width), 320 / Double(rect.height))
             l.transform.scale = Animated(Vec2(factor * 100, factor * 100))
@@ -40,17 +51,17 @@ enum TitleTemplatePreview {
             var inspection = AnimationTraversal(operation: .inspect)
             sample.traverseAnimations(&inspection)
             let moving = item.hasMotion || item.effectCount > 0 || !inspection.times.isEmpty
-            let count = moving ? Int(min(72, max(2, (span * 20).rounded()))) : 1
+            let (count, width) = samples(span: span, moving: moving)
             var frames = [UIImage?](repeating: nil, count: count)
             let names = item.files
             // Show the settled lettering while the rest of the loop renders.
-            let middle = count / 2
+            let middle = fit ? count / 2 : min(count / 2, Int(min(1, item.duration / span) * Double(count) / 2))
             let order = [middle] + (0..<count).filter { $0 != middle }
             for i in order {
                 guard !request.isCancelled else { return }
                 let t = sample.inPoint + span * Double(i) / Double(count)
                 autoreleasepool {
-                    let image = renderer.renderImage(project: p, time: t, maxDimension: 320) { file in
+                    let image = renderer.renderImage(project: p, time: t, maxDimension: Double(width)) { file in
                         names.contains(file) ? assets.appendingPathComponent(file) : URL(fileURLWithPath: "/dev/null")
                     }
                     frames[i] = image
@@ -140,6 +151,11 @@ struct TitleTemplateStage: View {
             TitleTemplatePreview.render(template, on: layer, fit: fit, markers: markers,
                                         assets: assets, request: job, poster: { still = $0 }) { still = nil; images = $0 }
         }
-        .onDisappear { request?.cancel() }
+        .onDisappear {
+            request?.cancel()
+            request = nil
+            images = nil
+            still = nil
+        }
     }
 }

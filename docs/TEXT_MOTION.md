@@ -40,4 +40,4 @@ Open **Text Studio → Presets → Templates** or **Animate → Add Animator →
 
 The destination keeps its words, base and per-letter fonts, layout, path, spacing and layer transforms. The template replaces paint, character color and stroke overrides, 3D material, repeats, text animators, temporary font cues, letter effects and ordinary layer effects. Letter assignments follow character positions, including emoji clusters. Missing positions are skipped. Keep required fonts installed. Puppet and CC Studio stay with the destination. Linked layers must be reselected. A saved effect can carry a file referenced by its file field. A template cannot supply a renderer for an unsupported effect.
 
-The preview isolates the title on a neutral canvas. It samples up to 72 frames and ignores original camera, other layers and scene lighting. Check the result in context on the editor timeline.
+The preview isolates the title on a neutral canvas. It targets 24 samples per second through eight seconds, then spreads 192 samples over longer titles. It ignores the original camera, other layers and scene lighting. Check the result in context on the editor timeline.

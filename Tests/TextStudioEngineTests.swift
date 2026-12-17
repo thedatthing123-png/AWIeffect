@@ -351,6 +351,53 @@ final class TextStudioEngineTests: XCTestCase {
         }
     }
 
+    func testTitleTemplatePreviewRespectsSourcePhaseAndMemoryBudget() throws {
+        for span in [0.01, 1.0, 3.0, 5.0, 8.0, 20.0, 86400.0] {
+            let (count, width) = TitleTemplatePreview.samples(span: span, moving: true)
+            XCTAssertLessThanOrEqual(count * width * (width / 2) * 4, 16 * 1024 * 1024)
+            XCTAssertEqual(count, max(2, min(192, Int((span * 24).rounded()))))
+            XCTAssertGreaterThanOrEqual(width, 192)
+            XCTAssertEqual(TitleTemplatePreview.samples(span: span, moving: false).count, 1)
+        }
+        guard let renderer = Renderer.shared else { throw XCTSkip("Metal unavailable") }
+        let p = Project.new(name: "Type", width: 960, height: 480, fps: 60, duration: 20)
+        var layer = p.makeLayer(name: "Original", content: .text, size: Vec2(800, 180))
+        layer.inPoint = 2
+        layer.outPoint = 5
+        var title = TextData(string: "TOKYO", fontSize: 108)
+        title.fill.keyframes = [Keyframe(time: 2, value: RGBA(hex: 0x26345A)),
+                                Keyframe(time: 3.5, value: RGBA(hex: 0xF26432)),
+                                Keyframe(time: 5, value: RGBA(hex: 0x74DAC9))]
+        var arrival = TextCascade.make(start: 2, end: 5)
+        arrival.properties.position = Animated(Vec2(0, 48))
+        arrival.properties.rotation = Animated(0)
+        arrival.properties.scale = Animated(Vec2(75, 75))
+        title.animators = [arrival]
+        layer.text = title
+        let saved = try XCTUnwrap(TitleTemplate(name: "City", layer: layer))
+        layer.inPoint = 7
+        layer.text = TextData(string: "OSAKA", fontName: "Helvetica-Bold", fontSize: 98)
+        func preview(_ length: Double, _ fit: Bool) throws -> Project {
+            var dest = layer
+            dest.outPoint = 7 + length
+            return try XCTUnwrap(TitleTemplatePreview.scene(saved, on: dest, fit: fit, markers: []))
+        }
+        func pixels(_ scene: Project, _ t: Double) throws -> [UInt8] {
+            try XCTUnwrap(renderer.renderPixels(project: scene, time: 7 + t, renderScale: 0.25,
+                preserveAlpha: true, mediaURL: { _ in URL(fileURLWithPath: "/dev/null") })).rgba
+        }
+        let original = try preview(3, false)
+        let reference = try pixels(original, 1.5)
+        XCTAssertTrue(reference.contains { $0 > 0 })
+        XCTAssertFalse(try pixels(original, 0.75) == reference)
+        for span in [5.0, 8.0] {
+            let adapted = try preview(span, true)
+            XCTAssertEqual(adapted.layers.first?.text?.string, "OSAKA")
+            XCTAssertTrue(try pixels(adapted, span / 2) == reference)
+            XCTAssertTrue(try pixels(preview(span, false), 1.5) == reference)
+        }
+    }
+
     func testTitleTemplateStaticLookPreviewAndIndependentAssets() throws {
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
