@@ -177,24 +177,19 @@ enum AEPImporter {
             guard let parentIndex = idMap[sourceParent], parentIndex != index else { continue }
             let parent = layers[parentIndex]
             layers[index].parentID = parent.id
-            // AE stores a child relative to its parent's layer origin. The editor stores it
-            // relative to the parent's anchor. 3D cameras/lights have no layer-sized origin.
+            // Preserve every native child key, spatial tangent and hold. Sampling
+            // both tracks just at the union of their keys loses between-key arcs.
             guard parent.content != .camera, parent.content != .light else { continue }
             let usesSourceOrigin = parent.shapeContents != nil || parent.text?.importedBaseline != nil
             let size = usesSourceOrigin ? Vec2.zero : parent.size.staticValue * 0.5
             let anchor = parent.transform.anchor
+            let moving = anchor.isAnimated || anchor.hasActiveExpression
+            if moving { layers[parentIndex].transform.sourceChildrenUseOrigin = true }
             func relativeToAnchor(_ source: Animated<Vec2>) -> Animated<Vec2> {
-                let origin = anchor.staticValue + size
+                let origin = moving ? size : anchor.staticValue + size
                 var position = source
                 position.staticValue = source.staticValue - origin
-                if anchor.isAnimated {
-                    position.keyframes.removeAll()
-                    for time in Set(source.keyframeTimes + anchor.keyframeTimes).sorted() {
-                        position.insertKeyframe(Keyframe(time: time, value: source.value(at: time) - (anchor.value(at: time) + size)))
-                    }
-                } else {
-                    for key in position.keyframes.indices { position.keyframes[key].value = position.keyframes[key].value - origin }
-                }
+                for key in position.keyframes.indices { position.keyframes[key].value = position.keyframes[key].value - origin }
                 return position
             }
             layers[index].transform.position = relativeToAnchor(layers[index].transform.position)

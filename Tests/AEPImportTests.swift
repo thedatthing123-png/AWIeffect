@@ -584,6 +584,41 @@ final class AEPImportTests: XCTestCase {
         XCTAssertTrue(sharpened.allSatisfy { $0.number("creativeSat", 0) == 99 && $0.number("temperature", 0) == 0 })
     }
 
+    func testSourceChildrenRespectAnimatedAnchorHoldBeforeAndAfterReload() throws {
+        var p = Project.new(name: "Moving pivot", width: 200, height: 200, fps: 24, duration: 2)
+        p.importedFormat = .afterEffects
+        var parent = p.makeLayer(name: "Pivot", content: .solid, size: Vec2(50, 50))
+        parent.transform.position = Animated(Vec2(100, 100))
+        parent.transform.scale = Animated(Vec2(200, 50))
+        parent.transform.sourceChildrenUseOrigin = true
+        var key = Keyframe(time: 0, value: Vec2(0, 0))
+        key.interpolation = .hold
+        parent.transform.anchor.keyframes = [key, Keyframe(time: 1, value: Vec2(20, 8))]
+        var subject = p.makeLayer(name: "Type", content: .solid, size: Vec2(12, 12))
+        subject.parentID = parent.id
+        subject.transform.position = Animated(Vec2(4, 8))
+        p.layers = [subject, parent]
+        var saved = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+        for spatial in [false, true] {
+            saved.layers[0].is3D = spatial
+            saved.layers[1].is3D = spatial
+            for (time, expected) in [(0.0, Vec2(108, 104)), (0.999, Vec2(108, 104)),
+                                     (1.0, Vec2(68, 100)), (0.5, Vec2(108, 104))] {
+                let resolved = Renderer.resolveParenting(saved, time: time)
+                let pos = resolved.layers[0].transform.position.value(at: time)
+                XCTAssertEqual(pos.x, expected.x, accuracy: 0.0001)
+                XCTAssertEqual(pos.y, expected.y, accuracy: 0.0001)
+                let basis = try XCTUnwrap(Renderer.parentAffine(parent.id, in: saved, time: time))
+                let hit = basis.m * SIMD3<Double>(4, 8, 1)
+                XCTAssertEqual(hit.x, expected.x, accuracy: 0.0001)
+                XCTAssertEqual(hit.y, expected.y, accuracy: 0.0001)
+            }
+        }
+        saved.layers[1].transform.sourceChildrenUseOrigin = nil
+        let legacy = Renderer.resolveParenting(saved, time: 1)
+        XCTAssertEqual(legacy.layers[0].transform.position.value(at: 1), Vec2(108, 104))
+    }
+
     func testIndexRangeFollowsLettersAfterRewriteAndSmoothnessIsEditable() throws {
         func scalar(_ name: String, _ value: Double) -> AEProp {
             var header = Data(count: 124)

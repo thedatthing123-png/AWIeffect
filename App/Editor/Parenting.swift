@@ -21,7 +21,7 @@ extension Renderer {
             guard visited.insert(current).inserted else { return nil }
             let own = layerMatrix(layer, time: time, renderScale: 1)
             let offsets = transformOffsets(layer, time: time)
-            let anchor = layer.transform.anchor.value(at: time)
+            let anchor = layer.transform.sourceChildrenUseOrigin == true ? Vec2.zero : layer.transform.anchor.value(at: time)
             let toAnchor = simd_double3x3(columns: (
                 SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(anchor.x, anchor.y, 1)
             ))
@@ -50,7 +50,7 @@ extension Renderer {
             guard !invalid.contains(id) else { continue }
             var parent = cursor.flatMap { frames[$0] } ?? (m: matrix_identity_double3x3,rot: 0.0,scale: Vec2(1,1),z: 0.0)
             for layer in path.reversed() {
-                let anchor = layer.transform.anchor.value(at: time)
+                let anchor = layer.transform.sourceChildrenUseOrigin == true ? Vec2.zero : layer.transform.anchor.value(at: time)
                 let toAnchor = simd_double3x3(columns: (SIMD3(1,0,0),SIMD3(0,1,0),SIMD3(anchor.x,anchor.y,1)))
                 let effects = transformOffsets(layer,time: time)
                 let raw = layer.transform.scale.value(at: time)

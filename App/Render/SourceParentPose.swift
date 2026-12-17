@@ -13,8 +13,8 @@ final class SourceParentPose: Equatable {
 }
 
 extension Renderer {
-    /// Import has already subtracted the parent's 2D anchor from each child's
-    /// position and aim. Z is still in source space, so subtract its anchor here.
+    /// Static XY pivots are folded into child keys during import. Animated
+    /// pivots and source Z stay independent until sampling the parent frame.
     /// Walk each chain once, including controllers from a containing group.
     static func sourceParentFrames(_ p: Project, time: Double) -> [UUID: simd_double4x4] {
         guard p.importedFormat == .afterEffects,
@@ -42,7 +42,8 @@ extension Renderer {
                     break
                 }
                 let anchorZ = node.transform.sourceDepth?.anchor.value(at: time) ?? 0
-                matrix = pose * CameraState.translation(SIMD3(0, 0, -anchorZ))
+                let anchor = node.transform.sourceChildrenUseOrigin == true ? node.transform.anchor.value(at: time) : Vec2.zero
+                matrix = pose * CameraState.translation(SIMD3(-anchor.x, -anchor.y, -anchorZ))
                 frames[id] = matrix
             }
         }
