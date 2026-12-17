@@ -270,6 +270,27 @@ final class ExportTests: XCTestCase {
         try assertAudibleTail(asset, track: track, duration: 0.5, checkCues: true)
     }
 
+    func testRepeatedSilentMoviesAreCompleteAndHaveIndependentLifetimes() async throws {
+        var (p, media) = try project(withAudio: false)
+        p.name = "Orbit"
+        let settings = ExportSettings(format: .mp4, start: 0.1, end: 0.4)
+        let first = try await export(p, media, settings)
+        defer { try? FileManager.default.removeItem(at: first) }
+        let original = try Data(contentsOf: first)
+        XCTAssertFalse(original.isEmpty)
+        for _ in 0..<3 {
+            let next = try await export(p, media, settings)
+            defer { try? FileManager.default.removeItem(at: next) }
+            XCTAssertNotEqual(first, next)
+            XCTAssertEqual(next.deletingLastPathComponent().standardizedFileURL.path,
+                           FileManager.default.temporaryDirectory.standardizedFileURL.path)
+            let asset = AVURLAsset(url: next)
+            let tracks = try await asset.loadTracks(withMediaType: .video)
+            XCTAssertEqual(tracks.count, 1)
+            XCTAssertEqual(try Data(contentsOf: first), original)
+        }
+    }
+
     func testMixedMovieCanRetryAfterCancellation() async throws {
         var (p, media) = try project(withAudio: true)
         p.name = "retry-" + UUID().uuidString

@@ -55,6 +55,12 @@ struct ModelPanel: View {
                         animRow("Pitch", o.pitch.value(at: t), -180...180, set: { v in cont { $0.pitch.set(v, at: t) } }, key: { edit("Pitch Key") { $0.pitch.toggleKeyframe(at: t) } })
                         animRow("Roll", o.roll.value(at: t), -180...180, set: { v in cont { $0.roll.set(v, at: t) } }, key: { edit("Roll Key") { $0.roll.toggleKeyframe(at: t) } })
                         slider("Auto Spin °/s", o.spin, -360...360) { v in cont { $0.spin = v } }
+                        Toggle("Keep Model Light with Scene Lights", isOn: Binding(
+                            get: { o.mixModelKey == true },
+                            set: { enabled in edit("Mix Model Light") { $0.mixModelKey = enabled ? true : nil } }
+                        ))
+                        .font(.subheadline)
+                        .accessibilityHint("Adds the local angle and intensity below to the light on just this object.")
                         animRow("Light Angle", o.lightAngle.value(at: t), -180...180, set: { v in cont { $0.lightAngle.set(v, at: t) } }, key: { edit("Light Key") { $0.lightAngle.toggleKeyframe(at: t) } })
                         animRow("Light", o.lightIntensity.value(at: t), 0...4000, set: { v in cont { $0.lightIntensity.set(v, at: t) } }, key: { edit("Light Key") { $0.lightIntensity.toggleKeyframe(at: t) } })
                     }

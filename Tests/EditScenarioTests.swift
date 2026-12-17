@@ -184,6 +184,9 @@ final class EditScenarioTests: XCTestCase {
         }
         p.layers[screen].content = .image(fileName: "revision.png", pixelWidth: 196, pixelHeight: 131)
         let replaced = try lab.pixels(p, 9)
+        var sceneOnly = p
+        sceneOnly.layers[dial].model3D?.mixModelKey = nil
+        XCTAssertTrue(try lab.pixels(sceneOnly, 9) != replaced, "The model key must remain visible in a lit scene")
         XCTAssertTrue(replaced != before)
         p.layers[dial].model3D?.metalness = 0.07
         p.layers[dial].model3D?.roughness = 0.88
@@ -207,6 +210,7 @@ final class EditScenarioTests: XCTestCase {
         p.layers[camera].transform.position = Fixtures.track(Vec2(257,160), Vec2(218,160), from: 0, to: 13)
         let updated = try lab.reopen(p, "fold-matte")
         XCTAssertEqual(updated.layers[dial].model3D?.roughness, 0.88)
+        XCTAssertEqual(updated.layers[dial].model3D?.mixModelKey, true)
         XCTAssertEqual(updated.layers[camera].camera?.focusDistance.keyframeTimes, [1,5])
         XCTAssertEqual(updated.layers[screen].transform, product.layers[screen].transform)
         try lab.still(updated, 9, "new-screen")

@@ -299,9 +299,17 @@ final class Exporter {
         let music = try Self.audioFeed(project: project, start: start, end: min(end, start + length),
                                        mediaURL: mediaURL, isCancelled: { self.cancelled })
         defer { music?.close() }
-        var published = false
-        defer { if !published { try? FileManager.default.removeItem(at: url) } }
-        let writer = try AVAssetWriter(outputURL: url, fileType: mov ? .mov : .mp4)
+        // An encoder owns only its private working file. Finish, check and
+        // publish on the same volume before exposing the movie to other tasks.
+        let files = FileManager.default
+        let staging = url.deletingLastPathComponent()
+            .appendingPathComponent(".awi-movie-" + UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: staging) }
+        let movie = staging.appendingPathComponent(mov ? "render.mov" : "render.mp4")
+        let writer: AVAssetWriter
+        do { writer = try AVAssetWriter(outputURL: movie, fileType: mov ? .mov : .mp4) }
+        catch { throw ExportError.writer("Could not open the movie encoder. \(error.localizedDescription)") }
         defer { if writer.status == .writing { writer.cancelWriting() } }
         var compression: [String: Any] = [
             // Bitrate scales with resolution and frame rate (the setting is for 1080p30), so fast edits never
@@ -444,7 +452,15 @@ final class Exporter {
         await writer.finishWriting()
         if cancelled || Task.isCancelled { throw ExportError.cancelled }
         guard writer.status == .completed else { throw ExportError.writer(writer.error?.localizedDescription ?? "finish") }
-        published = true
+        guard (try movie.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) > 0 else {
+            throw ExportError.writer("The encoder finished without producing a movie.")
+        }
+        do { try files.moveItem(at: movie, to: url) }
+        catch { throw ExportError.writer("Could not publish the movie. \(error.localizedDescription)") }
+        if cancelled || Task.isCancelled {
+            try? files.removeItem(at: url)
+            throw ExportError.cancelled
+        }
         progress(1)
         return url
     }

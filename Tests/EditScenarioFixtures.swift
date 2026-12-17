@@ -161,6 +161,8 @@ enum EditScenarioFixtures {
         material.extrusion = 22
         material.yaw = track(-54.0, 18, from: 1, to: 11)
         material.pitch = Animated(28)
+        material.mixModelKey = true
+        material.lightIntensity = Animated(920)
         material.lightAngle = track(-40.0, 55, from: 3, to: 12)
         dial.model3D = material
         p.layers = [cam, key, dial, screen, caseback, base]

@@ -28,6 +28,9 @@ struct Model3DOptions: Codable, Equatable {
     /// Light angle (degrees) and strength.
     var lightAngle = Animated(35.0)
     var lightIntensity = Animated(1200.0)
+    /// Preserve the model's own animated key when a scene light is present.
+    /// Unset projects continue to use the scene lighting by itself.
+    var mixModelKey: Bool? = nil
     /// Imported models: replace their own materials with the color / metal / roughness above.
     var overrideMaterial: Bool? = nil
     /// The surface glows in its own color (0-1), on top of lighting.
@@ -276,8 +279,11 @@ final class ModelRenderer {
         key2.light?.castsShadow = true
         let a = o.lightAngle.value(at: time) * .pi / 180
         key2.eulerAngles = SCNVector3(Float(-0.6), Float(a), 0)
-        // Scene lights replace the built-in key light.
-        if placement?.lights.isEmpty != false { scene.rootNode.addChildNode(key2) }
+        // A local key lets the editor roll a highlight over one object without
+        // relighting the entire composition or changing the global fill.
+        if placement?.lights.isEmpty != false || o.mixModelKey == true {
+            scene.rootNode.addChildNode(key2)
+        }
         let amb = SCNNode()
         amb.light = SCNLight()
         amb.light?.type = .ambient
