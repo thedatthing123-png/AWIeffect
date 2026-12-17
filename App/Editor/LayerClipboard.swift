@@ -105,9 +105,11 @@ enum LayerClipboardFiles {
                 }
                 for i in l.masks.indices {
                     let wasTextGuide = l.text?.pathMaskID == l.masks[i].id
+                    let wasOutlineGuide = l.outlineText?.pathMaskID == l.masks[i].id
                     let newMaskID = UUID()
                     l.masks[i].id = newMaskID
                     if wasTextGuide { l.text?.pathMaskID = newMaskID }
+                    if wasOutlineGuide { l.outlineText?.pathMaskID = newMaskID }
                 }
                 l.remapRigReferences(layerIDs, keepExternal: false)
                 return l
@@ -182,7 +184,7 @@ extension EditorState {
                         p.layers[i].content = source.content; p.layers[i].drawingID = source.drawingID
                         p.layers[i].model3D = source.model3D; p.layers[i].path = source.path
                         p.layers[i].shapeContents = source.shapeContents
-                        if source.content == .text { p.layers[i].text = source.text }
+                        Self.replaceTitlePayload(source, on: &p.layers[i])
                         p.precomps += imported.comps
                     }
                 } else {
@@ -203,6 +205,24 @@ extension EditorState {
             } catch { recoveryNotice = "Could not paste layer: " + error.localizedDescription }
         }
     }
+    static func replaceTitlePayload(_ source: Layer, on target: inout Layer) {
+        // A guide is layout data. Once the previous wording leaves the
+        // layer, its open curve must not become an accidental clipping mask.
+        if let old = target.textGuideMask { target.masks.removeAll { $0.id == old.id } }
+        target.text = source.text
+        target.outlineText = source.outlineText
+        if let guide = source.textGuideMask {
+            var copy = guide
+            copy.id = UUID()
+            target.masks.append(copy)
+            target.text?.pathMaskID = copy.id
+            target.outlineText?.pathMaskID = copy.id
+        } else {
+            target.text?.onPath = nil
+            target.outlineText?.onPath = nil
+        }
+    }
+
     static func applyStyle(_ source: Layer, to target: inout Layer, parts: Set<LayerStylePart>) {
         if parts.contains(.fill) {
             target.fill = source.fill; target.cornerRadius = source.cornerRadius
