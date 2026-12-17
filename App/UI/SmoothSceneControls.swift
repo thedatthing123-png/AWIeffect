@@ -8,16 +8,26 @@ struct SmoothSceneControls: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Toggle("Smooth Scene", isOn: Binding(get: { strength > 0 }, set: { on in
-                state.mutate("Smooth Scene") { project in
-                    guard let index = project.layers.firstIndex(where: { $0.id == layer.id }) else { return }
-                    project.layers[index].smoothSceneStrength = on ? 65 : nil
-                }
-            }))
+            HStack {
+                Text("Smooth Scene")
+                    .font(.system(size: 14, weight: .semibold))
+                    .accessibilityHidden(true)
+                Spacer()
+                Toggle("Smooth Scene", isOn: Binding(get: {
+                    guard let current = state.selectedLayer, current.id == layer.id else { return false }
+                    return (current.smoothSceneStrength ?? 0) > 0
+                }, set: { on in
+                    guard state.selectedLayer?.id == layer.id, (strength > 0) != on else { return }
+                    state.mutate("Smooth Scene") { project in
+                        guard let index = project.layers.firstIndex(where: { $0.id == layer.id }) else { return }
+                        project.layers[index].smoothSceneStrength = on ? 65 : nil
+                    }
+                }))
+                .labelsHidden()
+                .tint(Theme.accent)
+                .accessibilityIdentifier("smooth-scene-toggle")
+            }
             .frame(minHeight: 44)
-            .font(.system(size: 14, weight: .semibold))
-            .tint(Theme.accent)
-            .accessibilityIdentifier("smooth-scene-toggle")
 
             if strength > 0 {
                 HStack(spacing: 8) {

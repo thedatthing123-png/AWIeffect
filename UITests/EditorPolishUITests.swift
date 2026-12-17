@@ -222,9 +222,10 @@ final class EditorPolishUITests: XCTestCase {
             XCTAssertTrue(toggle.waitForExistence(timeout: 15))
             XCTAssertTrue(toggle.isHittable)
             XCTAssertEqual(toggle.value as? String, "0")
-            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-            XCTAssertEqual(toggle.value as? String, "1")
-            XCTAssertTrue(app.staticTexts["65%"].firstMatch.exists)
+            toggle.tap()
+            let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: toggle)
+            XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 4), .completed, "One tap must enable smoothing")
+            XCTAssertTrue(app.staticTexts["65%"].firstMatch.waitForExistence(timeout: 2))
             let name = camera ? "smooth-scene-camera" : "smooth-scene-adjustment"
             try XCUIScreen.main.screenshot().pngRepresentation.write(to: output.appendingPathComponent(name + ".png"))
             app.terminate()
