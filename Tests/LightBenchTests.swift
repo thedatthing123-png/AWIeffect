@@ -162,8 +162,8 @@ final class LightBenchTests: XCTestCase {
         e.params["softness"] = .number(Animated(16))
         e.params["lean"] = .number(Animated(0))
         let soft = try apply(e, src)
-        XCTAssertGreaterThan(read(soft, 43, 60).w, 0.05)
-        XCTAssertLessThan(read(soft, 43, 44).w, 0.01)
+        XCTAssertGreaterThan(read(soft, 42, 60).w, 0.20)
+        XCTAssertLessThan(read(soft, 42, 44).w, 0.01)
     }
 
     func testSurroundRejectsColorsBehindOpaqueArtwork() throws {
