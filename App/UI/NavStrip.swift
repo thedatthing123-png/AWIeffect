@@ -20,44 +20,45 @@ struct NavStrip: View {
     }
 
     var body: some View {
+        let tools = items
         HStack(spacing: 4) {
             ScrollViewReader { scroll in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 2) {
-                    ForEach(items) { item in
-                        let active = item.panel != nil && item.panel == state.panel
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            if let panel = item.panel { state.panel = active ? .none : panel }
-                            item.action?()
-                        } label: {
-                            VStack(spacing: 4) {
-                                Image(systemName: item.icon).font(.system(size: 16, weight: .medium))
-                                Text(item.id).font(.system(size: 10, weight: .semibold)).lineLimit(1)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 2) {
+                        ForEach(tools) { item in
+                            let active = item.panel != nil && item.panel == state.panel
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                if let panel = item.panel { state.panel = active ? .none : panel }
+                                item.action?()
+                            } label: {
+                                VStack(spacing: 4) {
+                                    Image(systemName: item.icon).font(.system(size: 16, weight: .medium))
+                                    Text(item.id).font(.system(size: 10, weight: .semibold)).lineLimit(1)
+                                }
+                                .foregroundStyle(active ? Theme.accentGlow : Theme.text)
+                                .padding(.horizontal, 6)
+                                .frame(minWidth: 53, minHeight: 44)
+                                .background {
+                                    if active { RoundedRectangle(cornerRadius: 8).fill(Theme.action).opacity(0.5) }
+                                }
+                                .contentShape(Rectangle())
                             }
-                            .foregroundStyle(active ? Theme.accentGlow : Theme.text)
-                            .padding(.horizontal, 6)
-                            .frame(minWidth: 53, minHeight: 44)
-                            .background {
-                                if active { RoundedRectangle(cornerRadius: 8).fill(Theme.action).opacity(0.5) }
-                            }
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(item.id)
+                            .accessibilityAddTraits(active ? .isSelected : [])
+                            .id(item.id)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(item.id)
-                        .accessibilityAddTraits(active ? .isSelected : [])
-                        .id(item.id)
                     }
                 }
+                .accessibilityIdentifier("editor-tool-strip")
+                // Reveal only the clipped portion. Fully visible shortcuts stay
+                // under the finger, including after a change from another studio.
+                .onChange(of: tools.first(where: { $0.panel == state.panel })?.id, initial: true) { _, id in
+                    if let id { scroll.scrollTo(id) }
+                }
             }
-            .accessibilityIdentifier("editor-tool-strip")
-            // Reveal only the clipped portion. Fully visible shortcuts stay
-            // under the finger, including after a change from another studio.
-            .onChange(of: items.first(where: { $0.panel == state.panel })?.id, initial: true) { _, id in
-                if let id { scroll.scrollTo(id) }
-            }
-            }
-            if items.count > 1 {
+            if tools.count > 1 {
                 Button {
                     toolSearch = ""
                     showTools = true
