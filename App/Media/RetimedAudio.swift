@@ -17,7 +17,28 @@ enum RetimedAudio {
     }()
     private static let rate = 48_000.0
 
-    static func source(for layer: Layer, source: URL, backwards: Bool = false, isCancelled: () -> Bool = { false }) throws -> Source {
+    /// Round shared endpoints once, including the root-time offset. Adjacent
+    /// curved legs then cover disjoint sample ranges with no extra frame.
+    struct Warp: Encodable {
+        let clock: NestedAudio.Clock
+        let first, end: Double
+
+        init?(_ placement: NestedAudio.Placement) {
+            clock = placement.clock
+            first = (placement.range.lowerBound * RetimedAudio.rate).rounded()
+            end = (placement.range.upperBound * RetimedAudio.rate).rounded()
+            guard clock.curved, first.isFinite, end.isFinite, end > first else { return nil }
+        }
+
+        func local(_ sample: Int64, in layer: Layer) -> Double {
+            let t = clock.local((first + Double(sample)) / RetimedAudio.rate)
+            // A decreasing leg can start exactly at the excluded out point.
+            return max(layer.inPoint, min(layer.outPoint - 1 / RetimedAudio.rate, t))
+        }
+    }
+
+    static func source(for layer: Layer, source: URL, backwards: Bool = false, warp: Warp? = nil,
+                       isCancelled: () -> Bool = { false }) throws -> Source {
         lock.lock(); defer { lock.unlock() }
         if isCancelled() || Task.isCancelled { throw ExportError.cancelled }
         let attributes = try FileManager.default.attributesOfItem(atPath: source.path)
@@ -25,23 +46,24 @@ enum RetimedAudio {
         encoder.outputFormatting = .sortedKeys
         var key = try encoder.encode(layer)
         key.append(backwards ? UInt8(1) : UInt8(0))
+        if let warp { key.append(try encoder.encode(warp)) }
         key.append(Data("\(source.path)|\(attributes[.size] ?? 0)|\(attributes[.modificationDate] ?? "")".utf8))
         if let source = cache.object(forKey: key as NSData), FileManager.default.fileExists(atPath: source.asset.url.path) { return source }
         let decoded = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
         defer { try? FileManager.default.removeItem(at: decoded) }
-        let origin = try decode(source, layer: layer, to: decoded, isCancelled: isCancelled)
+        let origin = try decode(source, layer: layer, warp: warp, to: decoded, isCancelled: isCancelled)
         let input = try AVAudioFile(forReading: decoded, commonFormat: .pcmFormatFloat32, interleaved: false)
         let format = input.processingFormat
         let outputURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "-retimed.caf")
         var success = false
         defer { if !success { try? FileManager.default.removeItem(at: outputURL) } }
-        let duration = layer.outPoint - layer.inPoint
-        guard duration.isFinite, duration > 0, duration * rate < Double(Int64.max) else {
+        let frames = warp.map { $0.end - $0.first } ?? ((layer.outPoint - layer.inPoint) * rate).rounded()
+        guard frames.isFinite, frames > 0, frames < Double(Int64.max) else {
             throw ExportError.writer("Invalid audio layer duration.")
         }
         do {
             let output = try AVAudioFile(forWriting: outputURL, settings: format.settings)
-            let count = Int64((duration * rate).rounded())
+            let count = Int64(frames)
             let pageSize: Int64 = 4096
             var pages: [Int64: AVAudioPCMBuffer] = [:]
             func sample(_ frame: Int64, _ channel: Int) throws -> Float {
@@ -72,7 +94,8 @@ enum RetimedAudio {
                     let sampleIndex = offset + Int64(i)
                     // Reverse the same half-open sample interval as forward playback.
                     // Reading the out point itself would add one silent sample.
-                    let t = layer.inPoint + Double(backwards ? count - 1 - sampleIndex : sampleIndex) / rate
+                    let t = warp?.local(sampleIndex, in: layer)
+                        ?? (layer.inPoint + Double(backwards ? count - 1 - sampleIndex : sampleIndex) / rate)
                     let seconds = layer.sourceTime(at: t)
                     let next = layer.sourceTime(at: t + 1 / rate)
                     let position = (seconds - origin) * rate
@@ -91,6 +114,7 @@ enum RetimedAudio {
                 offset += Int64(n)
             }
         }
+        if isCancelled() || Task.isCancelled { throw ExportError.cancelled }
         success = true
         let source = Source(url: outputURL)
         let bytes = (try FileManager.default.attributesOfItem(atPath: outputURL.path)[.size] as? NSNumber)?.intValue ?? 0
@@ -98,7 +122,7 @@ enum RetimedAudio {
         return source
     }
 
-    private static func decode(_ url: URL, layer: Layer, to output: URL, isCancelled: () -> Bool) throws -> Double {
+    private static func decode(_ url: URL, layer: Layer, warp: Warp?, to output: URL, isCancelled: () -> Bool) throws -> Double {
         let asset = AVURLAsset(url: url)
         guard let track = asset.tracks(withMediaType: .audio).first else { throw ExportError.writer("Audio source has no sound track.") }
         let reader = try AVAssetReader(asset: asset)
@@ -112,7 +136,8 @@ enum RetimedAudio {
         // Arbitrary remaps retain the full source because easing may overshoot their keyed values.
         if layer.timeFX?.freezeAt != nil { return 0 }
         if layer.timeRemap == nil {
-            let a = layer.sourceTime(at: layer.inPoint), b = layer.sourceTime(at: layer.outPoint)
+            let a = layer.sourceTime(at: warp?.local(0, in: layer) ?? layer.inPoint)
+            let b = layer.sourceTime(at: warp.map { $0.clock.local($0.end / rate) } ?? layer.outPoint)
             let start = max(0, min(a, b) - 2 / rate)
             let end = min(asset.duration.seconds, max(a, b) + 2 / rate)
             guard start.isFinite, end.isFinite, end > start else { return 0 }

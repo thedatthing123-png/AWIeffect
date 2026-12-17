@@ -296,18 +296,24 @@ final class AudioPreview {
             if isCancelled() || Task.isCancelled { throw ExportError.cancelled }
             // Tape-style speed (Keep Pitch off) resamples like a remap, so the pitch follows the speed.
             let tapeSpeed = l.audioFX?.keepPitch == false && abs(l.speed - 1) > 1e-3
-            let backwards = placement.clock.rate < 0
+            let warp = RetimedAudio.Warp(placement)
+            if placement.clock.curved && warp == nil { continue }
+            let backwards = warp == nil && placement.clock.rate < 0
             let retimed = backwards || l.timeRemap != nil || l.speed < 0 || l.timeFX?.freezeAt != nil || tapeSpeed
+            let sourceEffects = SourceSoundPlan.active(l)
+            let fx = l.audioFX ?? LayerAudioFX()
+            let processing = fx.needsProcessing || !sourceEffects.isEmpty
+            // With no source processors a curved parent and its leaf can be
+            // sampled in one pass. Otherwise effects keep their own layer clock.
+            let bakeLeaf = retimed && (warp == nil || processing)
             var asset: AVURLAsset
-            if retimed {
+            if bakeLeaf {
                 let source = try RetimedAudio.source(for: l, source: mediaURL(file), backwards: backwards, isCancelled: isCancelled)
                 retainedSources.append(source)
                 asset = source.asset
             } else { asset = AVURLAsset(url: mediaURL(file)) }
             // EQ / compressor / pitch: same timing, processed sound.
-            let sourceEffects = SourceSoundPlan.active(l)
-            let fx = l.audioFX ?? LayerAudioFX()
-            if fx.needsProcessing || !sourceEffects.isEmpty {
+            if processing {
                 let begin = backwards ? l.outPoint - 1.0 / 48000 : max(0, l.inPoint)
                 let first = backwards ? 0 : (retimed ? begin - l.inPoint : l.sourceTime(at: begin))
                 let rate = backwards ? -1 : (retimed ? 1 : l.speed)
@@ -318,12 +324,25 @@ final class AudioPreview {
                 retainedSources.append(processed)
                 asset = processed.asset
             }
+            if let warp {
+                var input = l
+                if bakeLeaf {
+                    // The source file already contains the leaf's own time map.
+                    input.timeRemap = nil
+                    input.speed = 1
+                    input.sourceStart = 0
+                    input.timeFX = nil
+                }
+                let rendered = try RetimedAudio.source(for: input, source: asset.url, warp: warp, isCancelled: isCancelled)
+                retainedSources.append(rendered)
+                asset = rendered.asset
+            }
             guard let src = asset.tracks(withMediaType: .audio).first else {
                 throw ExportError.writer("Cannot load audio for \(l.name).")
             }
             let first = src.timeRange.start.seconds, end = src.timeRange.end.seconds
             guard first.isFinite, end.isFinite, end > first,
-                  let slice = placement.slice(retimed: retimed, available: first..<end) else { continue }
+                  let slice = placement.slice(retimed: retimed || warp != nil, available: first..<end) else { continue }
             let srcStart = CMTime(seconds: slice.source, preferredTimescale: 48000)
             let srcDur = CMTime(seconds: slice.length, preferredTimescale: 48000)
             let at = CMTime(seconds: slice.start, preferredTimescale: 48000)

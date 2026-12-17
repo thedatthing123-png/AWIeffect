@@ -3,17 +3,111 @@ import AVFoundation
 /// One placement per audible occurrence. The library and the layer's own
 /// remap, filters and volume keys stay in their original composition clocks.
 enum NestedAudio {
-    struct Clock: Equatable {
+    struct Clock: Equatable, Encodable {
+        /// A single monotonic portion of a keyed curve. Fold adjacent constant
+        /// speeds into the affine transform immediately preceding the next curve.
+        struct Leg: Equatable, Encodable {
+            let offset, rate: Double
+            let map: Animated<Double>
+            let start, end, from, to: Double
+
+            func inverse(_ value: Double) -> Double {
+                let up = to > from
+                if up ? value <= from : value >= from { return start }
+                if up ? value >= to : value <= to { return end }
+                var lo = start, hi = end
+                for _ in 0..<48 {
+                    let mid = lo + (hi - lo) / 2
+                    if (map.value(at: mid) < value) == up { lo = mid } else { hi = mid }
+                }
+                return lo + (hi - lo) / 2
+            }
+        }
+
         var offset = 0.0
         var rate = 1.0
-        func local(_ root: Double) -> Double { offset + rate * root }
-        func root(_ local: Double) -> Double { (local - offset) / rate }
+        var legs: [Leg] = []
+        var curved: Bool { !legs.isEmpty }
+        var backwards: Bool {
+            legs.reduce(rate < 0) { reversed, leg in
+                reversed != ((leg.rate < 0) != (leg.to < leg.from))
+            }
+        }
+        func local(_ root: Double) -> Double {
+            var t = root
+            for leg in legs {
+                t = leg.map.value(at: min(leg.end, max(leg.start, leg.offset + leg.rate * t)))
+            }
+            return offset + rate * t
+        }
+        func root(_ local: Double) -> Double {
+            var t = (local - offset) / rate
+            for leg in legs.reversed() { t = (leg.inverse(t) - leg.offset) / leg.rate }
+            return t
+        }
 
         func clip(_ window: Range<Double>, from start: Double, to end: Double) -> Range<Double>? {
             guard start.isFinite, end.isFinite, rate.isFinite, rate != 0, offset.isFinite, end > start else { return nil }
-            let a = max(window.lowerBound, root(rate > 0 ? start : end))
-            let b = min(window.upperBound, root(rate > 0 ? end : start))
+            let reverse = backwards
+            if curved {
+                // Disjoint cues never need a numerical inverse.
+                let first = local(window.lowerBound), last = local(window.upperBound)
+                guard min(first, last) < end, max(first, last) > start else { return nil }
+            }
+            let a = max(window.lowerBound, root(reverse ? end : start))
+            let b = min(window.upperBound, root(reverse ? start : end))
             return b > a ? a..<b : nil
+        }
+
+        /// Split cubic overshoots at the exact roots of dy/du. An excursion
+        /// returning to its starting value can have two audible directions.
+        func eased(_ a: Keyframe<Double>, _ b: Keyframe<Double>) -> [Clock] {
+            guard a.time.isFinite, b.time.isFinite, b.time > a.time, a.value.isFinite, b.value.isFinite else { return [] }
+            var times = [a.time, b.time]
+            if let curve = a.curve {
+                // Steps freeze between jumps. Oscillatory math curves need their
+                // own turning-point analysis before they can be inverted safely.
+                switch curve.kind {
+                case .steps, .bounceIn, .bounceOut, .backIn, .backOut, .backInOut,
+                     .elasticIn, .elasticOut, .spring, .overshoot, .cycleRepeat, .cyclePingPong: return []
+                case .swing where curve.a > 1 / (2 * Double.pi): return []
+                default: break
+                }
+            } else {
+                let x1 = a.easeOut.x, x2 = b.easeIn.x
+                guard (0...1).contains(x1), (0...1).contains(x2) else { return [] }
+                let delta = b.value - a.value
+                var c1 = delta * a.easeOut.y, c2 = delta * b.easeIn.y
+                if delta == 0, let controls = a.returnControls, controls.count == 2,
+                   a.easeOut.y == 0, b.easeIn.y == 1 {
+                    c1 = controls[0]
+                    c2 = controls[1]
+                }
+                let q = 3 * c1 - 3 * c2 + delta, s = 2 * (c2 - 2 * c1)
+                var roots: [Double] = []
+                if q == 0 {
+                    if s != 0 { roots = [-c1 / s] }
+                } else {
+                    let discriminant = s * s - 4 * q * c1
+                    if discriminant > 0 {
+                        let d = discriminant.squareRoot()
+                        let half = -0.5 * (s + (s < 0 ? -d : d))
+                        roots = [half / q, c1 / half]
+                    }
+                }
+                for u in roots where u > 0 && u < 1 {
+                    times.append(a.time + (b.time - a.time) * BezierTiming.bezier(u, 0, x1, x2, 1))
+                }
+            }
+            times.sort()
+            var map = Animated(a.value)
+            map.keyframes = [a, b]
+            return zip(times, times.dropFirst()).compactMap { lo, hi in
+                let from = map.value(at: lo), to = map.value(at: hi)
+                guard from.isFinite, to.isFinite, to != from else { return nil }
+                let leg = Leg(offset: offset, rate: rate, map: map, start: lo, end: hi, from: from, to: to)
+                return Clock(legs: legs + [leg])
+            }
         }
     }
 
@@ -66,6 +160,11 @@ enum NestedAudio {
         /// The asset may have a delayed audio track. Intersect in source
         /// time, moving the cue by the corresponding amount of project time.
         func slice(retimed: Bool, available: Range<Double>) -> (start: Double, source: Double, length: Double, speed: Double)? {
+            if clock.curved {
+                // The scratch PCM already occupies exactly the visible root-time interval.
+                guard retimed, available.upperBound > available.lowerBound else { return nil }
+                return (range.lowerBound, available.lowerBound, available.upperBound - available.lowerBound, 1)
+            }
             let l = layer
             let local = clock.local(range.lowerBound)
             guard retimed || clock.rate > 0 else { return nil }
@@ -91,7 +190,10 @@ enum NestedAudio {
                     let t = g.clock.root(local)
                     if t > start && t < stop { boundaries.insert(t) }
                 }
-                for key in g.volume.keyframes { include(key.time) }
+                for (i, key) in g.volume.keyframes.enumerated() {
+                    if i % 256 == 0 && (isCancelled() || Task.isCancelled) { throw ExportError.cancelled }
+                    include(key.time)
+                }
                 include(g.start + g.fadeIn)
                 include(g.end - g.fadeOut)
             }
@@ -181,6 +283,9 @@ enum NestedAudio {
                 guard layer.isVisible,
                       let range = scene.clock.clip(scene.range, from: layer.inPoint, to: layer.outPoint) else { continue }
                 if layer.hasAudio {
+                    if scene.clock.curved && (range.upperBound * 48000).rounded() <= (range.lowerBound * 48000).rounded() {
+                        continue
+                    }
                     guard clips.count < 4096 else { throw limit }
                     clips.append(Placement(layers: scene.project.layers, index: i, scope: scene.scope, range: range,
                                            clock: scene.clock, gains: scene.gains + [Gain(layer, scene.clock)]))
@@ -189,27 +294,34 @@ enum NestedAudio {
                 }
                 guard case .precomp(let id) = layer.content, audible.contains(id), let child = library[id],
                       !scene.path.contains(id), layer.timeFX?.freezeAt == nil else { continue }
-                func descend(_ span: Range<Double>, origin: Double, source: Double, rate: Double) throws {
-                    let clock = Clock(offset: source + (scene.clock.offset - origin) * rate,
-                                      rate: scene.clock.rate * rate)
+                func appendChild(_ clock: Clock, _ span: Range<Double>) throws {
                     guard let window = clock.clip(span, from: 0, to: child.duration) else { return }
                     scope += 1
                     guard scope <= 8192, scene.path.count <= 12 else { throw limit }
                     stack.append(Scene(project: child, path: scene.path + [id], scope: scope,
                                        range: window, clock: clock, gains: scene.gains + [Gain(layer, scene.clock)]))
                 }
+                func descend(_ span: Range<Double>, origin: Double, source: Double, rate: Double) throws {
+                    var clock = scene.clock
+                    clock.offset = source + (clock.offset - origin) * rate
+                    clock.rate *= rate
+                    try appendChild(clock, span)
+                }
                 if let remap = layer.timeRemap {
-                    // Each linear run owns its source interval. Descending runs
-                    // read the leaf backwards. Holds are silent. Eased parent
-                    // intervals still require a nonlinear, composed time map.
+                    // Holds are silent. A curved run is rendered in root time,
+                    // without splitting its PCM into short AVComposition tracks.
                     guard !remap.hasActiveExpression, remap.sceneSmoothing == 0 else { continue }
                     for (a, b) in zip(remap.keyframes, remap.keyframes.dropFirst()) {
                         visits += 1
                         guard visits <= 250_000 else { throw limit }
                         if visits % 256 == 0 && (isCancelled() || Task.isCancelled) { throw ExportError.cancelled }
-                        guard a.interpolation == .linear, b.value != a.value,
+                        guard a.interpolation != .hold,
                               let span = scene.clock.clip(range, from: a.time, to: b.time) else { continue }
-                        try descend(span, origin: a.time, source: a.value, rate: (b.value - a.value) / (b.time - a.time))
+                        if a.interpolation == .bezier {
+                            for clock in scene.clock.eased(a, b) { try appendChild(clock, span) }
+                        } else if b.value != a.value {
+                            try descend(span, origin: a.time, source: a.value, rate: (b.value - a.value) / (b.time - a.time))
+                        }
                     }
                 } else {
                     try descend(range, origin: layer.inPoint, source: layer.sourceStart, rate: layer.speed)

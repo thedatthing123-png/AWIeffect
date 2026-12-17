@@ -204,6 +204,111 @@ final class NestedAudioTests: XCTestCase {
         XCTAssertEqual(twice.clock.local(0), 0.5)
     }
 
+    func testEasedParentPlacesTrimmedCueAndRendersItsActualPCM() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try wave(at: url)
+        var root = scene("Master", duration: 2), child = scene("Child", duration: 2)
+        var music = audio(&child)
+        music.inPoint = 0.5
+        music.outPoint = 1.125
+        music.volume.insertKeyframe(Keyframe(time: 0.5, value: 0))
+        music.volume.insertKeyframe(Keyframe(time: 1.125, value: 100))
+        child.layers = [music]
+        var parent = instance(&root, child)
+        var map = Animated(0.0)
+        map.keyframes = [Keyframe(time: 0, value: 0, interpolation: .bezier, curve: EaseCurve(.quadIn)),
+                         Keyframe(time: 2, value: 2)]
+        parent.timeRemap = map
+        root.layers = [parent]
+        root.precomps = [child]
+        let clips = try NestedAudio.placements(root)
+        XCTAssertEqual(clips.count, 1)
+        let clip = try XCTUnwrap(clips.first)
+        XCTAssertTrue(clip.clock.curved)
+        XCTAssertEqual(clip.range.lowerBound, 1, accuracy: 1e-9)
+        XCTAssertEqual(clip.range.upperBound, 1.5, accuracy: 1e-9)
+        XCTAssertEqual(clip.gain(at: 1.25), 0.45, accuracy: 1e-5)
+        let timeline = try XCTUnwrap(AudioPreview.buildComposition(root, mediaURL: { _ in url }))
+        let track = try XCTUnwrap(timeline.composition.tracks(withMediaType: .audio).first)
+        let mapping = try XCTUnwrap(track.segments.first { !$0.isEmpty }?.timeMapping)
+        XCTAssertEqual(mapping.target.start.seconds, 1, accuracy: 1.0 / 48000)
+        XCTAssertEqual(mapping.target.duration.seconds, 0.5, accuracy: 1.0 / 48000)
+        let pcm = try XCTUnwrap(timeline.sources.last)
+        let file = try AVAudioFile(forReading: pcm.asset.url, commonFormat: .pcmFormatFloat32, interleaved: false)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 24000))
+        try file.read(into: buffer)
+        guard buffer.frameLength == 24000 else { return XCTFail("Missing samples from eased cue") }
+        let samples = try XCTUnwrap(buffer.floatChannelData)[0]
+        for i in stride(from: 100, to: 23900, by: 331) {
+            let rootTime = 1 + Double(i) / 48000
+            let source = rootTime * rootTime / 2 - 0.5
+            XCTAssertEqual(samples[i], Float(0.4 * sin(source * 440 * 2 * .pi)), accuracy: 0.002)
+        }
+        XCTAssertThrowsError(try RetimedAudio.source(for: music, source: url, warp: RetimedAudio.Warp(clip),
+                                                    isCancelled: { true }))
+    }
+
+    func testTwoEasedParentsComposeInReverseAndInvalidateEqualDurationCache() throws {
+        var root = scene("Root", duration: 2), child = scene("Nested", duration: 2)
+        var source = scene("Source", duration: 2)
+        let sound = audio(&source)
+        source.layers = [sound]
+        var inner = instance(&child, source)
+        var reverse = Animated(2.0)
+        reverse.keyframes = [Keyframe(time: 0, value: 2, interpolation: .bezier), Keyframe(time: 2, value: 0)]
+        inner.timeRemap = reverse
+        child.layers = [inner]
+        var outer = instance(&root, child)
+        var map = Animated(0.0)
+        map.keyframes = [Keyframe(time: 0, value: 0, interpolation: .bezier, curve: EaseCurve(.quadIn)),
+                         Keyframe(time: 2, value: 2)]
+        outer.timeRemap = map
+        root.layers = [outer]
+        root.precomps = [source, child]
+        let clip = try XCTUnwrap(NestedAudio.placements(root).first)
+        XCTAssertTrue(clip.clock.backwards)
+        XCTAssertEqual(clip.range, 0..<2)
+        let warp = try XCTUnwrap(RetimedAudio.Warp(clip))
+        for i in stride(from: 4800, to: 94000, by: 97) {
+            let t = Double(i) / 48000
+            let u = t * t / 4
+            let expected = 2 * (1 - u * u * (3 - 2 * u))
+            XCTAssertEqual(warp.local(Int64(i), in: sound), expected, accuracy: 1e-8)
+            XCTAssertEqual(clip.clock.root(expected), t, accuracy: 1e-8)
+        }
+        let url = URL(fileURLWithPath: "/media/music.wav")
+        let key = AudioPreviewKey(root) { _ in url }
+        root.layers[0].timeRemap?.keyframes[0].curve = EaseCurve(.quadOut)
+        XCTAssertEqual(try NestedAudio.placements(root).first?.range, clip.range)
+        XCTAssertNotEqual(AudioPreviewKey(root) { _ in url }, key)
+    }
+
+    func testCubicReturnKeepsBothDirectionsAndSharedSampleBoundary() throws {
+        var root = scene("Assembly", duration: 2), child = scene("Cue", duration: 2)
+        let music = audio(&child)
+        child.layers = [music]
+        var parent = instance(&root, child)
+        var map = Animated(0.0)
+        map.keyframes = [Keyframe(time: 0, value: 0, interpolation: .bezier, returnControls: [2, 2]),
+                         Keyframe(time: 1.99993, value: 0)]
+        parent.timeRemap = map
+        root.layers = [parent]
+        root.precomps = [child]
+        let clips = try NestedAudio.placements(root).sorted { $0.range.lowerBound < $1.range.lowerBound }
+        guard clips.count == 2 else { return XCTFail("The return path needs two monotonic runs") }
+        XCTAssertFalse(clips[0].clock.backwards)
+        XCTAssertTrue(clips[1].clock.backwards)
+        let first = try XCTUnwrap(RetimedAudio.Warp(clips[0]))
+        let last = try XCTUnwrap(RetimedAudio.Warp(clips[1]))
+        XCTAssertEqual(first.end, last.first)
+        XCTAssertEqual(last.end, (1.99993 * 48000).rounded())
+        XCTAssertEqual(clips[0].clock.local(clips[0].range.upperBound), 1.5, accuracy: 1e-8)
+        XCTAssertEqual(clips[1].clock.local(clips[1].range.lowerBound), 1.5, accuracy: 1e-8)
+        root.layers[0].timeRemap?.keyframes[0].curve = EaseCurve(.steps)
+        XCTAssertFalse(NestedAudio.hasAudio(root))
+    }
+
     func testAdvancingLinearRemapOmitsHoldsAndPreservesTheFirstAudibleSample() throws {
         var root = scene("Master"), child = scene("Child")
         var music = audio(&child)
