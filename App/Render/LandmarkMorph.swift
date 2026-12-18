@@ -55,6 +55,9 @@ enum LandmarkMorph {
 
     private static func parameters() -> [ParamDef] {
         var p: [ParamDef] = [
+            .choice("surfaceMode", "Surface", ["Image", "Contour"], 0),
+            .number("body", "Contour Body", 6, -20, 40, unit: "px"),
+            .number("feather", "Edge Softness", 0, 0, 24, unit: "px"),
             .number("progress", "Progress", 50, 0, 100, unit: "%"),
             .choice("pairs", "Landmarks", (1...initial.count).map { String($0) }, 2),
             .number("bend", "Arc", 0, -100, 100, unit: "%"),
@@ -75,8 +78,8 @@ enum LandmarkMorph {
     }
 
     static let definition = EffectDefinition(
-        id: id, name: "Landmark Morph", category: .transition, aeMatchNames: [],
-        summary: "Pair features on two layers. Warp both toward the same moving landmarks and blend their surfaces.",
+        id: id, name: "Morph Studio", category: .transition, aeMatchNames: [],
+        summary: "Match landmarks between text, artwork, shapes or images. Reshape outlines or warp photographic detail.",
         params: parameters(), stage: .pixels { ctx in
             let t = ctx.num("progress") * 0.01
             guard t > 0, let ref = ctx.reference, ref.width == ctx.width, ref.height == ctx.height else { return ctx.input }
@@ -119,7 +122,28 @@ enum LandmarkMorph {
             p.i.x = UInt32(n)
             p.i.y = ctx.effect.choice("extend") == 1 ? 1 : 0
             let out = ctx.temp()
-            ctx.gpu.run("fxLandmarkMorph", ctx.cb, textures: [ctx.input, out, ref], params: p, extra: pins, grid: out)
+            // Two packed nearest-edge fields share one bounded ping-pong pair.
+            var field = ctx.input
+            if ctx.effect.choice("surfaceMode") == 1 {
+                let ratio = min(1.0, 1536.0 / Double(max(ctx.width, ctx.height)))
+                let w = max(1, Int(ceil(Double(ctx.width) * ratio)))
+                let h = max(1, Int(ceil(Double(ctx.height) * ratio)))
+                var seeds = ctx.pool.acquire(width: w, height: h)
+                var next = ctx.pool.acquire(width: w, height: h)
+                p.d = SIMD4(Float(ctx.num("body") * ctx.unit), Float(ctx.num("feather") * ctx.unit),
+                            Float(ctx.width) / Float(w), Float(ctx.height) / Float(h))
+                ctx.gpu.run("fxMorphSeeds", ctx.cb, textures: [ctx.input, seeds, ref], params: p, grid: seeds)
+                var step = 1
+                while step * 2 < max(w, h) { step *= 2 }
+                while step > 0 {
+                    p.i.w = UInt32(step)
+                    ctx.gpu.run("fxMorphJump", ctx.cb, textures: [seeds, next], params: p, grid: next)
+                    swap(&seeds, &next)
+                    step /= 2
+                }
+                field = seeds
+            }
+            ctx.gpu.run("fxLandmarkMorph", ctx.cb, textures: [ctx.input, out, ref, field], params: p, extra: pins, grid: out)
             return out
         })
 }

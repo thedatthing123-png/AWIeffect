@@ -71,42 +71,100 @@ extension EditorState {
 
 /// Only the active landmark's coordinates occupy the inspector. The sheet renders
 /// two endpoint stills once and moves handles locally while the user edits.
+private struct MorphSurfacePicker: View {
+    @ObservedObject var state: EditorState
+    let effect: EffectInstance
+
+    var body: some View {
+        Picker("Morph surface", selection: Binding<Int>(
+            get: { effect.choice("surfaceMode") },
+            set: { value in
+                state.beginEdit("Change Morph Surface")
+                state.setEffectParam(effect.id, "surfaceMode") { param, _ in param = .choice(value) }
+                state.endEdit()
+            })) {
+            Label("Image", systemImage: "photo").tag(0)
+            Label("Contour", systemImage: "scribble.variable").tag(1)
+        }.pickerStyle(.segmented)
+    }
+}
+
 struct MorphLandmarks: View {
     @ObservedObject var state: EditorState
     let effect: EffectInstance
     @State private var selected = 0
     @State private var showing = false
 
+    @State private var tab = 0
     private var count: Int { LandmarkMorph.count(effect) }
+
+    private func controls(_ keys: [String]) -> some View {
+        ForEach(keys, id: \.self) { key in
+            if let def = LandmarkMorph.definition.params.first(where: { $0.id == key }) {
+                ParamRow(state: state, effect: effect, def: def)
+            }
+        }
+    }
     var body: some View {
         let available = state.selectedLayer.flatMap {
             LandmarkMorph.destination(effect, source: $0, project: state.project, time: state.currentTime)
         }
         VStack(alignment: .leading, spacing: 8) {
+            MorphSurfacePicker(state: state, effect: effect)
+            Text(effect.choice("surfaceMode") == 1
+                 ? "Reshape text, shapes and cutouts. Remove the background first if the image fills its entire frame."
+                 : "Match details across photos or artwork. Use Contour to change the silhouette.")
+                .font(.caption).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true)
             if let target = available {
                 Button {
                     if state.isPlaying { state.pause() }
                     showing = true
                 } label: {
-                    Label("Match Landmarks", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                    HStack {
+                        Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
+                        Text("Match & Preview")
+                        Spacer()
+                        Text(target.name).lineLimit(1).font(.caption)
+                        Image(systemName: "chevron.right")
+                    }.frame(minHeight: 44)
+                }.buttonStyle(PrimaryButtonStyle())
+                if target.isVisible {
+                    Button("Hide duplicate destination") {
+                        state.coalescedProjectEdit("Hide Morph Destination") { project in
+                            if let i = project.layers.firstIndex(where: { $0.id == target.id }) {
+                                project.layers[i].isVisible = false
+                            }
+                        }
+                    }.font(.caption.bold()).frame(minHeight: 40)
                 }
-                .buttonStyle(PrimaryButtonStyle())
-                Text(target.isVisible ? "Hide the destination layer to keep it from showing twice. The morph can still read it." :
-                        "Key Progress from 0 to 100. Use an adjustment layer for a full-frame morph.")
-                    .font(.caption).foregroundStyle(Theme.textDim)
             } else {
-                Text("Choose an overlapping picture, title, shape or group. A destination that links back to this layer cannot be used.")
+                Text("Choose an overlapping destination above. Avoid layers that link back to this one.")
                     .font(.caption).foregroundStyle(Theme.textDim)
             }
-            MorphPairBar(count: count, selected: $selected)
-            let index = min(count - 1, selected)
-            let keys = ["from", "to", "lead", "radius"].map { $0 + String(index) }
-            ForEach(LandmarkMorph.definition.params.filter { keys.contains($0.id) }) { parameter in
-                ParamRow(state: state, effect: effect, def: parameter)
+            controls(["progress"])
+            Picker("Controls", selection: $tab) {
+                Text("Travel").tag(0)
+                Text("Points").tag(1)
+                Text("Finish").tag(2)
+            }.pickerStyle(.segmented)
+            switch tab {
+            case 0:
+                controls(["bend", "influence", "fit", "pinEdges"])
+            case 1:
+                controls(["pairs"])
+                MorphPairBar(count: count, selected: $selected)
+                let index = min(count - 1, selected)
+                controls(["from", "to", "lead", "radius"].map { $0 + String(index) })
+                Text("Lead moves one point earlier or later. Radius limits its timing influence.")
+                    .font(.caption).foregroundStyle(Theme.textDim)
+            default:
+                if effect.choice("surfaceMode") == 1 {
+                    controls(["body", "feather"])
+                    Text("Body adds or removes thickness midway. Blend controls the ink color.")
+                        .font(.caption).foregroundStyle(Theme.textDim)
+                }
+                controls(["blend","bias","extend"])
             }
-            Text("Positive Lead moves this feature earlier. Negative moves it later. Radius controls the local blend. Zero uses Reach.")
-                .font(.caption).foregroundStyle(Theme.textDim)
         }
         .onChange(of: count) { _, n in selected = min(selected, n - 1) }
         .sheet(isPresented: $showing) {
@@ -138,6 +196,9 @@ private struct MorphPairEditor: View {
     @Binding var selected: Int
     @Environment(\.dismiss) private var dismiss
     @State private var target = false
+    @State private var preview = false
+    @State private var scrub = 50.0
+    @State private var sample: UIImage?
     @State private var stills: [UIImage] = []
     @State private var failed = false
     @State private var editing = false
@@ -148,17 +209,41 @@ private struct MorphPairEditor: View {
     var body: some View {
         VStack(spacing: 14) {
             HStack {
-                Text("Match Landmarks").font(.headline)
+                Text("Morph Studio").font(.headline)
                 Spacer()
                 Button("Done") { dismiss() }.frame(minHeight: 44)
             }
             if let e = state.selectedLayer?.effects.first(where: { $0.id == effectID }) {
                 let active = EffectStackR4.resolved(e, at: state.currentTime) ?? e
-                Picker("Frame", selection: $target) {
-                    Text("From").tag(false)
-                    Text("To").tag(true)
+                Picker("Frame", selection: Binding<Int>(
+                    get: { preview ? 1 : (target ? 2 : 0) },
+                    set: { value in
+                        finish()
+                        preview = value == 1
+                        if preview { sample = nil; prepare() }
+                        else { target = value == 2; if stills.count != 2 { prepare() } }
+                    })) {
+                    Text("From").tag(0)
+                    Text("Preview").tag(1)
+                    Text("To").tag(2)
                 }.pickerStyle(.segmented)
-                if stills.count == 2 {
+                if preview {
+                    if let sample {
+                        Image(uiImage: sample).resizable().scaledToFit().frame(maxHeight: .infinity)
+                    } else if failed {
+                        Text("Preview unavailable at this frame.")
+                    } else { ProgressView().frame(maxHeight: .infinity) }
+                    HStack {
+                        Slider(value: $scrub, in: 0...100, step: 1).tint(Theme.accent)
+                            .accessibilityLabel("Preview progress")
+                            .onChange(of: scrub) { _, _ in prepare() }
+                        Text("\(Int(scrub))%").monospacedDigit().frame(width: 58)
+                    }
+                    MorphSurfacePicker(state: state, effect: active)
+                        .onChange(of: active.choice("surfaceMode")) { _, _ in prepare() }
+                    Text("Scrub to inspect the transition. Animate Progress in the main panel.")
+                        .font(.caption).foregroundStyle(Theme.textDim)
+                } else if stills.count == 2 {
                     GeometryReader { geo in
                         let w = CGFloat(max(1, state.project.width))
                         let h = CGFloat(max(1, state.project.height))
@@ -182,10 +267,10 @@ private struct MorphPairEditor: View {
                 } else if failed {
                     Text("Preview unavailable. You can still set each pair by percentage in Effects.")
                 } else { ProgressView().frame(maxHeight: .infinity) }
-                if stills.count == 2 {
-                    anchorTools(active)
+                if !preview {
+                    if stills.count == 2 { anchorTools(active) }
+                    MorphPairBar(count: LandmarkMorph.count(active), selected: $selected)
                 }
-                MorphPairBar(count: LandmarkMorph.count(active), selected: $selected)
             }
         }
         .padding().preferredColorScheme(.dark)
@@ -286,14 +371,21 @@ private struct MorphPairEditor: View {
         }
         let input = project, store = state.store
         let root = state.compStack.first?.project.id ?? project.id
+        let inspecting = preview
+        let steps = inspecting ? [scrub] : [0.0, 100.0]
+        failed = false
         queue.submit(token: UUID().uuidString) {
             guard let renderer = Renderer.shared else { return [] }
-            return [0.0, 100.0].compactMap { progress in
+            return steps.compactMap { progress in
                 var p = input
                 p.layers[index].effects[j].params["progress"] = .number(Animated(progress))
                 return renderer.renderInspectorImage(project: p, time: time, maxDimension: 760,
                     mediaURL: { store.mediaURL($0, projectID: root) })
             }
-        } apply: { frames in stills = frames; failed = frames.count != 2 }
+        } apply: { frames in
+            guard preview == inspecting else { return }
+            failed = frames.count != steps.count
+            if inspecting { sample = frames.first } else { stills = frames }
+        }
     }
 }
