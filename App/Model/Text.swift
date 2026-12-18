@@ -416,6 +416,10 @@ struct TextStagger: Codable, Equatable {
     }
 }
 
+enum TypewriterCursorMode: String, CaseIterable, Codable {
+    case off = "Off", solid = "Solid", blink = "Blink"
+}
+
 struct TextAnimator: Codable, Equatable, Identifiable {
     var id = UUID()
     var name: String
@@ -423,6 +427,7 @@ struct TextAnimator: Codable, Equatable, Identifiable {
     var selector = TextSelector()
     var properties = TextAnimatorProperties()
     var stagger: TextStagger? = nil
+    var typewriterCursor: TypewriterCursorMode? = nil
     var cascade: TextCascade? = nil
     /// Additional selectors stacked under `selector` (each combines by its `mode`).
     var selectors: [TextSelector]? = nil

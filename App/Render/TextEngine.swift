@@ -24,6 +24,8 @@ struct LaidGlyph {
     /// Stable id of the character (TextData.charIDs).
     var charID: UInt32 = 0
     /// Built-in rotation in radians (Latin letters in vertical text).
+    var advance: Double = 0
+    var rightToLeft = false
     var baseRotation: Double = 0
     /// The run font draws this glyph in color (emoji).
     var isColor: Bool = false
@@ -317,6 +319,9 @@ final class TextEngine {
                     guard n > 0 else { continue }
                     var gl = [CGGlyph](repeating: 0, count: n), pos = [CGPoint](repeating: .zero, count: n), idx = [CFIndex](repeating: 0, count: n)
                     CTRunGetGlyphs(run, CFRange(location: 0, length: n), &gl)
+                    var advances = [CGSize](repeating: .zero, count: n)
+                    CTRunGetAdvances(run, CFRange(location: 0, length: n), &advances)
+                    let rightToLeft = CTRunGetStatus(run).contains(.rightToLeft)
                     CTRunGetPositions(run, CFRange(location: 0, length: n), &pos)
                     CTRunGetStringIndices(run, CFRange(location: 0, length: n), &idx)
                     let attrs = CTRunGetAttributes(run) as NSDictionary
@@ -337,7 +342,7 @@ final class TextEngine {
                                                 origin: Vec2(ox, oy), charIndex: ci,
                                                 charExSpaceIndex: ci < exIdx.count ? exIdx[ci] : 0,
                                                 wordIndex: ci < wordIdx.count ? wordIdx[ci] : 0, lineIndex: lineIndex, isSpace: space,
-                                                isColor: color))
+                                                advance: Double(advances[k].width), rightToLeft: rightToLeft, isColor: color))
                     }
                 }
                 lineIndex += 1
@@ -683,6 +688,34 @@ final class TextEngine {
 
     /// Bounds of the animated letters (layer-local px) including every margin, unioned with the layout bounds.
     /// The render buffer and motion-blur checks use this so animated letters never clip.
+    fileprivate struct CursorBar {
+        var matrix: simd_double3x3
+        var halfSize: Vec2
+        var color: RGBA
+    }
+
+    fileprivate static func typingCursor(_ text: TextData, layout: TextLayout, states: [Renderer.GlyphState],
+                                         time: Double, track: PathTrack?) -> CursorBar? {
+        guard let animator = text.animators.last(where: { $0.isEnabled && ($0.typewriterCursor ?? .off) != .off }),
+              !layout.glyphs.isEmpty else { return nil }
+        let start = animator.selector.start.keyframes.first?.time ?? 0
+        if animator.typewriterCursor == .blink && max(0, time - start).truncatingRemainder(dividingBy: 1) >= 0.55 {
+            return nil
+        }
+        let glyphs = layout.glyphs
+        let visible = states.indices.filter { states[$0].opacity >= 0.5 }.max { glyphs[$0].charIndex < glyphs[$1].charIndex }
+        guard let i = visible ?? glyphs.indices.min(by: { glyphs[$0].charIndex < glyphs[$1].charIndex }) else { return nil }
+        let g = glyphs[i], state = states[i]
+        guard var matrix = placement(g, state, layout: layout, track: track) else { return nil }
+        let em = Double(CTFontGetSize(g.font))
+        let halfSize = Vec2(max(0.6, em * 0.029), em * 0.45)
+        let trailing = (visible != nil) != g.rightToLeft
+        let x = g.origin.x + (trailing ? g.advance + halfSize.x : -halfSize.x)
+        let y = g.origin.y - em * 0.32
+        matrix[2] = matrix * SIMD3(x - g.center.x, y - g.center.y, 1)
+        return CursorBar(matrix: matrix, halfSize: halfSize, color: state.color.hueShifted(state.hueShift))
+    }
+
     static func animatedBounds(_ text: TextData, layout: TextLayout, time: Double, beats: [Double] = [],
                                track: PathTrack? = nil) -> CGRect {
         let states = glyphStates(text, layout: layout, time: time, beats: beats)
@@ -724,6 +757,18 @@ final class TextEngine {
            let rect = frameRect(frame, layout: layout, states: states, copies: copies, track: track, time: time) {
             minX = min(minX, Double(rect.minX)); minY = min(minY, Double(rect.minY))
             maxX = max(maxX, Double(rect.maxX)); maxY = max(maxY, Double(rect.maxY))
+        }
+        if let bar = typingCursor(text, layout: layout, states: states, time: time, track: track) {
+            for x in [-bar.halfSize.x, bar.halfSize.x] {
+                for y in [-bar.halfSize.y, bar.halfSize.y] {
+                    let p = bar.matrix * SIMD3(x, y, 1)
+                    guard p.z > 0.05 else { continue }
+                    minX = min(minX, p.x / p.z - 1)
+                    maxX = max(maxX, p.x / p.z + 1)
+                    minY = min(minY, p.y / p.z - 1)
+                    maxY = max(maxY, p.y / p.z + 1)
+                }
+            }
         }
         let lim = 1e6
         minX = max(-lim, minX); minY = max(-lim, minY); maxX = min(lim, maxX); maxY = min(lim, maxY)
@@ -1189,6 +1234,15 @@ extension Renderer {
             }
         }
         encodeGlyphDraws(cb: cb, target: target, draws: baseDraws)
+        if let bar = TextEngine.typingCursor(text, layout: lay, states: states, time: time, track: pathTrack) {
+            var cursor = layer
+            cursor.content = .shape(.rectangle)
+            cursor.cornerRadius = Animated(0)
+            cursor.fill = Animated(bar.color)
+            drawQuad(cb: cb, target: target, matrix: M * bar.matrix, halfSize: bar.halfSize,
+                     aa: 1 / max(density, 0.0001), opacity: opacity, layer: cursor, time: time,
+                     source: .shape, premultipliedImage: false, blendOverride: blend)
+        }
         guard !fxAnimators.isEmpty, let pool = currentPool else { return }
         for (k, anim) in fxAnimators.enumerated() where !fxDraws[k].isEmpty {
             let buf = pool.acquire(width: target.width, height: target.height)

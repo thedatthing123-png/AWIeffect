@@ -296,6 +296,13 @@ struct AnimatorEditor: View {
         if let text, let a = animator {
             VStack(alignment: .leading, spacing: 8) {
                 nameRow(a)
+                if a.properties.opacity != nil {
+                    TSSection(title: "Typing Cursor")
+                    TSSegmented(options: TypewriterCursorMode.allCases.map { ($0, $0.rawValue) },
+                                selection: a.typewriterCursor ?? .off, label: "Typing cursor") { mode in
+                        edit("Typing Cursor") { $0.typewriterCursor = mode == .off ? nil : mode }
+                    }
+                }
                 if let motion = a.cascade {
                     CascadeControls(state: state, animatorID: animatorID, motion: motion, timing: false)
                 }
