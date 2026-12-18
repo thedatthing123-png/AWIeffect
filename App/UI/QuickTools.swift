@@ -161,7 +161,7 @@ struct PreviewQualityMenu: View {
                     Button("Set End at Playhead") { state.setPreviewBoundary(first: false) }
                     Button("Use Whole Edit") { state.resetPreviewArea() }
                 }
-                PreviewCapacityMenu(state: state, monitor: state.previewCache)
+                if !state.usesMoviePreview { PreviewCapacityMenu(state: state, monitor: state.previewCache) }
                 Button("Clear Render Preview", systemImage: "trash") { state.clearRenderPreview() }
                 Text("Play prepares the work area. Stop or scrub to pause. Press Play again to resume.")
             }
@@ -203,7 +203,7 @@ struct RenderPreviewStatus: View {
         let snapshot = monitor.snapshot
         let area = state.previewFrames
         let valid = snapshot.project == state.project.id && snapshot.workArea == area && snapshot.clearID == state.previewClearID
-        let count = valid ? snapshot.frames.count : 0
+        let count = valid ? snapshot.frames.count + (state.usesMoviePreview ? snapshot.partial.count : 0) : 0
         let phase = state.isPlaying ? "Playing" : state.preparingPreview
             ? (count == area.count ? "Starting" : "Rendering")
             : count == area.count ? "Ready" : count > 0 ? "Paused" : "Render Preview"

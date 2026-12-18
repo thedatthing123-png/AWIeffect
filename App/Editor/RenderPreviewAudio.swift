@@ -12,7 +12,7 @@ final class RenderPreviewAudio {
     private var end: CMTime = .zero
     private var generation = UUID()
 
-    func prepare(_ project: Project, area: Range<Int>, media: URL,
+    func prepare(_ project: Project, area: Range<Int>, media: URL, firstFrame: Int? = nil,
                  ready: @escaping @MainActor () -> Void, failed: @escaping @MainActor () -> Void) {
         // A replacement can be silent or begin beyond the end of the old mix.
         // Retire pending seeks and the old player before either early exit.
@@ -38,7 +38,8 @@ final class RenderPreviewAudio {
                     item.forwardPlaybackEndTime = self.end
                     self.player = AVPlayer(playerItem: item)
                     try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-                    self.restart(ready: ready, failed: failed)
+                    let entry = CMTime(seconds: Double(firstFrame ?? area.lowerBound) / project.fps, preferredTimescale: 48000)
+                    self.restart(at: entry, ready: ready, failed: failed)
                 }
             } catch {
                 if !Task.isCancelled { await failed() }
@@ -46,13 +47,13 @@ final class RenderPreviewAudio {
         }
     }
 
-    func restart(ready: @escaping @MainActor () -> Void, failed: @escaping @MainActor () -> Void) {
+    func restart(at entry: CMTime? = nil, ready: @escaping @MainActor () -> Void, failed: @escaping @MainActor () -> Void) {
         guard let player else { ready(); return }
         seeking = true
         player.pause()
         let token = UUID()
         generation = token
-        player.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+        player.seek(to: entry ?? start, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             DispatchQueue.main.async {
                 guard let self, self.generation == token else { return }
                 self.seeking = false

@@ -425,7 +425,7 @@ struct TimelineView: View, Equatable {
     }
 
     private func ruler(width: CGFloat, offset: CGFloat) -> some View {
-        RulerCanvas(width: width, offset: offset, zoom: zoom, duration: state.project.duration, projectID: state.project.id, cache: state.previewCache) { ctx, size in
+        RulerCanvas(width: width, offset: offset, zoom: zoom, duration: state.project.duration, projectID: state.project.id, cache: state.transportMonitor) { ctx, size in
             let dur = state.project.duration
             // Choose a tick step that keeps labels readable.
             let fps = state.project.fps

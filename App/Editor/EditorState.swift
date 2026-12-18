@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import QuartzCore
+import AVFoundation
 
 /// Which transform-ish property a panel edits (drives keyframe diamonds).
 enum PropertyKey: String, CaseIterable, Identifiable {
@@ -93,6 +94,21 @@ final class EditorState: ObservableObject {
     let clock = PlayClock()
     let live = LiveCanvas()
     let previewCache = PreviewCacheMonitor()
+    let movieMonitor = PreviewCacheMonitor()
+    private let movieOwner = UUID()
+    private let moviePreview = CompositionMoviePreview()
+    var usesMoviePreview: Bool { renderPreviewEnabled && previewQuality == .full }
+    var transportMonitor: PreviewCacheMonitor { usesMoviePreview ? movieMonitor : previewCache }
+    var previewPlayer: AVPlayer? { usesMoviePreview && isPlaying ? moviePreview.player : nil }
+    private func publishMovieProgress(_ progress: Double, complete: Bool) {
+        let area = previewFrames
+        let count = min(area.count, max(0, Int(progress * Double(area.count))))
+        let rendered = IndexSet(integersIn: area.lowerBound..<(area.lowerBound + count))
+        movieMonitor.attachForMovie(movieOwner)
+        movieMonitor.publish(.init(project: project.id, frames: complete ? rendered : IndexSet(),
+                                  fps: project.fps, partial: complete ? IndexSet() : rendered,
+                                  workArea: area, clearID: previewClearID), from: movieOwner)
+    }
     /// Puppet: drags keyframe pins at the playhead.
     @Published var remapDragging = false
     @Published var puppetAnimate = true
@@ -1006,7 +1022,9 @@ final class EditorState: ObservableObject {
 
     func clearRenderPreview() {
         if previewRun != nil { pause() }
+        moviePreview.clear()
         previewClearID &+= 1
+        if usesMoviePreview { publishMovieProgress(0, complete: false) }
         if previewError != nil { previewError = nil }
     }
 
@@ -1022,17 +1040,38 @@ final class EditorState: ObservableObject {
             return
         }
         previewError = nil
+        let requested = Int((currentTime * project.fps).rounded())
+        let frame = area.contains(requested) ? requested : area.lowerBound
         let request = RenderPreviewRun()
+        request.startFrame = frame
         request.failed = { [weak self, weak request] reason in
             guard let self, let request, self.previewRun === request else { return }
             self.failPreview(reason)
         }
+        if usesMoviePreview {
+            let media = store.mediaFolder(for: compStack.first?.project.id ?? project.id)
+            previewRun = request
+            moviePreview.prepare(project, area: area, frame: frame, media: media, progress: { [weak self, weak request] p in
+                guard let self, let request, self.previewRun === request else { return }
+                self.publishMovieProgress(p, complete: false)
+            }, ready: { [weak self, weak request] in
+                guard let self, let request, self.previewRun === request else { return }
+                self.publishMovieProgress(1, complete: true)
+                self.currentTime = Double(frame) / self.project.fps
+                self.startPlaybackClock()
+            }, failed: { [weak self, weak request] reason in
+                guard let self, let request, self.previewRun === request else { return }
+                self.pause()
+                self.previewError = reason
+            })
+            return
+        }
         request.ready = { [weak self, weak request] in
             guard let self, let request, self.previewRun === request, !request.cancelled else { return }
             let media = self.store.mediaFolder(for: self.compStack.first?.project.id ?? self.project.id)
-            self.renderedAudio.prepare(self.project, area: area, media: media, ready: { [weak self, weak request] in
+            self.renderedAudio.prepare(self.project, area: area, media: media, firstFrame: frame, ready: { [weak self, weak request] in
                 guard let self, let request, self.previewRun === request, !request.cancelled else { return }
-                self.currentTime = Double(area.lowerBound) / self.project.fps
+                self.currentTime = Double(frame) / self.project.fps
                 self.startPlaybackClock()
             }, failed: { [weak request] in request?.failed(.audio) })
         }
@@ -1065,6 +1104,7 @@ final class EditorState: ObservableObject {
             previewRun.cancel()
             self.previewRun = nil
             renderedAudio.stop()
+            moviePreview.pause()
         }
         AudioPreview.shared.pause()
         if isPlaying { objectWillChange.send() }
@@ -1082,7 +1122,7 @@ final class EditorState: ObservableObject {
             let start = Double(area.lowerBound) / project.fps
             let end = Double(area.upperBound) / project.fps
             let audioTime: Double?
-            do { audioTime = try renderedAudio.time() }
+            do { audioTime = usesMoviePreview ? try moviePreview.time(start: start, end: end) : try renderedAudio.time() }
             catch { failPreview(.audio); return }
             if let audioTime { t = audioTime }
             if t >= end {
@@ -1093,7 +1133,8 @@ final class EditorState: ObservableObject {
                 }
                 if audioTime != nil {
                     t = start
-                    renderedAudio.restart(ready: {}, failed: { [weak request] in request?.failed(.audio) })
+                    if usesMoviePreview { moviePreview.rewind { [weak request] in request?.failed(.read) } }
+                    else { renderedAudio.restart(ready: {}, failed: { [weak request] in request?.failed(.audio) }) }
                 } else {
                     t = start + (t - start).truncatingRemainder(dividingBy: end - start)
                 }

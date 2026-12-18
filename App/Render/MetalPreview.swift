@@ -37,6 +37,8 @@ final class PreviewCacheMonitor: ObservableObject {
         }
     }
 
+    func attachForMovie(_ id: UUID) { owner = id; hasPublished = true }
+
     func publish(_ next: Snapshot, from id: UUID) {
         guard owner == id else { return }
         hasPublished = true

@@ -27,6 +27,7 @@ struct PreviewCapacity: Equatable {
 /// Identity shared by the transport and the renderer for one press of Play.
 /// The worker checks the cancellation flag without touching editor state.
 final class RenderPreviewRun {
+    var startFrame: Int?
     private let stop = DispatchWorkItem {}
     var cancelled: Bool { stop.isCancelled }
     func cancel() { stop.cancel() }
@@ -131,7 +132,7 @@ final class RenderPreviewCache {
         guard !request.cancelled, run !== request else { return }
         if run != nil { stop() }
         run = request
-        cursor = key.frames.lowerBound
+        cursor = request.startFrame ?? key.frames.lowerBound
         cancelRead()
         trim(to: desired)
         let ready = frames
@@ -278,7 +279,7 @@ final class RenderPreviewCache {
         }
         guard let index = window.first(where: { frames.contains($0) && textures[$0] == nil }) else {
             if let run, isCurrent(run), validated, !didStart, frames.count == key.frames.count,
-               cursor == key.frames.lowerBound, textures[cursor] != nil {
+               cursor == (run.startFrame ?? key.frames.lowerBound), textures[cursor] != nil {
                 didStart = true
                 DispatchQueue.main.async { [weak self] in
                     if self?.isCurrent(run) == true { run.ready() }
