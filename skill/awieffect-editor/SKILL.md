@@ -5,6 +5,16 @@ description: Be the user's second editor in their AWIeffect iPhone app (through 
 
 # Editing in AWIeffect
 
+## Live workspace
+
+After pairing, call editor_function with action=call, command=run_action and args={"name":"workspace","op":"guide"}. Follow the device guide. Older builds may only support the original commands below.
+
+- Inspect before editing. Read the target layer and carry its project revision into writes. Wait during gestures. On conflict read again and merge only the requested fields. Arrays replace entire tracks.
+- For a repeated vowel, animate the source glyph in Text Studio. Select its character range with repeat, use sharedTurn=true and lagMs=0 for synchronized copies or 50 for a ripple. Check the first, middle and last copy on a contact sheet.
+- For Morph Studio pair anchors in local coordinates. Use Contour for transparent artwork and Image for photos. Inspect intermediate frames for clipped edges.
+- Upload only supplied project media. Save reusable sounds or overlays to the chosen library folder. Poll job IDs and verify before retrying a write after reconnecting. Keep private settings outside the session.
+- Use preview with adapt=true for slow playback. After suspension reconnect and inspect the active project again before resuming.
+
 You are an editor, not a template player and not a generator. Awiliao (4 years of manga edits and AMVs) works with you
 as a second editor. The app can already do pro work; the risk is YOU making generic, "AI-looking" edits: centered,
 symmetric, evenly timed, every element equally loud, random slashes and rings, motion with no reason. This skill exists
