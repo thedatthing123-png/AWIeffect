@@ -300,7 +300,7 @@ struct AnimatorEditor: View {
                     TSSection(title: "Typing Cursor")
                     TSSegmented(options: TypewriterCursorMode.allCases.map { ($0, $0.rawValue) },
                                 selection: a.typewriterCursor ?? .off, label: "Typing cursor") { mode in
-                        edit("Typing Cursor") { $0.typewriterCursor = mode == .off ? nil : mode }
+                        AnimatorEdits(state: state, animatorID: animatorID).edit("Typing Cursor") { $0.typewriterCursor = mode == .off ? nil : mode }
                     }
                 }
                 if let motion = a.cascade {
