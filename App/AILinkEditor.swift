@@ -70,7 +70,7 @@ extension AILink {
         let a = ((try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any]) ?? [:]
         if r.method == "GET" && (r.path == "/editor/capabilities" || r.path == "/capabilities") {
             return .json(["rig": ["inspect", "add_bone", "select_bone", "reparent_bone", "delete_bone", "move_rest_joint", "pose_bone"],
-                          "artStudio": ["add", "duplicate", "delete", "up", "down", "set"],
+                          "artStudio": ["strokes", "fill", "eraseFill", "selectWand", "selectOpaque", "clearSelection", "flipHorizontal", "flipVertical", "add", "duplicate", "delete", "up", "down", "set"],
                           "export": ["start", "status", "cancel"]])
         }
         switch (r.method, r.path) {
@@ -108,8 +108,16 @@ extension AILink {
         }
         guard let e = editor else { return r.path.hasPrefix("/layers") || r.path.hasPrefix("/effects") || r.path.hasPrefix("/presets") || r.path.hasPrefix("/ease") || r.path == "/render/sheet" ? .noProject : nil }
         switch (r.method, r.path) {
+        case ("GET", "/timeline"):
+            return .json(["time": e.rootTime(e.currentTime), "duration": e.rootProject.duration,
+                          "layers": e.rootProject.layers.map { layer in
+                ["id": layer.id.uuidString, "name": layer.name, "inPoint": layer.inPoint,
+                 "outPoint": layer.outPoint, "visible": layer.isVisible, "is3D": layer.is3D] as [String: Any]
+            }])
         case ("POST", "/editor/rig"): return rigAction(a, e)
         case ("POST", "/draw/layer"): return drawingAction(a, e)
+        case ("POST", "/draw/strokes"): return drawingStrokes(a, e)
+        case ("POST", "/draw/operations"): return drawingOperations(a, e)
         case ("POST", "/layers/add"): return addLayer(a, e)
         case ("POST", "/layers/edit"): return editLayer(a, e)
         case ("POST", "/layers/delete"):
@@ -175,6 +183,75 @@ extension AILink {
         default:
             return nil
         }
+    }
+
+    private func drawingStrokes(_ a: [String: Any], _ e: EditorState) -> HTTPResponse {
+        guard UIApplication.shared.applicationState != .background else {
+            return .json(["error": "Open AWIeffect to draw on the Metal canvas."], status: 409)
+        }
+        let existing = (a["layer"] as? String).flatMap(UUID.init(uuidString:))
+        let layer = existing.flatMap { id in e.project.layers.first(where: { $0.id == id }) }
+        guard existing == nil || layer?.drawingID != nil else { return Self.need("linked Art Studio drawing layer") }
+        guard let strokes = a["strokes"] as? [[String: Any]], !strokes.isEmpty, strokes.count <= 100,
+              let engine = e.makeDrawEngine(editing: layer) else { return Self.need("1–100 strokes and an available canvas") }
+        var brush = engine.brush
+        if let kind = a["brush"] as? String, let selected = BrushKind(rawValue: kind) { brush.kind = selected }
+        if let size = a["size"] as? Double, size.isFinite { brush.size = min(512, max(0.5, size)) }
+        if let opacity = a["opacity"] as? Double, opacity.isFinite { brush.opacity = min(1, max(0, opacity)) }
+        if let color = Self.color(a["color"]) { brush.color = color }
+        engine.brush = brush
+        var count = 0
+        for stroke in strokes {
+            guard let raw = stroke["points"] as? [[NSNumber]], !raw.isEmpty, raw.count <= 2_000 else { return Self.need("1–2000 points per stroke") }
+            var points: [(SIMD2<Double>, Double)] = []
+            for item in raw {
+                guard item.count >= 2, item.count <= 3 else { return Self.need("[x,y,pressure?] points") }
+                let x = item[0].doubleValue, y = item[1].doubleValue
+                guard x.isFinite, y.isFinite, abs(x) <= 32_768, abs(y) <= 32_768 else { return Self.need("finite canvas coordinates") }
+                let pressure = item.count == 3 ? min(1, max(0.01, item[2].doubleValue)) : 1
+                points.append((SIMD2(x, y), pressure))
+            }
+            engine.beginStroke(at: points[0].0, pressure: points[0].1)
+            for (position, pressure) in points.dropFirst() { engine.continueStroke(to: position, pressure: pressure) }
+            engine.endStroke()
+            count += 1
+        }
+        do { try e.finishDrawing(engine, editing: existing, output: .flattened) }
+        catch { return .json(["error": "could not save drawing: \(error)"], status: 500) }
+        return .json(["ok": true, "strokes": count, "layer": e.selectedLayerID?.uuidString ?? ""])
+    }
+
+    private func drawingOperations(_ a: [String: Any], _ e: EditorState) -> HTTPResponse {
+        guard UIApplication.shared.applicationState != .background else {
+            return .json(["error": "Open AWIeffect to edit the drawing canvas."], status: 409)
+        }
+        let existing = (a["layer"] as? String).flatMap(UUID.init(uuidString:))
+        let layer = existing.flatMap { id in e.project.layers.first(where: { $0.id == id }) }
+        guard existing == nil || layer?.drawingID != nil,
+              let operations = a["operations"] as? [[String: Any]], !operations.isEmpty, operations.count <= 100,
+              let engine = e.makeDrawEngine(editing: layer) else { return Self.need("linked drawing and 1–100 operations") }
+        let allowed: Set<String> = ["fill", "eraseFill", "selectWand", "selectOpaque", "clearSelection", "flipHorizontal", "flipVertical"]
+        guard operations.allSatisfy({ allowed.contains($0["name"] as? String ?? "") }) else {
+            return .json(["error": "unsupported drawing operation", "supported": Array(allowed).sorted()], status: 400)
+        }
+        for operation in operations {
+            let name = operation["name"] as? String ?? ""
+            let point = Self.vec(operation["point"])
+            let tolerance = min(1, max(0, (operation["tolerance"] as? Double) ?? 0.15))
+            switch name {
+            case "fill": guard let point else { return Self.need("point") }; engine.fill(at: SIMD2(point.x, point.y), tolerance: tolerance)
+            case "eraseFill": guard let point else { return Self.need("point") }; engine.eraseFill(at: SIMD2(point.x, point.y), tolerance: tolerance, gapClose: 0)
+            case "selectWand": guard let point else { return Self.need("point") }; engine.selectWand(at: SIMD2(point.x, point.y), tolerance: tolerance)
+            case "selectOpaque": engine.selectOpaque()
+            case "clearSelection": engine.clearSelection(recordUndo: true)
+            case "flipHorizontal": engine.flipActive(horizontal: true)
+            case "flipVertical": engine.flipActive(horizontal: false)
+            default: break
+            }
+        }
+        do { try e.finishDrawing(engine, editing: existing, output: .flattened) }
+        catch { return .json(["error": "could not save drawing: \(error)"], status: 500) }
+        return .json(["ok": true, "operations": operations.count, "layer": e.selectedLayerID?.uuidString ?? ""])
     }
 
     private func linkExportStatus(_ a: [String: Any]) -> HTTPResponse {
