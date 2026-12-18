@@ -10,6 +10,11 @@ enum LandmarkMorph {
 
     static func count(_ e: EffectInstance) -> Int { 1 + min(initial.count - 1, max(0, e.choice("pairs"))) }
 
+    static func usesText(_ effect: EffectInstance, source: Layer, project: Project, time: Double) -> Bool {
+        guard let target = destination(effect, source: source, project: project, time: time) else { return false }
+        return source.text != nil || target.text != nil
+    }
+
     // The editor and the GPU must see the same endpoint even in a partial
     // project that omitted a control or has a key beyond the usable margin.
     static func endpoint(_ e: EffectInstance, index: Int, target: Bool, time: Double) -> Vec2 {
@@ -121,6 +126,7 @@ enum LandmarkMorph {
             p.i.z = pins.count > n ? 1 : 0
             p.i.x = UInt32(n)
             p.i.y = ctx.effect.choice("extend") == 1 ? 1 : 0
+            if ctx.cleanMorphText { p.i.w = 2 }
             let out = ctx.temp()
             // Two packed nearest-edge fields share one bounded ping-pong pair.
             var field = ctx.input

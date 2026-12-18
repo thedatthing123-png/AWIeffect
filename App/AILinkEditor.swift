@@ -8,9 +8,78 @@ extension AILink {
     /// Set by the root view: opens a project in the editor.
     static var openProject: ((Project) -> Void)?
 
+    private func rigAction(_ a: [String: Any], _ e: EditorState) -> HTTPResponse {
+        let command = a["command"] as? String ?? "inspect"
+        func point(_ value: Any?) -> Vec2? {
+            guard let pair = value as? [Double], pair.count == 2, pair.allSatisfy(\.isFinite) else { return nil }
+            return Vec2(pair[0], pair[1])
+        }
+        let id = UUID(uuidString: a["bone"] as? String ?? a["id"] as? String ?? "")
+        switch command {
+        case "inspect":
+            return .json(["bones": e.project.layers.compactMap { layer -> [String: String]? in
+                guard let bone = layer.bone else { return nil }
+                return ["id": layer.id.uuidString, "name": layer.name, "artwork": bone.artworkID.uuidString]
+            }])
+        case "add_bone":
+            guard let art = (a["artwork"] as? String).flatMap(UUID.init(uuidString:)),
+                  let start = point(a["start"]), let end = point(a["end"]),
+                  let added = e.addBone(artworkID: art, parentID: (a["parent"] as? String).flatMap(UUID.init(uuidString:)), start: start, end: end) else { return Self.need("artwork, start, end") }
+            return .json(["ok": true, "id": added.uuidString])
+        case "select_bone": guard let id else { return Self.need("bone") }; e.selectAuthoringBone(id)
+        case "reparent_bone":
+            guard let id, let parent = (a["parent"] as? String).flatMap(UUID.init(uuidString:)) else { return Self.need("bone, parent") }
+            e.reparentAuthoringBone(id, to: parent)
+        case "delete_bone": guard let id else { return Self.need("bone") }; e.deleteAuthoringBone(id)
+        case "move_rest_joint": guard let id, let p = point(a["point"]) else { return Self.need("bone, point") }; e.moveBoneRestJoint(id, to: p)
+        case "pose_bone": guard let id, let p = point(a["point"]) else { return Self.need("bone, point") }; e.poseBone(id, atCanvas: p)
+        default: return .json(["error": "unsupported rig command"], status: 400)
+        }
+        return .json(["ok": true])
+    }
+
+    private func drawingAction(_ a: [String: Any], _ e: EditorState) -> HTTPResponse {
+        guard let id = (a["layer"] as? String).flatMap(UUID.init(uuidString:)),
+              let layer = e.project.layers.first(where: { $0.id == id }), layer.drawingID != nil,
+              let engine = e.makeDrawEngine(editing: layer) else { return Self.need("linked Art Studio drawing layer") }
+        let index = a["index"] as? Int ?? engine.activeIndex
+        guard engine.layers.indices.contains(index) else { return Self.need("valid drawing layer index") }
+        engine.activeIndex = index
+        switch a["operation"] as? String ?? "" {
+        case "add": engine.addLayer(name: a["name"] as? String)
+        case "duplicate": engine.duplicateActiveLayer()
+        case "delete": engine.deleteActiveLayer()
+        case "up": engine.moveLayer(from: index, to: min(index + 1, engine.layers.count - 1))
+        case "down": engine.moveLayer(from: index, to: max(index - 1, 0))
+        case "set":
+            guard let active = engine.activeLayer else { return Self.need("drawing layer") }
+            if let name = a["name"] as? String { active.name = name }
+            if let opacity = a["opacity"] as? Double { active.opacity = min(1, max(0, opacity)) }
+            if let blend = (a["blend"] as? String).flatMap(BlendMode.init(rawValue:)) { active.blend = blend }
+            if let visible = a["visible"] as? Bool { active.visible = visible }
+            if let clipping = a["clipping"] as? Bool { active.clipping = clipping }
+            if let alphaLock = a["alphaLock"] as? Bool { active.alphaLock = alphaLock }
+        default: return .json(["error": "unsupported drawing operation"], status: 400)
+        }
+        do { try e.finishDrawing(engine, editing: id, output: .flattened) }
+        catch { return .json(["error": "could not save drawing: \(error)"], status: 500) }
+        return .json(["ok": true, "layers": engine.layers.count])
+    }
+
     func handleEditor(_ r: HTTPRequest) -> HTTPResponse? {
         let a = ((try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any]) ?? [:]
+        if r.method == "GET" && (r.path == "/editor/capabilities" || r.path == "/capabilities") {
+            return .json(["rig": ["inspect", "add_bone", "select_bone", "reparent_bone", "delete_bone", "move_rest_joint", "pose_bone"],
+                          "artStudio": ["add", "duplicate", "delete", "up", "down", "set"],
+                          "export": ["start", "status", "cancel"]])
+        }
         switch (r.method, r.path) {
+        case ("POST", "/export/start"): return startLinkExport(a)
+        case ("POST", "/export/status"): return linkExportStatus(a)
+        case ("POST", "/export/cancel"):
+            guard let id = (a["job"] as? String).flatMap(UUID.init(uuidString:)), let exporter = activeExports[id] else { return Self.need("active job") }
+            exporter.cancel()
+            return .json(["ok": true])
         case ("GET", "/projects"):
             let list = ProjectStore.shared.list().map { ["id": $0.id.uuidString, "name": $0.name, "width": $0.width, "height": $0.height,
                                                          "fps": $0.fps, "duration": $0.duration, "open": $0.id == editor?.project.id] as [String: Any] }
@@ -39,6 +108,8 @@ extension AILink {
         }
         guard let e = editor else { return r.path.hasPrefix("/layers") || r.path.hasPrefix("/effects") || r.path.hasPrefix("/presets") || r.path.hasPrefix("/ease") || r.path == "/render/sheet" ? .noProject : nil }
         switch (r.method, r.path) {
+        case ("POST", "/editor/rig"): return rigAction(a, e)
+        case ("POST", "/draw/layer"): return drawingAction(a, e)
         case ("POST", "/layers/add"): return addLayer(a, e)
         case ("POST", "/layers/edit"): return editLayer(a, e)
         case ("POST", "/layers/delete"):
@@ -104,6 +175,46 @@ extension AILink {
         default:
             return nil
         }
+    }
+
+    private func linkExportStatus(_ a: [String: Any]) -> HTTPResponse {
+        guard let id = (a["job"] as? String).flatMap(UUID.init(uuidString:)), let state = exportJobs[id] else { return Self.need("job") }
+        return .json(state)
+    }
+
+    private func startLinkExport(_ a: [String: Any]) -> HTTPResponse {
+        guard let e = editor else { return .noProject }
+        var settings = ExportSettings()
+        settings.format = (a["format"] as? String).flatMap(ExportFormat.init(rawValue:)) ?? .mp4
+        settings.codec = (a["codec"] as? String).flatMap(VideoCodec.init(rawValue:)) ?? .h264
+        if let scale = a["scale"] as? Double, scale.isFinite { settings.scale = min(2, max(0.1, scale)) }
+        if let fps = a["fps"] as? Double, fps.isFinite { settings.fps = min(120, max(1, fps)) }
+        if let bitrate = a["bitrateMbps"] as? Double, bitrate.isFinite { settings.bitrateMbps = min(200, max(1, bitrate)) }
+        if let start = a["start"] as? Double, start.isFinite { settings.start = max(0, start) }
+        if let end = a["end"] as? Double, end.isFinite { settings.end = end }
+        let project = e.rootProject
+        guard settings.hasOutput(in: project.duration) else { return Self.need("valid start and end") }
+        let id = UUID(), exporter = Exporter(), store = e.store, projectID = project.id
+        activeExports[id] = exporter
+        exportJobs[id] = ["job": id.uuidString, "status": "running", "progress": 0.0]
+        Task { @MainActor in
+            do {
+                let output = try await exporter.export(project: project, settings: settings,
+                    mediaURL: { store.mediaURL($0, projectID: projectID) },
+                    progress: { [weak self] value in
+                        Task { @MainActor in self?.exportJobs[id] = ["job": id.uuidString, "status": "running", "progress": value] }
+                    })
+                let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("AWIeffect-Exports", isDirectory: true)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let saved = folder.appendingPathComponent(id.uuidString + "." + settings.format.fileExtension)
+                try FileManager.default.moveItem(at: output, to: saved)
+                exportJobs[id] = ["job": id.uuidString, "status": "completed", "progress": 1.0, "file": saved.path]
+            } catch {
+                exportJobs[id] = ["job": id.uuidString, "status": "failed", "error": error.localizedDescription]
+            }
+            activeExports[id] = nil
+        }
+        return .json(["job": id.uuidString, "status": "running"])
     }
 
     // MARK: Layers

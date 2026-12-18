@@ -66,6 +66,11 @@ kernel void fxLandmarkMorph(texture2d<float, access::sample> source [[texture(0)
     constexpr sampler clearEdge(coord::pixel, address::clamp_to_zero, filter::linear);
     constexpr sampler extendEdge(coord::pixel, address::clamp_to_edge, filter::linear);
     float2 xy = float2(gid) + 0.5f;
+    if (p.i.w == 2) {
+        float blend = smoothstep(0.f, 1.f, p.a.x);
+        result.write(mix(source.sample(clearEdge, xy), target.sample(clearEdge, xy), blend), gid);
+        return;
+    }
     float reach = p.c.x;
     float2 inset = min(xy - p.b.xy, p.b.xy + p.b.zw - xy);
     float edge = max(0.f, min(inset.x, inset.y));

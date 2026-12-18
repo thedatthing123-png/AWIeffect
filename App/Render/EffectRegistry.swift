@@ -22,6 +22,7 @@ struct EffectContext {
     let pool: TexturePool
     /// Another layer rendered into this layer's buffer space (for effects that read a layer: displacement map, set matte).
     var reference: MTLTexture? = nil
+    var cleanMorphText = false
     /// The layer's own size in buffer pixels (the buffer can be bigger when effects grow it), centered.
     var layerPixels: SIMD2<Double>? = nil
     /// Origin of the unpadded layer in the current texture, before rounding the texture dimensions.

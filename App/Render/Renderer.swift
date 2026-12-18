@@ -234,6 +234,7 @@ final class Renderer {
             context.trackKeySource(&keySource)
             if ImportedEffectRenderers.backdropTypes.contains(effect.typeID) { context.reference = copy }
             context.layerPixels = SIMD2(Double(comp.width), Double(comp.height))
+            if effect.typeID == LandmarkMorph.id { context.cleanMorphText = LandmarkMorph.usesText(effect, source: layer, project: project, time: time) }
             if effect.typeID == LandmarkMorph.id && (context.num("progress") <= 0 ||
                 LandmarkMorph.destination(effect, source: layer, project: project, time: time) == nil) { continue }
             if effect.typeID == ImportedEffectRenderers.setMatteID {
@@ -822,6 +823,7 @@ final class Renderer {
             } else if e.typeID == LandmarkMorph.id {
                 guard currentDepth < 8, context.num("progress") > 0,
                       let destination = LandmarkMorph.destination(e, source: layer, project: project, time: time) else { continue }
+                context.cleanMorphText = layer.text != nil || destination.text != nil
                 // The scene has already been projected. Both endpoints must use the same
                 // camera, resolution and screen coordinates, even for a hidden flat layer.
                 context.reference = fullLayer(destination, project: project, time: time, renderScale: unit,
@@ -1365,6 +1367,7 @@ final class Renderer {
                 }
                 if e.typeID == LandmarkMorph.id && (ctx.num("progress") <= 0 ||
                     LandmarkMorph.destination(e, source: layer, project: project, time: time) == nil) { continue }
+                if e.typeID == LandmarkMorph.id { ctx.cleanMorphText = LandmarkMorph.usesText(e, source: layer, project: project, time: time) }
                 if e.typeID == ImportedEffectRenderers.setMatteID {
                     assignSourceMatte(&ctx, project: project, time: time, mediaURL: mediaURL)
                 } else if EffectRegistry.layerRefIDs.contains(e.typeID), let rid = e.text?["layer"].flatMap(UUID.init(uuidString:)),
@@ -1816,6 +1819,7 @@ final class Renderer {
                 context.compositionPixels = context.layerPixels
                 if e.typeID == LandmarkMorph.id && (context.num("progress") <= 0 ||
                     LandmarkMorph.destination(e, source: layer, project: project, time: time) == nil) { continue }
+                if e.typeID == LandmarkMorph.id { context.cleanMorphText = LandmarkMorph.usesText(e, source: layer, project: project, time: time) }
                 if e.typeID == ImportedEffectRenderers.setMatteID {
                     assignSourceMatte(&context, project: project, time: time, mediaURL: mediaURL)
                 } else if (e.typeID == "awi.projectedLight" || e.typeID == "awi.fogBank" || e.typeID == LandmarkMorph.id ||

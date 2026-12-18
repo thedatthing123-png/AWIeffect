@@ -29,6 +29,8 @@ final class AILink: ObservableObject {
         didSet { if editor != nil { AILinkRelay.shared.resume() } }
     }
     private var listener: NWListener?
+    var exportJobs: [UUID: [String: Any]] = [:]
+    var activeExports: [UUID: Exporter] = [:]
     private(set) var frameMilliseconds = 0.0
     private(set) var frameSampleTime = 0.0
     func recordFrameCost(_ seconds: Double) {
