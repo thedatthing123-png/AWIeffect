@@ -16,6 +16,8 @@ struct LetterRepeat: Codable, Equatable {
     var rotation = Animated(0.0)
     var falloff = Animated(12.0)
     // Optional so existing titles keep their original baseline-centered pose.
+    var sourceLag: Animated<Double>?
+    var sharedTurn: Bool?
     var hinge: Hinge?
     struct Hinge: Codable, Equatable {
         var tiltX = Animated(0.0)
@@ -41,6 +43,7 @@ struct LetterRepeat: Codable, Equatable {
     }
 
     mutating func traverse(_ v: inout AnimationTraversal) {
+        if sourceLag != nil { v.apply(&sourceLag!) }
         v.apply(&count); v.apply(&spread); v.apply(&direction); v.apply(&spacing)
         v.apply(&travel); v.apply(&delay); v.apply(&depth); v.apply(&scale)
         hinge?.traverse(&v)

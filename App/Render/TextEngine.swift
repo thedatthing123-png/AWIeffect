@@ -694,7 +694,7 @@ final class TextEngine {
         }
         var minX = Double(layout.bounds.minX), maxX = Double(layout.bounds.maxX)
         var minY = Double(layout.bounds.minY), maxY = Double(layout.bounds.maxY)
-        let copies = repeats(text, layout: layout, states: states, time: time)
+        let copies = repeats(text, layout: layout, states: states, time: time, beats: beats)
         for i in 0..<(copies.count + layout.glyphs.count) {
             let gi = i < copies.count ? copies[i].source : i - copies.count
             let g = layout.glyphs[gi]
@@ -1038,7 +1038,7 @@ extension Renderer {
         let boxHalf = Vec2(Double(lay.bounds.width) / 2, Double(lay.bounds.height) / 2)
         let frameStep = Int((time * 20).rounded(.down))
 
-        let copies = TextEngine.repeats(text, layout: lay, states: states, time: time)
+        let copies = TextEngine.repeats(text, layout: lay, states: states, time: time, beats: beats)
         if let frame = style?.frame, text.text3D == nil,
            let rect = TextEngine.frameRect(frame, layout: lay, states: states, copies: copies, track: pathTrack, time: time) {
             var backing = layer

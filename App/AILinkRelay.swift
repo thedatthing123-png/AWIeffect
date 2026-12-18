@@ -34,7 +34,7 @@ final class AILinkRelay: ObservableObject {
         observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             Task { @MainActor in
                 let r = AILinkRelay.shared
-                if r.enabled { r.reconnect() }
+                if r.enabled { r.checkConnection() }
                 UIApplication.shared.isIdleTimerDisabled = r.enabled
             }
         })
@@ -131,15 +131,30 @@ final class AILinkRelay: ObservableObject {
     }
 
     /// Keeps the socket alive (and notices when it dropped).
+    private var heartbeat = 0
+    private func checkConnection() {
+        guard let t = task else { reconnect(); return }
+        heartbeat &+= 1
+        let token = heartbeat
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            guard let self, self.enabled, self.task === t, self.heartbeat == token else { return }
+            self.reconnect()
+        }
+        t.sendPing { [weak self] error in
+            Task { @MainActor in
+                guard let self, self.task === t, self.heartbeat == token else { return }
+                self.heartbeat &+= 1
+                if error != nil { self.reconnect() }
+                else { self.retry = 0; self.status = .connected }
+            }
+        }
+    }
+
     private func ping(_ t: URLSessionWebSocketTask) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
             guard let self, self.task === t else { return }
-            t.sendPing { err in
-                Task { @MainActor in
-                    guard self.task === t else { return }
-                    if let err { self.scheduleRetry(err.localizedDescription) } else { self.ping(t) }
-                }
-            }
+            self.checkConnection()
+            self.ping(t)
         }
     }
 
@@ -168,6 +183,7 @@ final class AILinkRelay: ObservableObject {
     }
 
     private func answer(_ data: Data, on t: URLSessionWebSocketTask) {
+        guard enabled, task === t else { return }
         guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let id = obj["id"] as? String else { return }
         if obj["hello"] != nil { return }   // relay greeting
         let req = HTTPRequest(method: (obj["method"] as? String) ?? "GET", path: (obj["path"] as? String) ?? "/",
@@ -177,7 +193,30 @@ final class AILinkRelay: ObservableObject {
         let res = AILink.shared.respond(req)
         let out: [String: Any] = ["id": id, "status": res.status, "type": res.type, "body": res.body.base64EncodedString()]
         guard let d = try? JSONSerialization.data(withJSONObject: out), let s = String(data: d, encoding: .utf8) else { return }
-        t.send(.string(s)) { _ in }
+        let reply = RelayReplyLease()
+        reply.begin()
+        t.send(.string(s)) { [weak self] error in
+            Task { @MainActor in
+                reply.finish()
+                if let self, error != nil, self.task === t { self.scheduleRetry("Reply interrupted") }
+            }
+        }
+    }
+}
+
+@MainActor
+private final class RelayReplyLease {
+    private var id: UIBackgroundTaskIdentifier = .invalid
+    func begin() {
+        id = UIApplication.shared.beginBackgroundTask(withName:"Finish editor reply") { [weak self] in
+            Task { @MainActor in self?.finish() }
+        }
+    }
+    func finish() {
+        guard id != .invalid else { return }
+        let current = id
+        id = .invalid
+        UIApplication.shared.endBackgroundTask(current)
     }
 }
 
@@ -187,7 +226,7 @@ struct AILinkRelaySettings: View {
 
     var body: some View {
         Section {
-            Toggle("Connect to Claude (online)", isOn: Binding(get: { relay.enabled }, set: { relay.setEnabled($0) }))
+            Toggle("Connect editor assistant", isOn: Binding(get: { relay.enabled }, set: { relay.setEnabled($0) }))
             TextField("Relay address (https://…workers.dev)", text: $relay.relayURL)
                 .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
             LabeledContent("Status") {
@@ -206,7 +245,7 @@ struct AILinkRelaySettings: View {
             Button("Copy Secret Key") { relay.ensureKey(); UIPasteboard.general.string = relay.key }
             Button("Make a New Key", role: .destructive) { relay.newKey() }
         } header: { Text("AI Link · Online") } footer: {
-            Text("Keeps a secure connection to your own relay while a project is open, so Claude can read and edit it from any chat. Only someone with your secret key can reach it.")
+            Text("Keeps a secure connection to your own relay while a project is open, so a paired assistant can edit and inspect frames. iOS may suspend background work. Reopen the app to resume. Only someone with your secret key can reach it.")
         }
         .onAppear { relay.ensureKey() }
     }

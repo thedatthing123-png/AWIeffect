@@ -10,7 +10,7 @@ extension TextEngine {
     /// Only the additional draws. Each draw reuses its source glyph, letter
     /// effects and raster key. Far copies go first so the source stays legible.
     static func repeats(_ text: TextData, layout: TextLayout, states: [Renderer.GlyphState],
-                        time: Double) -> [RepeatInstance] {
+                        time: Double, beats: [Double] = []) -> [RepeatInstance] {
         guard let r = text.letterRepeat, r.enabled, time.isFinite,
               layout.glyphs.count == states.count else { return [] }
         let rawCount = r.count.value(at: time)
@@ -28,6 +28,7 @@ extension TextEngine {
         guard count > 0 else { return [] }
         var list: [RepeatInstance] = []
         let delay = min(2000, max(-2000, r.delay.value(at: time))) * 0.001
+        let lag = min(2000, max(-2000, r.sourceLag?.value(at: time) ?? 0)) * 0.001
         for n in stride(from: count, through: 1, by: -1) {
             let step = Double(n)
             let t = time - delay * (step-1)
@@ -44,10 +45,10 @@ extension TextEngine {
             let x = d * cos(theta) + (adjust?.x.value(at: time) ?? 0)
             let y = d * sin(theta) + (adjust?.y.value(at: time) ?? 0)
             let z = step * r.depth.value(at: t) * spread + (adjust?.z.value(at: time) ?? 0)
-            let turn = step * r.rotation.value(at: t) * spread + (adjust?.turn.value(at: time) ?? 0)
+            let turn = (r.sharedTurn == true ? 1 : step) * r.rotation.value(at: t) * spread + (adjust?.turn.value(at: time) ?? 0)
             let scale = min(16, pow(min(4, max(0.01, r.scale.value(at: t)/100)), step * spread))
             guard abs(x) <= 100000, abs(y) <= 100000, abs(z) <= 100000, turn.isFinite else { continue }
-            let angleStep = step * spread
+            let angleStep = (r.sharedTurn == true ? 1.0 : step) * spread
             let base = r.hinge, local = adjust?.hinge
             let tiltX = (base?.tiltX.value(at: t) ?? 0) * angleStep + (local?.tiltX.value(at: time) ?? 0)
             let tiltY = (base?.tiltY.value(at: t) ?? 0) * angleStep + (local?.tiltY.value(at: time) ?? 0)
@@ -55,8 +56,9 @@ extension TextEngine {
             let pivotX = (base?.pivotX.value(at: t) ?? 0) + (local?.pivotX.value(at: time) ?? 0)
             let pivotY = (base?.pivotY.value(at: t) ?? 0) + (local?.pivotY.value(at: time) ?? 0)
             guard tiltX.isFinite, tiltY.isFinite, pivotX.isFinite, pivotY.isFinite else { continue }
+            let poses = lag == 0 ? states : glyphStates(text, layout: layout, time: time - lag*step, beats: beats)
             for i in indices {
-                var st = states[i]
+                var st = poses[i]
                 st.offset = st.offset + Vec2(x,y)
                 st.z += z
                 st.scale = st.scale * scale

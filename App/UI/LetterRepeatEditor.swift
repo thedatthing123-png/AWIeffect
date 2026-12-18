@@ -51,9 +51,20 @@ struct LetterRepeatEditor: View {
                         }
                         number("Depth per copy", r, \.depth, -500...500, " px")
                     case 1:
+                        TSSegmented(options: [(0,"Build angles"), (1,"Same angles")], selection: r.sharedTurn == true ? 1 : 0) { mode in
+                            state.editText("Repeat angles") { $0.letterRepeat?.sharedTurn = mode == 1 }
+                        }
+                        TextRows(state: state).number("Animator lag", r.sourceLag ?? Animated(0.0), -500...500, unit: " ms", step: 1) { td, write in
+                            guard td.letterRepeat != nil else { return }
+                            var lag = td.letterRepeat?.sourceLag ?? Animated(0.0)
+                            write(&lag)
+                            td.letterRepeat?.sourceLag = lag
+                        }
+                        Text("Zero keeps the source animator in sync. Try 60 ms to pass its pose down the line. Negative values anticipate it.")
+                            .font(.caption).foregroundStyle(Theme.textDim)
                         number("Slide", r, \.travel, -1000...1000, " px")
                         number("Delay per copy", r, \.delay, -500...500, " ms")
-                        number("Turn per copy", r, \.rotation, -180...180, "\u{00B0}")
+                        number(r.sharedTurn == true ? "Shared turn" : "Turn per copy", r, \.rotation, -180...180, "\u{00B0}")
                         number("Scale per copy", r, \.scale, 1...200, "%")
                         number("Fade per copy", r, \.falloff, 0...100, "%")
                         hingeRows(r.hinge, copy: nil)
@@ -130,7 +141,7 @@ struct LetterRepeatEditor: View {
                 axis("Tilt Y", value, \.tiltY, copy, true)
                 axis("Pivot X", value, \.pivotX, copy, false)
                 axis("Pivot Y", value, \.pivotY, copy, false)
-                Text(copy == nil ? "Tilt builds with each copy. Move the pivot up from the baseline with negative Y." :
+                Text(copy == nil ? "Same angles repeats the tilt. Build angles adds it per copy. Negative Y raises the pivot." :
                      "These offsets only affect copy \(copy ?? 1).")
                     .font(.caption).foregroundStyle(Theme.textDim)
             }

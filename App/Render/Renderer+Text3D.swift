@@ -19,7 +19,7 @@ extension Renderer {
         // Glyph space (CoreText: y up, z toward the viewer) -> layer local orientation.
         let glyphFlip = simd_double4x4(diagonal: SIMD4(1, -1, -1, 1))
         var out: [Text3DGlyph] = []
-        let copies = TextEngine.repeats(text, layout: lay, states: states, time: time)
+        let copies = TextEngine.repeats(text, layout: lay, states: states, time: time, beats: beats)
         out.reserveCapacity(lay.glyphs.count + copies.count)
         for drawIndex in 0..<(copies.count + lay.glyphs.count) {
             let gi = drawIndex < copies.count ? copies[drawIndex].source : drawIndex - copies.count

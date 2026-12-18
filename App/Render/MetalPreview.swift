@@ -785,6 +785,9 @@ struct MetalPreview: UIViewRepresentable {
                             self.quality = min(self.quality, 0.5)
                             self.suppressFullUntil = ProcessInfo.processInfo.systemUptime + 3
                         }
+                        if rendered && completed && playing && frameCost.isFinite {
+                            AILink.shared.recordFrameCost(frameCost)
+                        }
                         if rendered {
                             // Budget ≈16 ms (60 fps): heavy frames drop resolution (down to 1/4 while playing), light ones recover.
                             let floor = playing ? 0.25 : 0.5

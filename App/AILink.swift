@@ -29,6 +29,14 @@ final class AILink: ObservableObject {
         didSet { if editor != nil { AILinkRelay.shared.resume() } }
     }
     private var listener: NWListener?
+    private(set) var frameMilliseconds = 0.0
+    private(set) var frameSampleTime = 0.0
+    func recordFrameCost(_ seconds: Double) {
+        guard editor != nil, seconds >= 0 else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        frameMilliseconds = now - frameSampleTime > 1 ? seconds * 1000 : 0.85 * frameMilliseconds + seconds * 150
+        frameSampleTime = now
+    }
 
     func setEnabled(_ on: Bool) { on ? start() : stop() }
 
@@ -85,10 +93,15 @@ final class AILink: ObservableObject {
         guard r.headers["x-awi-code"] == code else { return .json(["error": "wrong or missing pairing code (X-AWI-Code)"], status: 401) }
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+        if let e = editor, e.isLiveGesture || e.editGroupOpen,
+           r.method != "GET", !["/render","/render/sheet","/media","/media/chunk","/action"].contains(r.path) {
+            return .json(["error":"Local edit in progress. Read the timeline again before retrying."],status:409)
+        }
         switch (r.method, r.path) {
         case ("GET", "/info"):
             var info: [String: Any] = ["app": "AWIeffect", "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] ?? "?",
                                        "effects": EffectRegistry.all.count, "projectOpen": editor != nil]
+            info["workspace"] = "run_action {name: workspace, op: guide} for Morph Studio, repeater, library, previews and versioned edits"
             if let e = editor {
                 // Always the root comp (what gets saved), even while a group / pre-comp is open on the phone.
                 let root = e.rootProject
@@ -122,7 +135,8 @@ final class AILink: ObservableObject {
                 return .json(["error": "AWIeffect is in the background: iPhone blocks the graphics chip there. Edits still work; come back to the app to preview frames."], status: 409)
             }
             let t = Double(r.query["t"] ?? "") ?? e.rootTime(e.currentTime)
-            let size = Double(r.query["size"] ?? "") ?? 720
+            let size = max(64, min(2160, Double(r.query["size"] ?? "") ?? 720))
+            guard t.isFinite, size.isFinite else { return Self.need("finite frame time and size") }
             let root = e.rootProject, pid = root.id, store = e.store
             guard let img = rr.renderImage(project: root, time: t, maxDimension: size, mediaURL: { store.mediaURL($0, projectID: pid) }),
                   let png = img.pngData() else { return .json(["error": "render failed"], status: 500) }
@@ -156,6 +170,9 @@ final class AILink: ObservableObject {
             guard let obj = (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any], let name = obj["name"] as? String else {
                 return .json(["error": "body must be {\"name\": ...}"], status: 400)
             }
+            if (e.isLiveGesture || e.editGroupOpen) && !["workspace","markers"].contains(name) {
+                return .json(["error":"Local edit in progress"],status:409)
+            }
             return action(name, obj, e)
         default:
             if let res = handleEditor(r) { return res }
@@ -165,6 +182,7 @@ final class AILink: ObservableObject {
 
     private func action(_ name: String, _ a: [String: Any], _ e: EditorState) -> HTTPResponse {
         switch name {
+        case "workspace": return workspace(a, e)
         case "undo": e.undo()
         case "redo": e.redo()
         case "seek": e.seek(a["time"] as? Double ?? 0)
