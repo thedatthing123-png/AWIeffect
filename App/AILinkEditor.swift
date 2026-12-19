@@ -71,7 +71,10 @@ extension AILink {
         if r.method == "GET" && (r.path == "/editor/capabilities" || r.path == "/capabilities") {
             return .json(["rig": ["inspect", "add_bone", "select_bone", "reparent_bone", "delete_bone", "move_rest_joint", "pose_bone"],
                           "artStudio": ["strokes", "fill", "eraseFill", "selectWand", "selectOpaque", "clearSelection", "flipHorizontal", "flipVertical", "add", "duplicate", "delete", "up", "down", "set"],
-                          "export": ["start", "status", "cancel"]])
+                          "export": ["start", "status", "cancel"],
+                          "editingRoutes": ["/timeline", "/groups/create", "/groups/ungroup", "/editor/group",
+                                            "/precomp/open", "/precomp/close", "/masks/path", "/layers/expression",
+                                            "/layers/graph", "/rig/ik", "/rig/remove"]])
         }
         switch (r.method, r.path) {
         case ("POST", "/export/start"): return startLinkExport(a)
@@ -165,6 +168,72 @@ extension AILink {
         case ("POST", "/draw/layer"): return drawingAction(a, e)
         case ("POST", "/draw/strokes"): return drawingStrokes(a, e)
         case ("POST", "/draw/operations"): return drawingOperations(a, e)
+        case ("POST", "/rig/ik"):
+            guard let upper = Self.uuid(a["upper"]), let lower = Self.uuid(a["lower"]), upper != lower,
+                  [upper, lower].allSatisfy({ id in e.project.layers.contains { $0.id == id && !$0.isLocked } }),
+                  e.project.layers.first(where: { $0.id == lower })?.ik == nil else {
+                return Self.need("distinct unlocked upper and lower layers without an existing IK owner")
+            }
+            let controller = Self.uuid(a["controller"])
+            if a["controller"] != nil {
+                guard let controller, controller != upper, controller != lower,
+                      e.project.layers.contains(where: { $0.id == controller && !$0.isLocked }) else {
+                    return Self.need("valid unlocked controller")
+                }
+            }
+            e.select(lower)
+            e.makeIK(upper: upper, controller: controller)
+            guard e.project.layers.first(where: { $0.id == lower })?.ik != nil else {
+                return .json(["error": "native IK engine could not bind these layers"], status: 409)
+            }
+            return .json(["ok": true, "layer": lower.uuidString])
+        case ("POST", "/rig/remove"):
+            guard let id = Self.uuid(a["layer"]),
+                  e.project.layers.contains(where: { $0.id == id && !$0.isLocked && $0.ik != nil }) else {
+                return Self.need("unlocked IK owner layer")
+            }
+            e.select(id)
+            e.removeIK()
+            guard e.project.layers.first(where: { $0.id == id })?.ik == nil else {
+                return .json(["error": "could not remove IK"], status: 409)
+            }
+            return .json(["ok": true])
+        case ("POST", "/masks/path"):
+            guard let id = Self.uuid(a["layer"]),
+                  let index = e.project.layers.firstIndex(where: { $0.id == id && !$0.isLocked }),
+                  let points = a["points"] as? [[Double]], (3...512).contains(points.count),
+                  points.allSatisfy({ $0.count == 2 && $0.allSatisfy { $0.isFinite && abs($0) <= 65_536 } }) else {
+                return Self.need("unlocked layer and 3–512 layer-local [x,y] vertices")
+            }
+            let mode = (a["mode"] as? String).flatMap(MaskMode.init(rawValue:)) ?? .add
+            let path = BezierPath(vertices: points.map { PathVertex(point: Vec2($0[0], $0[1])) })
+            var mask = LayerMask(name: a["name"] as? String ?? "Mask", path: Animated(path))
+            mask.mode = mode
+            mask.inverted = a["inverted"] as? Bool ?? false
+            mask.feather = Animated(min(1024, max(0, a["feather"] as? Double ?? 0)))
+            e.mutate("Add Mask") { $0.layers[index].masks.append(mask) }
+            return .json(["ok": true, "id": mask.id.uuidString])
+        case ("POST", "/layers/expression"), ("POST", "/layers/graph"):
+            guard let id = Self.uuid(a["layer"]),
+                  e.project.layers.contains(where: { $0.id == id && !$0.isLocked }),
+                  let key = (a["property"] as? String).flatMap(PropertyKey.init(rawValue:)) else {
+                return Self.need("unlocked layer and valid property")
+            }
+            if r.path == "/layers/expression" {
+                e.select(id)
+                e.setExpression(key, a["expression"] as? String)
+            } else {
+                guard let out = Self.vec(a["out"]), let into = Self.vec(a["in"]),
+                      [out.x, out.y, into.x, into.y].allSatisfy(\.isFinite),
+                      (0...1).contains(out.x), (0...1).contains(into.x) else {
+                    return Self.need("normalized out and in handles")
+                }
+                e.select(id)
+                e.setEase(key, segment: a["segment"] as? Int,
+                          interpolation: (a["interpolation"] as? String).flatMap(Interpolation.init(rawValue:)) ?? .bezier,
+                          out: EaseHandle(x: out.x, y: out.y), into: EaseHandle(x: into.x, y: into.y))
+            }
+            return .json(["ok": true])
         case ("POST", "/layers/add"): return addLayer(a, e)
         case ("POST", "/layers/edit"): return editLayer(a, e)
         case ("POST", "/layers/delete"):
