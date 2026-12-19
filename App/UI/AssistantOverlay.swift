@@ -296,6 +296,11 @@ private struct AssistantCat: View {
     let inChat: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var surprise: Int?
+    @State private var celebrating = false
+
+    private var canSurprise: Bool {
+        look == .automatic && !inChat && !busy && !celebrating && !isUITesting && !reduceMotion
+    }
 
     private static let artwork = Bundle.main.url(forResource: "AssistantCat", withExtension: "png")
         .flatMap { UIImage(contentsOfFile: $0.path) }
@@ -339,9 +344,17 @@ private struct AssistantCat: View {
                 }
             }
         }
-        .task(id: look == .automatic && !inChat && !busy && !finished && !isUITesting && !reduceMotion) {
+        .task(id: finished) {
+            celebrating = finished
+            guard finished else { return }
+            do {
+                try await Task.sleep(for: .seconds(3))
+                celebrating = false
+            } catch {}
+        }
+        .task(id: canSurprise) {
             surprise = nil
-            guard look == .automatic, !inChat, !busy, !finished, !isUITesting, !reduceMotion else { return }
+            guard canSurprise else { return }
             do {
                 while !Task.isCancelled {
                     try await Task.sleep(for: .seconds(Int.random(in: 24...48)))
@@ -356,13 +369,13 @@ private struct AssistantCat: View {
     }
 
     private func frame(at time: TimeInterval) -> UIImage? {
-        if !busy, !finished, let accessory = look.wardrobeIndex ?? (look == .automatic ? surprise : nil) {
+        if !busy, !celebrating, let accessory = look.wardrobeIndex ?? (look == .automatic ? surprise : nil) {
             let wardrobe = inChat ? Self.wardrobePortraits : Self.wardrobeFrames
             if wardrobe.count == 6 { return wardrobe[accessory] }
         }
         let frames = inChat ? Self.chatFrames : Self.dockFrames
         guard frames.count == 6 else { return Self.artwork }
-        if finished { return frames[5] }
+        if celebrating { return frames[5] }
         if busy {
             let focus = time.truncatingRemainder(dividingBy: 3.2)
             return frames[focus < 2.7 ? 3 : 4]
