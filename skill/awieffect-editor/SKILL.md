@@ -5,6 +5,18 @@ description: Be the user's second editor in their AWIeffect iPhone app (through 
 
 # Editing in AWIeffect
 
+Read the app's capability response before calling advanced commands. Use
+`get_timeline` to find the active composition and layer IDs. Use
+`batch_patch_layers` for an atomic, undoable edit across layers. Read existing
+layer JSON before patching nested animation properties or replacing arrays.
+
+Puppet pin positions use composition pixels and pin indices start at zero.
+Time remap points use composition seconds and source seconds. Text animator
+commands list, add, and remove animators by ID. Patch their selectors and
+properties through the layer patch command. Rigid physics bakes and 3D model
+imports can return HTTP 202 while processing. Inspect the timeline and rendered
+frames before treating either operation as complete.
+
 Check the installed app's capabilities before relying on a command. If the
 connector returns 404, record the route as unavailable on that build. For a
 409 caused by a local edit or stale revision, wait for the edit to finish,

@@ -74,7 +74,7 @@ extension AILink {
                           "export": ["start", "status", "cancel"],
                           "editingRoutes": ["/timeline", "/groups/create", "/groups/ungroup", "/editor/group",
                                             "/precomp/open", "/precomp/close", "/masks/path", "/layers/expression",
-                                            "/layers/graph", "/rig/ik", "/rig/remove"]])
+                                            "/layers/graph", "/rig/ik", "/rig/remove"] + Self.advancedEditingRoutes])
         }
         switch (r.method, r.path) {
         case ("POST", "/export/start"): return startLinkExport(a)
@@ -303,7 +303,7 @@ extension AILink {
             return contactSheet(e, count: max(2, min(36, Int(r.query["count"] ?? "") ?? 6)), size: Double(r.query["size"] ?? "") ?? 360,
                                 start: Double(r.query["start"] ?? ""), end: Double(r.query["end"] ?? ""))
         default:
-            return nil
+            return handleAdvancedEditor(r, a, e)
         }
     }
 

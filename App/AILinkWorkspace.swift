@@ -49,7 +49,7 @@ extension AILink {
         return .json(["id":id.uuidString,"done":false])
     }
 
-    private static func mergeFields(_ old: Any?, _ new: Any) -> Any {
+    static func mergeFields(_ old: Any?, _ new: Any) -> Any {
         guard var base = old as? [String:Any], let change = new as? [String:Any] else { return new }
         for (key,value) in change { base[key] = mergeFields(base[key],value) }
         return base
