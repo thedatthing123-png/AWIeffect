@@ -6,14 +6,14 @@ import UIKit
 import UniformTypeIdentifiers
 
 enum AssistantKey {
-    private static let query: [String: Any] = [
+    private static func query(_ account: String) -> [String: Any] { [
         kSecClass as String: kSecClassGenericPassword,
         kSecAttrService as String: "com.awieffect.editor-assistant",
-        kSecAttrAccount as String: "nvidia-nim"
-    ]
+        kSecAttrAccount as String: account
+    ] }
 
-    static func read() -> String? {
-        var lookup = query
+    static func read(account: String = "nvidia-nim") -> String? {
+        var lookup = query(account)
         lookup[kSecReturnData as String] = true
         lookup[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
@@ -22,7 +22,8 @@ enum AssistantKey {
         return String(data: data, encoding: .utf8)
     }
 
-    static func save(_ key: String) throws {
+    static func save(_ key: String, account: String = "nvidia-nim") throws {
+        let query = Self.query(account)
         let attributes = [kSecValueData as String: Data(key.utf8)]
         var status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
         if status == errSecItemNotFound {
@@ -33,12 +34,19 @@ enum AssistantKey {
         guard status == errSecSuccess else { throw AssistantFailure.message("Could not save the key in Keychain.") }
     }
 
-    static func remove() throws {
-        let status = SecItemDelete(query as CFDictionary)
+    static func remove(account: String = "nvidia-nim") throws {
+        let status = SecItemDelete(query(account) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw AssistantFailure.message("Could not remove the key.")
         }
     }
+}
+
+enum AssistantProvider: String, CaseIterable, Identifiable {
+    case off = "Off"
+    case nvidia = "NVIDIA"
+    case chatGPT = "ChatGPT"
+    var id: Self { self }
 }
 
 enum AssistantFailure: LocalizedError {
@@ -89,8 +97,9 @@ struct AssistantAttachment: Codable {
 @MainActor
 final class AssistantEditor: ObservableObject {
     static let shared = AssistantEditor()
-    static let contextLimit = 262_144
-    @Published private(set) var enabled = AssistantKey.read() != nil
+    @Published private(set) var provider: AssistantProvider
+    @Published private(set) var enabled: Bool
+    @Published private(set) var contextLimit = 262_144
     @Published private(set) var threads: [AssistantThread]
     @Published var selected: UUID {
         didSet { refreshContextEstimate() }
@@ -104,6 +113,10 @@ final class AssistantEditor: ObservableObject {
     var thread: AssistantThread? { threads.first { $0.id == selected } }
 
     private init() {
+        let chosen = UserDefaults.standard.string(forKey: "awi.assistant.provider").flatMap(AssistantProvider.init(rawValue:)) ?? .nvidia
+        provider = chosen
+        enabled = chosen == .nvidia ? AssistantKey.read() != nil : chosen == .chatGPT && AssistantChatGPT.shared.connected
+        contextLimit = chosen == .chatGPT ? AssistantChatGPT.shared.contextLimit : 262_144
         storage = URL.applicationSupportDirectory.appendingPathComponent("AWI-Assistant/Chats.json")
         let saved = (try? Data(contentsOf: storage)).flatMap { try? JSONDecoder().decode([AssistantThread].self, from: $0) }
         let chats = saved.flatMap { $0.isEmpty ? nil : $0 } ?? [AssistantThread()]
@@ -115,20 +128,41 @@ final class AssistantEditor: ObservableObject {
     func configure(_ input: String) async throws {
         let key = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { throw AssistantFailure.message("Enter an NVIDIA API key.") }
-        let result = try await complete([["role": "user", "content": "Reply OK."]], key: key, useTools: false, maxTokens: 48)
+        let (result, _) = try await AssistantNVIDIA.complete([["role": "user", "content": "Reply OK."]],
+                                                            key: key, maxTokens: 48, reasoningBudget: 0)
         guard let message = result["message"] as? [String: Any],
               let content = message["content"] as? String, !content.isEmpty else {
             throw AssistantFailure.message("NVIDIA connected but returned no reply. Check model access.")
         }
         try AssistantKey.save(key)
-        enabled = true
+        selectProvider(.nvidia)
     }
 
     func disable() throws {
         guard !busy else { throw AssistantFailure.message("Stop the active edit first.") }
         try AssistantKey.remove()
-        enabled = false
+        if provider == .nvidia { selectProvider(.off) }
         status = ""
+    }
+
+    func selectProvider(_ choice: AssistantProvider) {
+        guard !busy else { return }
+        provider = choice
+        UserDefaults.standard.set(choice.rawValue, forKey: "awi.assistant.provider")
+        enabled = choice == .nvidia ? AssistantKey.read() != nil : choice == .chatGPT && AssistantChatGPT.shared.connected
+        contextLimit = choice == .chatGPT ? AssistantChatGPT.shared.contextLimit : 262_144
+        refreshContextEstimate()
+    }
+
+    func connectChatGPT() async throws {
+        guard !busy else { throw AssistantFailure.message("Stop the active edit before signing in.") }
+        try await AssistantChatGPT.shared.signIn()
+        selectProvider(.chatGPT)
+    }
+
+    func disconnectChatGPT() throws {
+        try AssistantChatGPT.shared.disconnect()
+        if provider == .chatGPT { selectProvider(.off) }
     }
 
     func newChat() {
@@ -149,12 +183,15 @@ final class AssistantEditor: ObservableObject {
     func stop() { task?.cancel() }
 
     func send(_ prompt: String, attachments: [AssistantAttachment]) {
-        guard !busy, !prompt.isEmpty, let key = AssistantKey.read(), let chat = thread else { return }
+        guard !busy, enabled, !prompt.isEmpty, let chat = thread else { return }
+        let key = provider == .nvidia ? AssistantKey.read() : nil
         var messages = context(chat)
         var content: [[String: Any]] = [["type": "text", "text": prompt]]
         let names = attachments.map(\.name).joined(separator: ", ")
         append(AssistantMessage(role: "user", text: prompt + (names.isEmpty ? "" : "\nAttachments: " + names)), to: chat.id)
         start("Planning edit") { [self] in
+            let effort = provider == .chatGPT ? try await AssistantChatGPT.shared.effort(for: prompt) : "low"
+            if provider == .chatGPT { status = "Planning · " + effort.capitalized }
             let referenceURL = storage.deletingLastPathComponent().appendingPathComponent("\(chat.id.uuidString).reference")
             var references = attachments
             if !attachments.isEmpty {
@@ -181,16 +218,18 @@ final class AssistantEditor: ObservableObject {
             var expected = AILink.shared.editor?.project
             for _ in 0..<10 {
                 try Task.checkCancellation()
-                let result = try await complete(Self.recentMedia(transcript), key: key, useTools: true, maxTokens: 2_048)
+                let result = try await complete(Self.recentMedia(transcript), key: key, useTools: true, maxTokens: 2_048, effort: effort)
                 try Task.checkCancellation()
-                guard let response = result["message"] as? [String: Any] else { throw AssistantFailure.message("NVIDIA returned no message.") }
+                guard let response = result["message"] as? [String: Any] else { throw AssistantFailure.message("The model returned no message.") }
                 let calls = response["tool_calls"] as? [[String: Any]] ?? []
                 guard !calls.isEmpty else {
                     append(.init(role: "assistant", text: response["content"] as? String ?? "The request finished."), to: chat.id)
                     return
                 }
-                transcript.append(["role": "assistant", "content": response["content"] as? String ?? "",
-                                   "tool_calls": calls])
+                var modelTurn: [String: Any] = ["role": "assistant", "content": response["content"] as? String ?? "",
+                                                "tool_calls": calls]
+                if let items = response["response_items"] { modelTurn["response_items"] = items }
+                transcript.append(modelTurn)
                 var images: [[String: Any]] = []
                 for call in calls.prefix(12) {
                     try Task.checkCancellation()
@@ -236,7 +275,8 @@ final class AssistantEditor: ObservableObject {
     }
 
     func compact() {
-        guard !busy, let key = AssistantKey.read(), let chat = thread, !chat.messages.isEmpty else { return }
+        guard !busy, enabled, let chat = thread, !chat.messages.isEmpty else { return }
+        let key = provider == .nvidia ? AssistantKey.read() : nil
         var messages = context(chat)
         messages.append(["role": "user", "content": "Write a concise handoff for this edit. Include the brief, choices, current progress, and next steps. Do not edit the project."])
         start("Compacting chat") { [self] in
@@ -315,7 +355,13 @@ final class AssistantEditor: ObservableObject {
         }
     }
 
-    private func complete(_ messages: [[String: Any]], key: String, useTools: Bool, maxTokens: Int) async throws -> [String: Any] {
+    private func complete(_ messages: [[String: Any]], key: String?, useTools: Bool, maxTokens: Int, effort: String = "low") async throws -> [String: Any] {
+        if provider == .chatGPT {
+            let (result, tokens) = try await AssistantChatGPT.shared.complete(messages, tools: useTools ? Self.tools : [], effort: effort)
+            if useTools, let tokens { usedTokens = tokens }
+            return result
+        }
+        guard let key else { throw AssistantFailure.message("Set up an NVIDIA API key in Editor Assistant.") }
         let (result, tokens) = try await AssistantNVIDIA.complete(
             messages, key: key, tools: useTools ? Self.tools : [], maxTokens: maxTokens,
             reasoningBudget: useTools ? 512 : 0, allowFallback: useTools)
@@ -407,7 +453,7 @@ final class AssistantEditor: ObservableObject {
           "parameters": ["type": "object", "additionalProperties": true]]]
     }
 
-    private func execute(_ name: String, args: [String: Any], attachment: AssistantAttachment?, key: String) async throws -> (text: String, image: Data?) {
+    private func execute(_ name: String, args: [String: Any], attachment: AssistantAttachment?, key: String?) async throws -> (text: String, image: Data?) {
         let link = AILink.shared
         if name == "inspect_reference" {
             guard let attachment else { throw AssistantFailure.message("This chat has no saved reference.") }

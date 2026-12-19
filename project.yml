@@ -52,6 +52,8 @@ targets:
         CFBundleDisplayName: AWIeffect
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        AWIChatGPTClientID: "$(AWI_CHATGPT_CLIENT_ID)"
+        AWIChatGPTCallbackURL: "$(AWI_CHATGPT_CALLBACK_URL)"
         UILaunchScreen:
           UIColorName: LaunchBackground
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]

@@ -62,7 +62,7 @@ enum AssistantResearch {
     }
 
     static func audio(_ action: String, args: [String: Any], attachment: AssistantAttachment?,
-                      editor: EditorState?, key: String) async throws -> String {
+                      editor: EditorState?, key: String?) async throws -> String {
         let attachmentType = attachment.flatMap { UTType(filenameExtension: $0.ext) }
         let hasAudioAttachment = attachmentType.map { $0.conforms(to: .audio) || $0.conforms(to: .movie) } ?? false
         let source = args["source"] as? String ?? (hasAudioAttachment ? "attachment" : "project")
@@ -108,7 +108,7 @@ enum AssistantResearch {
         }
 
         try Task.checkCancellation()
-        if action == "transcribe_audio", args["wordTimes"] as? Bool == true {
+        if action == "transcribe_audio", key == nil || args["wordTimes"] as? Bool == true {
             return try await timedWords(file, offset: start, source: source, locale: args["locale"] as? String)
         }
         let rate = 16_000
@@ -125,6 +125,9 @@ enum AssistantResearch {
                 return String(format: "%.3f:%.3f", start + Double(i) / Double(rate), peak)
             }
             return "Measured mono peak amplitude by window, in \(source) seconds (time:amplitude):\n" + peaks.joined(separator: " ")
+        }
+        guard let key else {
+            throw AssistantFailure.message("ChatGPT uses the transcript and waveform tools for audio. Switch to NVIDIA to listen to the raw passage.")
         }
         let audio = await Task.detached(priority: .userInitiated) { waveData(samples, rate: rate) }.value
         try Task.checkCancellation()

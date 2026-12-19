@@ -55,7 +55,42 @@ struct AssistantKeySettings: View {
 
     var body: some View {
         Section("Editor Assistant") {
-            SecureField(assistant.enabled ? "Replace NVIDIA API key" : "NVIDIA API key", text: $key)
+            Picker("Provider", selection: Binding(get: { assistant.provider }, set: {
+                assistant.selectProvider($0)
+                status = ""
+            })) {
+                ForEach(AssistantProvider.allCases) { provider in Text(provider.rawValue).tag(provider) }
+            }
+            .disabled(saving || assistant.busy)
+            if assistant.provider == .chatGPT {
+                Button(AssistantChatGPT.shared.connected ? "Reconnect ChatGPT" : "Continue with ChatGPT") {
+                    saving = true
+                    Task {
+                        defer { saving = false }
+                        do {
+                            try await assistant.connectChatGPT()
+                            status = "Connected to GPT-6.2 Sol"
+                        } catch { status = error.localizedDescription }
+                    }
+                }.disabled(saving || assistant.busy)
+                if AssistantChatGPT.shared.connected {
+                    Button("Disconnect ChatGPT", role: .destructive) {
+                        do { try assistant.disconnectChatGPT(); status = "" }
+                        catch { status = error.localizedDescription }
+                    }.disabled(saving || assistant.busy)
+                }
+            }
+            if assistant.provider == .nvidia {
+                nvidiaControls
+            }
+            if saving { ProgressView("Verifying connection") }
+            if !status.isEmpty { Text(status).font(.footnote) }
+        }
+    }
+
+    private var nvidiaControls: some View {
+        SwiftUI.Group {
+            SecureField(AssistantKey.read() != nil ? "Replace NVIDIA API key" : "NVIDIA API key", text: $key)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             Button("Save & Refresh") {
@@ -70,14 +105,12 @@ struct AssistantKeySettings: View {
                 }
             }
             .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || saving || assistant.busy)
-            if saving { ProgressView("Verifying key") }
-            if !status.isEmpty { Text(status).font(.footnote) }
-            if assistant.enabled {
+            if AssistantKey.read() != nil {
                 Button("Remove API key", role: .destructive) {
                     do { try assistant.disable(); status = "" }
                     catch { status = error.localizedDescription }
                 }
-                .disabled(saving)
+                .disabled(saving || assistant.busy)
             }
         }
     }
@@ -470,7 +503,7 @@ struct AssistantOverlay: View {
                 tool("arrow.down.right.and.arrow.up.left", label: "Compact context") { assistant.compact() }
                     .disabled(assistant.busy || assistant.thread?.messages.isEmpty != false)
                 Spacer(minLength: 4)
-                let percent = min(100, Int(Double(assistant.usedTokens) / Double(AssistantEditor.contextLimit) * 100))
+                let percent = min(100, Int(Double(assistant.usedTokens) / Double(assistant.contextLimit) * 100))
                 VStack(alignment: .trailing, spacing: 3) {
                     Text("Context \(percent)%").font(.caption2).foregroundStyle(.secondary)
                     ProgressView(value: Double(percent), total: 100).frame(width: 68)
