@@ -205,6 +205,17 @@ final class AILink: ObservableObject {
             return .json(["ok": true, "markers": e.project.markers])
         case "markers":
             return .json(["markers": e.project.markers])
+        case "addBeatMarker":
+            let requested = a["time"] as? Double ?? e.currentTime
+            guard requested.isFinite, (0...e.project.duration).contains(requested) else {
+                return Self.need("time within the open composition")
+            }
+            let time = min(e.project.duration, e.project.snapToFrame(requested))
+            let tolerance = e.project.frameDuration * 1.5
+            if !e.project.markers.contains(where: { abs($0 - time) < tolerance }) {
+                e.mutate("Add Beat Marker") { $0.markers.append(time); $0.markers.sort() }
+            }
+            return .json(["ok": true, "markers": e.project.markers])
         case "precompose":
             // Groups layers (ids in "layers", or all of them) into one pre-comp.
             let ids = (a["layers"] as? [String])?.compactMap(UUID.init(uuidString:)) ?? e.project.layers.map(\.id)
@@ -213,7 +224,7 @@ final class AILink: ObservableObject {
             e.multiSelection = nil
         default:
             return .json(["error": "unknown action \(name)",
-                          "actions": ["undo", "redo", "seek", "select", "play", "pause", "cutoutSubject", "precompose", "detectBeats", "markers"]], status: 404)
+                          "actions": ["undo", "redo", "seek", "select", "play", "pause", "cutoutSubject", "precompose", "detectBeats", "markers", "addBeatMarker"]], status: 404)
         }
         return .json(["ok": true])
     }
