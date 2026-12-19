@@ -182,7 +182,7 @@ struct AssistantOverlay: View {
                                 .font(.headline).foregroundStyle(.primary)
                         }
                         ForEach(assistant.thread?.messages ?? []) { message in
-                            Text(message.text)
+                            messageText(message)
                                 .font(.subheadline)
                                 .textSelection(.enabled)
                                 .padding(9)
@@ -206,6 +206,14 @@ struct AssistantOverlay: View {
         .clipShape(RoundedRectangle(cornerRadius: 24))
         .shadow(color: .black.opacity(0.35), radius: 18, y: 7)
         .accessibilityIdentifier("editor-assistant-panel")
+    }
+
+    private func messageText(_ message: AssistantMessage) -> Text {
+        guard message.role == "assistant",
+              let markdown = try? AttributedString(markdown: message.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) else {
+            return Text(message.text)
+        }
+        return Text(markdown)
     }
 
     private var header: some View {
