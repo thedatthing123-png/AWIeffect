@@ -2,6 +2,15 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+enum AssistantPanelHitArea {
+    static var frame: CGRect = .null
+}
+
+private struct AssistantPanelBounds: PreferenceKey {
+    static let defaultValue: CGRect = .null
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+}
+
 struct AssistantKeySettings: View {
     @ObservedObject private var assistant = AssistantEditor.shared
     @State private var key = ""
@@ -49,6 +58,7 @@ struct AssistantOverlay: View {
     @GestureState private var panelDrag = CGSize.zero
     @State private var panelOffset = CGSize.zero
     @State private var expanded = false
+    @State private var showChats = false
     @State private var open = false
     @State private var prompt = ""
     @State private var rename = false
@@ -67,22 +77,25 @@ struct AssistantOverlay: View {
                 let catCenter = CGPoint(x: bound(x + catDrag.width, 38, viewport.width - 38),
                                         y: bound(y + catDrag.height, 38, viewport.height - 38))
                 if open {
-                    let width = min(430, max(1, viewport.width - 24))
-                    let height = min(max(1, viewport.height - 20),
-                                     max(236, viewport.height * (expanded ? 0.72 : 0.37)))
-                    let left = width / 2 + 12
-                    let top = height / 2 + 10
-                    let anchorY = catCenter.y > viewport.height / 2
-                        ? catCenter.y - height / 2 - 32
-                        : catCenter.y + height / 2 + 32
-                    panel
+                    let width = min(expanded ? 350 : 264, max(1, viewport.width - 16))
+                    let height = min(max(1, viewport.height - 16), expanded ? 390 : 222)
+                    let left = width / 2 + 8
+                    let top = height / 2 + 8
+                    let anchorX = viewport.width / 2
+                    let anchorY = viewport.height / 2
+                    panel(horizontalTravel: max(0, anchorX - left), verticalTravel: max(0, anchorY - top))
                         .frame(width: width, height: height)
-                        .position(x: bound(catCenter.x + panelOffset.width + panelDrag.width, left, viewport.width - left),
-                                  y: bound(anchorY + panelOffset.height + panelDrag.height, top, viewport.height - top))
+                        .background {
+                            GeometryReader { bounds in
+                                Color.clear.preference(key: AssistantPanelBounds.self, value: bounds.frame(in: .global))
+                            }.allowsHitTesting(false)
+                        }
+                        .position(x: bound(bound(anchorX + panelOffset.width, left, viewport.width - left) + panelDrag.width, left, viewport.width - left),
+                                  y: bound(bound(anchorY + panelOffset.height, top, viewport.height - top) + panelDrag.height, top, viewport.height - top))
                 } else {
                     launcher
                         .position(catCenter)
-                        .simultaneousGesture(DragGesture(minimumDistance: 8)
+                        .simultaneousGesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
                             .updating($catDrag) { value, state, _ in state = value.translation }
                             .onEnded { value in
                                 catX = Double(bound((x + value.translation.width - 38) / max(1, viewport.width - 76), 0, 1))
@@ -102,6 +115,8 @@ struct AssistantOverlay: View {
                 }
             }
         }
+        .onPreferenceChange(AssistantPanelBounds.self) { frame in AssistantPanelHitArea.frame = frame }
+        .onDisappear { AssistantPanelHitArea.frame = .null }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.image, .movie, .audio]) { result in
             do {
                 let url = try result.get()
@@ -152,7 +167,6 @@ struct AssistantOverlay: View {
     }
 
     private func present() {
-        panelOffset = .zero
         withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85)) { open = true }
     }
 
@@ -170,9 +184,9 @@ struct AssistantOverlay: View {
         .accessibilityLabel("Open Editor Assistant")
     }
 
-    private var panel: some View {
+    private func panel(horizontalTravel: CGFloat, verticalTravel: CGFloat) -> some View {
         VStack(spacing: 0) {
-            header
+            header(horizontalTravel: horizontalTravel, verticalTravel: verticalTravel)
             Divider().opacity(0.5)
             ScrollViewReader { scroll in
                 ScrollView {
@@ -198,11 +212,20 @@ struct AssistantOverlay: View {
                     if let id { scroll.scrollTo(id, anchor: .bottom) }
                 }
             }
-            composer
+            if !showChats { composer }
         }
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
         .background(Theme.surface.opacity(0.34), in: RoundedRectangle(cornerRadius: 24))
         .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(Theme.accentGlow.opacity(0.23)))
+        .clipShape(RoundedRectangle(cornerRadius: 24))
+        .contentShape(RoundedRectangle(cornerRadius: 24))
+        .overlay(alignment: .leading) {
+            if showChats {
+                chatDrawer
+                    .padding(.top, 45)
+                    .transition(.move(edge: .leading))
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 24))
         .shadow(color: .black.opacity(0.35), radius: 18, y: 7)
         .accessibilityIdentifier("editor-assistant-panel")
@@ -216,7 +239,7 @@ struct AssistantOverlay: View {
         return Text(markdown)
     }
 
-    private var header: some View {
+    private func header(horizontalTravel: CGFloat, verticalTravel: CGFloat) -> some View {
         HStack(spacing: 5) {
             AssistantCat(accessory: accessory, busy: assistant.busy, finished: assistant.status == "Done", inChat: true)
                 .frame(width: 36, height: 36).accessibilityHidden(true)
@@ -228,28 +251,62 @@ struct AssistantOverlay: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 6)
+            .gesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
                 .updating($panelDrag) { value, state, _ in state = value.translation }
                 .onEnded { value in
-                    panelOffset.width += value.translation.width
-                    panelOffset.height += value.translation.height
+                    panelOffset.width = bound(bound(panelOffset.width, -horizontalTravel, horizontalTravel) + value.translation.width, -horizontalTravel, horizontalTravel)
+                    panelOffset.height = bound(bound(panelOffset.height, -verticalTravel, verticalTravel) + value.translation.height, -verticalTravel, verticalTravel)
                 })
-            Menu {
-                Button("New chat", systemImage: "square.and.pencil") { assistant.newChat() }
-                Button("Rename chat", systemImage: "pencil") { title = assistant.thread?.name ?? ""; rename = true }
-                if assistant.threads.count > 1 {
-                    Section("Chats") {
-                        ForEach(assistant.threads) { chat in Button(chat.name) { assistant.selected = chat.id } }
-                    }
-                }
-            } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
-            .accessibilityLabel("Manage chats")
+            tool(showChats ? "sidebar.left" : "list.bullet", label: showChats ? "Close chats" : "Show chats") {
+                composing = false
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { showChats.toggle() }
+            }
             .disabled(assistant.busy)
             tool(expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                  label: expanded ? "Shrink chat" : "Expand chat") { expanded.toggle() }
-            tool("minus", label: "Minimize chat") { composing = false; open = false }
+            tool("minus", label: "Minimize chat") { composing = false; showChats = false; open = false }
         }
         .padding(.horizontal, 9)
+    }
+
+    private var chatDrawer: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Chats").font(.subheadline.bold())
+                Spacer()
+                tool("square.and.pencil", label: "New chat") {
+                    assistant.newChat()
+                    resetComposer()
+                }
+                tool("pencil", label: "Rename chat") { title = assistant.thread?.name ?? ""; rename = true }
+            }.padding(.leading, 12)
+            ScrollView {
+                ForEach(assistant.threads) { chat in
+                    Button {
+                        assistant.selected = chat.id
+                        resetComposer()
+                    } label: {
+                        HStack {
+                            Text(chat.name).lineLimit(1)
+                            Spacer()
+                            if chat.id == assistant.selected { Image(systemName: "checkmark") }
+                        }
+                        .font(.subheadline)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+        .frame(width: 208)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(.regularMaterial)
+        .contentShape(Rectangle())
+    }
+
+    private func resetComposer() {
+        prompt = ""; attachment = nil; attachmentError = ""; showChats = false
     }
 
     private var composer: some View {
@@ -262,7 +319,8 @@ struct AssistantOverlay: View {
             }
             if !attachmentError.isEmpty { Text(attachmentError).font(.caption2) }
             TextField("Ask your editor", text: $prompt, axis: .vertical)
-                .focused($composing).lineLimit(1...3).font(.subheadline)
+                .focused($composing).lineLimit(1...2).font(.subheadline)
+                .submitLabel(.send).onSubmit(sendMessage)
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .background(.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 13))
             HStack(spacing: 2) {
@@ -279,8 +337,7 @@ struct AssistantOverlay: View {
                     tool("stop.fill", label: "Stop") { assistant.stop() }
                 } else {
                     tool("arrow.up.circle.fill", label: "Send") {
-                        assistant.send(prompt.trimmingCharacters(in: .whitespacesAndNewlines), attachment: attachment)
-                        prompt = ""; attachment = nil; composing = false
+                        sendMessage()
                     }
                     .foregroundStyle(Theme.accent)
                     .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -290,8 +347,20 @@ struct AssistantOverlay: View {
         .padding(.horizontal, 10).padding(.bottom, 3)
     }
 
+    private func sendMessage() {
+        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !assistant.busy, !text.isEmpty else { return }
+        assistant.send(text, attachment: attachment)
+        prompt = ""; attachment = nil; composing = false
+    }
+
     private func tool(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44) }
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: label == "Send" ? 28 : 17, weight: .semibold))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
             .buttonStyle(.plain).accessibilityLabel(label)
     }
 }

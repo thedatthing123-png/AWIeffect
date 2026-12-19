@@ -62,7 +62,7 @@ struct AssistantThread: Codable, Identifiable {
     var compactedCount = 0
 }
 
-struct AssistantAttachment {
+struct AssistantAttachment: Codable {
     let name: String
     let data: Data
     let ext: String
@@ -142,6 +142,16 @@ final class AssistantEditor: ObservableObject {
         }
         append(AssistantMessage(role: "user", text: prompt + (attachment.map { "\nAttachment: \($0.name)" } ?? "")), to: chat.id)
         start("Planning edit") { [self] in
+            let referenceURL = storage.deletingLastPathComponent().appendingPathComponent("\(chat.id.uuidString).reference")
+            if let attachment {
+                try JSONEncoder().encode(attachment).write(to: referenceURL, options: [.atomic, .completeFileProtection])
+            }
+            let reference = attachment ?? (try? Data(contentsOf: referenceURL)).flatMap {
+                try? JSONDecoder().decode(AssistantAttachment.self, from: $0)
+            }
+            if attachment == nil, let reference {
+                content.append(["type": "text", "text": "This chat has a saved reference: \(reference.name). Use inspect_reference or transcribe_audio with source attachment if the user refers to it."])
+            }
             if let attachment, UTType(filenameExtension: attachment.ext)?.conforms(to: .movie) == true {
                 status = "Reading video frames"
                 content += await videoFrames(attachment)
@@ -176,7 +186,7 @@ final class AssistantEditor: ObservableObject {
                         guard let args = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] else {
                             throw AssistantFailure.message("Send valid JSON arguments before retrying the action.")
                         }
-                        reply = try await execute(name, args: args, attachment: attachment, key: key)
+                        reply = try await execute(name, args: args, attachment: reference, key: key)
                     } catch {
                         try Task.checkCancellation()
                         guard AILink.shared.editor?.project == expected else {
@@ -361,7 +371,8 @@ final class AssistantEditor: ObservableObject {
         ("listen_audio", "Listen to and describe a short audio passage. Args source attachment or project, optional start/end seconds, optional question."),
         ("waveform", "Measure audio peaks and strongest accents locally. Args source attachment or project and optional start/end seconds. Use beats for beat markers."),
         ("add_timed_captions", "When requested, create editable native caption layers in one undo step. Args words [{text,start,end}] in active composition seconds, optional highlight none/fill/scale/glow/box/karaokeWipe. Use verified timings."),
-        ("import_attachment", "Import the user’s attached image, video or audio at the current playhead.")
+        ("inspect_reference", "Inspect the latest image or video saved in this chat. For audio use listen_audio with source attachment."),
+        ("import_attachment", "When requested, import this chat's current or saved reference at the playhead.")
     ]).sorted { $0.0 < $1.0 }.map { name, description in
         ["type": "function", "function": ["name": name, "description": description,
           "parameters": ["type": "object", "additionalProperties": true]]]
@@ -369,6 +380,27 @@ final class AssistantEditor: ObservableObject {
 
     private func execute(_ name: String, args: [String: Any], attachment: AssistantAttachment?, key: String) async throws -> (text: String, image: Data?) {
         let link = AILink.shared
+        if name == "inspect_reference" {
+            guard let attachment else { throw AssistantFailure.message("This chat has no saved reference.") }
+            if let image = Self.previewImage(attachment.data) { return ("Saved image: \(attachment.name).", image) }
+            let frames = await videoFrames(attachment)
+            let images = frames.compactMap { part -> UIImage? in
+                guard let url = (part["image_url"] as? [String: String])?["url"],
+                      let encoded = url.split(separator: ",", maxSplits: 1).last,
+                      let data = Data(base64Encoded: String(encoded)) else { return nil }
+                return UIImage(data: data)
+            }
+            guard !images.isEmpty else { throw AssistantFailure.message("No reference frames were readable. Use audio tools for sound.") }
+            let sheet = UIGraphicsImageRenderer(size: CGSize(width: 320 * images.count, height: 320))
+            let image = sheet.jpegData(withCompressionQuality: 0.8) { _ in
+                for (index, frame) in images.enumerated() {
+                    let scale = 320 / max(frame.size.width, frame.size.height)
+                    frame.draw(in: CGRect(x: CGFloat(index * 320), y: 0, width: frame.size.width * scale, height: frame.size.height * scale))
+                }
+            }
+            let times = frames.compactMap { $0["text"] as? String }.joined(separator: "; ")
+            return ("Saved video frames, left to right: \(times)", image)
+        }
         if name == "read_layer" {
             guard let rawID = args["layer"] as? String, let id = UUID(uuidString: rawID),
                   let layer = link.editor?.project.layers.first(where: { $0.id == id }),

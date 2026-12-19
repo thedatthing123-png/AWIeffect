@@ -36,6 +36,11 @@ final class TimelineContainerTapMonitor: NSObject, ObservableObject, UIGestureRe
     }
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         let point = touch.location(in: observedWindow)
+        if AssistantPanelHitArea.frame.contains(point) {
+            candidate = nil
+            lastContainerTap = nil
+            return false
+        }
         let id = resolve(point)
         let previous = lastContainerTap
         lastContainerTap = nil
