@@ -43,7 +43,7 @@ struct AssistantOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("awi.assistant.catX") private var catX = 1.0
     @AppStorage("awi.assistant.catY") private var catY = 0.62
-    @AppStorage("awi.assistant.catLook") private var catLook = AssistantCatLook.classic
+    @AppStorage("awi.assistant.catLook") private var catLook = AssistantCatLook.automatic
     @GestureState private var catDrag = CGSize.zero
     @GestureState private var panelDrag = CGSize.zero
     @State private var panelOffset = CGSize.zero
@@ -273,12 +273,12 @@ struct AssistantOverlay: View {
 }
 
 private enum AssistantCatLook: String, CaseIterable {
-    case classic = "Classic", glasses = "Round glasses", beret = "Beret",
+    case automatic = "Occasional surprises", classic = "Classic", glasses = "Round glasses", beret = "Beret",
          shades = "Pixel shades", headphones = "Headphones", bowtie = "Bow tie", stars = "Star glasses"
 
     var wardrobeIndex: Int? {
         switch self {
-        case .classic: return nil
+        case .automatic, .classic: return nil
         case .beret: return 0
         case .shades: return 1
         case .headphones: return 2
@@ -295,6 +295,7 @@ private struct AssistantCat: View {
     let finished: Bool
     let inChat: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var surprise: Int?
 
     private static let artwork = Bundle.main.url(forResource: "AssistantCat", withExtension: "png")
         .flatMap { UIImage(contentsOfFile: $0.path) }
@@ -325,21 +326,37 @@ private struct AssistantCat: View {
     }
 
     var body: some View {
-        if reduceMotion || isUITesting {
-            pose(at: 0)
-        } else {
-            TimelineView(.periodic(from: .now, by: 1.0 / 12)) { tick in
-                let time = tick.date.timeIntervalSinceReferenceDate
-                let sway = busy ? sin(time * 4) : sin(time * 1.5) * 0.3
-                pose(at: time)
-                    .rotationEffect(.degrees(sway * 2), anchor: .bottom)
-                    .offset(y: CGFloat(sway) * (inChat ? 0.5 : 1.5))
+        Group {
+            if reduceMotion || isUITesting {
+                pose(at: 0)
+            } else {
+                TimelineView(.periodic(from: .now, by: 1.0 / 12)) { tick in
+                    let time = tick.date.timeIntervalSinceReferenceDate
+                    let sway = busy ? sin(time * 4) : sin(time * 1.5) * 0.3
+                    pose(at: time)
+                        .rotationEffect(.degrees(sway * 2), anchor: .bottom)
+                        .offset(y: CGFloat(sway) * (inChat ? 0.5 : 1.5))
+                }
+            }
+        }
+        .task(id: look == .automatic && !inChat && !busy && !finished && !isUITesting && !reduceMotion) {
+            surprise = nil
+            guard look == .automatic, !inChat, !busy, !finished, !isUITesting, !reduceMotion else { return }
+            do {
+                while !Task.isCancelled {
+                    try await Task.sleep(for: .seconds(Int.random(in: 24...48)))
+                    surprise = Int.random(in: 0..<6)
+                    try await Task.sleep(for: .seconds(6))
+                    surprise = nil
+                }
+            } catch {
+                // The next task resets the accessory when the pose or selected look changes.
             }
         }
     }
 
     private func frame(at time: TimeInterval) -> UIImage? {
-        if !busy, let accessory = look.wardrobeIndex {
+        if !busy, !finished, let accessory = look.wardrobeIndex ?? (look == .automatic ? surprise : nil) {
             let wardrobe = inChat ? Self.wardrobePortraits : Self.wardrobeFrames
             if wardrobe.count == 6 { return wardrobe[accessory] }
         }
