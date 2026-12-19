@@ -10,7 +10,7 @@ struct AssistantKeySettings: View {
 
     var body: some View {
         Section("Editor Assistant") {
-            SecureField(assistant.enabled ? "Replace Mistral API key" : "Mistral API key", text: $key)
+            SecureField(assistant.enabled ? "Replace NVIDIA API key" : "NVIDIA API key", text: $key)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             Button("Save & Refresh") {
@@ -20,7 +20,7 @@ struct AssistantKeySettings: View {
                     do {
                         try await assistant.configure(key)
                         key = ""
-                        status = "Connected to Mistral Small 4"
+                        status = "Connected to Nemotron 3 Nano Omni"
                     } catch { status = error.localizedDescription }
                 }
             }
@@ -270,7 +270,7 @@ struct AssistantOverlay: View {
                 tool("arrow.down.right.and.arrow.up.left", label: "Compact context") { assistant.compact() }
                     .disabled(assistant.busy || assistant.thread?.messages.isEmpty != false)
                 Spacer(minLength: 4)
-                let percent = min(100, Int(Double(assistant.usedTokens) / 256_000 * 100))
+                let percent = min(100, Int(Double(assistant.usedTokens) / Double(AssistantEditor.contextLimit) * 100))
                 VStack(alignment: .trailing, spacing: 3) {
                     Text("Context \(percent)%").font(.caption2).foregroundStyle(.secondary)
                     ProgressView(value: Double(percent), total: 100).frame(width: 68)
