@@ -93,16 +93,24 @@ struct AssistantOverlay: View {
                         .position(x: bound(bound(anchorX + panelOffset.width, left, viewport.width - left) + panelDrag.width, left, viewport.width - left),
                                   y: bound(bound(anchorY + panelOffset.height, top, viewport.height - top) + panelDrag.height, top, viewport.height - top))
                 } else {
-                    launcher
-                        .position(catCenter)
-                        .simultaneousGesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
-                            .updating($catDrag) { value, state, _ in state = value.translation }
+                    launcher { present(beside: catCenter, in: viewport) }
+                        .gesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
+                            .exclusively(before: TapGesture())
+                            .updating($catDrag) { value, state, _ in
+                                if case .first(let drag) = value { state = drag.translation }
+                            }
                             .onEnded { value in
-                                catX = Double(bound((x + value.translation.width - 38) / max(1, viewport.width - 76), 0, 1))
-                                catY = Double(bound((y + value.translation.height - 38) / max(1, viewport.height - 76), 0, 1))
+                                switch value {
+                                case .first(let drag):
+                                    catX = Double(bound((x + drag.translation.width - 38) / max(1, viewport.width - 76), 0, 1))
+                                    catY = Double(bound((y + drag.translation.height - 38) / max(1, viewport.height - 76), 0, 1))
+                                case .second:
+                                    present(beside: catCenter, in: viewport)
+                                }
                             })
+                        .position(catCenter)
                     if !assistant.status.isEmpty {
-                        Button { present() } label: {
+                        Button { present(beside: catCenter, in: viewport) } label: {
                             Text(assistant.status).font(.caption.weight(.semibold)).lineLimit(1)
                                 .padding(.horizontal, 12).frame(height: 32)
                                 .background(.ultraThinMaterial, in: Capsule())
@@ -166,7 +174,14 @@ struct AssistantOverlay: View {
         min(max(lower, upper), max(lower, value))
     }
 
-    private func present() {
+    private func present(beside cat: CGPoint, in viewport: CGSize) {
+        expanded = false
+        let width = min(264, max(1, viewport.width - 16))
+        let height = min(222, max(1, viewport.height - 16))
+        let x = bound(cat.x, width / 2 + 8, viewport.width - width / 2 - 8)
+        let direction: CGFloat = cat.y > viewport.height / 2 ? -1 : 1
+        let y = bound(cat.y + direction * (height / 2 + 38), height / 2 + 8, viewport.height - height / 2 - 8)
+        panelOffset = CGSize(width: x - viewport.width / 2, height: y - viewport.height / 2)
         withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85)) { open = true }
     }
 
@@ -175,13 +190,13 @@ struct AssistantOverlay: View {
         accessory = options.filter { $0 != accessory }.randomElement() ?? nil
     }
 
-    private var launcher: some View {
-        Button { present() } label: {
-            AssistantCat(accessory: accessory, busy: assistant.busy, finished: assistant.status == "Done", inChat: false)
-                .frame(width: 64, height: 64)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Open Editor Assistant")
+    private func launcher(open: @escaping () -> Void) -> some View {
+        AssistantCat(accessory: accessory, busy: assistant.busy, finished: assistant.status == "Done", inChat: false)
+            .frame(width: 64, height: 64)
+            .contentShape(Rectangle())
+            .accessibilityLabel("Open Editor Assistant")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { open() }
     }
 
     private func panel(horizontalTravel: CGFloat, verticalTravel: CGFloat) -> some View {
