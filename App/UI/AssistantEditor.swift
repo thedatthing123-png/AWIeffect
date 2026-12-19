@@ -262,7 +262,7 @@ final class AssistantEditor: ObservableObject {
                         guard let args = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] else {
                             throw AssistantFailure.message("Send valid JSON arguments before retrying the action.")
                         }
-                        let usesReference = ["inspect_reference", "import_attachment", "transcribe_audio", "listen_audio", "waveform"].contains(name)
+                        let usesReference = ["inspect_reference", "import_attachment", "enhance_video", "transcribe_audio", "listen_audio", "waveform"].contains(name)
                             && args["source"] as? String != "project"
                         let index = args["attachmentIndex"] as? Int ?? 1
                         if usesReference, !references.isEmpty,
@@ -447,11 +447,19 @@ final class AssistantEditor: ObservableObject {
         "puppet_pin": ("POST", "/puppet/pin", "Edit native Puppet pins. Args layer, operation, optional index and canvas point."),
         "rig_ik": ("POST", "/rig/ik", "Build a native IK chain after inspecting the layer hierarchy. See the editing guide for arguments."),
         "physics_bake": ("POST", "/physics/bake", "Bake physics. Args dynamic and static layer ID arrays, optional gravity, bounciness, friction and duration. Verify when baking completes."),
+        "soft_body": ("POST", "/physics/soft-body", "Bake a native soft-body motion. Args layer, material, and optional drop, gravity, duration, floorAtBottom."),
+        "text_3d": ("POST", "/layers/text3d", "Add extruded 3D text. Args text."),
         "time_remap": ("POST", "/layers/remap", "Set native time remap. Args layer, points [{time,source}] or clear."),
         "draw_strokes": ("POST", "/draw/strokes", "Draw native Art Studio strokes. See the editing guide for the point and brush format."),
+        "draw_operation": ("POST", "/draw/operations", "Use a supported Art Studio fill, erase, selection or transform operation. Check editor_capabilities and editing_guide first."),
+        "rig_edit": ("POST", "/editor/rig", "Inspect or edit native bones and pose. Check editor_capabilities and editing_guide before making changes."),
         "list_luts": ("GET", "/studio/luts", "List native LUTs available for grading."),
+        "apply_lut": ("POST", "/studio/lut/apply", "Apply an available native LUT to a layer. Check list_luts and the editing guide for arguments."),
         "mask": ("POST", "/masks/path", "Add a mask. Args layer, points in layer-local pixels, optional feather and inverted."),
         "motion_path": ("POST", "/action", "Write a timed motion path. Args layer, samples [[seconds,x,y]], smoothing 0–1, ease."),
+        "open_motion_path": ("POST", "/action", "Show the native Motion Path editor for a visual layer or camera. Args layer."),
+        "preview_quality": ("POST", "/action", "Inspect or adjust editor playback. Use no args to inspect. Optional quality 1, 0.5, 0.25 or 0.125, cached boolean, adapt boolean. Preview quality does not affect exports."),
+        "cutout_subject": ("POST", "/action", "Apply native Object or Person background removal to an image or video. Args layer and optional mode object or person. Verify the resulting edges with a preview."),
         "beats": ("POST", "/action", "Detect beats on the selected or requested media layer. Args optional layer and sensitivity."),
         "undo": ("POST", "/action", "Undo the last timeline edit when requested."),
         "preview": ("POST", "/render/sheet", "Inspect one frame of the open composition. Optional time in seconds, defaults to the live playhead."),
@@ -461,7 +469,7 @@ final class AssistantEditor: ObservableObject {
                                     "research_web": "Researching references", "transcribe_audio": "Timing the vocals",
                                     "beats": "Finding beats", "import_attachment": "Importing your reference",
                                     "listen_audio": "Listening to a passage", "waveform": "Measuring the waveform",
-                                    "preview_motion": "Reviewing motion"]
+                                    "preview_motion": "Reviewing motion", "enhance_video": "Enhancing video"]
     private static let tools: [[String: Any]] = (routes.map { ($0.key, $0.value.2) } + [
         ("read_layer", "Read one native layer field as structured JSON. Args layer UUID and optional field, defaults to transform."),
         ("find_effects", "Search native effects by name or ID. Args query."),
@@ -472,6 +480,7 @@ final class AssistantEditor: ObservableObject {
         ("waveform", "Measure audio peaks and strongest accents locally. Args source attachment or project and optional start/end seconds. Use beats for beat markers."),
         ("add_timed_captions", "When requested, create editable native caption layers in one undo step. Args words [{text,start,end}] in active composition seconds, optional highlight none/fill/scale/glow/box/karaokeWipe. Use verified timings."),
         ("inspect_reference", "Inspect a saved image or video by attachmentIndex (1-based). For audio use listen_audio with source attachment."),
+        ("enhance_video", "Use native Video Enhance on a video attachment (attachmentIndex, 1-based). Args mode preview (default) or import. Preview returns a before/after frame at optional time in source seconds. Import makes a new enhanced layer only at the user's request. Optional upscale, hardwareUpscale, reconstruct, temporal, noise, compression, detail, texture, protection, originalMix. Filter amounts are 0–1."),
         ("import_attachment", "When requested, import a saved reference by attachmentIndex (1-based) at the playhead.")
     ]).sorted { $0.0 < $1.0 }.map { name, description in
         ["type": "function", "function": ["name": name, "description": description,
@@ -480,6 +489,12 @@ final class AssistantEditor: ObservableObject {
 
     private func execute(_ name: String, args: [String: Any], attachment: AssistantAttachment?, key: String?) async throws -> (text: String, image: Data?) {
         let link = AILink.shared
+        if name == "enhance_video" {
+            guard let attachment, UTType(filenameExtension: attachment.ext)?.conforms(to: .movie) == true else {
+                throw AssistantFailure.message("Choose a video attachment to enhance.")
+            }
+            return try await enhanceVideo(attachment, args: args, editor: link.editor)
+        }
         if name == "inspect_reference" {
             guard let attachment else { throw AssistantFailure.message("This chat has no saved reference.") }
             if let image = Self.previewImage(attachment.data) { return ("Saved image: \(attachment.name).", image) }
@@ -572,6 +587,25 @@ final class AssistantEditor: ObservableObject {
             fields["height"] = min(8192, max(16, args["height"] as? Int ?? 1080))
             fields["fps"] = min(120, max(1, args["fps"] as? Double ?? 30))
         case "motion_path": fields["name"] = "writeMotionPath"
+        case "open_motion_path": fields["name"] = "openMotionPath"
+        case "preview_quality":
+            let changesPreview = ["quality", "cached", "adapt"].contains { args[$0] != nil }
+            if let quality = args["quality"], (quality as? Double).flatMap(PreviewQuality.init(rawValue:)) == nil {
+                throw AssistantFailure.message("Choose preview quality 1, 0.5, 0.25 or 0.125.")
+            }
+            fields = args.filter { ["quality", "cached", "adapt"].contains($0.key) }
+            fields["name"] = "workspace"
+            fields["op"] = changesPreview ? "preview" : "inspect"
+        case "cutout_subject":
+            guard let raw = args["layer"] as? String, let id = UUID(uuidString: raw),
+                  let layer = link.editor?.project.layers.first(where: { $0.id == id && !$0.isLocked }) else {
+                throw AssistantFailure.message("Choose an unlocked image or video layer.")
+            }
+            switch layer.content {
+            case .image, .video: break
+            default: throw AssistantFailure.message("Choose an unlocked image or video layer.")
+            }
+            fields["name"] = "cutoutSubject"
         case "undo": fields["name"] = "undo"
         case "beats": fields["name"] = "detectBeats"
         case "precompose": fields["name"] = "precompose"
@@ -602,6 +636,53 @@ final class AssistantEditor: ObservableObject {
             return ("Rendered the open composition. Timestamps are shown on the frames.", data)
         }
         return ("HTTP \(reply.status): " + String(String(decoding: reply.body, as: UTF8.self).prefix(24_000)), nil)
+    }
+
+    private func enhanceVideo(_ attachment: AssistantAttachment, args: [String: Any], editor: EditorState?) async throws -> (text: String, image: Data?) {
+        let mode = args["mode"] as? String ?? "preview"
+        guard ["preview", "import"].contains(mode), mode != "import" || editor != nil else {
+            throw AssistantFailure.message("Choose preview, or open a composition to import an enhanced copy.")
+        }
+        let project = editor?.project
+        let insertionTime = editor?.currentTime
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension(attachment.ext)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try attachment.data.write(to: file, options: .atomic)
+        let clip = try await VideoEnhancer.Clip.read(file)
+        var settings = EnhanceSettings()
+        func amount(_ name: String, _ initial: Double) -> Double {
+            guard let value = args[name] as? Double, value.isFinite else { return initial }
+            return min(1, max(0, value))
+        }
+        settings.doubleSize = args["upscale"] as? Bool ?? settings.doubleSize
+        settings.useHardwareUpscale = args["hardwareUpscale"] as? Bool ?? settings.useHardwareUpscale
+        settings.reconstruct = args["reconstruct"] as? Bool ?? settings.reconstruct
+        settings.temporal = amount("temporal", settings.temporal)
+        settings.noise = amount("noise", settings.noise)
+        settings.compression = amount("compression", settings.compression)
+        settings.detail = amount("detail", settings.detail)
+        settings.texture = amount("texture", settings.texture)
+        settings.protection = amount("protection", settings.protection)
+        settings.originalMix = amount("originalMix", settings.originalMix)
+        let output = try await VideoEnhancer.run(clip, settings: settings,
+            previewAt: mode == "preview" ? (args["time"] as? Double ?? clip.previewLimits.lowerBound) : nil,
+            progress: { _ in })
+        defer { try? FileManager.default.removeItem(at: output) }
+        try Task.checkCancellation()
+        if mode == "preview" {
+            guard let jpeg = Self.previewImage(try Data(contentsOf: output)) else {
+                throw AssistantFailure.message("The enhancement comparison could not be read.")
+            }
+            return ("Video Enhance comparison: original on the left, enhanced on the right.", jpeg)
+        }
+        guard let editor, AILink.shared.editor === editor, editor.project == project,
+              !editor.isLiveGesture, !editor.editGroupOpen else {
+            throw AssistantFailure.message("The project changed during enhancement. Continue from the current timeline.")
+        }
+        let title = (attachment.name as NSString).deletingPathExtension + " · Enhanced"
+        try await editor.addPickedFile(output, title: title, startingAt: insertionTime)
+        return ("Imported the enhanced copy as a new layer. Read the timeline to find its ID.", nil)
     }
 
     private func videoFrames(_ attachment: AssistantAttachment, fractions: [Double] = [0.1, 0.5, 0.9]) async -> [[String: Any]] {
