@@ -1,6 +1,42 @@
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import PhotosUI
+import CoreTransferable
+import ImageIO
+
+private struct AssistantPhotoTransfer: Transferable {
+    let attachment: AssistantAttachment
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { received in
+            Self(attachment: try AssistantAttachment.read(received.file))
+        }
+        FileRepresentation(importedContentType: .movie) { received in
+            Self(attachment: try AssistantAttachment.read(received.file))
+        }
+    }
+}
+
+private struct AssistantAttachmentCard: Identifiable {
+    let id = UUID()
+    let file: AssistantAttachment
+    let thumbnail: UIImage?
+
+    init(_ file: AssistantAttachment) {
+        self.file = file
+        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                       kCGImageSourceCreateThumbnailWithTransform: true,
+                       kCGImageSourceThumbnailMaxPixelSize: 96] as CFDictionary
+        if let type = UTType(filenameExtension: file.ext), type.conforms(to: .image),
+           let source = CGImageSourceCreateWithData(file.data as CFData, nil),
+           let frame = CGImageSourceCreateThumbnailAtIndex(source, 0, options) {
+            thumbnail = UIImage(cgImage: frame)
+        } else {
+            thumbnail = nil
+        }
+    }
+}
 
 enum AssistantPanelHitArea {
     static var frame: CGRect = .null
@@ -64,7 +100,10 @@ struct AssistantOverlay: View {
     @State private var rename = false
     @State private var title = ""
     @State private var picking = false
-    @State private var attachment: AssistantAttachment?
+    @State private var pickingPhotos = false
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var loadingPhotos = false
+    @State private var cards: [AssistantAttachmentCard] = []
     @State private var attachmentError = ""
     @FocusState private var composing: Bool
 
@@ -111,9 +150,24 @@ struct AssistantOverlay: View {
                         .position(catCenter)
                     if !assistant.status.isEmpty {
                         Button { present(beside: catCenter, in: viewport) } label: {
-                            Text(assistant.status).font(.caption.weight(.semibold)).lineLimit(1)
-                                .padding(.horizontal, 12).frame(height: 32)
-                                .background(.ultraThinMaterial, in: Capsule())
+                            HStack(spacing: 7) {
+                                if assistant.busy {
+                                    ProgressView().tint(Theme.accentGlow).scaleEffect(0.7)
+                                } else {
+                                    Image(systemName: assistant.status == "Done" ? "checkmark.circle.fill" :
+                                            assistant.status == "Needs attention" ? "exclamationmark.circle" : "pause.circle")
+                                        .foregroundStyle(Theme.accentGlow)
+                                }
+                                Text(assistant.status)
+                                    .contentTransition(.opacity)
+                                    .lineLimit(1)
+                            }
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 11)
+                            .frame(minHeight: 36)
+                            .background(.regularMaterial, in: Capsule())
+                            .overlay { Capsule().strokeBorder(Theme.accentGlow.opacity(0.35)).allowsHitTesting(false) }
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: assistant.status)
                         }
                         .buttonStyle(.plain)
                         .frame(width: 160)
@@ -125,20 +179,42 @@ struct AssistantOverlay: View {
         }
         .onPreferenceChange(AssistantPanelBounds.self) { frame in AssistantPanelHitArea.frame = frame }
         .onDisappear { AssistantPanelHitArea.frame = .null }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.image, .movie, .audio]) { result in
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.image, .movie, .audio], allowsMultipleSelection: true) { result in
             do {
-                let url = try result.get()
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                let limit = 20 * 1024 * 1024
-                guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= limit else {
-                    throw AssistantFailure.message("Choose an attachment up to 20 MB.")
-                }
-                let data = try Data(contentsOf: url)
-                guard !data.isEmpty, data.count <= limit else { throw AssistantFailure.message("This attachment is empty or too large.") }
-                attachment = .init(name: url.lastPathComponent, data: data, ext: url.pathExtension)
                 attachmentError = ""
+                let urls = try result.get()
+                let available = AssistantAttachment.maxCount - cards.count
+                for url in urls.prefix(available) {
+                    do { try addAttachment(AssistantAttachment.read(url)) }
+                    catch { attachmentError = error.localizedDescription }
+                }
+                if urls.count > available { attachmentError = "Choose up to four attachments." }
             } catch { attachmentError = error.localizedDescription }
+        }
+        .photosPicker(isPresented: $pickingPhotos, selection: $photoItems,
+                      maxSelectionCount: max(1, AssistantAttachment.maxCount - cards.count),
+                      matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            photoItems = []
+            attachmentError = ""
+            loadingPhotos = true
+            let chat = assistant.selected
+            Task {
+                defer { loadingPhotos = false }
+                for item in items {
+                    do {
+                        guard let loaded = try await item.loadTransferable(type: AssistantPhotoTransfer.self) else {
+                            throw AssistantFailure.message("This photo or video could not be loaded.")
+                        }
+                        guard assistant.enabled, assistant.selected == chat else { return }
+                        try addAttachment(loaded.attachment)
+                    } catch {
+                        guard assistant.enabled, assistant.selected == chat else { return }
+                        attachmentError = error.localizedDescription
+                    }
+                }
+            }
         }
         .alert("Rename chat", isPresented: $rename) {
             TextField("Chat name", text: $title)
@@ -146,7 +222,7 @@ struct AssistantOverlay: View {
             Button("Cancel", role: .cancel) {}
         }
         .onChange(of: assistant.enabled) { _, enabled in
-            if !enabled { open = false; composing = false; attachment = nil }
+            if !enabled { open = false; composing = false; resetComposer() }
         }
         .onChange(of: assistant.status) { _, status in
             if status == "Done" {
@@ -321,25 +397,76 @@ struct AssistantOverlay: View {
     }
 
     private func resetComposer() {
-        prompt = ""; attachment = nil; attachmentError = ""; showChats = false
+        prompt = ""; cards = []; attachmentError = ""; showChats = false
+    }
+
+    private func addAttachment(_ file: AssistantAttachment) throws {
+        guard cards.count < AssistantAttachment.maxCount,
+              cards.reduce(file.data.count, { $0 + $1.file.data.count }) <= AssistantAttachment.batchLimit else {
+            throw AssistantFailure.message("Use up to four attachments totaling 40 MB.")
+        }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+            cards.append(AssistantAttachmentCard(file))
+        }
     }
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let attachment {
-                Button { self.attachment = nil } label: {
-                    Label(attachment.name, systemImage: "xmark.circle").font(.caption).lineLimit(1)
+            if !cards.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(cards) { card in
+                            HStack(spacing: 5) {
+                                if let thumbnail = card.thumbnail {
+                                    Image(uiImage: thumbnail).resizable().scaledToFill()
+                                        .frame(width: 26, height: 26).clipShape(RoundedRectangle(cornerRadius: 5))
+                                } else {
+                                    let type = UTType(filenameExtension: card.file.ext)
+                                    Image(systemName: type?.conforms(to: .movie) == true ? "film" :
+                                            type?.conforms(to: .audio) == true ? "waveform" : "doc")
+                                        .frame(width: 26)
+                                }
+                                Text(card.file.name).font(.caption2).lineLimit(1)
+                                    .frame(maxWidth: 76, alignment: .leading)
+                                Button {
+                                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                                        cards.removeAll { $0.id == card.id }
+                                    }
+                                    attachmentError = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 17))
+                                        .frame(width: 36, height: 40)
+                                        .contentShape(Rectangle())
+                                }.buttonStyle(.plain).accessibilityLabel("Remove \(card.file.name)")
+                            }
+                            .padding(.leading, 6)
+                            .background(.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 9))
+                            .transition(.scale(scale: 0.94).combined(with: .opacity))
+                        }
+                    }
                 }
-                .accessibilityLabel("Remove attachment")
+                .scrollIndicators(.hidden)
+                .frame(height: 40)
             }
-            if !attachmentError.isEmpty { Text(attachmentError).font(.caption2) }
+            if loadingPhotos { ProgressView("Loading media").font(.caption2) }
+            if !attachmentError.isEmpty { Text(attachmentError).font(.caption2).lineLimit(1) }
             TextField("Ask your editor", text: $prompt, axis: .vertical)
                 .focused($composing).lineLimit(1...2).font(.subheadline)
                 .submitLabel(.send).onSubmit(sendMessage)
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .background(.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 13))
             HStack(spacing: 2) {
-                tool("plus", label: "Attach file") { picking = true }.disabled(assistant.busy)
+                Menu {
+                    Button("Photos", systemImage: "photo.on.rectangle") { composing = false; pickingPhotos = true }
+                    Button("Files", systemImage: "folder") { composing = false; picking = true }
+                } label: {
+                    Image(systemName: "plus").font(.system(size: 17, weight: .semibold))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Add attachments")
+                .disabled(assistant.busy || loadingPhotos || cards.count >= AssistantAttachment.maxCount)
                 tool("arrow.down.right.and.arrow.up.left", label: "Compact context") { assistant.compact() }
                     .disabled(assistant.busy || assistant.thread?.messages.isEmpty != false)
                 Spacer(minLength: 4)
@@ -355,7 +482,7 @@ struct AssistantOverlay: View {
                         sendMessage()
                     }
                     .foregroundStyle(Theme.accent)
-                    .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(loadingPhotos || (cards.isEmpty && prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                 }
             }
         }
@@ -364,9 +491,10 @@ struct AssistantOverlay: View {
 
     private func sendMessage() {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !assistant.busy, !text.isEmpty else { return }
-        assistant.send(text, attachment: attachment)
-        prompt = ""; attachment = nil; composing = false
+        guard !assistant.busy, !loadingPhotos, !text.isEmpty || !cards.isEmpty else { return }
+        assistant.send(text.isEmpty ? "Review these attachments." : text, attachments: cards.map(\.file))
+        resetComposer()
+        composing = false
     }
 
     private func tool(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
