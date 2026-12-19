@@ -109,9 +109,15 @@ struct RelightSurface: Codable, Equatable {
 }
 
 extension Layer {
+    var isRelightContainer: Bool {
+        if isGroup { return true }
+        if case .precomp = content { return true }
+        return false
+    }
+
     var supportsRelight: Bool {
         if case .video = content { return true }
-        return isImage
+        return isImage || isRelightContainer
     }
 
     var activeRelight: RelightSurface? {

@@ -78,7 +78,7 @@ struct RelightStudio: View {
 
     private var passes: some View {
         VStack(alignment: .leading, spacing: 7) {
-            if RelightDepthAuthoring.available {
+            if RelightDepthAuthoring.available && layer.mediaFile != nil {
                 if depthTask != nil {
                     ProgressView(value: depthProgress) {
                         Text(layer.isImage ? "Estimating Depth" : "Estimating Clip Depth")
@@ -97,7 +97,9 @@ struct RelightStudio: View {
             if material.generated == nil && material.maps.isEmpty {
                 TSButton(title: "Generate Relief", icon: "sparkles", filled: true) { generate() }
                     .disabled(busy || depthTask != nil || layer.isLocked)
-                Text("Build an editable relief from tones and cutout edges. Video uses the current source frame.")
+                Text(layer.isRelightContainer
+                     ? "Build relief from the composited scene at the current frame."
+                     : "Build an editable relief from tones and cutout edges. Video uses the current source frame.")
                     .font(.caption).foregroundStyle(Theme.textDim)
             }
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
@@ -725,19 +727,23 @@ extension EditorState {
 
     func importRelightPass(_ pass: RelightPass, from url: URL, layer: Layer) async throws {
         let projectID = rootProject.id, compositionID = project.id
-        guard let sourceName = layer.mediaFile, !layer.isLocked else { throw RelightImportError.layerChanged }
+        let sourceName = layer.mediaFile
+        guard layer.supportsRelight, !layer.isLocked else { throw RelightImportError.layerChanged }
         let opened = url.startAccessingSecurityScopedResource()
         defer { if opened { url.stopAccessingSecurityScopedResource() } }
         let ext = url.pathExtension.lowercased()
         guard !ext.isEmpty else { throw RelightImportError.incompatible }
         let movie = UTType(filenameExtension: ext)?.conforms(to: .movie) == true
-        let width: Int, height: Int, passWidth: Double, passHeight: Double
+        let width: Double, height: Double, passWidth: Double, passHeight: Double
         switch layer.content {
-        case .image(_, let w, let h), .video(_, let w, let h, _): width = w; height = h
+        case .image(_, let w, let h), .video(_, let w, let h, _): width = Double(w); height = Double(h)
+        case _ where layer.isRelightContainer:
+            let size = layer.groupCanvasSize ?? layer.size.value(at: currentTime)
+            width = size.x; height = size.y
         default: throw RelightImportError.layerChanged
         }
         if movie {
-            guard !layer.isImage else { throw RelightImportError.incompatible }
+            guard !layer.isImage, let sourceName else { throw RelightImportError.incompatible }
             let asset = AVURLAsset(url: url)
             guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw RelightImportError.incompatible }
             let size = try await track.load(.naturalSize)
@@ -761,7 +767,7 @@ extension EditorState {
             passHeight = (rotation >= 5 ? w : h).doubleValue
         }
         guard width > 0, height > 0, passWidth > 0, passHeight > 0,
-              abs(passHeight * Double(width) / Double(height) - passWidth) <= 1.5 else {
+              abs(passHeight * width / height - passWidth) <= 1.5 else {
             throw RelightImportError.framing
         }
         guard rootProject.id == projectID, project.id == compositionID,
