@@ -360,7 +360,7 @@ private struct AssistantCat: View {
         if reduceMotion || isUITesting {
             pose(at: 0)
         } else {
-            TimelineView(PeriodicTimelineSchedule(from: Date(), by: 1.0 / 12.0)) { tick in
+            SwiftUI.TimelineView(PeriodicTimelineSchedule(from: Date(), by: 1.0 / 12.0)) { tick in
                 animatedPose(at: tick.date.timeIntervalSinceReferenceDate)
             }
         }
