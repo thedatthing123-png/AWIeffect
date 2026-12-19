@@ -7,6 +7,23 @@ enum AssistantResearch {
     static func search(_ phrase: String) async throws -> String {
         let query = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty, query.count <= 400 else { throw AssistantFailure.message("Use a short public search query.") }
+        let references = editingReferences(for: query)
+        do {
+            let results = try await searchSnippets(query)
+            let sections = [references, results.isEmpty ? "" : "Public search snippets (source pages have not been opened):\n" + results]
+            let combined = sections.filter { !$0.isEmpty }.joined(separator: "\n\n")
+            guard !combined.isEmpty else {
+                throw AssistantFailure.message("No relevant public results. Try a more specific technique or source name.")
+            }
+            return combined
+        } catch {
+            try Task.checkCancellation()
+            guard !references.isEmpty else { throw error }
+            return references + "\nLive search did not return usable results."
+        }
+    }
+
+    private static func searchSnippets(_ query: String) async throws -> String {
         var endpoint = URLComponents(string: "https://www.bing.com/search")!
         endpoint.queryItems = [URLQueryItem(name: "format", value: "rss"), URLQueryItem(name: "q", value: query)]
         guard let url = endpoint.url else { throw AssistantFailure.message("Invalid research query.") }
@@ -18,11 +35,30 @@ enum AssistantResearch {
             throw AssistantFailure.message("Web search is temporarily unavailable.")
         }
         let parser = XMLParser(data: data)
-        let feed = AssistantSearchFeed()
+        let feed = AssistantSearchFeed(query: query)
         parser.shouldResolveExternalEntities = false
         parser.delegate = feed
-        guard parser.parse(), !feed.results.isEmpty else { throw AssistantFailure.message("No readable search results. Try a more specific query.") }
-        return "Public search snippets (source pages have not been opened):\n" + feed.results.joined(separator: "\n\n")
+        guard parser.parse() else { throw AssistantFailure.message("Web search returned an unreadable feed.") }
+        return feed.results.joined(separator: "\n\n")
+    }
+
+    private static func editingReferences(for query: String) -> String {
+        let terms = query.lowercased()
+        let manuals: [([String], String, String)] = [
+            (["text", "typography", "lyric", "character"], "Adobe After Effects — text animators and range selectors",
+             "https://helpx.adobe.com/after-effects/desktop/animating-text/text-animation/animating-text.html"),
+            (["expression", "wiggle", "loopout"], "Adobe After Effects — expression basics and linked animation",
+             "https://helpx.adobe.com/after-effects/desktop/work-with-expressions/expression-basics/expression-basics.html"),
+            (["easing", "velocity", "speed", "retime", "remap", "keyframe"], "Adobe After Effects — keyframe speed and velocity",
+             "https://helpx.adobe.com/after-effects/using/speed.html"),
+            (["motion path", "camera path", "follow path"], "Blender Manual — following a path",
+             "https://docs.blender.org/manual/en/latest/animation/constraints/relationship/follow_path.html"),
+            (["bezier", "bézier", "tangent", "easing", "graph"], "Blender Manual — the Graph Editor",
+             "https://docs.blender.org/manual/en/latest/editors/graph_editor/introduction.html")
+        ]
+        let matching = manuals.filter { entry in entry.0.contains { terms.contains($0) } }
+        guard !matching.isEmpty else { return "" }
+        return "Official editing references by topic:\n" + matching.map { "\($0.1)\n\($0.2)" }.joined(separator: "\n\n")
     }
 
     static func audio(_ action: String, args: [String: Any], attachment: AssistantAttachment?,
@@ -158,9 +194,19 @@ enum AssistantResearch {
 }
 
 private final class AssistantSearchFeed: NSObject, XMLParserDelegate {
+    private let searchTerms: Set<String>
     private var item: [String: String]?
     private var field = ""
     private(set) var results: [String] = []
+
+    init(query: String) {
+        searchTerms = Self.words(query)
+        super.init()
+    }
+
+    private static func words(_ text: String) -> Set<String> {
+        Set(text.lowercased().split { !$0.isLetter && !$0.isNumber }.filter { $0.count >= 4 }.map { String($0) })
+    }
 
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
                 qualifiedName: String?, attributes: [String: String]) {
@@ -179,6 +225,8 @@ private final class AssistantSearchFeed: NSObject, XMLParserDelegate {
         guard results.count < 6, let title = row["title"], let address = row["link"]?.trimmingCharacters(in: .whitespacesAndNewlines),
               let link = URL(string: address), ["http", "https"].contains(link.scheme ?? ""), link.host != nil else { return }
         let snippet = (row["description"] ?? "").replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        let matches = Self.words(title + " " + snippet).intersection(searchTerms).count
+        if !searchTerms.isEmpty, matches < min(3, searchTerms.count) { return }
         results.append("\(String(title.prefix(180)))\n\(String(snippet.prefix(440)))\n\(address)")
     }
 }
