@@ -1,0 +1,343 @@
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+
+struct AssistantKeySettings: View {
+    @ObservedObject private var assistant = AssistantEditor.shared
+    @State private var key = ""
+    @State private var status = ""
+    @State private var saving = false
+
+    var body: some View {
+        Section("Editor Assistant") {
+            SecureField(assistant.enabled ? "Replace Mistral API key" : "Mistral API key", text: $key)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Save & Refresh") {
+                saving = true
+                Task {
+                    defer { saving = false }
+                    do {
+                        try await assistant.configure(key)
+                        key = ""
+                        status = "Connected to Mistral Small 4"
+                    } catch { status = error.localizedDescription }
+                }
+            }
+            .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || saving || assistant.busy)
+            if saving { ProgressView("Verifying key") }
+            if !status.isEmpty { Text(status).font(.footnote) }
+            if assistant.enabled {
+                Button("Remove API key", role: .destructive) {
+                    do { try assistant.disable(); status = "" }
+                    catch { status = error.localizedDescription }
+                }
+                .disabled(saving)
+            }
+        }
+    }
+}
+
+struct AssistantOverlay: View {
+    @ObservedObject private var assistant = AssistantEditor.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("awi.assistant.catX") private var catX = 1.0
+    @AppStorage("awi.assistant.catY") private var catY = 0.62
+    @AppStorage("awi.assistant.catLook") private var catLook = AssistantCatLook.classic
+    @GestureState private var catDrag = CGSize.zero
+    @GestureState private var panelDrag = CGSize.zero
+    @State private var panelOffset = CGSize.zero
+    @State private var expanded = false
+    @State private var open = false
+    @State private var prompt = ""
+    @State private var rename = false
+    @State private var title = ""
+    @State private var picking = false
+    @State private var attachment: AssistantAttachment?
+    @State private var attachmentError = ""
+    @FocusState private var composing: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            if assistant.enabled {
+                let viewport = proxy.size
+                let x = catX * max(1, viewport.width - 76) + 38
+                let y = catY * max(1, viewport.height - 76) + 38
+                let catCenter = CGPoint(x: bound(x + catDrag.width, 38, viewport.width - 38),
+                                        y: bound(y + catDrag.height, 38, viewport.height - 38))
+                if open {
+                    let width = min(430, max(1, viewport.width - 24))
+                    let height = min(max(1, viewport.height - 20),
+                                     max(236, viewport.height * (expanded ? 0.72 : 0.37)))
+                    let left = width / 2 + 12
+                    let top = height / 2 + 10
+                    let anchorY = catCenter.y > viewport.height / 2
+                        ? catCenter.y - height / 2 - 32
+                        : catCenter.y + height / 2 + 32
+                    panel
+                        .frame(width: width, height: height)
+                        .position(x: bound(catCenter.x + panelOffset.width + panelDrag.width, left, viewport.width - left),
+                                  y: bound(anchorY + panelOffset.height + panelDrag.height, top, viewport.height - top))
+                } else {
+                    launcher
+                        .position(catCenter)
+                        .simultaneousGesture(DragGesture(minimumDistance: 8)
+                            .updating($catDrag) { value, state, _ in state = value.translation }
+                            .onEnded { value in
+                                catX = Double(bound((x + value.translation.width - 38) / max(1, viewport.width - 76), 0, 1))
+                                catY = Double(bound((y + value.translation.height - 38) / max(1, viewport.height - 76), 0, 1))
+                            })
+                    if !assistant.status.isEmpty {
+                        Button { present() } label: {
+                            Text(assistant.status).font(.caption.weight(.semibold)).lineLimit(1)
+                                .padding(.horizontal, 12).frame(height: 32)
+                                .background(.ultraThinMaterial, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .frame(width: 160)
+                        .position(x: bound(catCenter.x, 92, viewport.width - 92),
+                                  y: bound(catCenter.y - 48, 20, viewport.height - 20))
+                    }
+                }
+            }
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.image, .movie, .audio]) { result in
+            do {
+                let url = try result.get()
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                let limit = 20 * 1024 * 1024
+                guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= limit else {
+                    throw AssistantFailure.message("Choose an attachment up to 20 MB.")
+                }
+                let data = try Data(contentsOf: url)
+                guard !data.isEmpty, data.count <= limit else { throw AssistantFailure.message("This attachment is empty or too large.") }
+                attachment = .init(name: url.lastPathComponent, data: data, ext: url.pathExtension)
+                attachmentError = ""
+            } catch { attachmentError = error.localizedDescription }
+        }
+        .alert("Rename chat", isPresented: $rename) {
+            TextField("Chat name", text: $title)
+            Button("Save") { assistant.rename(title) }
+            Button("Cancel", role: .cancel) {}
+        }
+        .onChange(of: assistant.enabled) { _, enabled in
+            if !enabled { open = false; composing = false; attachment = nil }
+        }
+        .onChange(of: assistant.status) { _, status in
+            if status == "Done", !open {
+                UIAccessibility.post(notification: .announcement, argument: "Editor assistant finished")
+            }
+        }
+    }
+
+    private func bound(_ value: CGFloat, _ lower: CGFloat, _ upper: CGFloat) -> CGFloat {
+        min(max(lower, upper), max(lower, value))
+    }
+
+    private func present() {
+        panelOffset = .zero
+        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85)) { open = true }
+    }
+
+    private var launcher: some View {
+        Button { present() } label: {
+            AssistantCat(look: catLook, busy: assistant.busy, finished: assistant.status == "Done", inChat: false)
+                .frame(width: 64, height: 64)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open Editor Assistant")
+    }
+
+    private var panel: some View {
+        VStack(spacing: 0) {
+            header
+            Divider().opacity(0.5)
+            ScrollViewReader { scroll in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        if assistant.thread?.messages.isEmpty != false {
+                            Text("Hey, what are we editing?")
+                                .font(.headline).foregroundStyle(.primary)
+                        }
+                        ForEach(assistant.thread?.messages ?? []) { message in
+                            Text(message.text)
+                                .font(.subheadline)
+                                .textSelection(.enabled)
+                                .padding(9)
+                                .background(message.role == "user" ? Theme.accent.opacity(0.19) : .clear,
+                                            in: RoundedRectangle(cornerRadius: 12))
+                                .frame(maxWidth: .infinity, alignment: message.role == "user" ? .trailing : .leading)
+                                .id(message.id)
+                        }
+                    }
+                    .padding(12)
+                }
+                .onChange(of: assistant.thread?.messages.last?.id) { _, id in
+                    if let id { scroll.scrollTo(id, anchor: .bottom) }
+                }
+            }
+            composer
+        }
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
+        .background(Theme.surface.opacity(0.34), in: RoundedRectangle(cornerRadius: 24))
+        .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(Theme.accentGlow.opacity(0.23)))
+        .clipShape(RoundedRectangle(cornerRadius: 24))
+        .shadow(color: .black.opacity(0.35), radius: 18, y: 7)
+        .accessibilityIdentifier("editor-assistant-panel")
+    }
+
+    private var header: some View {
+        HStack(spacing: 5) {
+            AssistantCat(look: catLook, busy: assistant.busy, finished: assistant.status == "Done", inChat: true)
+                .frame(width: 36, height: 36).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(assistant.thread?.name ?? "Editor Assistant").font(.subheadline.weight(.semibold)).lineLimit(1)
+                if !assistant.status.isEmpty {
+                    Text(assistant.status).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 6)
+                .updating($panelDrag) { value, state, _ in state = value.translation }
+                .onEnded { value in
+                    panelOffset.width += value.translation.width
+                    panelOffset.height += value.translation.height
+                })
+            Menu {
+                Button("New chat", systemImage: "square.and.pencil") { assistant.newChat() }
+                Button("Rename chat", systemImage: "pencil") { title = assistant.thread?.name ?? ""; rename = true }
+                Picker("Cat look", selection: $catLook) {
+                    ForEach(AssistantCatLook.allCases, id: \.self) { look in
+                        Text(look.rawValue).tag(look)
+                    }
+                }
+                if assistant.threads.count > 1 {
+                    Section("Chats") {
+                        ForEach(assistant.threads) { chat in Button(chat.name) { assistant.selected = chat.id } }
+                    }
+                }
+            } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
+            .accessibilityLabel("Manage chats")
+            .disabled(assistant.busy)
+            tool(expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                 label: expanded ? "Shrink chat" : "Expand chat") { expanded.toggle() }
+            tool("minus", label: "Minimize chat") { composing = false; open = false }
+        }
+        .padding(.horizontal, 9)
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let attachment {
+                Button { self.attachment = nil } label: {
+                    Label(attachment.name, systemImage: "xmark.circle").font(.caption).lineLimit(1)
+                }
+                .accessibilityLabel("Remove attachment")
+            }
+            if !attachmentError.isEmpty { Text(attachmentError).font(.caption2) }
+            TextField("Ask your editor", text: $prompt, axis: .vertical)
+                .focused($composing).lineLimit(1...3).font(.subheadline)
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 13))
+            HStack(spacing: 2) {
+                tool("plus", label: "Attach file") { picking = true }.disabled(assistant.busy)
+                tool("arrow.down.right.and.arrow.up.left", label: "Compact context") { assistant.compact() }
+                    .disabled(assistant.busy || assistant.thread?.messages.isEmpty != false)
+                Spacer(minLength: 4)
+                let percent = min(100, Int(Double(assistant.usedTokens) / 256_000 * 100))
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text("Context \(percent)%").font(.caption2).foregroundStyle(.secondary)
+                    ProgressView(value: Double(percent), total: 100).frame(width: 68)
+                }.accessibilityLabel("Estimated context \(percent) percent")
+                if assistant.busy {
+                    tool("stop.fill", label: "Stop") { assistant.stop() }
+                } else {
+                    tool("arrow.up.circle.fill", label: "Send") {
+                        assistant.send(prompt.trimmingCharacters(in: .whitespacesAndNewlines), attachment: attachment)
+                        prompt = ""; attachment = nil; composing = false
+                    }
+                    .foregroundStyle(Theme.accent)
+                    .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .padding(.horizontal, 10).padding(.bottom, 3)
+    }
+
+    private func tool(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: icon).font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44) }
+            .buttonStyle(.plain).accessibilityLabel(label)
+    }
+}
+
+private enum AssistantCatLook: String, CaseIterable {
+    case classic = "Classic", glasses = "Round glasses", beret = "Beret",
+         shades = "Pixel shades", headphones = "Headphones"
+
+    var sprite: Int {
+        switch self {
+        case .classic: return 0
+        case .glasses: return 3
+        case .beret: return 6
+        case .shades: return 7
+        case .headphones: return 8
+        }
+    }
+}
+
+private struct AssistantCat: View {
+    let look: AssistantCatLook
+    let busy: Bool
+    let finished: Bool
+    let inChat: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let artwork = Bundle.main.url(forResource: "AssistantCat", withExtension: "png")
+        .flatMap { UIImage(contentsOfFile: $0.path) }
+    private static let sprites: [UIImage] = {
+        guard let url = Bundle.main.url(forResource: "AssistantCatExpressions", withExtension: "png"),
+              let sheet = UIImage(contentsOfFile: url.path)?.cgImage else { return [] }
+        return (0..<9).compactMap { index in
+            let column = index % 3, row = index / 3
+            let x = column * sheet.width / 3, y = row * sheet.height / 3
+            let width = (column + 1) * sheet.width / 3 - x
+            let height = (row + 1) * sheet.height / 3 - y
+            return sheet.cropping(to: CGRect(x: x, y: y, width: width, height: height)).map { UIImage(cgImage: $0) }
+        }
+    }()
+
+    var body: some View {
+        if reduceMotion || isUITesting {
+            pose(sprite(at: 0))
+        } else {
+            TimelineView(.periodic(from: .now, by: 1.0 / 12)) { tick in
+                let time = tick.date.timeIntervalSinceReferenceDate
+                let sway = busy ? sin(time * 4) : sin(time * 1.5) * 0.3
+                pose(sprite(at: time))
+                    .rotationEffect(.degrees(sway * 2), anchor: .bottom)
+                    .offset(y: CGFloat(sway) * (inChat ? 0.5 : 1.5))
+            }
+        }
+    }
+
+    private func sprite(at time: TimeInterval) -> Int {
+        if busy { return [3, 4, 5, 4][Int(time * 3) % 4] }
+        if look != .classic { return look.sprite }
+        if finished { return 2 }
+        let cycle = time.truncatingRemainder(dividingBy: 5)
+        if cycle > 4.8 { return cycle > 4.92 ? 2 : 1 }
+        return inChat ? 5 : 0
+    }
+
+    @ViewBuilder private func pose(_ index: Int) -> some View {
+        if Self.sprites.count == 9 {
+            Image(uiImage: Self.sprites[index]).resizable().scaledToFit()
+        } else if let artwork = Self.artwork {
+            Image(uiImage: artwork).resizable().scaledToFit()
+        } else {
+            Image(systemName: "cat.fill").resizable().scaledToFit().padding(7)
+        }
+    }
+}

@@ -1518,6 +1518,7 @@ struct SettingsSheet: View {
                     case .appearance:
                         appearanceSettings
                     case .connections:
+                        AssistantKeySettings()
                         AILinkRelaySettings()
                         AILinkSettings()
                     }

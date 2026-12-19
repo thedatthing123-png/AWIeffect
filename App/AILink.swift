@@ -93,6 +93,11 @@ final class AILink: ObservableObject {
     private func handle(_ r: HTTPRequest) -> HTTPResponse {
         lastRequest = "\(r.method) \(r.path)"
         guard r.headers["x-awi-code"] == code else { return .json(["error": "wrong or missing pairing code (X-AWI-Code)"], status: 401) }
+        return handleEditingRequest(r)
+    }
+
+    /// Shared in-process editor dispatch. The remote entry point authenticates before calling this.
+    func handleEditingRequest(_ r: HTTPRequest) -> HTTPResponse {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
         if let e = editor, e.isLiveGesture || e.editGroupOpen,
