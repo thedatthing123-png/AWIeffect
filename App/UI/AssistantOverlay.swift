@@ -43,7 +43,8 @@ struct AssistantOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("awi.assistant.catX") private var catX = 1.0
     @AppStorage("awi.assistant.catY") private var catY = 0.62
-    @AppStorage("awi.assistant.catLook") private var catLook = AssistantCatLook.automatic
+    @State private var accessory: Int?
+    @State private var editsUntilAccessory = Int.random(in: 3...7)
     @GestureState private var catDrag = CGSize.zero
     @GestureState private var panelDrag = CGSize.zero
     @State private var panelOffset = CGSize.zero
@@ -125,9 +126,24 @@ struct AssistantOverlay: View {
             if !enabled { open = false; composing = false; attachment = nil }
         }
         .onChange(of: assistant.status) { _, status in
-            if status == "Done", !open {
-                UIAccessibility.post(notification: .announcement, argument: "Editor assistant finished")
+            if status == "Done" {
+                if !open { UIAccessibility.post(notification: .announcement, argument: "Editor assistant finished") }
+                editsUntilAccessory -= 1
+                if editsUntilAccessory <= 0 {
+                    editsUntilAccessory = Int.random(in: 3...7)
+                    changeAccessory()
+                }
             }
+        }
+        .task(id: assistant.enabled && !assistant.busy && !isUITesting) {
+            guard assistant.enabled, !assistant.busy, !isUITesting else { return }
+            do {
+                while !Task.isCancelled {
+                    try await Task.sleep(for: .seconds(Int.random(in: 25...55)))
+                    guard !assistant.busy else { return }
+                    changeAccessory()
+                }
+            } catch {}
         }
     }
 
@@ -140,9 +156,14 @@ struct AssistantOverlay: View {
         withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85)) { open = true }
     }
 
+    private func changeAccessory() {
+        let options: [Int?] = [nil, 0, 1, 2, 3, 4, 5]
+        accessory = options.filter { $0 != accessory }.randomElement() ?? nil
+    }
+
     private var launcher: some View {
         Button { present() } label: {
-            AssistantCat(look: catLook, busy: assistant.busy, finished: assistant.status == "Done", inChat: false)
+            AssistantCat(accessory: accessory, busy: assistant.busy, finished: assistant.status == "Done", inChat: false)
                 .frame(width: 64, height: 64)
         }
         .buttonStyle(.plain)
@@ -189,7 +210,7 @@ struct AssistantOverlay: View {
 
     private var header: some View {
         HStack(spacing: 5) {
-            AssistantCat(look: catLook, busy: assistant.busy, finished: assistant.status == "Done", inChat: true)
+            AssistantCat(accessory: accessory, busy: assistant.busy, finished: assistant.status == "Done", inChat: true)
                 .frame(width: 36, height: 36).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(assistant.thread?.name ?? "Editor Assistant").font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -208,11 +229,6 @@ struct AssistantOverlay: View {
             Menu {
                 Button("New chat", systemImage: "square.and.pencil") { assistant.newChat() }
                 Button("Rename chat", systemImage: "pencil") { title = assistant.thread?.name ?? ""; rename = true }
-                Picker("Cat look", selection: $catLook) {
-                    ForEach(AssistantCatLook.allCases, id: \.self) { look in
-                        Text(look.rawValue).tag(look)
-                    }
-                }
                 if assistant.threads.count > 1 {
                     Section("Chats") {
                         ForEach(assistant.threads) { chat in Button(chat.name) { assistant.selected = chat.id } }
@@ -272,35 +288,13 @@ struct AssistantOverlay: View {
     }
 }
 
-private enum AssistantCatLook: String, CaseIterable {
-    case automatic = "Occasional surprises", classic = "Classic", glasses = "Round glasses", beret = "Beret",
-         shades = "Pixel shades", headphones = "Headphones", bowtie = "Bow tie", stars = "Star glasses"
-
-    var wardrobeIndex: Int? {
-        switch self {
-        case .automatic, .classic: return nil
-        case .beret: return 0
-        case .shades: return 1
-        case .headphones: return 2
-        case .glasses: return 3
-        case .bowtie: return 4
-        case .stars: return 5
-        }
-    }
-}
-
 private struct AssistantCat: View {
-    let look: AssistantCatLook
+    let accessory: Int?
     let busy: Bool
     let finished: Bool
     let inChat: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var surprise: Int?
     @State private var celebrating = false
-
-    private var canSurprise: Bool {
-        look == .automatic && !inChat && !busy && !celebrating && !isUITesting && !reduceMotion
-    }
 
     private static let artwork = Bundle.main.url(forResource: "AssistantCat", withExtension: "png")
         .flatMap { UIImage(contentsOfFile: $0.path) }
@@ -352,24 +346,16 @@ private struct AssistantCat: View {
                 celebrating = false
             } catch {}
         }
-        .task(id: canSurprise) {
-            surprise = nil
-            guard canSurprise else { return }
-            do {
-                while !Task.isCancelled {
-                    try await Task.sleep(for: .seconds(Int.random(in: 24...48)))
-                    surprise = Int.random(in: 0..<6)
-                    try await Task.sleep(for: .seconds(6))
-                    surprise = nil
-                }
-            } catch {
-                // The next task resets the accessory when the pose or selected look changes.
-            }
+        .keyframeAnimator(initialValue: CGFloat.zero, trigger: reduceMotion || isUITesting ? nil : accessory) { content, lift in
+            content.offset(y: lift)
+        } keyframes: { _ in
+            CubicKeyframe(inChat ? -3 : -8, duration: 0.12)
+            SpringKeyframe(0, duration: 0.32, spring: .bouncy)
         }
     }
 
     private func frame(at time: TimeInterval) -> UIImage? {
-        if !busy, !celebrating, let accessory = look.wardrobeIndex ?? (look == .automatic ? surprise : nil) {
+        if !busy, !celebrating, let accessory {
             let wardrobe = inChat ? Self.wardrobePortraits : Self.wardrobeFrames
             if wardrobe.count == 6 { return wardrobe[accessory] }
         }
