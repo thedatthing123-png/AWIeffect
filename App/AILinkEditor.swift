@@ -71,7 +71,7 @@ extension AILink {
         if r.method == "GET" && (r.path == "/editor/capabilities" || r.path == "/capabilities") {
             return .json(["rig": ["inspect", "add_bone", "select_bone", "reparent_bone", "delete_bone", "move_rest_joint", "pose_bone"],
                           "artStudio": ["strokes", "fill", "eraseFill", "selectWand", "selectOpaque", "clearSelection", "flipHorizontal", "flipVertical", "add", "duplicate", "delete", "up", "down", "set"],
-                          "export": ["start", "status", "cancel"],
+                          "export": ["start", "status", "cancel", "temporaryAudioTransfer"],
                           "actions": ["openMotionPath", "motionPathCapture", "simplifyMotionPath", "writeMotionPath", "addBeatMarker"],
                           "lutRoutes": ["/studio/luts", "/studio/lut/apply", "/studio/lut/preview"],
                           "editingRoutes": ["/timeline", "/groups/create", "/groups/ungroup", "/editor/group",
@@ -413,6 +413,8 @@ extension AILink {
         guard let e = editor else { return .noProject }
         var settings = ExportSettings()
         settings.format = (a["format"] as? String).flatMap(ExportFormat.init(rawValue:)) ?? .mp4
+        let transferOnly = a["transferOnly"] as? Bool == true
+        guard !transferOnly || settings.format.isAudioOnly else { return Self.need("audio format for temporary transfer") }
         settings.codec = (a["codec"] as? String).flatMap(VideoCodec.init(rawValue:)) ?? .h264
         if let scale = a["scale"] as? Double, scale.isFinite { settings.scale = min(2, max(0.1, scale)) }
         if let fps = a["fps"] as? Double, fps.isFinite { settings.fps = min(120, max(1, fps)) }
@@ -429,13 +431,27 @@ extension AILink {
                 let output = try await exporter.export(project: project, settings: settings,
                     mediaURL: { store.mediaURL($0, projectID: projectID) },
                     progress: { [weak self] value in
-                        Task { @MainActor in self?.exportJobs[id] = ["job": id.uuidString, "status": "running", "progress": value] }
+                        Task { @MainActor in
+                            guard self?.exportJobs[id]?["status"] as? String == "running" else { return }
+                            self?.exportJobs[id] = ["job": id.uuidString, "status": "running", "progress": value]
+                        }
                     })
-                let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("AWIeffect-Exports", isDirectory: true)
+                defer { try? FileManager.default.removeItem(at: output) }
+                let files = FileManager.default
+                let folder = transferOnly
+                    ? files.temporaryDirectory.appendingPathComponent("AWIeffect-AudioTransfers", isDirectory: true)
+                    : files.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("AWIeffect-Exports", isDirectory: true)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let saved = folder.appendingPathComponent(id.uuidString + "." + settings.format.fileExtension)
                 try FileManager.default.moveItem(at: output, to: saved)
                 exportJobs[id] = ["job": id.uuidString, "status": "completed", "progress": 1.0, "file": saved.path]
+                if transferOnly {
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(900))
+                        try? FileManager.default.removeItem(at: saved)
+                        exportJobs[id] = ["job": id.uuidString, "status": "expired"]
+                    }
+                }
             } catch {
                 exportJobs[id] = ["job": id.uuidString, "status": "failed", "error": error.localizedDescription]
             }
