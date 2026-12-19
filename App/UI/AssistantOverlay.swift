@@ -274,15 +274,17 @@ struct AssistantOverlay: View {
 
 private enum AssistantCatLook: String, CaseIterable {
     case classic = "Classic", glasses = "Round glasses", beret = "Beret",
-         shades = "Pixel shades", headphones = "Headphones"
+         shades = "Pixel shades", headphones = "Headphones", bowtie = "Bow tie", stars = "Star glasses"
 
-    var sprite: Int {
+    var wardrobeIndex: Int? {
         switch self {
-        case .classic: return 0
+        case .classic: return nil
+        case .beret: return 0
+        case .shades: return 1
+        case .headphones: return 2
         case .glasses: return 3
-        case .beret: return 6
-        case .shades: return 7
-        case .headphones: return 8
+        case .bowtie: return 4
+        case .stars: return 5
         }
     }
 }
@@ -296,45 +298,69 @@ private struct AssistantCat: View {
 
     private static let artwork = Bundle.main.url(forResource: "AssistantCat", withExtension: "png")
         .flatMap { UIImage(contentsOfFile: $0.path) }
-    private static let sprites: [UIImage] = {
-        guard let url = Bundle.main.url(forResource: "AssistantCatExpressions", withExtension: "png"),
+    private static let dockFrames = atlas("AssistantCatDock", split: 490)
+    private static let chatFrames = atlas("AssistantCatChat")
+    private static let wardrobeFrames = atlas("AssistantCatWardrobe")
+    private static let wardrobePortraits = wardrobeFrames.map { image in
+        guard let source = image.cgImage,
+              let portrait = source.cropping(to: CGRect(x: 0, y: 0, width: source.width,
+                                                       height: source.height * 69 / 100)) else { return image }
+        return UIImage(cgImage: portrait)
+    }
+
+    private static func atlas(_ name: String, split: Int? = nil) -> [UIImage] {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "png"),
               let sheet = UIImage(contentsOfFile: url.path)?.cgImage else { return [] }
-        return (0..<9).compactMap { index in
+        let rowBreak = split ?? sheet.height / 2
+        return (0..<6).compactMap { index in
             let column = index % 3, row = index / 3
-            let x = column * sheet.width / 3, y = row * sheet.height / 3
-            let width = (column + 1) * sheet.width / 3 - x
-            let height = (row + 1) * sheet.height / 3 - y
-            return sheet.cropping(to: CGRect(x: x, y: y, width: width, height: height)).map { UIImage(cgImage: $0) }
+            let width = sheet.width / 3
+            // The generated poses drift horizontally across columns. Align their face centers.
+            let x = column * width + (1 - column) * 24
+            let rowStart = row == 0 ? 0 : rowBreak
+            let rowEnd = row == 0 ? rowBreak : sheet.height
+            return sheet.cropping(to: CGRect(x: x, y: rowStart, width: width,
+                                             height: rowEnd - rowStart)).map { UIImage(cgImage: $0) }
         }
-    }()
+    }
 
     var body: some View {
         if reduceMotion || isUITesting {
-            pose(sprite(at: 0))
+            pose(at: 0)
         } else {
             TimelineView(.periodic(from: .now, by: 1.0 / 12)) { tick in
                 let time = tick.date.timeIntervalSinceReferenceDate
                 let sway = busy ? sin(time * 4) : sin(time * 1.5) * 0.3
-                pose(sprite(at: time))
+                pose(at: time)
                     .rotationEffect(.degrees(sway * 2), anchor: .bottom)
                     .offset(y: CGFloat(sway) * (inChat ? 0.5 : 1.5))
             }
         }
     }
 
-    private func sprite(at time: TimeInterval) -> Int {
-        if busy { return [3, 4, 5, 4][Int(time * 3) % 4] }
-        if look != .classic { return look.sprite }
-        if finished { return 2 }
-        let cycle = time.truncatingRemainder(dividingBy: 5)
-        if cycle > 4.8 { return cycle > 4.92 ? 2 : 1 }
-        return inChat ? 5 : 0
+    private func frame(at time: TimeInterval) -> UIImage? {
+        if !busy, let accessory = look.wardrobeIndex {
+            let wardrobe = inChat ? Self.wardrobePortraits : Self.wardrobeFrames
+            if wardrobe.count == 6 { return wardrobe[accessory] }
+        }
+        let frames = inChat ? Self.chatFrames : Self.dockFrames
+        guard frames.count == 6 else { return Self.artwork }
+        if finished { return frames[5] }
+        if busy {
+            let focus = time.truncatingRemainder(dividingBy: 3.2)
+            return frames[focus < 2.7 ? 3 : 4]
+        }
+        let cycle = time.truncatingRemainder(dividingBy: 4.8)
+        if inChat {
+            return frames[cycle < 0.16 ? 1 : (cycle < 0.25 ? 2 : 0)]
+        }
+        if cycle < 4.5 { return frames[0] }
+        if cycle < 4.6 || cycle >= 4.7 { return frames[1] }
+        return frames[2]
     }
 
-    @ViewBuilder private func pose(_ index: Int) -> some View {
-        if Self.sprites.count == 9 {
-            Image(uiImage: Self.sprites[index]).resizable().scaledToFit()
-        } else if let artwork = Self.artwork {
+    @ViewBuilder private func pose(at time: TimeInterval) -> some View {
+        if let artwork = frame(at: time) {
             Image(uiImage: artwork).resizable().scaledToFit()
         } else {
             Image(systemName: "cat.fill").resizable().scaledToFit().padding(7)
