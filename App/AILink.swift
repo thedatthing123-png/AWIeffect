@@ -189,6 +189,20 @@ final class AILink: ObservableObject {
         case "redo": e.redo()
         case "seek": e.seek(a["time"] as? Double ?? 0)
         case "select": e.select((a["layer"] as? String).flatMap(UUID.init(uuidString:)))
+        case "openMotionPath":
+            guard let id = (a["layer"] as? String).flatMap(UUID.init(uuidString:)),
+                  let layer = e.project.layers.first(where: { $0.id == id }),
+                  layer.content != .adjustment, layer.content != .light, !layer.isAudioOnly else {
+                return Self.need("a visual layer or camera in the open composition")
+            }
+            guard e.canvasMode == .comp, e.motionPathCapture == nil else {
+                return .json(["error": "Switch to the composition canvas and finish any active motion capture."], status: 409)
+            }
+            e.select(id)
+            e.panel = .motionPath
+            e.showMotionPath = true
+            return .json(["ok": true, "layer": id.uuidString,
+                          "positionKeyframes": layer.transform.position.keyframes.count])
         case "play": if !e.isPlaying { e.togglePlay() }
         case "pause": e.pause()
         case "cutoutSubject":

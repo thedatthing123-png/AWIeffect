@@ -5,6 +5,14 @@ description: Be the user's second editor in their AWIeffect iPhone app (through 
 
 # Editing in AWIeffect
 
+For Motion Path, patch the native position keyframes' `spatialIn` and
+`spatialOut` tangents for trajectory and use temporal handles for timing.
+To open the on-canvas editor, call `run_action` with `name: openMotionPath`
+and the layer UUID. Verify this action in the app capability response first.
+The composition canvas and two or more position keyframes are needed to
+see a layer's path. A composition render contains the artwork and animation.
+The editing handles appear on the phone's canvas.
+
 Read the app's capability response before calling advanced commands. Use
 `get_timeline` to find the active composition and layer IDs. Use
 `batch_patch_layers` for an atomic, undoable edit across layers. Read existing

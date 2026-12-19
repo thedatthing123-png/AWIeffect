@@ -72,6 +72,7 @@ extension AILink {
             return .json(["rig": ["inspect", "add_bone", "select_bone", "reparent_bone", "delete_bone", "move_rest_joint", "pose_bone"],
                           "artStudio": ["strokes", "fill", "eraseFill", "selectWand", "selectOpaque", "clearSelection", "flipHorizontal", "flipVertical", "add", "duplicate", "delete", "up", "down", "set"],
                           "export": ["start", "status", "cancel"],
+                          "actions": ["openMotionPath", "addBeatMarker"],
                           "editingRoutes": ["/timeline", "/groups/create", "/groups/ungroup", "/editor/group",
                                             "/precomp/open", "/precomp/close", "/masks/path", "/layers/expression",
                                             "/layers/graph", "/rig/ik", "/rig/remove"] + Self.advancedEditingRoutes])
