@@ -74,7 +74,9 @@ final class AssistantEditor: ObservableObject {
     static let contextLimit = 262_144
     @Published private(set) var enabled = AssistantKey.read() != nil
     @Published private(set) var threads: [AssistantThread]
-    @Published var selected: UUID
+    @Published var selected: UUID {
+        didSet { refreshContextEstimate() }
+    }
     @Published private(set) var busy = false
     @Published private(set) var status = ""
     @Published private(set) var usedTokens = 0
@@ -89,6 +91,7 @@ final class AssistantEditor: ObservableObject {
         let chats = saved.flatMap { $0.isEmpty ? nil : $0 } ?? [AssistantThread()]
         threads = chats
         selected = chats[0].id
+        refreshContextEstimate()
     }
 
     func configure(_ input: String) async throws {
@@ -205,7 +208,7 @@ final class AssistantEditor: ObservableObject {
                   let index = threads.firstIndex(where: { $0.id == chat.id }) else { throw AssistantFailure.message("No handoff was returned.") }
             threads[index].handoff = handoff
             threads[index].compactedCount = chat.messages.count
-            usedTokens = 300 + handoff.utf8.count / 4
+            refreshContextEstimate()
             save()
         }
     }
@@ -215,7 +218,11 @@ final class AssistantEditor: ObservableObject {
         busy = true
         status = label
         task = Task {
-            defer { busy = false; task = nil }
+            defer {
+                refreshContextEstimate()
+                busy = false
+                task = nil
+            }
             do {
                 try await work()
                 status = "Done"
@@ -253,6 +260,13 @@ final class AssistantEditor: ObservableObject {
         save()
     }
 
+    private func refreshContextEstimate() {
+        guard let chat = thread, !chat.messages.isEmpty else { usedTokens = 0; return }
+        let bytes = chat.messages.dropFirst(chat.compactedCount).suffix(60)
+            .reduce(chat.handoff.utf8.count) { $0 + $1.text.utf8.count }
+        usedTokens = 1_600 + bytes / 4
+    }
+
     private func save() {
         do {
             try FileManager.default.createDirectory(at: storage.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -265,7 +279,7 @@ final class AssistantEditor: ObservableObject {
     private func complete(_ messages: [[String: Any]], key: String, useTools: Bool, maxTokens: Int) async throws -> [String: Any] {
         let (result, tokens) = try await AssistantNVIDIA.complete(
             messages, key: key, tools: useTools ? Self.tools : [], maxTokens: maxTokens,
-            reasoningBudget: useTools ? 512 : 0)
+            reasoningBudget: useTools ? 512 : 0, allowFallback: useTools)
         if useTools, let tokens { usedTokens = tokens }
         return result
     }
