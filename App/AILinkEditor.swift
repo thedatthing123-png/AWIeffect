@@ -83,6 +83,28 @@ extension AILink {
             return .json(["luts": Array(Set(LUTLibrary.builtInFiles + LUTLibrary.shared.names())).sorted()])
         case ("POST", "/export/start"): return startLinkExport(a)
         case ("POST", "/export/status"): return linkExportStatus(a)
+        case ("GET", "/export/audio"):
+            guard let id = Self.uuid(r.query["job"]), let job = exportJobs[id],
+                  job["status"] as? String == "completed", let path = job["file"] as? String else {
+                return .json(["error": "Use a completed audio export job from this app session."], status: 404)
+            }
+            let url = URL(fileURLWithPath: path)
+            let type: String
+            switch url.pathExtension.lowercased() {
+            case "wav": type = "audio/wav"
+            case "m4a": type = "audio/mp4"
+            default: return Self.need("an Audio WAV or Audio M4A export job")
+            }
+            guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
+                return .json(["error": "Export file is unavailable."], status: 404)
+            }
+            guard size <= 8 * 1024 * 1024 else {
+                return .json(["error": "Audio exceeds 8 MiB. Export a shorter range or use M4A."], status: 413)
+            }
+            guard let bytes = try? Data(contentsOf: url, options: .mappedIfSafe) else {
+                return .json(["error": "Could not read the completed export."], status: 404)
+            }
+            return HTTPResponse(status: 200, type: type, body: bytes)
         case ("POST", "/export/cancel"):
             guard let id = (a["job"] as? String).flatMap(UUID.init(uuidString:)), let exporter = activeExports[id] else { return Self.need("active job") }
             exporter.cancel()
