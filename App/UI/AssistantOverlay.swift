@@ -131,7 +131,13 @@ struct AssistantOverlay: View {
     @State private var open = false
     @State private var prompt = ""
     @State private var rename = false
+    @State private var renameTarget: UUID?
+    @State private var deleteTarget: AssistantThread?
+    @State private var confirmingDelete = false
+    @State private var chatError = ""
     @State private var title = ""
+    @State private var revealing: UUID?
+    @State private var revealedCharacters = 0
     @State private var picking = false
     @State private var pickingPhotos = false
     @State private var photoItems: [PhotosPickerItem] = []
@@ -164,6 +170,7 @@ struct AssistantOverlay: View {
                         }
                         .position(x: bound(bound(anchorX + panelOffset.width, left, viewport.width - left) + panelDrag.width, left, viewport.width - left),
                                   y: bound(bound(anchorY + panelOffset.height, top, viewport.height - top) + panelDrag.height, top, viewport.height - top))
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.92, anchor: .center).combined(with: .opacity))
                 } else {
                     launcher { present(beside: catCenter, in: viewport) }
                         .gesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
@@ -251,8 +258,20 @@ struct AssistantOverlay: View {
         }
         .alert("Rename chat", isPresented: $rename) {
             TextField("Chat name", text: $title)
-            Button("Save") { assistant.rename(title) }
+            Button("Save") { if let renameTarget { assistant.rename(title, chatID: renameTarget) } }
             Button("Cancel", role: .cancel) {}
+        }
+        .alert("Delete chat?", isPresented: $confirmingDelete, presenting: deleteTarget) { chat in
+            Button("Delete", role: .destructive) {
+                do {
+                    let wasSelected = chat.id == assistant.selected
+                    try assistant.deleteChat(chat.id)
+                    if wasSelected { resetComposer(closeDrawer: false) }
+                } catch { chatError = error.localizedDescription }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { chat in
+            Text("Delete “\(chat.name)” and its saved references?")
         }
         .onChange(of: assistant.enabled) { _, enabled in
             if !enabled { open = false; composing = false; resetComposer() }
@@ -333,7 +352,25 @@ struct AssistantOverlay: View {
                     .padding(12)
                 }
                 .onChange(of: assistant.thread?.messages.last?.id) { _, id in
-                    if let id { scroll.scrollTo(id, anchor: .bottom) }
+                    guard let id else { return }
+                    if !reduceMotion, !UIAccessibility.isVoiceOverRunning, assistant.busy, assistant.thread?.messages.last?.role == "assistant" {
+                        revealedCharacters = 0
+                        revealing = id
+                    }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { scroll.scrollTo(id, anchor: .bottom) }
+                }
+                .onAppear {
+                    if let id = assistant.thread?.messages.last?.id { scroll.scrollTo(id, anchor: .bottom) }
+                }
+                .task(id: revealing) {
+                    guard let revealing, let message = assistant.thread?.messages.last, message.id == revealing else { return }
+                    let count = message.text.count
+                    for step in 1...12 {
+                        guard !Task.isCancelled else { return }
+                        revealedCharacters = count * step / 12
+                        do { try await Task.sleep(for: .milliseconds(33)) } catch { return }
+                    }
+                    self.revealing = nil
                 }
             }
             if !showChats { composer }
@@ -356,6 +393,9 @@ struct AssistantOverlay: View {
     }
 
     private func messageText(_ message: AssistantMessage) -> Text {
+        if message.id == revealing, revealedCharacters < message.text.count {
+            return Text(String(message.text.prefix(revealedCharacters)) + "▍")
+        }
         guard message.role == "assistant",
               let markdown = try? AttributedString(markdown: message.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) else {
             return Text(message.text)
@@ -387,8 +427,14 @@ struct AssistantOverlay: View {
             }
             .disabled(assistant.busy)
             tool(expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                 label: expanded ? "Shrink chat" : "Expand chat") { expanded.toggle() }
-            tool("minus", label: "Minimize chat") { composing = false; showChats = false; open = false }
+                 label: expanded ? "Shrink chat" : "Expand chat") {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.85)) { expanded.toggle() }
+            }
+            tool("minus", label: "Minimize chat") {
+                composing = false
+                revealing = nil
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { showChats = false; open = false }
+            }
         }
         .padding(.horizontal, 9)
     }
@@ -398,12 +444,20 @@ struct AssistantOverlay: View {
             HStack {
                 Text("Chats").font(.subheadline.bold())
                 Spacer()
-                tool("square.and.pencil", label: "New chat") {
+                Button {
                     assistant.newChat()
                     resetComposer()
-                }
-                tool("pencil", label: "Rename chat") { title = assistant.thread?.name ?? ""; rename = true }
+                } label: {
+                    Label("New chat", systemImage: "plus")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain)
             }.padding(.leading, 12)
+            if !chatError.isEmpty {
+                Text(chatError).font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 12)
+            }
             ScrollView {
                 ForEach(assistant.threads) { chat in
                     Button {
@@ -413,13 +467,29 @@ struct AssistantOverlay: View {
                         HStack {
                             Text(chat.name).lineLimit(1)
                             Spacer()
-                            if chat.id == assistant.selected { Image(systemName: "checkmark") }
+                            if chat.id == assistant.selected {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                                    .accessibilityHidden(true)
+                            }
                         }
                         .font(.subheadline)
                         .padding(.horizontal, 12)
                         .frame(minHeight: 44)
+                        .background(chat.id == assistant.selected ? Color.green.opacity(0.10) : .clear)
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain)
+                        .accessibilityAddTraits(chat.id == assistant.selected ? .isSelected : [])
+                        .contextMenu {
+                            Button("Rename chat", systemImage: "pencil") {
+                                renameTarget = chat.id
+                                title = chat.name
+                                rename = true
+                            }
+                            Button("Delete chat", systemImage: "trash", role: .destructive) {
+                                deleteTarget = chat
+                                confirmingDelete = true
+                            }
+                        }
                 }
             }
         }
@@ -429,8 +499,9 @@ struct AssistantOverlay: View {
         .contentShape(Rectangle())
     }
 
-    private func resetComposer() {
-        prompt = ""; cards = []; attachmentError = ""; showChats = false
+    private func resetComposer(closeDrawer: Bool = true) {
+        prompt = ""; cards = []; attachmentError = ""; chatError = ""; revealing = nil
+        if closeDrawer { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { showChats = false } }
     }
 
     private func addAttachment(_ file: AssistantAttachment) throws {

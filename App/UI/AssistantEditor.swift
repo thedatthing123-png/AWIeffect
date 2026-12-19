@@ -102,7 +102,10 @@ final class AssistantEditor: ObservableObject {
     @Published private(set) var contextLimit = 262_144
     @Published private(set) var threads: [AssistantThread]
     @Published var selected: UUID {
-        didSet { refreshContextEstimate() }
+        didSet {
+            UserDefaults.standard.set(selected.uuidString, forKey: "awi.assistant.selectedChat")
+            refreshContextEstimate()
+        }
     }
     @Published private(set) var busy = false
     @Published private(set) var status = ""
@@ -121,7 +124,8 @@ final class AssistantEditor: ObservableObject {
         let saved = (try? Data(contentsOf: storage)).flatMap { try? JSONDecoder().decode([AssistantThread].self, from: $0) }
         let chats = saved.flatMap { $0.isEmpty ? nil : $0 } ?? [AssistantThread()]
         threads = chats
-        selected = chats[0].id
+        let lastChat = UserDefaults.standard.string(forKey: "awi.assistant.selectedChat").flatMap(UUID.init(uuidString:))
+        selected = chats.first(where: { $0.id == lastChat })?.id ?? chats[0].id
         refreshContextEstimate()
     }
 
@@ -173,11 +177,24 @@ final class AssistantEditor: ObservableObject {
         save()
     }
 
-    func rename(_ name: String) {
+    func rename(_ name: String, chatID: UUID) {
         let title = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
-        guard !title.isEmpty, let i = threads.firstIndex(where: { $0.id == selected }) else { return }
+        guard !busy, !title.isEmpty, let i = threads.firstIndex(where: { $0.id == chatID }) else { return }
         threads[i].name = title
         save()
+    }
+
+    func deleteChat(_ id: UUID) throws {
+        guard !busy else { throw AssistantFailure.message("Stop the current edit before deleting a chat.") }
+        guard let index = threads.firstIndex(where: { $0.id == id }) else { return }
+        var remaining = threads
+        remaining.remove(at: index)
+        if remaining.isEmpty { remaining = [AssistantThread()] }
+        try writeChats(remaining)
+        threads = remaining
+        if selected == id { selected = remaining[min(index, remaining.count - 1)].id }
+        let reference = referenceURL(for: id)
+        if FileManager.default.fileExists(atPath: reference.path) { try FileManager.default.removeItem(at: reference) }
     }
 
     func stop() { task?.cancel() }
@@ -192,7 +209,7 @@ final class AssistantEditor: ObservableObject {
         start("Planning edit") { [self] in
             let effort = provider == .chatGPT ? try await AssistantChatGPT.shared.effort(for: prompt) : "low"
             if provider == .chatGPT { status = "Planning · " + effort.capitalized }
-            let referenceURL = storage.deletingLastPathComponent().appendingPathComponent("\(chat.id.uuidString).reference")
+            let referenceURL = referenceURL(for: chat.id)
             var references = attachments
             if !attachments.isEmpty {
                 let encoder = PropertyListEncoder()
@@ -348,11 +365,19 @@ final class AssistantEditor: ObservableObject {
 
     private func save() {
         do {
-            try FileManager.default.createDirectory(at: storage.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(threads).write(to: storage, options: [.atomic, .completeFileProtection])
+            try writeChats(threads)
         } catch {
             status = "Could not save chats"
         }
+    }
+
+    private func writeChats(_ chats: [AssistantThread]) throws {
+        try FileManager.default.createDirectory(at: storage.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(chats).write(to: storage, options: [.atomic, .completeFileProtection])
+    }
+
+    private func referenceURL(for id: UUID) -> URL {
+        storage.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).reference")
     }
 
     private func complete(_ messages: [[String: Any]], key: String?, useTools: Bool, maxTokens: Int, effort: String = "low") async throws -> [String: Any] {
