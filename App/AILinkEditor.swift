@@ -109,15 +109,18 @@ extension AILink {
             return .json(["ok": true])
         default: break
         }
-        guard let e = editor else { return r.path.hasPrefix("/layers") || r.path.hasPrefix("/effects") || r.path.hasPrefix("/presets") || r.path.hasPrefix("/ease") || r.path == "/render/sheet" ? .noProject : nil }
+        guard let e = editor else { return r.path.hasPrefix("/layers") || r.path.hasPrefix("/effects") || r.path.hasPrefix("/presets") || r.path.hasPrefix("/ease") || r.path == "/render/sheet" || r.path == "/timeline" ? .noProject : nil }
         switch (r.method, r.path) {
         case ("GET", "/timeline"):
             return .json(["time": e.currentTime, "duration": e.project.duration,
                           "composition": e.project.id.uuidString, "selected": e.selectedLayerID?.uuidString ?? "",
+                          "fps": e.project.fps, "playing": e.isPlaying,
+                          "revision": e.project.id.uuidString + "/" + String(e.geometryRevision),
+                          "busy": e.isLiveGesture || e.editGroupOpen,
                           "beatMarkers": e.project.markers,
                           "layers": e.project.layers.map { layer in
                 ["id": layer.id.uuidString, "name": layer.name, "inPoint": layer.inPoint,
-                 "outPoint": layer.outPoint, "visible": layer.isVisible, "is3D": layer.is3D,
+                 "outPoint": layer.outPoint, "visible": layer.isVisible, "is3D": layer.is3D, "locked": layer.isLocked,
                  "effects": layer.effects.map { ["id": $0.id.uuidString, "type": $0.typeID] }] as [String: Any]
             }])
         case ("POST", "/groups/create"), ("POST", "/groups/ungroup"), ("POST", "/editor/group"):
