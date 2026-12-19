@@ -5,6 +5,25 @@ description: Be the user's second editor in their AWIeffect iPhone app (through 
 
 # Editing in AWIeffect
 
+Check the installed app's capabilities before relying on a command. If the
+connector returns 404, record the route as unavailable on that build. For a
+409 caused by a local edit or stale revision, wait for the edit to finish,
+then read the current layer and revision before retrying.
+
+For Art Studio strokes, use canvas pixel coordinates with optional pressure
+from 0 to 1. Omit the layer ID to create a drawing, or pass an existing linked
+drawing ID to edit it. Keep AWIeffect in the foreground during brush work.
+
+Select a group or precomp and use Relight Studio to light the combined scene.
+Generate Relief uses the composited frame as the surface. Imported still maps
+must match the container framing. Estimate Depth remains available for
+individual image and video layers with source media.
+
+Choose the technique based on the shot: typography uses range selectors and
+per-character easing, manga animation uses separated artwork and articulated
+motion, and motion graphics use editable shapes and clean timing. Render
+representative frames and inspect the transition between poses before refining.
+
 ## Live workspace
 
 After pairing, call editor_function with action=call, command=run_action and args={"name":"workspace","op":"guide"}. Follow the device guide. Older builds may only support the original commands below.

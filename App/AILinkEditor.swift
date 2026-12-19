@@ -114,6 +114,53 @@ extension AILink {
                 ["id": layer.id.uuidString, "name": layer.name, "inPoint": layer.inPoint,
                  "outPoint": layer.outPoint, "visible": layer.isVisible, "is3D": layer.is3D] as [String: Any]
             }])
+        case ("POST", "/groups/create"), ("POST", "/groups/ungroup"), ("POST", "/editor/group"):
+            let command = r.path == "/groups/create" ? "create" :
+                (r.path == "/groups/ungroup" ? "ungroup" : a["command"] as? String)
+            if command == "create" {
+                guard let raw = a["layers"] as? [String], !raw.isEmpty else { return Self.need("layers") }
+                let ids = Set(raw.compactMap(UUID.init(uuidString:)))
+                guard ids.count == raw.count, ids.allSatisfy({ id in
+                    e.project.layers.contains { $0.id == id && !$0.isLocked && $0.content != .camera && $0.content != .light }
+                }) else { return Self.need("valid unlocked layers") }
+                e.multiSelection = ids
+                e.groupSelected()
+                guard let group = e.selectedLayer, group.isGroup, !ids.contains(group.id) else {
+                    return .json(["error": "could not group layers"], status: 409)
+                }
+                return .json(["ok": true, "id": group.id.uuidString])
+            }
+            guard let id = Self.uuid(a["group"] ?? a["layer"]),
+                  e.project.layers.contains(where: { $0.id == id && $0.isGroup && !$0.isLocked }) else { return Self.need("unlocked group") }
+            if command == "ungroup" {
+                e.select(id)
+                e.ungroupSelected()
+                guard !e.project.layers.contains(where: { $0.id == id }) else {
+                    return .json(["error": "could not ungroup layers"], status: 409)
+                }
+                return .json(["ok": true])
+            }
+            if command == "duplicate" {
+                e.duplicateGroup(id)
+                guard let group = e.selectedLayer, group.isGroup, group.id != id else {
+                    return .json(["error": "could not duplicate group"], status: 409)
+                }
+                return .json(["ok": true, "id": group.id.uuidString])
+            }
+            return Self.need("create, ungroup, or duplicate")
+        case ("POST", "/precomp/open"):
+            guard let id = Self.uuid(a["layer"] ?? a["id"]),
+                  let layer = e.project.layers.first(where: { $0.id == id }),
+                  case .precomp = layer.content else { return Self.need("precomp layer") }
+            let previous = e.project.id
+            e.select(id)
+            e.openPrecomp()
+            guard e.project.id != previous else { return .json(["error": "could not open precomp"], status: 409) }
+            return .json(["ok": true, "composition": e.project.id.uuidString])
+        case ("POST", "/precomp/close"):
+            guard e.isInPrecomp else { return .json(["error": "no nested composition is open"], status: 409) }
+            e.closePrecomp()
+            return .json(["ok": true, "composition": e.project.id.uuidString])
         case ("POST", "/editor/rig"): return rigAction(a, e)
         case ("POST", "/draw/layer"): return drawingAction(a, e)
         case ("POST", "/draw/strokes"): return drawingStrokes(a, e)
