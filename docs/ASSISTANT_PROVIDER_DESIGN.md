@@ -28,15 +28,15 @@ Use Auto by default with a per-turn Low, Medium, or High override. Apply the cho
 
 ## iPhone setup and verification
 
-The documented native iOS path needs an OAuth client authorized for ChatGPT plan usage, a registered HTTPS callback, and working associated-domain configuration in the installed build. Confirm the organization has OAuth apps access and the callback can return to the signed app. The local/open-source preview documents a different loopback flow. Verify iPhone compatibility before adopting it. Use the system browser, validate state and nonce, use PKCE, and keep tokens in Keychain.
+AWIeffect supports a configured native HTTPS client and an experimental on-device open-source flow. Both use the system browser, OAuth state, PKCE, and a verified ID token before saving credentials in Keychain.
 
 Verify sign-in, consent for inference, account model discovery, and a completed streamed response before showing ChatGPT as connected. Then test frame review followed by a native edit and undo, a saved attachment session across Compact and provider switching, Low/Medium/High requests, expired authorization, account throttling, and a user-approved NVIDIA continuation. Confirm that idle UI sends no inference requests. The existing attachment build can finish while this provider integration is prepared.
 
 ### Build configuration
 
-Set the Xcode build settings `AWI_CHATGPT_CLIENT_ID` and `AWI_CHATGPT_CALLBACK_URL` to the registered public client ID and its exact HTTPS callback. Configure the callback host's Apple App Site Association and the signed app's associated domains for that bundle and signing team before testing on an iPhone. There is no client secret in the IPA. A build without these values explains the configuration requirement before launching sign-in.
+Set the Xcode build settings `AWI_CHATGPT_CLIENT_ID` and `AWI_CHATGPT_CALLBACK_URL` to the registered public client ID and its exact HTTPS callback. Configure the callback host's Apple App Site Association and the signed app's associated domains for that bundle and signing team before testing on an iPhone. There is no client secret in the IPA. Without those build settings, Continue with ChatGPT requests an open-source registration for AWIeffect. The app listens only on 127.0.0.1 at a temporary port, then closes the system sign-in sheet after receiving its callback. This path needs an iPhone sign-in check.
 
-The iPhone session checks the callback origin, path, and OAuth state, exchanges the authorization code, checks the granted inference scopes, discovers GPT-6.2 Sol, and completes a short inference before preserving the credential. This session authorizes inference only. It does not create an AWIeffect user account or read identity claims from the ID token. The model catalog must expose GPT-6.2 Sol for this mode. For accurate captions, the app's timed speech recognizer generates words and the assistant can apply their timestamps to editable layers. Direct audio listening uses NVIDIA when selected.
+The iPhone session checks the callback origin, path, and OAuth state, exchanges the authorization code, checks the granted inference scopes, discovers GPT-6.2 Sol, and completes a short inference before preserving the credential. This session authorizes inference only. The session stores the verified account subject to prevent reconnecting with a different account accidentally. Disconnect ChatGPT before switching accounts. It does not create an AWIeffect user account. The model catalog must expose GPT-6.2 Sol for this mode. For accurate captions, the app's timed speech recognizer generates words and the assistant can apply their timestamps to editable layers. Direct audio listening uses NVIDIA when selected.
 
 References
 

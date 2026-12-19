@@ -7,7 +7,7 @@ import UIKit
 final class AssistantChatGPT: NSObject, ASWebAuthenticationPresentationContextProviding {
     static let shared = AssistantChatGPT()
     private static let resource = "https://api.openai.com/v1"
-    private static let requestedScopes = "openid offline_access chatgpt.tokens.use.direct resource.invoke"
+    private static let requestedScopes = "openid profile email offline_access chatgpt.tokens.use.direct resource.invoke"
     private static let keychainAccount = "chatgpt-plan-oauth"
     private static let model = "gpt-6.2-sol"
     private var browser: ASWebAuthenticationSession?
@@ -18,6 +18,9 @@ final class AssistantChatGPT: NSObject, ASWebAuthenticationPresentationContextPr
         let refresh: String
         let expires: Date
         let clientID: String
+        let hostID: String?
+        let subject: String?
+        let identityToken: String?
     }
 
     private var credential: Credential? {
@@ -28,16 +31,17 @@ final class AssistantChatGPT: NSObject, ASWebAuthenticationPresentationContextPr
     var connected: Bool { credential != nil }
     let contextLimit = 1_050_000
 
+    private struct SignInClient {
+        let id: String
+        let redirect: URL
+        let hostID: String?
+        let previous: Credential?
+
+        var needsRegistration: Bool { id == "dynamic_agent_client" }
+    }
+
     func signIn() async throws {
-        guard let clientID = Bundle.main.object(forInfoDictionaryKey: "AWIChatGPTClientID") as? String,
-              !clientID.isEmpty, !clientID.hasPrefix("$("),
-              let callback = Bundle.main.object(forInfoDictionaryKey: "AWIChatGPTCallbackURL") as? String,
-              let redirect = URLComponents(string: callback), redirect.scheme == "https",
-              let host = redirect.host, !redirect.path.isEmpty, redirect.query == nil, redirect.fragment == nil,
-              redirect.user == nil, redirect.password == nil else {
-            throw AssistantFailure.message("ChatGPT plan sign-in requires AWIeffect’s registered OAuth client and iPhone callback.")
-        }
-        guard browser == nil, let window = UIApplication.shared.connectedScenes
+        guard window == nil, let window = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene }).flatMap(\.windows).first(where: \.isKeyWindow) else {
             throw AssistantFailure.message("Open AWIeffect in the foreground to sign in.")
         }
@@ -47,36 +51,77 @@ final class AssistantChatGPT: NSObject, ASWebAuthenticationPresentationContextPr
         let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
-        var url = URLComponents(string: "https://auth.openai.com/api/accounts/authorize")!
-        url.queryItems = Self.items([
-            "response_type": "code", "client_id": clientID, "redirect_uri": callback,
-            "scope": Self.requestedScopes, "resource": Self.resource,
-            "state": state, "nonce": nonce, "code_challenge": challenge, "code_challenge_method": "S256"
-        ])
-        guard let authorization = url.url else { throw AssistantFailure.message("Invalid ChatGPT sign-in URL.") }
         self.window = window
-        defer { self.window = nil; browser = nil }
-        let response: URL = try await withCheckedThrowingContinuation { continuation in
-            let session = ASWebAuthenticationSession(url: authorization, callback: .https(host: host, path: redirect.path)) { callback, error in
-                if let callback { continuation.resume(returning: callback) }
-                else { continuation.resume(throwing: error ?? AssistantFailure.message("ChatGPT did not return to AWIeffect.")) }
-            }
-            session.presentationContextProvider = self
-            browser = session
-            if !session.start() { continuation.resume(throwing: AssistantFailure.message("Could not open ChatGPT sign-in.")) }
+        defer {
+            browser?.cancel()
+            browser = nil
+            self.window = nil
         }
-        guard let returned = URLComponents(url: response, resolvingAgainstBaseURL: false),
-              returned.scheme == "https", returned.host == host, returned.port == redirect.port, returned.path == redirect.path,
+
+        let client: SignInClient
+        let response: URL
+        if let registered = registeredClient() {
+            client = registered
+            let authorization = try authorizationURL(client, state: state, nonce: nonce, challenge: challenge)
+            response = try await registeredCallback(authorization, redirect: registered.redirect)
+        } else {
+            let defaults = UserDefaults.standard
+            let hostKey = "AssistantChatGPT.loopbackHostID"
+            let hostID = defaults.string(forKey: hostKey) ?? "urn:uuid:" + UUID().uuidString.lowercased()
+            defaults.set(hostID, forKey: hostKey)
+            let previous = credential.flatMap { $0.hostID == hostID ? $0 : nil }
+            let listener = try AssistantLoopbackCallback(state: state)
+            var pendingClient: SignInClient?
+            response = try await listener.wait { redirect in
+                let local = SignInClient(id: previous?.clientID ?? "dynamic_agent_client",
+                                         redirect: redirect, hostID: hostID, previous: previous)
+                pendingClient = local
+                let authorization = try self.authorizationURL(local, state: state, nonce: nonce, challenge: challenge)
+                // The system browser stays presented over the app while the local listener receives HTTP.
+                // A matching browser scheme is never used to accept tokens or authorization codes.
+                let session = ASWebAuthenticationSession(url: authorization, callbackURLScheme: nil) { _, _ in
+                    Task { @MainActor in listener.cancel() }
+                }
+                session.presentationContextProvider = self
+                self.browser = session
+                guard session.start() else {
+                    throw AssistantFailure.message("Could not open ChatGPT sign-in.")
+                }
+            }
+            guard let pendingClient else { throw AssistantFailure.message("Local ChatGPT sign-in did not start.") }
+            client = pendingClient
+            browser?.cancel()
+            browser = nil
+        }
+
+        guard let expected = URLComponents(url: client.redirect, resolvingAgainstBaseURL: false),
+              let returned = URLComponents(url: response, resolvingAgainstBaseURL: false),
+              returned.scheme == expected.scheme, returned.host == expected.host,
+              returned.port == expected.port, returned.path == expected.path,
               let query = returned.queryItems, query.filter({ $0.name == "state" }).map(\.value) == [state] else {
             throw AssistantFailure.message("The ChatGPT sign-in callback could not be verified.")
         }
-        guard !query.contains(where: { $0.name == "error" }),
-              let code = query.first(where: { $0.name == "code" })?.value, !code.isEmpty else {
+        let codes = query.filter { $0.name == "code" }.compactMap(\.value)
+        guard !query.contains(where: { $0.name == "error" }), codes.count == 1, let code = codes.first, !code.isEmpty else {
             throw AssistantFailure.message("ChatGPT plan access was not approved.")
         }
+        let returnedIDs = query.filter { $0.name == "client_id" }.compactMap(\.value)
+        let clientID: String
+        if client.needsRegistration {
+            guard returnedIDs.count == 1, let issued = returnedIDs.first, issued.hasPrefix("oaiapp_") else {
+                throw AssistantFailure.message("ChatGPT did not issue an OAuth client ID.")
+            }
+            clientID = issued
+        } else {
+            guard returnedIDs.isEmpty || returnedIDs == [client.id] else {
+                throw AssistantFailure.message("ChatGPT returned a different OAuth client ID.")
+            }
+            clientID = client.id
+        }
         let tokens = try await exchange(clientID, [
-            "grant_type": "authorization_code", "code": code, "code_verifier": verifier, "redirect_uri": callback
-        ])
+            "grant_type": "authorization_code", "code": code, "code_verifier": verifier,
+            "redirect_uri": client.redirect.absoluteString
+        ], hostID: client.hostID, nonce: nonce, previous: client.previous)
         guard ModelCatalog.hasPreferred(try await authorizedJSON("/models", token: tokens.access)) else {
             throw AssistantFailure.message("This ChatGPT sign-in does not expose GPT-6.2 Sol.")
         }
@@ -86,6 +131,44 @@ final class AssistantChatGPT: NSObject, ASWebAuthenticationPresentationContextPr
             throw AssistantFailure.message("ChatGPT sign-in returned no model response.")
         }
         try save(tokens)
+    }
+
+    private func registeredClient() -> SignInClient? {
+        guard let id = Bundle.main.object(forInfoDictionaryKey: "AWIChatGPTClientID") as? String,
+              !id.isEmpty, !id.hasPrefix("$("),
+              let callback = Bundle.main.object(forInfoDictionaryKey: "AWIChatGPTCallbackURL") as? String,
+              let redirect = URLComponents(string: callback), redirect.scheme == "https",
+              redirect.host != nil, !redirect.path.isEmpty, redirect.query == nil, redirect.fragment == nil,
+              redirect.user == nil, redirect.password == nil, let url = redirect.url else { return nil }
+        return SignInClient(id: id, redirect: url, hostID: nil, previous: nil)
+    }
+
+    private func authorizationURL(_ client: SignInClient, state: String, nonce: String, challenge: String) throws -> URL {
+        var fields = [
+            "response_type": "code", "client_id": client.id, "redirect_uri": client.redirect.absoluteString,
+            "scope": Self.requestedScopes, "resource": Self.resource, "state": state, "nonce": nonce,
+            "code_challenge": challenge, "code_challenge_method": "S256"
+        ]
+        if let hostID = client.hostID { fields["ext_agent_host_id"] = hostID }
+        if client.needsRegistration { fields["agent_name_hint"] = "AWIeffect" }
+        if let identity = client.previous?.identityToken { fields["id_token_hint"] = identity }
+        var url = URLComponents(string: "https://auth.openai.com/api/accounts/authorize")!
+        url.queryItems = Self.items(fields)
+        guard let authorization = url.url else { throw AssistantFailure.message("Invalid ChatGPT sign-in URL.") }
+        return authorization
+    }
+
+    private func registeredCallback(_ authorization: URL, redirect: URL) async throws -> URL {
+        guard let host = redirect.host else { throw AssistantFailure.message("Invalid iPhone sign-in callback.") }
+        return try await withCheckedThrowingContinuation { continuation in
+            let session = ASWebAuthenticationSession(url: authorization, callback: .https(host: host, path: redirect.path)) { callback, error in
+                if let callback { continuation.resume(returning: callback) }
+                else { continuation.resume(throwing: error ?? AssistantFailure.message("ChatGPT did not return to AWIeffect.")) }
+            }
+            session.presentationContextProvider = self
+            browser = session
+            if !session.start() { continuation.resume(throwing: AssistantFailure.message("Could not open ChatGPT sign-in.")) }
+        }
     }
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
@@ -115,7 +198,7 @@ final class AssistantChatGPT: NSObject, ASWebAuthenticationPresentationContextPr
     func complete(_ messages: [[String: Any]], tools: [[String: Any]], effort: String) async throws -> ([String: Any], Int?) {
         guard var tokens = credential else { throw AssistantFailure.message("Connect ChatGPT in Editor Assistant settings.") }
         if tokens.expires.timeIntervalSinceNow < 90 {
-            tokens = try await exchange(tokens.clientID, ["grant_type": "refresh_token", "refresh_token": tokens.refresh])
+            tokens = try await exchange(tokens.clientID, ["grant_type": "refresh_token", "refresh_token": tokens.refresh], previous: tokens)
             try save(tokens)
         }
         return try await respond(messages, tools: tools, effort: effort, token: tokens.access)
@@ -130,7 +213,8 @@ final class AssistantChatGPT: NSObject, ASWebAuthenticationPresentationContextPr
         fields.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
     }
 
-    private func exchange(_ clientID: String, _ fields: [String: String]) async throws -> Credential {
+    private func exchange(_ clientID: String, _ fields: [String: String], hostID: String? = nil,
+                          nonce: String? = nil, previous: Credential? = nil) async throws -> Credential {
         var form = URLComponents()
         form.queryItems = Self.items(fields.merging(["client_id": clientID, "resource": Self.resource]) { original, _ in original })
         var request = URLRequest(url: URL(string: "https://auth.openai.com/api/accounts/oauth/token")!, timeoutInterval: 30)
@@ -148,7 +232,22 @@ final class AssistantChatGPT: NSObject, ASWebAuthenticationPresentationContextPr
               Set(scopes.split(separator: " ")).isSuperset(of: ["chatgpt.tokens.use.direct", "resource.invoke"]) else {
             throw AssistantFailure.message("ChatGPT plan access could not be verified. Try Continue with ChatGPT again.")
         }
-        return Credential(access: access, refresh: refresh, expires: Date().addingTimeInterval(expires), clientID: clientID)
+        var subject = previous?.subject
+        var identityToken = previous?.identityToken
+        if let nonce {
+            guard let idToken = json["id_token"] as? String else {
+                throw AssistantFailure.message("ChatGPT did not return an account identity.")
+            }
+            let verified = try await AssistantOpenAIIdentity.verify(idToken, clientID: clientID, nonce: nonce)
+            guard subject == nil || subject == verified else {
+                throw AssistantFailure.message("To switch ChatGPT accounts, disconnect the existing account first.")
+            }
+            subject = verified
+            identityToken = idToken
+        }
+        return Credential(access: access, refresh: refresh, expires: Date().addingTimeInterval(expires),
+                          clientID: clientID, hostID: hostID ?? previous?.hostID,
+                          subject: subject, identityToken: identityToken)
     }
 
     private enum ModelCatalog {
