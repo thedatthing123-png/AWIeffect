@@ -303,6 +303,8 @@ private struct AssistantCat: View {
     let inChat: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var celebrating = false
+    @State private var lift: CGFloat = 0
+    @State private var lastAccessory: Int?
 
     private static let artwork = Bundle.main.url(forResource: "AssistantCat", withExtension: "png")
         .flatMap { UIImage(contentsOfFile: $0.path) }
@@ -354,11 +356,15 @@ private struct AssistantCat: View {
                 celebrating = false
             } catch {}
         }
-        .keyframeAnimator(initialValue: CGFloat.zero, trigger: reduceMotion || isUITesting ? nil : accessory) { content, lift in
-            content.offset(y: lift)
-        } keyframes: { _ in
-            CubicKeyframe(inChat ? -3 : -8, duration: 0.12)
-            SpringKeyframe(0, duration: 0.32, spring: .bouncy)
+        .offset(y: lift)
+        .task(id: accessory) {
+            let changed = lastAccessory != accessory
+            lastAccessory = accessory
+            guard changed, !reduceMotion, !isUITesting else { return }
+            withAnimation(.easeOut(duration: 0.12)) { lift = inChat ? -3 : -8 }
+            do { try await Task.sleep(for: .milliseconds(120)) }
+            catch { return }
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.52)) { lift = 0 }
         }
     }
 
