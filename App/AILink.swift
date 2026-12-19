@@ -195,14 +195,18 @@ final class AILink: ObservableObject {
                   layer.content != .adjustment, layer.content != .light, !layer.isAudioOnly else {
                 return Self.need("a visual layer or camera in the open composition")
             }
-            guard e.canvasMode == .comp, e.motionPathCapture == nil else {
-                return .json(["error": "Switch to the composition canvas and finish any active motion capture."], status: 409)
+            guard e.motionPathCapture == nil else {
+                return .json(["error": "Finish the active motion capture first."], status: 409)
             }
             e.select(id)
             e.panel = .motionPath
+            e.viewMode = .comp
+            if layer.content == .camera { e.cameraView = false }
             e.showMotionPath = true
             return .json(["ok": true, "layer": id.uuidString,
                           "positionKeyframes": layer.transform.position.keyframes.count])
+        case "motionPathCapture", "simplifyMotionPath", "writeMotionPath":
+            return motionPathCommand(name, a, e)
         case "play": if !e.isPlaying { e.togglePlay() }
         case "pause": e.pause()
         case "cutoutSubject":

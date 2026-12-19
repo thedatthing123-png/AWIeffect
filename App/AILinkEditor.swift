@@ -72,12 +72,15 @@ extension AILink {
             return .json(["rig": ["inspect", "add_bone", "select_bone", "reparent_bone", "delete_bone", "move_rest_joint", "pose_bone"],
                           "artStudio": ["strokes", "fill", "eraseFill", "selectWand", "selectOpaque", "clearSelection", "flipHorizontal", "flipVertical", "add", "duplicate", "delete", "up", "down", "set"],
                           "export": ["start", "status", "cancel"],
-                          "actions": ["openMotionPath", "addBeatMarker"],
+                          "actions": ["openMotionPath", "motionPathCapture", "simplifyMotionPath", "writeMotionPath", "addBeatMarker"],
+                          "lutRoutes": ["/studio/luts", "/studio/lut/apply", "/studio/lut/preview"],
                           "editingRoutes": ["/timeline", "/groups/create", "/groups/ungroup", "/editor/group",
                                             "/precomp/open", "/precomp/close", "/masks/path", "/layers/expression",
                                             "/layers/graph", "/rig/ik", "/rig/remove"] + Self.advancedEditingRoutes])
         }
         switch (r.method, r.path) {
+        case ("GET", "/studio/luts"):
+            return .json(["luts": Array(Set(LUTLibrary.builtInFiles + LUTLibrary.shared.names())).sorted()])
         case ("POST", "/export/start"): return startLinkExport(a)
         case ("POST", "/export/status"): return linkExportStatus(a)
         case ("POST", "/export/cancel"):
@@ -175,6 +178,8 @@ extension AILink {
         case ("POST", "/draw/layer"): return drawingAction(a, e)
         case ("POST", "/draw/strokes"): return drawingStrokes(a, e)
         case ("POST", "/draw/operations"): return drawingOperations(a, e)
+        case ("POST", "/studio/lut/apply"), ("POST", "/studio/lut/preview"):
+            return lutCommand(preview: r.path.hasSuffix("/preview"), a, e)
         case ("POST", "/rig/ik"):
             guard let upper = Self.uuid(a["upper"]), let lower = Self.uuid(a["lower"]), upper != lower,
                   [upper, lower].allSatisfy({ id in e.project.layers.contains { $0.id == id && !$0.isLocked } }),
