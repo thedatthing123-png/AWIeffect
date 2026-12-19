@@ -335,19 +335,7 @@ private struct AssistantCat: View {
     }
 
     var body: some View {
-        Group {
-            if reduceMotion || isUITesting {
-                pose(at: 0)
-            } else {
-                TimelineView(.periodic(from: .now, by: 1.0 / 12)) { tick in
-                    let time = tick.date.timeIntervalSinceReferenceDate
-                    let sway = busy ? sin(time * 4) : sin(time * 1.5) * 0.3
-                    pose(at: time)
-                        .rotationEffect(.degrees(sway * 2), anchor: .bottom)
-                        .offset(y: CGFloat(sway) * (inChat ? 0.5 : 1.5))
-                }
-            }
-        }
+        animatedArtwork
         .task(id: finished) {
             celebrating = finished
             guard finished else { return }
@@ -366,6 +354,23 @@ private struct AssistantCat: View {
             catch { return }
             withAnimation(.spring(response: 0.32, dampingFraction: 0.52)) { lift = 0 }
         }
+    }
+
+    @ViewBuilder private var animatedArtwork: some View {
+        if reduceMotion || isUITesting {
+            pose(at: 0)
+        } else {
+            TimelineView(PeriodicTimelineSchedule(from: Date(), by: 1.0 / 12.0)) { tick in
+                animatedPose(at: tick.date.timeIntervalSinceReferenceDate)
+            }
+        }
+    }
+
+    private func animatedPose(at time: TimeInterval) -> some View {
+        let sway = busy ? sin(time * 4) : sin(time * 1.5) * 0.3
+        return pose(at: time)
+            .rotationEffect(.degrees(sway * 2), anchor: .bottom)
+            .offset(y: CGFloat(sway) * (inChat ? 0.5 : 1.5))
     }
 
     private func frame(at time: TimeInterval) -> UIImage? {
