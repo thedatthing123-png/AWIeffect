@@ -675,6 +675,7 @@ struct DrawStudioView: View {
     let onCancel: () -> Void
     let onFiles: () -> Void
     let onCheckpoint: () -> Void
+    let onToolsReady: (DrawSession) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @State private var exportedLayer: SharedFile?
     @State private var outputError: String?
@@ -690,13 +691,14 @@ struct DrawStudioView: View {
     @State private var playTimer: Timer?
 
     init(engine: DrawEngine, onDone: @escaping (DrawingOutput) -> Void, onCancel: @escaping () -> Void,
-         onFiles: @escaping () -> Void, onCheckpoint: @escaping () -> Void) {
+         onFiles: @escaping () -> Void, onCheckpoint: @escaping () -> Void, onToolsReady: @escaping (DrawSession) -> Void) {
         _session = StateObject(wrappedValue: DrawSession(engine: engine))
         self.engine = engine
         self.onDone = onDone
         self.onCancel = onCancel
         self.onFiles = onFiles
         self.onCheckpoint = onCheckpoint
+        self.onToolsReady = onToolsReady
     }
 
     var body: some View {
@@ -724,6 +726,7 @@ struct DrawStudioView: View {
             dock
         }
         .background(Theme.shell.ignoresSafeArea())
+        .onAppear { onToolsReady(session) }
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: showLayers)
         .awiSheet(isPresented: $showBrushes) { BrushPicker(session: session).presentationDetents([.medium, .large]) }
         .awiSheet(isPresented: $showRefine) { SelectionRefineSheet(session: session).presentationDetents([.medium, .large]) }

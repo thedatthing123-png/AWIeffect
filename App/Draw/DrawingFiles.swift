@@ -10,6 +10,27 @@ enum DrawingOutputError: LocalizedError {
     var errorDescription: String? { "Choose a visible artwork layer with pixels to send or export." }
 }
 
+@MainActor
+final class AssistantArtWorkspace {
+    var canvas: (() -> (engine: DrawEngine, layer: UUID?, composition: UUID))?
+    weak var tools: DrawSession?
+    var save: (() -> Bool)?
+    var send: ((DrawingOutput) -> Bool)?
+    var newDraft: ((String?) -> Bool)?
+    var drafts: (() -> [DrawingFiles.Draft])?
+    var openDraft: ((UUID) -> Bool)?
+
+    func detach() {
+        canvas = nil
+        tools = nil
+        save = nil
+        send = nil
+        newDraft = nil
+        drafts = nil
+        openDraft = nil
+    }
+}
+
 /// Drafts live with their project and are independent of the drawing already sent to the timeline.
 struct DrawingFiles {
     struct Draft: Codable, Identifiable {
@@ -224,6 +245,7 @@ struct ArtStudioWorkspace: View {
     @State private var showFiles = false
     @State private var drafts: [DrawingFiles.Draft] = []
     @State private var error: String?
+    @State private var assistantWorkspace = AssistantArtWorkspace()
 
     init(editor: EditorState, initial: DrawLauncher.Session, close: @escaping () -> Void) {
         self.editor = editor
@@ -247,26 +269,43 @@ struct ArtStudioWorkspace: View {
     }
 
     var body: some View {
-        DrawStudioView(engine: engine, onDone: send, onCancel: {
+        DrawStudioView(engine: engine, onDone: { _ = send($0) }, onCancel: {
             if save() { close() }
         }, onFiles: {
             engine.commitFloating()
             if save() { reload(); showFiles = true }
-        }, onCheckpoint: { _ = save() })
+        }, onCheckpoint: { _ = save() }, onToolsReady: { assistantWorkspace.tools = $0 })
         .id(draft.id)
         .awiSheet(isPresented: $showFiles) {
-            DrawingFilesPanel(files: files, drafts: drafts, active: draft.id, open: open, create: create,
+            DrawingFilesPanel(files: files, drafts: drafts, active: draft.id, open: { _ = open($0) }, create: { _ = create() },
                               close: { showFiles = false }, rename: rename, duplicate: duplicate, delete: delete)
         }
         .alert("Art Studio", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(error ?? "") }
+        .onAppear {
+            assistantWorkspace.canvas = { (engine, draft.layer, draft.composition) }
+            assistantWorkspace.save = { save(force: true) }
+            assistantWorkspace.send = { send($0) }
+            assistantWorkspace.newDraft = { title in
+                engine.commitFloating()
+                return save() && create(named: title) && save(force: true)
+            }
+            assistantWorkspace.drafts = { files.list(in: editor.project.id) }
+            assistantWorkspace.openDraft = { id in
+                guard let record = files.list(in: editor.project.id).first(where: { $0.id == id }) else { return false }
+                engine.commitFloating()
+                return save() && open(record)
+            }
+            editor.assistantArtWorkspace = assistantWorkspace
+            editor.assistantArtOpening = false
+        }
     }
 
     @discardableResult
-    private func save() -> Bool {
+    private func save(force: Bool = false) -> Bool {
         let revision = engine.revision
-        if savedRevision == nil && initialRevision == revision && !engine.animating { return true }
+        if !force && savedRevision == nil && initialRevision == revision && !engine.animating { return true }
         do {
             if savedRevision == revision, draft.animating == engine.animating, draft.fps == engine.fps {
                 if draft.active != engine.activeIndex { draft = try files.updateActiveLayer(engine.activeIndex, in: draft) }
@@ -281,33 +320,45 @@ struct ArtStudioWorkspace: View {
         }
     }
 
-    private func send(_ output: DrawingOutput) {
-        guard save() else { return }
+    private func send(_ output: DrawingOutput) -> Bool {
+        guard !engine.hasActiveStroke else { return false }
+        engine.commitFloating()
+        guard save() else { return false }
         do {
             try editor.finishDrawing(engine, editing: draft.layer, output: output)
             close()
-        } catch { self.error = error.localizedDescription }
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
     }
 
     private func reload() { drafts = files.list(in: editor.project.id) }
 
-    private func open(_ record: DrawingFiles.Draft) {
-        if record.id == draft.id { showFiles = false; return }
-        guard let next = files.open(record) else { error = "Couldn't open “\(record.name)”."; showFiles = false; return }
+    private func open(_ record: DrawingFiles.Draft) -> Bool {
+        if record.id == draft.id { showFiles = false; return true }
+        guard let next = files.open(record) else { error = "Couldn't open “\(record.name)”."; showFiles = false; return false }
         engine = next
+        assistantWorkspace.tools = nil
         draft = record
         initialRevision = next.revision
         savedRevision = next.revision
         showFiles = false
+        return true
     }
 
-    private func create() {
-        guard let next = editor.makeDrawEngine(editing: nil) else { error = "Couldn't create a drawing."; showFiles = false; return }
+    private func create(named title: String? = nil) -> Bool {
+        guard let next = editor.makeDrawEngine(editing: nil) else { error = "Couldn't create a drawing."; showFiles = false; return false }
         engine = next
-        draft = .init(name: "Drawing \(drafts.count + 1)", composition: editor.project.id, layer: nil)
+        assistantWorkspace.tools = nil
+        let name = String((title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+        draft = .init(name: name.isEmpty ? "Drawing \(files.list(in: editor.project.id).count + 1)" : name,
+                      composition: editor.project.id, layer: nil)
         initialRevision = next.revision
         savedRevision = nil
         showFiles = false
+        return true
     }
 
     private func rename(_ record: DrawingFiles.Draft, _ name: String) {

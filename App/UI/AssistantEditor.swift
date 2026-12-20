@@ -432,7 +432,12 @@ final class AssistantEditor: ObservableObject {
                             throw AssistantFailure.message("Choose attachmentIndex from the numbered references in this chat.")
                         }
                         let reference = usesReference && index > 0 && index <= references.count ? references[index - 1] : nil
-                        if name == "inspect_reference" {
+                        if name == "art_studio" {
+                            let art = try await AssistantEditOrigin.$messageID.withValue(userMessage.id) {
+                                try await AssistantNativeTools.artStudio(args)
+                            }
+                            reply = (art.text, art.image.flatMap { Self.previewImage($0) }.map { [$0] } ?? [])
+                        } else if name == "inspect_reference" {
                             reply = try await inspectReference(reference, args: args)
                         } else if name == "compare_reference" {
                             reply = try await compareReference(reference, args: args)
@@ -540,6 +545,7 @@ final class AssistantEditor: ObservableObject {
         For reference reconstruction, recover the structure before styling: framing, scale, alignment, layer order, light and color relationships, and which elements move independently. For video, identify the main beats from an overview, then inspect consecutive source frames near the cut, contact, peak or change of direction when timing matters. For stills, zoom into a named region when icons, edges, ink or typography are too small. Separate observed facts from implementation choices. Use the supplied art where appropriate and render the matching moment from your editable rebuild to check the largest visual differences. Introduce research only when it resolves a missing technique or asset, or the user asks for it.
         If the owner changes a keyframe, selection, or layer while working with you, preserve their change, re-read the affected tracks, and continue. Rebuild only the steps that went stale. Do not repurpose another open project.
         For operations not listed as standalone tools, use discover_editor and editor_action. This includes all native timeline studio panels, Art Studio brush tools, library, viewport and export actions. Use draw_strokes with brush, canvas points, color and pressure; draw_operation edits a linked drawing. For remove background, use cutout_studio automatic first: realistic for people, object for figures and products, drawn for anime, manga or flat art. Inspect a rendered frame, then use native edge sliders, linked AI Brush, guided subject or part selection, or Keep/Cut refinement where needed. Use masks when the request is a deliberate hand-shaped boundary. Never claim to have used a brush or tool unless its command succeeded.
+        Use art_studio with operation discover to learn every exposed live workspace action in one call. Open the studio, inspect its canvas and layer IDs, then use this tool to create or open draft files, set brushes and selection tools, draw lines, paint with smudge or eraser, make selections, transform artwork, animate cels, preview, save, or Send. Operate on the active part or select another one first. Save preserves the draft; Send applies it to the timeline. Check studio_status when changing studios and use the native controls for the current panel.
         Use shape_gradient for editable linear or radial shape fills and strokes. Use read_layer field fields to discover editable layer data, including unset controls. Use dedicated native tools for structural edits.
         The editing defaults below govern all bundled examples. Use discover_editor to find available controls and editing_guide with query topics to browse the bundled skill. Use the bundled examples as techniques to adapt to the brief. Choose expressions, keyframes and native controls as needed; keep motion clean unless the brief calls for jitter.
         Only delete a saved project when the user asks to delete that specific project. Delete moves it to Recently Deleted. Use import_awi for AWI project packages and import_attachment for timeline media.
@@ -722,8 +728,9 @@ final class AssistantEditor: ObservableObject {
         "soft_body": ("POST", "/physics/soft-body", "Bake a native soft-body motion. Args layer, material, and optional drop, gravity, duration, floorAtBottom."),
         "text_3d": ("POST", "/layers/text3d", "Add extruded 3D text. Args text."),
         "time_remap": ("POST", "/layers/remap", "Set native time remap. Args layer, points [{time,source}] or clear."),
-        "draw_strokes": ("POST", "/draw/strokes", "Draw native Art Studio strokes. See the editing guide for the point and brush format."),
-        "draw_operation": ("POST", "/draw/operations", "Use a supported Art Studio fill, erase, selection or transform operation. Check editor_capabilities and editing_guide first."),
+        "draw_strokes": ("POST", "/draw/strokes", "Paint on the live Art Studio draft when open, or pass a linked timeline layer. Args brush, size, opacity, color, erase, strokes [{points:[[x,y,pressure?]]}]. Omit layer for the active draft."),
+        "draw_operation": ("POST", "/draw/operations", "Use native fill, erase fill, wand, select opaque, clear selection or flip. Omit layer for the live draft. Args operations [{name,point?,tolerance?}]."),
+        "draw_preview": ("POST", "/draw/preview", "Render the live Art Studio draft as an image. Omit layer for the active draft, or pass a linked timeline drawing."),
         "rig_edit": ("POST", "/editor/rig", "Inspect or edit native bones and pose. Check editor_capabilities and editing_guide before making changes."),
         "list_luts": ("GET", "/studio/luts", "List native LUTs available for grading."),
         "apply_lut": ("POST", "/studio/lut/apply", "Apply an available native LUT to a layer. Check list_luts and the editing guide for arguments."),
@@ -743,7 +750,8 @@ final class AssistantEditor: ObservableObject {
                                     "create_chat_file": "Creating a file",
                                     "beats": "Finding beats", "import_attachment": "Importing your reference",
                                     "listen_audio": "Listening to a passage", "waveform": "Measuring the waveform",
-        "audio_cues": "Finding audio attacks", "compare_reference": "Comparing reference and render",
+                                    "audio_cues": "Finding audio attacks", "compare_reference": "Comparing reference and render",
+                                    "art_studio": "Working in Art Studio",
                                     "preview_motion": "Reviewing motion", "inspect_reference": "Inspecting your reference", "enhance_video": "Enhancing video"]
     private static let tools: [[String: Any]] = (routes.map { ($0.key, $0.value.2) } + [
         ("read_layer", "Read a native layer field as JSON. Args layer and optional field. Use field fields for patchable fields, shapeContents for editable paths, expressionProperties for expression targets."),
@@ -761,6 +769,7 @@ final class AssistantEditor: ObservableObject {
         ("compare_reference", "Compare an attached still or video to the open composition with matched images side by side. Args attachmentIndex and pairs [{referenceTime,projectTime}] (1–4). referenceTime is needed only for video. Pick equivalent story or motion beats, which may occur at different times."),
         ("inspect_chat_file", "Read a file previously created in this chat. Args name (exact filename) and the same optional reading parameters as inspect_reference. If several versions have this filename, reads the newest."),
         ("create_chat_file", "Create a real downloadable file in chat. Args name and format. Use text with content for Markdown, code, JSON, CSV, XML, HTML, SVG and subtitles. Use pdf or docx with content for plain-text documents. Use xlsx with rows (arrays of text cells) for a workbook. Use zip with files [{name,content}] for a bundle of source files. Use base64 with content only for actual formatted binary bytes. Use native export for app media."),
+        ("art_studio", "Use the live native Art Studio workspace. Start with operation discover for the full action schema, then use this same tool for opening, files, layers, drawing, AI selection, preview and save."),
         ("enhance_video", "Use native Video Enhance on a video attachment (attachmentIndex, 1-based). Args mode preview (default) or import. Preview returns a before/after frame at optional time in source seconds. Import makes a new enhanced layer only at the user's request. Optional upscale, hardwareUpscale, reconstruct, temporal, noise, compression, detail, texture, protection, originalMix. Filter amounts are 0–1."),
         ("import_attachment", "Import an attached image, video or audio at the playhead. Args attachmentIndex. AWI files import as separate projects."),
         ("import_awi", "Import and open an attached AWI package as a new saved project. Args attachmentIndex."),
@@ -1031,7 +1040,7 @@ final class AssistantEditor: ObservableObject {
             guard link.editor?.rootProject.id == id else { return ("The project is still opening. Check the timeline before making edits.", nil) }
         }
         if reply.status == 200, reply.type == "image/png", let data = Self.previewImage(reply.body) {
-            return ("Rendered the open composition. Timestamps are shown on the frames.", data)
+            return (name == "draw_preview" ? "Rendered the Art Studio artwork." : "Rendered the open composition. Timestamps are shown on the frames.", data)
         }
         return ("HTTP \(reply.status): " + String(String(decoding: reply.body, as: UTF8.self).prefix(24_000)), nil)
     }

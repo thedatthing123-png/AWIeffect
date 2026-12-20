@@ -270,7 +270,7 @@ struct RootView: View {
                     .transition(.move(edge: .leading))
             }
         }
-        .overlay { AssistantOverlay() }
+        .background { AssistantOverlayInstaller().allowsHitTesting(false) }
         .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: openProject?.id)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             // Never compile the renderer in response to a cold-library memory warning.

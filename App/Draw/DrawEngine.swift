@@ -430,6 +430,28 @@ final class DrawEngine: ObservableObject {
 
     // MARK: Strokes
 
+    var hasActiveStroke: Bool { lastPoint != nil || selLast != nil || !quickSeeds.isEmpty }
+
+    func selectionPreviewPNG() -> Data? {
+        guard hasSelection, let png = flattenedPNG(includeReference: true), let image = UIImage(data: png) else { return nil }
+        let mask = selectionBytes()
+        var tint = [UInt8](repeating: 0, count: mask.count * 4)
+        for index in mask.indices {
+            let alpha = mask[index] / 2
+            tint[4 * index] = alpha
+            tint[4 * index + 2] = alpha
+            tint[4 * index + 3] = alpha
+        }
+        guard let overlay = cgImage(tint) else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let rect = CGRect(origin: .zero, size: image.size)
+        return UIGraphicsImageRenderer(size: image.size, format: format).pngData { _ in
+            image.draw(in: rect)
+            UIImage(cgImage: overlay).draw(in: rect)
+        }
+    }
+
     /// Navigation recognizers cancel drawing; roll back the partial mark instead of leaving a stray dot.
     func cancelStroke() {
         guard lastPoint != nil else { return }
@@ -2003,10 +2025,10 @@ final class DrawEngine: ObservableObject {
     }
 
     /// Flattened drawing as PNG (transparent background).
-    func flattenedPNG() -> Data? {
+    func flattenedPNG(includeReference: Bool = false) -> Data? {
         let ref = layers.first { $0.id == referenceLayerID }
         let wasVisible = ref?.visible ?? false
-        ref?.visible = false
+        if !includeReference { ref?.visible = false }
         defer { ref?.visible = wasVisible }
         guard let cb = queue.makeCommandBuffer() else { return nil }
         encodeComposite(cb)

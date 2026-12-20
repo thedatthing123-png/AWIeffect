@@ -13,7 +13,7 @@ enum AssistantNativeTools {
         "cancel_export": ("POST", "/export/cancel", "job"),
         "duplicate_project": ("POST", "/projects/duplicate", "id"),
         "rename_project": ("POST", "/projects/rename", "name (current project)"),
-        "drawing_layers": ("POST", "/draw/layer", "layer, operation list/add/duplicate/delete/up/down/set, index, name, opacity, blend, visible, clipping, alphaLock"),
+        "drawing_layers": ("POST", "/draw/layer", "optional linked timeline layer; defaults to the open draft. operation list/add/select/duplicate/delete/up/down/set, index, name, opacity, blend, visible, clipping, alphaLock"),
         "remove_ik": ("POST", "/rig/remove", "layer"),
         "move_keyframe_velocity": ("POST", "/keyframes/velocity", "layer, property, segment; inspect the editing guide"),
         "import_model": ("POST", "/layers/model", "file, previously imported into this project"),
@@ -37,15 +37,143 @@ enum AssistantNativeTools {
         select_layer {layer}. Select a real timeline layer by ID. create_drawing {name?} creates an editable Art Studio layer.
         letter_repeat {layer,start?,count?,copies?,lagMs?,spacing?,turn?,sharedTurn?}. Uses the current editor revision.
         Art brushes: \(BrushKind.allCases.map(\.rawValue).joined(separator: ", ")). draw_strokes takes brush, size, opacity, color and strokes of [x,y,pressure?] points. Use preview to verify the canvas.
+        art_workspace {operation: inspect/save/send/undo/redo, output?}. Works on the open Art Studio draft. Use draw_preview to see the draft and drawing_layers for its parts. Send formats flattened, parts, frames or selected (with part layer ID). A saved draft stays in Art Studio; Send applies the artwork to the timeline.
+        studio_status {}. Inspect the current timeline panel, selected layer and live Art Studio availability.
         Native formats: \(ExportFormat.allCases.map(\.rawValue).joined(separator: ", ")). Export saves to Files → AWIeffect → AWIeffect-Exports. Use export_status until complete.
         \(names)
         """
+    }
+
+    static func artStudio(_ args: [String: Any]) async throws -> (text: String, image: Data?) {
+        let operation = args["operation"] as? String ?? "discover"
+        if operation == "discover" {
+            return ("""
+            Art Studio uses the open draft. Choose one operation per call.
+            open {layer?}; inspect returns canvas size, active part, selection, controls and layers.
+            files; new {name?}; openFile {id}; save; send {output:flattened/parts/frames/selected,part?}; undo; redo.
+            layers {layerOperation:list/add/select/duplicate/delete/up/down/set/mergeDown,index?,name?,opacity?,blend?,visible?,clipping?,alphaLock?}.
+            tool {tool?,brush?,size?,opacity?,hardness?,stabilizer?,color?,snap?,subtract?}. Tools: \(DrawTool.allCases.map(\.rawValue).joined(separator: ", ")).
+            draw {strokes:[{points:[[x,y,pressure?],...]}],brush?,size?,opacity?,color?,mode:paint/smudge/blur,erase?}. With no mode override, use the current painting tool.
+            line {from:[x,y],to:[x,y],brush?,size?,color?}. For all coordinates, use drawing pixels from the upper-left.
+            selection {operations:[{name,point?,tolerance?}]}. Names: fill, eraseFill, selectWand, selectOpaque, clearSelection, invertSelection, deleteSelection, deleteOutside, liftSelection, flipHorizontal, flipVertical.
+            aiBrush {points:[[x,y],...],radius?,snap:subject/edges/none,subtract?,mode:preview/erase/keep}. Preview keeps the painted selection without erasing artwork.
+            transform {translate:[x,y]?,scale:[x,y]?,rotationDegrees?}; animation {enabled?,fps?,onionSkin?,addFrame?,copyCurrent?,step?}; preview.
+            """, nil)
+        }
+        if operation == "open" {
+            var input = args
+            input["studio"] = "artStudio"
+            return (try await perform(["action": "open_studio", "args": input]), nil)
+        }
+        if operation == "aiBrush" { return try await aiBrush(args) }
+        let paths = ["layers": "/draw/layer", "draw": "/draw/strokes", "line": "/draw/strokes",
+                     "selection": "/draw/operations", "preview": "/draw/preview"]
+        if let path = paths[operation] {
+            var body = args
+            body.removeValue(forKey: "layer")
+            if operation == "layers" { body["operation"] = args["layerOperation"] as? String ?? "list" }
+            if operation == "line" {
+                guard let from = args["from"] as? [Double], let to = args["to"] as? [Double],
+                      from.count == 2, to.count == 2 else { throw AssistantFailure.message("Use from and to drawing coordinates.") }
+                body["strokes"] = [["points": [from, to]]]
+            }
+            guard let editor = AILink.shared.editor, let active = editor.assistantArtWorkspace?.canvas?(),
+                  active.composition == editor.project.id else {
+                throw AssistantFailure.message("Open Art Studio before working on its draft.")
+            }
+            let payload = try JSONSerialization.data(withJSONObject: body)
+            let reply = AILink.shared.handleEditingRequest(.init(method: "POST", path: path, query: [:], headers: [:], body: payload))
+            guard reply.status == 200 else { throw AssistantFailure.message(String(decoding: reply.body, as: UTF8.self)) }
+            if reply.type == "image/png" { return ("Rendered the open Art Studio draft.", reply.body) }
+            return (String(decoding: reply.body, as: UTF8.self), nil)
+        }
+        return (try await perform(["action": "art_workspace", "args": args]), nil)
     }
 
     static func perform(_ input: [String: Any]) async throws -> String {
         let action = input["action"] as? String ?? ""
         var args = input["args"] as? [String: Any] ?? [:]
         let link = AILink.shared
+        if action == "studio_status" || action == "art_workspace" {
+            guard let editor = link.editor else { throw AssistantFailure.message("Open a project first.") }
+            let workspace = editor.assistantArtWorkspace
+            let active = workspace?.canvas?()
+            if action == "studio_status" {
+                return try json(["artStudio": active != nil, "openingArtStudio": editor.assistantArtOpening,
+                                 "panel": editor.panel.rawValue, "layer": editor.selectedLayerID?.uuidString ?? ""])
+            }
+            guard let workspace, let active, active.composition == editor.project.id else {
+                throw AssistantFailure.message("Open Art Studio and wait for its draft to appear.")
+            }
+            let engine = active.engine
+            let operation = args["operation"] as? String ?? "inspect"
+            if operation != "inspect", engine.hasActiveStroke || engine.isSelectingSubject || editor.isLiveGesture {
+                throw AssistantFailure.message("Finish the current canvas gesture or selection first.")
+            }
+            switch operation {
+            case "inspect":
+                let tools = workspace.tools
+                let brush = tools?.activeBrush ?? engine.brush
+                return try json(["liveDraft": true, "width": engine.width, "height": engine.height,
+                                 "layer": active.layer?.uuidString ?? "", "activePart": engine.activeIndex,
+                                 "parts": engine.layers.map { ["id": $0.id.uuidString, "name": $0.name, "visible": $0.visible] as [String: Any] },
+                                 "tool": tools?.tool.rawValue ?? "", "brush": brush.kind.rawValue,
+                                 "brushSize": brush.size, "brushOpacity": brush.opacity, "stabilizer": brush.stabilizer,
+                                 "hasSelection": engine.hasSelection, "animating": engine.animating, "fps": engine.fps,
+                                 "undo": engine.canUndo, "redo": engine.canRedo])
+            case "files":
+                let drafts = workspace.drafts?() ?? []
+                return try json(["drafts": drafts.map { ["id": $0.id.uuidString, "name": $0.name] }])
+            case "new":
+                guard workspace.newDraft?(args["name"] as? String) == true else {
+                    throw AssistantFailure.message("Could not create and save a new Art Studio file.")
+                }
+                return "Created a new Art Studio file."
+            case "openFile":
+                guard let id = AILink.uuid(args["id"]), workspace.openDraft?(id) == true else {
+                    throw AssistantFailure.message("Choose an Art Studio file ID returned by files.")
+                }
+                return "Opened the Art Studio file."
+            case "tool":
+                guard let tools = workspace.tools else { throw AssistantFailure.message("The new draft tools are still loading.") }
+                try configureDrawingTool(tools, args: args)
+                return try json(["tool": tools.tool.rawValue, "brush": tools.activeBrush.kind.rawValue, "size": tools.activeBrush.size])
+            case "transform":
+                try transformDrawing(engine, args: args)
+            case "animation":
+                if let enabled = args["enabled"] as? Bool { engine.animating = enabled }
+                if let fps = args["fps"] as? Double, fps.isFinite { engine.fps = min(60, max(1, fps)) }
+                if let onionSkin = args["onionSkin"] as? Bool { engine.onionSkin = onionSkin }
+                if args["addFrame"] as? Bool == true, engine.animating { engine.addFrame(copyCurrent: args["copyCurrent"] as? Bool ?? false) }
+                if let step = args["step"] as? Int, engine.animating, !engine.frameLayers.isEmpty {
+                    engine.stepFrame(step % engine.frameLayers.count)
+                }
+                return try json(["animating": engine.animating, "fps": engine.fps, "frames": engine.frameLayers.count])
+            case "save":
+                engine.commitFloating()
+                guard workspace.save?() == true else { throw AssistantFailure.message("The draft could not be saved.") }
+                return "Saved the active draft in Art Studio."
+            case "undo": engine.undo()
+            case "redo": engine.redo()
+            case "send":
+                let output: DrawingOutput
+                switch args["output"] as? String ?? "flattened" {
+                case "flattened": output = .flattened
+                case "parts": output = .parts
+                case "frames": output = .frames
+                case "selected":
+                    guard let id = AILink.uuid(args["part"]), engine.layers.contains(where: { $0.id == id }) else {
+                        throw AssistantFailure.message("Choose a part ID from drawing_layers.")
+                    }
+                    output = .selected(id)
+                default: throw AssistantFailure.message("Choose flattened, parts, frames, or selected.")
+                }
+                guard workspace.send?(output) == true else { throw AssistantFailure.message("Art Studio could not send this draft to the timeline.") }
+                return try json(["sent": true, "layer": editor.selectedLayerID?.uuidString ?? ""])
+            default: throw AssistantFailure.message("Choose an operation from Art Studio discovery.")
+            }
+            return try json(["ok": true, "undo": engine.canUndo, "redo": engine.canRedo])
+        }
 
         if action == "library" {
             let snapshot = try UserLibrary.snapshot()
@@ -97,6 +225,14 @@ enum AssistantNativeTools {
                 return try json(["mode": e.cameraView ? "camera" : (e.canvasMode == .orbit ? "3d" : "2d")])
             case "open_studio", "select_layer":
                 let target = (args["layer"] as? String).flatMap(UUID.init(uuidString:))
+                let name = args["studio"] as? String ?? ""
+                if action == "open_studio", name.caseInsensitiveCompare("artStudio") == .orderedSame,
+                   let active = e.assistantArtWorkspace?.canvas?() {
+                    guard args["layer"] == nil || (target != nil && target == active.layer) else {
+                        throw AssistantFailure.message("Art Studio already has a different draft open. Save or Send it before opening another timeline drawing.")
+                    }
+                    return "Art Studio is open on its active draft."
+                }
                 if args["layer"] != nil || action == "select_layer" {
                     guard let target, e.project.layers.contains(where: { $0.id == target }) else {
                         throw AssistantFailure.message("Choose a layer from the open timeline.")
@@ -104,11 +240,16 @@ enum AssistantNativeTools {
                     e.select(target)
                 }
                 if action == "select_layer" { return try json(["selected": e.selectedLayerID?.uuidString ?? ""]) }
-                let name = args["studio"] as? String ?? ""
                 if name.caseInsensitiveCompare("artStudio") == .orderedSame {
                     let id = e.selectedLayer?.drawingID != nil ? e.selectedLayerID : nil
                     NotificationCenter.default.post(name: openArt, object: e, userInfo: id.map { ["layer": $0] })
-                    return "Requested the native Art Studio workspace."
+                    for _ in 0..<40 where e.assistantArtOpening && e.assistantArtWorkspace?.canvas?() == nil {
+                        try await Task.sleep(for: .milliseconds(50))
+                    }
+                    guard e.assistantArtWorkspace?.canvas?() != nil else {
+                        throw AssistantFailure.message("Art Studio has not finished opening. Check studio_status before drawing.")
+                    }
+                    return "Opened Art Studio. Drawing tools now target its active draft."
                 }
                 guard let panel = ToolPanel.allCases.first(where: { $0.rawValue.caseInsensitiveCompare(name) == .orderedSame }) else {
                     throw AssistantFailure.message("Choose a studio listed in discover_editor.")
@@ -174,14 +315,61 @@ enum AssistantNativeTools {
         return reply
     }
 
+    private static func configureDrawingTool(_ tools: DrawSession, args: [String: Any]) throws {
+        let tool = (args["tool"] as? String).flatMap(DrawTool.init(rawValue:))
+        let kind = (args["brush"] as? String).flatMap(BrushKind.init(rawValue:))
+        let snap = (args["snap"] as? String).flatMap(SelectBrushSnap.init(rawValue:))
+        let color = AILink.color(args["color"])
+        guard args["tool"] == nil || tool != nil, args["brush"] == nil || kind != nil,
+              args["snap"] == nil || snap != nil, args["color"] == nil || color != nil else {
+            throw AssistantFailure.message("Choose a native drawing tool, brush, snap mode and valid hex color.")
+        }
+        if let tool { tools.tool = tool }
+        var brush = tools.activeBrush
+        if let kind { brush.kind = kind; tools.brushName = kind.title }
+        if let value = args["size"] as? Double, value.isFinite { brush.size = min(512, max(0.5, value)) }
+        if let value = args["opacity"] as? Double, value.isFinite { brush.opacity = min(1, max(0, value)) }
+        if let value = args["hardness"] as? Double, value.isFinite { brush.hardness = min(1, max(0, value)) }
+        if let value = args["stabilizer"] as? Double, value.isFinite { brush.stabilizer = min(1, max(0, value)) }
+        if let color { brush.color = color }
+        tools.activeBrush = brush
+        if let snap { tools.selectSnap = snap }
+        if let subtract = args["subtract"] as? Bool { tools.selectSubtract = subtract }
+    }
+
+    private static func transformDrawing(_ engine: DrawEngine, args: [String: Any]) throws {
+        let movement = AILink.vec(args["translate"]) ?? Vec2(0, 0)
+        let scale = AILink.vec(args["scale"]) ?? Vec2(1, 1)
+        let degrees = args["rotationDegrees"] as? Double ?? 0
+        guard movement.x.isFinite, movement.y.isFinite, abs(movement.x) <= 32_768, abs(movement.y) <= 32_768,
+              (0.01...64).contains(abs(scale.x)), (0.01...64).contains(abs(scale.y)), degrees.isFinite,
+              args["translate"] == nil || AILink.vec(args["translate"]) != nil,
+              args["scale"] == nil || AILink.vec(args["scale"]) != nil,
+              !engine.isFloating, engine.beginFloating(), let transform = engine.floating else {
+            throw AssistantFailure.message("Finish any open transform, then choose a visible part and valid movement, scale or rotation.")
+        }
+        transform.translate = SIMD2(movement.x, movement.y)
+        transform.scale = SIMD2(scale.x, scale.y)
+        transform.rotation = degrees.truncatingRemainder(dividingBy: 360) * .pi / 180
+        engine.commitFloating()
+    }
+
     static func aiBrush(_ args: [String: Any]) async throws -> (text: String, image: Data?) {
-        guard let editor = AILink.shared.editor, !editor.isLiveGesture, !editor.editGroupOpen,
-              let id = (args["layer"] as? String).flatMap(UUID.init(uuidString:)),
-              let layer = editor.project.layers.first(where: { $0.id == id && !$0.isLocked }),
-              let engine = editor.makeDrawEngine(editing: layer) else {
+        guard let editor = AILink.shared.editor, !editor.isLiveGesture, !editor.editGroupOpen else {
+            throw AssistantFailure.message("Open the drawing and finish the active gesture first.")
+        }
+        let id = AILink.uuid(args["layer"])
+        if args["layer"] != nil, id == nil { throw AssistantFailure.message("Choose a valid drawing layer.") }
+        let active = editor.assistantArtWorkspace?.canvas?()
+        let live = active.flatMap { draft in
+            draft.composition == editor.project.id && (id == nil || id == draft.layer) ? draft.engine : nil
+        }
+        let layer = id.flatMap { id in editor.project.layers.first(where: { $0.id == id && !$0.isLocked }) }
+        guard let engine = live ?? layer.flatMap({ editor.makeDrawEngine(editing: $0) }),
+              !engine.hasActiveStroke, !engine.isSelectingSubject, !engine.isFloating else {
             throw AssistantFailure.message("Select an unlocked drawing or still image for the AI Brush.")
         }
-        if layer.drawingID == nil {
+        if live == nil, let layer, layer.drawingID == nil {
             guard case .image = layer.content, engine.layers.count >= 3 else {
                 throw AssistantFailure.message("Use a readable still image or linked drawing. For video use Cutout Studio.")
             }
@@ -194,12 +382,13 @@ enum AssistantNativeTools {
         guard ["preview", "erase", "keep"].contains(mode), ["subject", "edges", "none"].contains(snap),
               radius.isFinite, (0.5...256).contains(radius),
               let raw = args["points"] as? [[Double]], (1...2_000).contains(raw.count),
-              raw.allSatisfy({ $0.count == 2 && $0[0].isFinite && $0[1].isFinite }),
+              raw.allSatisfy({ $0.count == 2 && (-radius...(Double(engine.width) + radius)).contains($0[0])
+                  && (-radius...(Double(engine.height) + radius)).contains($0[1]) }),
               let first = raw.first else {
             throw AssistantFailure.message("Use drawing-space [x,y] points, radius 0.5–256, and preview, erase or keep.")
         }
         let snapshot = editor.project
-        engine.beginSelectStroke(at: SIMD2(first[0], first[1]), radius: radius, subtract: false)
+        engine.beginSelectStroke(at: SIMD2(first[0], first[1]), radius: radius, subtract: args["subtract"] as? Bool ?? false)
         for point in raw.dropFirst() { engine.continueSelectStroke(to: SIMD2(point[0], point[1])) }
         engine.endSelectStroke(snapToSubject: snap == "subject", snapToEdges: snap == "edges")
         let deadline = ContinuousClock.now + .seconds(30)
@@ -210,18 +399,30 @@ enum AssistantNativeTools {
         guard !engine.isSelectingSubject, engine.hasSelection else {
             throw AssistantFailure.message(engine.selectionMessage ?? "The brush did not produce a selection.")
         }
+        guard AILink.shared.editor === editor, editor.project == snapshot, !engine.hasActiveStroke,
+              !editor.isLiveGesture, !editor.editGroupOpen else {
+            throw AssistantFailure.message("The drawing changed during selection. Inspect it and retry.")
+        }
+        if let live {
+            guard let current = editor.assistantArtWorkspace?.canvas?(), current.engine === live else {
+                throw AssistantFailure.message("The active Art Studio file changed during selection.")
+            }
+            if mode == "preview" {
+                guard let png = engine.selectionPreviewPNG() else { throw AssistantFailure.message("Could not render the selection.") }
+                return ("The tinted area is the live draft selection. Artwork pixels are unchanged.", png)
+            }
+            if mode == "keep" { engine.invertSelection() }
+            engine.deleteSelection()
+            return ("Applied the AI Brush to the open draft. Use save or Send when ready.", engine.flattenedPNG())
+        }
         if mode != "erase" { engine.invertSelection() }
         engine.deleteSelection()
         if mode == "preview" {
             guard let png = engine.flattenedPNG() else { throw AssistantFailure.message("Could not preview the brush selection.") }
             return ("AI Brush selection preview from the drawing. The project is unchanged.", png)
         }
-        guard AILink.shared.editor === editor, editor.project == snapshot,
-              !editor.isLiveGesture, !editor.editGroupOpen else {
-            throw AssistantFailure.message("The drawing changed during selection. Inspect it and retry.")
-        }
-        try editor.finishDrawing(engine, editing: layer.drawingID == nil ? nil : id, output: .flattened)
-        return (layer.drawingID == nil ? "Saved the AI Brush result as a separate drawing above the source." :
+        try editor.finishDrawing(engine, editing: layer?.drawingID == nil ? nil : id, output: .flattened)
+        return (layer?.drawingID == nil ? "Saved the AI Brush result as a separate drawing above the source." :
                 "Applied the AI Brush to the drawing in one undoable edit.", nil)
     }
 

@@ -464,8 +464,9 @@ struct ScreenEyedropper: View {
 
     static func capture() -> UIImage? {
         if let scene = sceneProvider?() { return scene }
-        guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows).first(where: \.isKeyWindow)
+        guard let keyWindow = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows).first(where: \.isKeyWindow)
         else { return nil }
+        let window = (keyWindow as? AssistantOverlayWindow)?.editorWindow ?? keyWindow
         let r = UIGraphicsImageRenderer(bounds: window.bounds)
         return r.image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: false) }
     }

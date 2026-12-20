@@ -23,7 +23,8 @@ final class TimelineContainerTapMonitor: NSObject, ObservableObject, UIGestureRe
         self.resolve=resolve; self.observe=observe
         guard let window=UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
             .flatMap({ $0.windows }).first(where: { $0.isKeyWindow }) else { return }
-        guard observedWindow !== window || observer == nil else { return }
+        let timelineWindow = (window as? AssistantOverlayWindow)?.editorWindow ?? window
+        guard observedWindow !== timelineWindow || observer == nil else { return }
         removeRecognizer()
         let tap=ContainerTapRecognizer(target:self,action:#selector(recordTap))
         // Pair *completed* single taps by their original touch-down times.
@@ -31,16 +32,11 @@ final class TimelineContainerTapMonitor: NSObject, ObservableObject, UIGestureRe
         tap.numberOfTapsRequired=1
         tap.cancelsTouchesInView=false; tap.delaysTouchesBegan=false; tap.delaysTouchesEnded=false
         tap.delegate=self
-        observedWindow=window; observer=tap; window.addGestureRecognizer(tap)
-        trace("attached window \(window.bounds)")
+        observedWindow=timelineWindow; observer=tap; timelineWindow.addGestureRecognizer(tap)
+        trace("attached window \(timelineWindow.bounds)")
     }
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         let point = touch.location(in: observedWindow)
-        if AssistantPanelHitArea.frame.contains(point) {
-            candidate = nil
-            lastContainerTap = nil
-            return false
-        }
         let id = resolve(point)
         let previous = lastContainerTap
         lastContainerTap = nil

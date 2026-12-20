@@ -38,13 +38,19 @@ private struct AssistantAttachmentCard: Identifiable {
     }
 }
 
-enum AssistantPanelHitArea {
-    static var frame: CGRect = .null
+private struct AssistantPanelBounds: PreferenceKey {
+    static let defaultValue: [CGRect] = []
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) { value.append(contentsOf: nextValue()) }
 }
 
-private struct AssistantPanelBounds: PreferenceKey {
-    static let defaultValue: CGRect = .null
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+private extension View {
+    func assistantTouchRegion() -> some View {
+        background {
+            GeometryReader { bounds in
+                Color.clear.preference(key: AssistantPanelBounds.self, value: [bounds.frame(in: .global)])
+            }.allowsHitTesting(false)
+        }
+    }
 }
 
 struct AssistantKeySettings: View {
@@ -117,6 +123,8 @@ struct AssistantKeySettings: View {
 }
 
 struct AssistantOverlay: View {
+    let onTouchRegions: ([CGRect]) -> Void
+    let onChatOpen: (Bool) -> Void
     @ObservedObject private var assistant = AssistantEditor.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("awi.assistant.catX") private var catX = 1.0
@@ -151,7 +159,7 @@ struct AssistantOverlay: View {
 
     var body: some View {
         GeometryReader { proxy in
-            if assistant.enabled {
+            if visible {
                 let viewport = proxy.size
                 let x = catX * max(1, viewport.width - 76) + 38
                 let y = catY * max(1, viewport.height - 76) + 38
@@ -166,16 +174,13 @@ struct AssistantOverlay: View {
                     let anchorY = viewport.height / 2
                     panel(horizontalTravel: max(0, anchorX - left), verticalTravel: max(0, anchorY - top))
                         .frame(width: width, height: height)
-                        .background {
-                            GeometryReader { bounds in
-                                Color.clear.preference(key: AssistantPanelBounds.self, value: bounds.frame(in: .global))
-                            }.allowsHitTesting(false)
-                        }
+                        .assistantTouchRegion()
                         .position(x: bound(bound(anchorX + panelOffset.width, left, viewport.width - left) + panelDrag.width, left, viewport.width - left),
                                   y: bound(bound(anchorY + panelOffset.height, top, viewport.height - top) + panelDrag.height, top, viewport.height - top))
                         .transition(reduceMotion ? .opacity : .scale(scale: 0.92, anchor: .center).combined(with: .opacity))
                 } else {
                     launcher { present(beside: catCenter, in: viewport) }
+                        .assistantTouchRegion()
                         .gesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
                             .exclusively(before: TapGesture())
                             .updating($catDrag) { value, state, _ in
@@ -214,14 +219,17 @@ struct AssistantOverlay: View {
                         }
                         .buttonStyle(.plain)
                         .frame(width: 160)
+                        .assistantTouchRegion()
                         .position(x: bound(catCenter.x, 92, viewport.width - 92),
                                   y: bound(catCenter.y - 48, 20, viewport.height - 20))
                     }
                 }
             }
         }
-        .onPreferenceChange(AssistantPanelBounds.self) { frame in AssistantPanelHitArea.frame = frame }
-        .onDisappear { AssistantPanelHitArea.frame = .null }
+        .onPreferenceChange(AssistantPanelBounds.self, perform: onTouchRegions)
+        .onChange(of: open) { _, open in onChatOpen(open) }
+        .onChange(of: composing) { _, focused in if focused { onChatOpen(true) } }
+        .onDisappear { onTouchRegions([]); onChatOpen(false) }
         .sheet(item: $previewFile) { file in
             AssistantChatFilePreview(file: file)
         }
@@ -320,6 +328,13 @@ struct AssistantOverlay: View {
                 }
             } catch {}
         }
+    }
+
+    private var visible: Bool {
+        #if DEBUG
+        if isUITesting && ProcessInfo.processInfo.arguments.contains("-uiTesting-assistantStudioOverlay") { return true }
+        #endif
+        return assistant.enabled
     }
 
     private func bound(_ value: CGFloat, _ lower: CGFloat, _ upper: CGFloat) -> CGFloat {

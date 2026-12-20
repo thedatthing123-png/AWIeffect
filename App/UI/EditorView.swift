@@ -333,11 +333,16 @@ struct EditorView: View {
 
     private func studioPresentations(_ content: AnyView) -> AnyView {
         AnyView(content
-        .fullScreenCover(item: $drawLauncher.session) { s in
+        .fullScreenCover(item: $drawLauncher.session, onDismiss: {
+            state.assistantArtWorkspace?.detach()
+            state.assistantArtWorkspace = nil
+            state.assistantArtOpening = false
+        }) { s in
             ArtStudioWorkspace(editor: state, initial: s) { drawLauncher.session = nil }
         }
         .onReceive(NotificationCenter.default.publisher(for: AssistantNativeTools.openArt, object: state)) { note in
             guard drawLauncher.session == nil else { return }
+            state.assistantArtOpening = true
             drawLauncher.open(note.userInfo?["layer"] as? UUID)
         }
         .onChange(of: drawLauncher.request) { _, req in
@@ -346,6 +351,8 @@ struct EditorView: View {
             let layer = req.layerID.flatMap { id in state.project.layers.first { $0.id == id } }
             if let e = state.makeDrawEngine(editing: layer) {
                 drawLauncher.session = DrawLauncher.Session(engine: e, layerID: req.layerID)
+            } else {
+                state.assistantArtOpening = false
             }
             drawLauncher.request = nil
         }

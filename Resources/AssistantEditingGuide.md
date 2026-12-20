@@ -196,6 +196,12 @@ Use discover_editor to find the installed direct tools, studio actions, editable
 
 For a violet-to-cyan ellipse, use shape_gradient with the ellipse layer ID, target fill, mode linear, first "#8B5CF6" and last "#22D3EE". The default axis runs across the entire path. Pass start and end in path-local pixels for custom placement. Use radial for a center-to-edge fill. On a multi-path layer read shapeContents and choose the component ID. Use time and keyframe to animate the colors or axis. Use the same tool with target stroke for a gradient stroke. Preview the result on the canvas before reporting success. Use expression with the exact property name when it serves the edit, and inspect its motion at several times.
 
+## Art Studio live drafts, brushes, selections and files
+
+Call art_studio with operation discover first. Use open, then inspect to read the canvas bounds, selected drawing tool, actual part IDs and brush settings. Use files to see the drawing drafts, new to create a separate file, or openFile to resume one. Names belong to the draft or the editable parts inside it. Use layers to add, select, reorder or merge parts. For example, put underdrawing, ink and fills on separate parts when a later edit needs to recolor or cut them. Keep the active part visible and verify its order before drawing.
+
+Choose a native tool and brush in tool, then use draw for measured canvas-pixel paths or line for straight marks. Use the current paint, eraser, smudge or blur when it serves the purpose. For an isolated region use selection with selectWand and a tolerance, or aiBrush with subject, edges or none. Preview the tinted selection before keep/erase; subtract to refine a live mask. Use transform with translate, scale and rotationDegrees for selected pixels or the active part. Use animation for cels and onion skin. Preview the live artwork before finishing. Save writes the draft to Art Studio Files. Send uses the native output action and places the flattened artwork, parts, frames or a selected part on the timeline as requested.
+
 ## Cutout Studio and Art Studio AI Brush
 
 For “remove the background,” start with cutout_studio automatic. Pick realistic for people, object for objects and figures, and drawn for anime, manga and flat illustration. Review the native composite at the playhead and, for video, representative motion frames. Refine the edge with choke (negative shrinks, positive grows), feather, edge contrast and edge mode. Stability controls video edges over nearby frames. Keep feather and contrast modest around hair and soft alpha.

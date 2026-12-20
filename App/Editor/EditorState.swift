@@ -79,6 +79,9 @@ final class PlayClock: ObservableObject {
 
 @MainActor
 final class EditorState: ObservableObject {
+    weak var assistantArtWorkspace: AssistantArtWorkspace?
+    var assistantArtOpening = false
+
     @Published var project: Project {
         didSet {
             geometryRevision &+= 1

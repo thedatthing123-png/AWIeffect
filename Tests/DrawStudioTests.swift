@@ -3,6 +3,41 @@ import simd
 @testable import AWIeffect
 
 final class DrawStudioTests: XCTestCase {
+    @MainActor
+    func testAssistantStrokeAndPreviewUseOpenDraftWithoutCreatingTimelineLayer() throws {
+        let canvas = try engine(64, 64)
+        let project = Project.new(name: "Assistant Draft", width: 64, height: 64, fps: 30)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let editor = EditorState(project: project, store: ProjectStore(root: folder))
+        let workspace = AssistantArtWorkspace()
+        workspace.canvas = { (canvas, nil, project.id) }
+        editor.assistantArtWorkspace = workspace
+        let link = AILink.shared
+        let previous = link.editor
+        link.editor = editor
+        defer {
+            link.editor = previous
+            workspace.detach()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let startingRevision = canvas.revision
+        let valid = ["points": [[16, 16], [36, 36]]]
+        let invalid = ["points": [[16]]]
+        func stroke(_ strokes: [[String: [[Int]]]]) throws -> HTTPResponse {
+            let body = try JSONSerialization.data(withJSONObject: ["size": 8, "strokes": strokes])
+            return link.handleEditingRequest(.init(method: "POST", path: "/draw/strokes", query: [:], headers: [:], body: body))
+        }
+
+        XCTAssertEqual(try stroke([valid, invalid]).status, 400)
+        XCTAssertEqual(canvas.revision, startingRevision)
+        XCTAssertEqual(try stroke([valid]).status, 200)
+        XCTAssertGreaterThan(canvas.revision, startingRevision)
+        XCTAssertEqual(editor.project.layers.count, project.layers.count)
+        let preview = link.handleEditingRequest(.init(method: "POST", path: "/draw/preview", query: [:], headers: [:], body: Data("{}".utf8)))
+        XCTAssertEqual(preview.status, 200)
+        XCTAssertEqual(preview.type, "image/png")
+    }
+
     func testSelectBrushShowsTheActualBehaviorWhenRemovingFromAWholeSubject() {
         XCTAssertEqual(SelectBrushSnap.subject.resolved(subtract: true), .none)
         XCTAssertEqual(SelectBrushSnap.subject.resolved(subtract: false), .subject)

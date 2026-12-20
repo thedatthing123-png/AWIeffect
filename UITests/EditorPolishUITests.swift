@@ -1,6 +1,48 @@
 import XCTest
 
 final class EditorPolishUITests: XCTestCase {
+    func testAssistantOverlayStaysAboveArtStudioAndItsFilesDrawer() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTesting", "-uiTesting-containerInteractions", "-uiTesting-assistantStudioOverlay"]
+        app.launch()
+
+        let draw = app.buttons["Draw"].firstMatch
+        guard draw.waitForExistence(timeout: 20) else { return XCTFail("Editor did not open") }
+        draw.tap()
+        let closeArt = app.buttons["Close Art Studio"].firstMatch
+        guard closeArt.waitForExistence(timeout: 10) else { return XCTFail("Art Studio did not open") }
+
+        let launcher = app.buttons["Open Editor Assistant"].firstMatch
+        let minimize = app.buttons["Minimize chat"].firstMatch
+        XCTAssertTrue(launcher.isHittable)
+        launcher.tap()
+        guard minimize.waitForExistence(timeout: 5) else { return XCTFail("Chat did not open above Art Studio") }
+        minimize.tap()
+
+        let files = app.buttons["Art Studio Files"].firstMatch
+        XCTAssertTrue(files.isHittable, "Taps outside the cat must reach the studio")
+        files.tap()
+        XCTAssertTrue(app.staticTexts["Art Studio Files"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(launcher.isHittable)
+        launcher.tap()
+        XCTAssertTrue(minimize.waitForExistence(timeout: 5), "Chat must also open above the nested files drawer")
+    }
+
+    func testAssistantOverlayStaysAboveVideoEnhance() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTesting", "-uiTesting-homeLibrary", "-uiTesting-assistantStudioOverlay"]
+        app.launch()
+        let enhance = app.buttons["Video Enhance"].firstMatch
+        guard enhance.waitForExistence(timeout: 20) else { return XCTFail("Video Enhance was not available") }
+        enhance.tap()
+        let files = app.buttons["Files"].firstMatch
+        guard files.waitForExistence(timeout: 10) else { return XCTFail("Video Enhance did not open") }
+        let launcher = app.buttons["Open Editor Assistant"].firstMatch
+        XCTAssertTrue(launcher.isHittable)
+        launcher.tap()
+        XCTAssertTrue(app.buttons["Minimize chat"].firstMatch.waitForExistence(timeout: 5))
+    }
+
     func testColorWorkspaceKeepsHexAndPaletteAccessible() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTesting", "-uiTesting-colorWorkspace"]
