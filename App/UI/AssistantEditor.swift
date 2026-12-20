@@ -1,4 +1,3 @@
-import AVFoundation
 import Foundation
 import Security
 import SwiftUI
@@ -74,6 +73,50 @@ struct AssistantAttachment: Codable {
     let name: String
     let data: Data
     let ext: String
+    private var videoID: UUID?
+    private var draft: VideoDraft?
+
+    private enum CodingKeys: String, CodingKey { case name, data, ext, videoID }
+
+    // A picked video is owned by the composer until its reference is saved.
+    private final class VideoDraft {
+        let url: URL
+        var saved = false
+
+        init(url: URL) { self.url = url }
+
+        deinit {
+            if !saved { try? FileManager.default.removeItem(at: url) }
+        }
+    }
+
+    private static let videoDirectory = URL.applicationSupportDirectory.appendingPathComponent("AWI-Assistant/VideoReferences", isDirectory: true)
+
+    var isVideo: Bool {
+        UTType(filenameExtension: ext)?.conforms(to: .movie) == true
+    }
+
+    private var videoURL: URL? {
+        videoID.map { Self.videoDirectory.appendingPathComponent($0.uuidString).appendingPathExtension(ext) }
+    }
+
+    func localFile() throws -> (url: URL, temporary: Bool) {
+        if let videoURL {
+            guard FileManager.default.fileExists(atPath: videoURL.path) else {
+                throw AssistantFailure.message("The saved video is missing. Attach it again.")
+            }
+            return (videoURL, false)
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+        try data.write(to: url, options: .atomic)
+        return (url, true)
+    }
+
+    func keepVideo() { draft?.saved = true }
+
+    func removeVideo() {
+        if let videoURL { try? FileManager.default.removeItem(at: videoURL) }
+    }
 
     static let fileLimit = 20 * 1024 * 1024
     static let batchLimit = 40 * 1024 * 1024
@@ -82,9 +125,27 @@ struct AssistantAttachment: Codable {
     static func read(_ url: URL) throws -> Self {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-              size > 0, size <= fileLimit else {
-            throw AssistantFailure.message("Choose a nonempty attachment up to 20 MB.")
+        guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 else {
+            throw AssistantFailure.message("Choose a nonempty attachment.")
+        }
+        let ext = url.pathExtension
+        if UTType(filenameExtension: ext)?.conforms(to: .movie) == true {
+            let id = UUID()
+            let destination = videoDirectory.appendingPathComponent(id.uuidString).appendingPathExtension(ext)
+            let manager = FileManager.default
+            try manager.createDirectory(at: videoDirectory, withIntermediateDirectories: true)
+            do {
+                try manager.copyItem(at: url, to: destination)
+                try manager.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: destination.path)
+            } catch {
+                try? manager.removeItem(at: destination)
+                throw error
+            }
+            return Self(name: url.lastPathComponent, data: Data(), ext: ext,
+                        videoID: id, draft: VideoDraft(url: destination))
+        }
+        guard size <= fileLimit else {
+            throw AssistantFailure.message("Choose a photo or audio attachment up to 20 MB.")
         }
         let data = try Data(contentsOf: url)
         guard !data.isEmpty, data.count <= fileLimit else {
@@ -194,7 +255,11 @@ final class AssistantEditor: ObservableObject {
         threads = remaining
         if selected == id { selected = remaining[min(index, remaining.count - 1)].id }
         let reference = referenceURL(for: id)
-        if FileManager.default.fileExists(atPath: reference.path) { try FileManager.default.removeItem(at: reference) }
+        if FileManager.default.fileExists(atPath: reference.path) {
+            let saved = savedReferences(at: reference)
+            try FileManager.default.removeItem(at: reference)
+            saved.forEach { $0.removeVideo() }
+        }
     }
 
     func stop() { task?.cancel() }
@@ -207,25 +272,33 @@ final class AssistantEditor: ObservableObject {
         let names = attachments.map(\.name).joined(separator: ", ")
         append(AssistantMessage(role: "user", text: prompt + (names.isEmpty ? "" : "\nAttachments: " + names)), to: chat.id)
         start("Planning edit") { [self] in
-            let effort = provider == .chatGPT ? try await AssistantChatGPT.shared.effort(for: prompt) : "low"
-            if provider == .chatGPT { status = "Planning · " + effort.capitalized }
             let referenceURL = referenceURL(for: chat.id)
-            var references = attachments
+            let previous = savedReferences(at: referenceURL)
+            let references = attachments.isEmpty ? previous : attachments
             if !attachments.isEmpty {
                 let encoder = PropertyListEncoder()
                 encoder.outputFormat = .binary
                 try encoder.encode(attachments).write(to: referenceURL, options: [.atomic, .completeFileProtection])
-            } else if let data = try? Data(contentsOf: referenceURL) {
-                references = (try? PropertyListDecoder().decode([AssistantAttachment].self, from: data))
-                    ?? (try? JSONDecoder().decode(AssistantAttachment.self, from: data)).map { [$0] } ?? []
+                attachments.forEach { $0.keepVideo() }
+                previous.forEach { $0.removeVideo() }
             }
+            let effort = provider == .chatGPT ? try await AssistantChatGPT.shared.effort(for: prompt) : "low"
+            if provider == .chatGPT { status = "Planning · " + effort.capitalized }
             for (index, reference) in references.enumerated() {
                 try Task.checkCancellation()
-                content.append(["type": "text", "text": "Reference \(index + 1): \(reference.name). Use attachmentIndex \(index + 1) to inspect, analyze or import this file."])
+                let kind = reference.isVideo ? "video" : "file"
+                content.append(["type": "text", "text": "Reference \(index + 1) (\(kind)): \(reference.name). Use attachmentIndex \(index + 1) to inspect, analyze or import it."])
                 guard !attachments.isEmpty else { continue }
-                if UTType(filenameExtension: reference.ext)?.conforms(to: .movie) == true {
+                if reference.isVideo {
                     status = "Reading video frames"
-                    content += await videoFrames(reference, fractions: references.count == 1 ? [0.1, 0.5, 0.9] : [0.5])
+                    do {
+                        let (description, image) = try await referencePreview(reference, args: [:], defaultSamples: references.count == 1 ? 9 : 6)
+                        content.append(["type": "text", "text": description])
+                        if let image { content.append(Self.imagePart(image)) }
+                    } catch {
+                        try Task.checkCancellation()
+                        content.append(["type": "text", "text": error.localizedDescription])
+                    }
                 } else if let image = Self.previewImage(reference.data) {
                     content.append(Self.imagePart(image))
                 }
@@ -247,7 +320,7 @@ final class AssistantEditor: ObservableObject {
                                                 "tool_calls": calls]
                 if let items = response["response_items"] { modelTurn["response_items"] = items }
                 transcript.append(modelTurn)
-                var images: [[String: Any]] = []
+                var observations: [[String: Any]] = []
                 for call in calls.prefix(12) {
                     try Task.checkCancellation()
                     guard let callID = call["id"] as? String, let function = call["function"] as? [String: Any],
@@ -280,11 +353,14 @@ final class AssistantEditor: ObservableObject {
                     }
                     expected = AILink.shared.editor?.project
                     transcript.append(["role": "tool", "name": name, "tool_call_id": callID, "content": reply.text])
-                    if let image = reply.image { images.append(Self.imagePart(image)) }
+                    if let image = reply.image {
+                        observations.append(["type": "text", "text": name == "inspect_reference" ? reply.text : "Preview from \(name)."])
+                        observations.append(Self.imagePart(image))
+                    }
                 }
                 if calls.count > 12 { throw AssistantFailure.message("That edit batch exceeded the action limit. Ask me to continue.") }
-                if !images.isEmpty {
-                    transcript.append(["role": "user", "content": [["type": "text", "text": "Rendered project preview from the editor."]] + images])
+                if !observations.isEmpty {
+                    transcript.append(["role": "user", "content": observations])
                 }
             }
             throw AssistantFailure.message("The edit reached its action limit. Ask me to continue.")
@@ -339,6 +415,7 @@ final class AssistantEditor: ObservableObject {
         Use research_web for requested research or unfamiliar techniques. Cite returned sources with Markdown links.
         For visual review, inspect the playhead with preview or a short range with preview_motion. Inspect the render after a visual edit.
         Use transcribe_audio for requested lyrics or dialogue, waveform for measured dynamics, beats for beat markers and listen_audio to hear a specific passage.
+        A video overview is a set of real frames sampled across the clip with actual timestamps. Inspect a narrower start/end range or a single time with inspect_reference to verify motion or read small details. Use consecutive ranges for long footage when the brief calls for detailed review. Describe only what the sampled frames support.
         Choose a 1-based attachmentIndex for each reference tool call. Use source project to inspect the timeline mix; import references only at the user's request.
         Report unclear speech or lyrics and distinguish approximate timings from measured timings. Use editing_guide for technique-specific controls.
         Send only public search terms to research_web. Keep private project text, filenames and media out of search queries.
@@ -378,6 +455,12 @@ final class AssistantEditor: ObservableObject {
 
     private func referenceURL(for id: UUID) -> URL {
         storage.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).reference")
+    }
+
+    private func savedReferences(at url: URL) -> [AssistantAttachment] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        return (try? PropertyListDecoder().decode([AssistantAttachment].self, from: data))
+            ?? (try? JSONDecoder().decode(AssistantAttachment.self, from: data)).map { [$0] } ?? []
     }
 
     private func complete(_ messages: [[String: Any]], key: String?, useTools: Bool, maxTokens: Int, effort: String = "low") async throws -> [String: Any] {
@@ -469,7 +552,7 @@ final class AssistantEditor: ObservableObject {
                                     "research_web": "Researching references", "transcribe_audio": "Timing the vocals",
                                     "beats": "Finding beats", "import_attachment": "Importing your reference",
                                     "listen_audio": "Listening to a passage", "waveform": "Measuring the waveform",
-                                    "preview_motion": "Reviewing motion", "enhance_video": "Enhancing video"]
+                                    "preview_motion": "Reviewing motion", "inspect_reference": "Inspecting your reference", "enhance_video": "Enhancing video"]
     private static let tools: [[String: Any]] = (routes.map { ($0.key, $0.value.2) } + [
         ("read_layer", "Read one native layer field as structured JSON. Args layer UUID and optional field, defaults to transform."),
         ("find_effects", "Search native effects by name or ID. Args query."),
@@ -479,7 +562,7 @@ final class AssistantEditor: ObservableObject {
         ("listen_audio", "Listen to and describe a short audio passage. Args source attachment or project, optional start/end seconds, optional question."),
         ("waveform", "Measure audio peaks and strongest accents locally. Args source attachment or project and optional start/end seconds. Use beats for beat markers."),
         ("add_timed_captions", "When requested, create editable native caption layers in one undo step. Args words [{text,start,end}] in active composition seconds, optional highlight none/fill/scale/glow/box/karaokeWipe. Use verified timings."),
-        ("inspect_reference", "Inspect a saved image or video by attachmentIndex (1-based). For audio use listen_audio with source attachment."),
+        ("inspect_reference", "Inspect a saved image or video by attachmentIndex (1-based). A video defaults to an overview of the full clip. Pass start/end in source seconds and samples (2–12) to verify motion in a section, or time for one detailed frame. For audio use listen_audio with source attachment."),
         ("enhance_video", "Use native Video Enhance on a video attachment (attachmentIndex, 1-based). Args mode preview (default) or import. Preview returns a before/after frame at optional time in source seconds. Import makes a new enhanced layer only at the user's request. Optional upscale, hardwareUpscale, reconstruct, temporal, noise, compression, detail, texture, protection, originalMix. Filter amounts are 0–1."),
         ("import_attachment", "When requested, import a saved reference by attachmentIndex (1-based) at the playhead.")
     ]).sorted { $0.0 < $1.0 }.map { name, description in
@@ -497,24 +580,9 @@ final class AssistantEditor: ObservableObject {
         }
         if name == "inspect_reference" {
             guard let attachment else { throw AssistantFailure.message("This chat has no saved reference.") }
+            if attachment.isVideo { return try await referencePreview(attachment, args: args) }
             if let image = Self.previewImage(attachment.data) { return ("Saved image: \(attachment.name).", image) }
-            let frames = await videoFrames(attachment)
-            let images = frames.compactMap { part -> UIImage? in
-                guard let url = (part["image_url"] as? [String: String])?["url"],
-                      let encoded = url.split(separator: ",", maxSplits: 1).last,
-                      let data = Data(base64Encoded: String(encoded)) else { return nil }
-                return UIImage(data: data)
-            }
-            guard !images.isEmpty else { throw AssistantFailure.message("No reference frames were readable. Use audio tools for sound.") }
-            let sheet = UIGraphicsImageRenderer(size: CGSize(width: 320 * images.count, height: 320))
-            let image = sheet.jpegData(withCompressionQuality: 0.8) { _ in
-                for (index, frame) in images.enumerated() {
-                    let scale = 320 / max(frame.size.width, frame.size.height)
-                    frame.draw(in: CGRect(x: CGFloat(index * 320), y: 0, width: frame.size.width * scale, height: frame.size.height * scale))
-                }
-            }
-            let times = frames.compactMap { $0["text"] as? String }.joined(separator: "; ")
-            return ("Saved video frames, left to right: \(times)", image)
+            throw AssistantFailure.message("This reference has no readable image. Use audio tools for sound.")
         }
         if name == "read_layer" {
             guard let rawID = args["layer"] as? String, let id = UUID(uuidString: rawID),
@@ -573,9 +641,8 @@ final class AssistantEditor: ObservableObject {
         }
         if name == "import_attachment" {
             guard let attachment, let editor = link.editor else { return ("Open a project and attach a project media file first.", nil) }
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(attachment.ext)
-            defer { try? FileManager.default.removeItem(at: url) }
-            try attachment.data.write(to: url)
+            let (url, temporary) = try attachment.localFile()
+            defer { if temporary { try? FileManager.default.removeItem(at: url) } }
             try await editor.addPickedFile(url, title: attachment.name, startingAt: editor.currentTime)
             return ("Imported the attached file. Read the timeline for its layer ID.", nil)
         }
@@ -645,10 +712,8 @@ final class AssistantEditor: ObservableObject {
         }
         let project = editor?.project
         let insertionTime = editor?.currentTime
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            .appendingPathExtension(attachment.ext)
-        defer { try? FileManager.default.removeItem(at: file) }
-        try attachment.data.write(to: file, options: .atomic)
+        let (file, temporary) = try attachment.localFile()
+        defer { if temporary { try? FileManager.default.removeItem(at: file) } }
         let clip = try await VideoEnhancer.Clip.read(file)
         var settings = EnhanceSettings()
         func amount(_ name: String, _ initial: Double) -> Double {
@@ -685,26 +750,16 @@ final class AssistantEditor: ObservableObject {
         return ("Imported the enhanced copy as a new layer. Read the timeline to find its ID.", nil)
     }
 
-    private func videoFrames(_ attachment: AssistantAttachment, fractions: [Double] = [0.1, 0.5, 0.9]) async -> [[String: Any]] {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(attachment.ext)
-        defer { try? FileManager.default.removeItem(at: file) }
-        do {
-            try attachment.data.write(to: file)
-            let asset = AVURLAsset(url: file)
-            let duration = try await asset.load(.duration).seconds
-            guard duration.isFinite, duration > 0 else { return [] }
-            let generator = AVAssetImageGenerator(asset: asset)
-            generator.appliesPreferredTrackTransform = true
-            generator.maximumSize = CGSize(width: 640, height: 640)
-            var parts: [[String: Any]] = []
-            for fraction in fractions {
-                try Task.checkCancellation()
-                let (frame, time) = try await generator.image(at: CMTime(seconds: duration * fraction, preferredTimescale: 600))
-                guard let data = UIImage(cgImage: frame).jpegData(compressionQuality: 0.78) else { continue }
-                parts.append(["type": "text", "text": String(format: "Reference frame at %.2fs", time.seconds)])
-                parts.append(Self.imagePart(data))
-            }
-            return parts
-        } catch { return [["type": "text", "text": "Reference video frames could not be decoded."]] }
+    private func referencePreview(_ attachment: AssistantAttachment, args: [String: Any],
+                                  defaultSamples: Int = 9) async throws -> (text: String, image: Data?) {
+        let (url, temporary) = try attachment.localFile()
+        defer { if temporary { try? FileManager.default.removeItem(at: url) } }
+        let video = try await AssistantReferenceVideo.read(url, start: args["start"] as? Double,
+                                                           end: args["end"] as? Double, time: args["time"] as? Double,
+                                                           samples: args["samples"] as? Int ?? defaultSamples)
+        guard let preview = video.preview() else {
+            throw AssistantFailure.message("Could not render the sampled reference frames.")
+        }
+        return ("\(attachment.name) · \(video.description)", preview)
     }
 }

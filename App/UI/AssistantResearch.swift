@@ -75,10 +75,8 @@ enum AssistantResearch {
         let file: URL
         let end: Double
         if source == "attachment", let attachment, hasAudioAttachment {
-            let original = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-                .appendingPathExtension(attachment.ext)
-            temporary.append(original)
-            try attachment.data.write(to: original, options: .atomic)
+            let (original, copied) = try attachment.localFile()
+            if copied { temporary.append(original) }
             let asset = AVURLAsset(url: original)
             end = try boundedEnd(args, start: start, duration: await asset.load(.duration).seconds, limit: limit)
             guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {

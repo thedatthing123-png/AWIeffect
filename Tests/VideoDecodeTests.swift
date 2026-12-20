@@ -76,6 +76,28 @@ final class VideoDecodeTests: XCTestCase {
         return rotated ? color(px, tex, 0.5, 0.05).1 : color(px, tex, 0.05, 0.5).1
     }
 
+    func testAssistantReferenceIncludesDistinctMiddleFramesAndCanInspectARange() async throws {
+        let url = try makeVideo(rotated: true)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let overview = try await AssistantReferenceVideo.read(url, samples: 9)
+        let timestamps = overview.frames.map { $0.time.seconds }
+        XCTAssertEqual(timestamps.count, 9)
+        XCTAssertEqual(timestamps, timestamps.sorted())
+        XCTAssertEqual(Set(timestamps).count, timestamps.count)
+        XCTAssertTrue(timestamps.contains { (0.55...0.75).contains($0) })
+        XCTAssertTrue(overview.frames.allSatisfy { $0.image.height > $0.image.width })
+
+        let range = try await AssistantReferenceVideo.read(url, start: 0.4, end: 0.8, samples: 4)
+        XCTAssertEqual(range.frames.count, 4)
+        XCTAssertTrue(range.frames.allSatisfy { (0.36...0.84).contains($0.time.seconds) })
+
+        let detail = try await AssistantReferenceVideo.read(url, time: 0.6)
+        let frame = try XCTUnwrap(detail.frames.first)
+        XCTAssertEqual(detail.frames.count, 1)
+        XCTAssertEqual(frame.time.seconds, 0.6, accuracy: 1.0 / 30)
+    }
+
     func testUprightFramesInOrderAndAfterJumps() throws {
         guard let r = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
         let url = try makeVideo(rotated: false)

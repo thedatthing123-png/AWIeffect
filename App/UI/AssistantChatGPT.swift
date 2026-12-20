@@ -181,7 +181,7 @@ final class AssistantChatGPT: NSObject, ASWebAuthenticationPresentationContextPr
         let (choice, _) = try await complete([
             ["role": "system", "content": """
             Classify the request. Return one word: low, medium, or high.
-            Low: chat, research, review, transcription, or planning without edits.
+            Low: chat, research, reviewing images and videos, measuring motion or timing in attached footage, transcription, or planning without edits.
             Medium: normal editing and motion graphics, including a Jujutsu Kaisen search animation
             with cursor, typewriter, image result reveal and glowing logo outro.
             High: substantially harder edits, such as redrawing hidden artwork, debugging long

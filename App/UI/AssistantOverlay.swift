@@ -224,11 +224,24 @@ struct AssistantOverlay: View {
                 attachmentError = ""
                 let urls = try result.get()
                 let available = AssistantAttachment.maxCount - cards.count
-                for url in urls.prefix(available) {
-                    do { try addAttachment(AssistantAttachment.read(url)) }
-                    catch { attachmentError = error.localizedDescription }
+                let chat = assistant.selected
+                loadingPhotos = true
+                Task {
+                    defer { loadingPhotos = false }
+                    for url in urls.prefix(available) {
+                        do {
+                            let file = try await Task.detached(priority: .userInitiated) {
+                                try AssistantAttachment.read(url)
+                            }.value
+                            guard assistant.enabled, assistant.selected == chat else { return }
+                            try addAttachment(file)
+                        } catch {
+                            guard assistant.enabled, assistant.selected == chat else { return }
+                            attachmentError = error.localizedDescription
+                        }
+                    }
+                    if urls.count > available { attachmentError = "Choose up to four attachments." }
                 }
-                if urls.count > available { attachmentError = "Choose up to four attachments." }
             } catch { attachmentError = error.localizedDescription }
         }
         .photosPicker(isPresented: $pickingPhotos, selection: $photoItems,
@@ -331,65 +344,66 @@ struct AssistantOverlay: View {
         VStack(spacing: 0) {
             header(horizontalTravel: horizontalTravel, verticalTravel: verticalTravel)
             Divider().opacity(0.5)
-            ScrollViewReader { scroll in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        if assistant.thread?.messages.isEmpty != false {
-                            Text("Hey, what are we editing?")
-                                .font(.headline).foregroundStyle(.primary)
-                        }
-                        ForEach(assistant.thread?.messages ?? []) { message in
-                            messageText(message)
-                                .font(.subheadline)
-                                .textSelection(.enabled)
-                                .padding(9)
-                                .background(message.role == "user" ? Theme.accent.opacity(0.19) : .clear,
-                                            in: RoundedRectangle(cornerRadius: 12))
-                                .frame(maxWidth: .infinity, alignment: message.role == "user" ? .trailing : .leading)
-                                .id(message.id)
-                        }
-                    }
-                    .padding(12)
-                }
-                .onChange(of: assistant.thread?.messages.last?.id) { _, id in
-                    guard let id else { return }
-                    if !reduceMotion, !UIAccessibility.isVoiceOverRunning, assistant.busy, assistant.thread?.messages.last?.role == "assistant" {
-                        revealedCharacters = 0
-                        revealing = id
-                    }
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { scroll.scrollTo(id, anchor: .bottom) }
-                }
-                .onAppear {
-                    if let id = assistant.thread?.messages.last?.id { scroll.scrollTo(id, anchor: .bottom) }
-                }
-                .task(id: revealing) {
-                    guard let revealing, let message = assistant.thread?.messages.last, message.id == revealing else { return }
-                    let count = message.text.count
-                    for step in 1...12 {
-                        guard !Task.isCancelled else { return }
-                        revealedCharacters = count * step / 12
-                        do { try await Task.sleep(for: .milliseconds(33)) } catch { return }
-                    }
-                    self.revealing = nil
-                }
+            if showChats {
+                chatDrawer
+                    .transition(.opacity)
+            } else {
+                conversation
+                composer
             }
-            if !showChats { composer }
         }
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
         .background(Theme.surface.opacity(0.34), in: RoundedRectangle(cornerRadius: 24))
-        .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(Theme.accentGlow.opacity(0.23)))
+        .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(Theme.accentGlow.opacity(0.23)).allowsHitTesting(false))
         .clipShape(RoundedRectangle(cornerRadius: 24))
         .contentShape(RoundedRectangle(cornerRadius: 24))
-        .overlay(alignment: .leading) {
-            if showChats {
-                chatDrawer
-                    .padding(.top, 45)
-                    .transition(.move(edge: .leading))
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 24))
         .shadow(color: .black.opacity(0.35), radius: 18, y: 7)
         .accessibilityIdentifier("editor-assistant-panel")
+    }
+
+    private var conversation: some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    if assistant.thread?.messages.isEmpty != false {
+                        Text("Hey, what are we editing?")
+                            .font(.headline).foregroundStyle(.primary)
+                    }
+                    ForEach(assistant.thread?.messages ?? []) { message in
+                        messageText(message)
+                            .font(.subheadline)
+                            .textSelection(.enabled)
+                            .padding(9)
+                            .background(message.role == "user" ? Theme.accent.opacity(0.19) : .clear,
+                                        in: RoundedRectangle(cornerRadius: 12))
+                            .frame(maxWidth: .infinity, alignment: message.role == "user" ? .trailing : .leading)
+                            .id(message.id)
+                    }
+                }
+                .padding(12)
+            }
+            .onChange(of: assistant.thread?.messages.last?.id) { _, id in
+                guard let id else { return }
+                if !reduceMotion, !UIAccessibility.isVoiceOverRunning, assistant.busy, assistant.thread?.messages.last?.role == "assistant" {
+                    revealedCharacters = 0
+                    revealing = id
+                }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { scroll.scrollTo(id, anchor: .bottom) }
+            }
+            .onAppear {
+                if let id = assistant.thread?.messages.last?.id { scroll.scrollTo(id, anchor: .bottom) }
+            }
+            .task(id: revealing) {
+                guard let revealing, let message = assistant.thread?.messages.last, message.id == revealing else { return }
+                let count = message.text.count
+                for step in 1...12 {
+                    guard !Task.isCancelled else { return }
+                    revealedCharacters = count * step / 12
+                    do { try await Task.sleep(for: .milliseconds(33)) } catch { return }
+                }
+                self.revealing = nil
+            }
+        }
     }
 
     private func messageText(_ message: AssistantMessage) -> Text {
@@ -459,44 +473,45 @@ struct AssistantOverlay: View {
                 Text(chatError).font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 12)
             }
             ScrollView {
-                ForEach(assistant.threads) { chat in
-                    Button {
-                        assistant.selected = chat.id
-                        resetComposer()
-                    } label: {
-                        HStack {
-                            Text(chat.name).lineLimit(1)
-                            Spacer()
-                            if chat.id == assistant.selected {
-                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                                    .accessibilityHidden(true)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(assistant.threads) { chat in
+                        Button {
+                            assistant.selected = chat.id
+                            resetComposer()
+                        } label: {
+                            HStack {
+                                Text(chat.name).lineLimit(1)
+                                Spacer()
+                                if chat.id == assistant.selected {
+                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                                        .accessibilityHidden(true)
+                                }
                             }
-                        }
-                        .font(.subheadline)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 44)
-                        .background(chat.id == assistant.selected ? Color.green.opacity(0.10) : .clear)
-                        .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                        .accessibilityAddTraits(chat.id == assistant.selected ? .isSelected : [])
-                        .contextMenu {
-                            Button("Rename chat", systemImage: "pencil") {
-                                renameTarget = chat.id
-                                title = chat.name
-                                rename = true
+                            .font(.subheadline)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 44)
+                            .background(chat.id == assistant.selected ? Color.green.opacity(0.10) : .clear)
+                            .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                            .accessibilityAddTraits(chat.id == assistant.selected ? .isSelected : [])
+                            .contextMenu {
+                                Button("Rename chat", systemImage: "pencil") {
+                                    renameTarget = chat.id
+                                    title = chat.name
+                                    rename = true
+                                }
+                                Button("Delete chat", systemImage: "trash", role: .destructive) {
+                                    deleteTarget = chat
+                                    confirmingDelete = true
+                                }
                             }
-                            Button("Delete chat", systemImage: "trash", role: .destructive) {
-                                deleteTarget = chat
-                                confirmingDelete = true
-                            }
-                        }
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .accessibilityIdentifier("assistant-chat-list")
         }
-        .frame(width: 208)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(.regularMaterial)
-        .contentShape(Rectangle())
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func resetComposer(closeDrawer: Bool = true) {
@@ -507,7 +522,7 @@ struct AssistantOverlay: View {
     private func addAttachment(_ file: AssistantAttachment) throws {
         guard cards.count < AssistantAttachment.maxCount,
               cards.reduce(file.data.count, { $0 + $1.file.data.count }) <= AssistantAttachment.batchLimit else {
-            throw AssistantFailure.message("Use up to four attachments totaling 40 MB.")
+            throw AssistantFailure.message("Use up to four attachments. Photos and audio can total up to 40 MB.")
         }
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
             cards.append(AssistantAttachmentCard(file))
