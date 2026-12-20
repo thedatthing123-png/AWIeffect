@@ -35,7 +35,7 @@ enum AssistantEditingKnowledge {
 
     static func lookup(_ query: String, maxCharacters: Int) -> String {
         if ["topics", "index", "contents"].contains(query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) {
-            let titles = Set(notes.map(.heading)).filter { !$0.hasPrefix("---") && !$0.hasPrefix("#") }.sorted()
+            let titles = Set(notes.map { $0.heading }).filter { !$0.hasPrefix("---") && !$0.hasPrefix("#") }.sorted()
             return String(("Bundled editing topics:\n" + titles.joined(separator: "\n")).prefix(maxCharacters))
         }
         let search = words(query)
