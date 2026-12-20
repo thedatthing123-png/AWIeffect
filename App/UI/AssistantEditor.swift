@@ -472,7 +472,7 @@ final class AssistantEditor: ObservableObject {
         Think in editable components: identify the visual or editorial goal, break it into sources, timing, geometry, mattes, color and sound, then choose the simplest native stack that reproduces the behavior. A missing effect name is a reason to design a combination, not to stop the edit. Use presets only when they actually solve the brief.
         Start by inspecting the reference or timeline. Decide what must stay legible and where attention should move. Make a small working section on named, editable layers, then expand after checking real frames. Verify the beginning, peak, settle, cuts and any intervals where motion or edges can break. Use the current native tool schema as the authority for tool names and feature availability.
         If the owner changes a keyframe, selection, or layer while working with you, preserve their change, re-read the affected tracks, and continue. Rebuild only the steps that went stale. Do not repurpose another open project.
-        For operations not listed as standalone tools, use discover_editor and editor_action. This includes all native timeline studio panels, Art Studio brush tools, library, viewport and export actions. Use draw_strokes with brush, canvas points, color and pressure; draw_operation edits a linked drawing. Use cutout_subject for native automatic cutout and masks for explicit outlines. Never claim to have used a brush or tool unless its command succeeded.
+        For operations not listed as standalone tools, use discover_editor and editor_action. This includes all native timeline studio panels, Art Studio brush tools, library, viewport and export actions. Use draw_strokes with brush, canvas points, color and pressure; draw_operation edits a linked drawing. For remove background, use cutout_studio automatic first: realistic for people, object for figures and products, drawn for anime, manga or flat art. Inspect a rendered frame, then use native edge sliders, linked AI Brush, guided subject or part selection, or Keep/Cut refinement where needed. Use masks when the request is a deliberate hand-shaped boundary. Never claim to have used a brush or tool unless its command succeeded.
         Use shape_gradient for editable linear or radial shape fills and strokes. Use read_layer field fields to discover editable layer data, including unset controls. Use dedicated native tools for structural edits.
         Use the native expression language for repeated or linked motion, such as wiggle(3, 12) on position or loopOut("cycle") on a keyed property. Inspect the track, use expression to set it, and preview before finishing.
         Only delete a saved project when the user asks to delete that specific project. Delete moves it to Recently Deleted. Use import_awi for AWI project packages and import_attachment for timeline media.
@@ -658,7 +658,8 @@ final class AssistantEditor: ObservableObject {
         ("import_attachment", "Import an attached image, video or audio at the playhead. Args attachmentIndex. AWI files import as separate projects."),
         ("import_awi", "Import and open an attached AWI package as a new saved project. Args attachmentIndex."),
         ("delete_project", "Move one explicitly requested saved project to Recently Deleted. Args id or unique name."),
-        ("ai_brush", "Use Art Studio AI Brush on a linked drawing. Args layer, drawing-space points [[x,y]], radius, snap subject/edges/none, and mode preview/erase/keep."),
+        ("ai_brush", "Use native Art Studio AI Brush on a linked drawing or still image. Args layer, drawing-space points [[x,y]], radius, snap subject/edges/none, mode preview/erase/keep. Edits to a photo are saved as a new drawing."),
+        ("cutout_studio", "Native AI background removal and precision matte editing. Args layer and operation inspect/open/automatic/settings/brush/guided/reset_frame/copy_matte/clear. Settings mode realistic/object/drawn, edges original/soft/ink, choke, feather, edgeContrast, stability, invert, pick [u,v], clearPick. Brush accepts source frame, keep/cut, normalized points and radius, smart. Guided uses frame, box [u,v,width,height], inside marks [{point:[u,v],exclude}], target whole/margin/inside, part true for SAM, and apply true to commit. Read editing_guide for the workflow."),
         ("discover_editor", "List available native studio panels, editor actions, export formats and tool access."),
         ("editor_action", "Call a named operation from discover_editor. Args action and optional args object. Includes viewport, open_studio, library and export. Use the listed names and arguments.")
     ]).sorted { $0.0 < $1.0 }.map { name, description in
@@ -668,6 +669,10 @@ final class AssistantEditor: ObservableObject {
 
     private func execute(_ name: String, args: [String: Any], attachment: AssistantAttachment?, key: String?) async throws -> (text: String, image: Data?) {
         let link = AILink.shared
+        if name == "cutout_studio" || name == "cutout_subject" {
+            let result = try await AssistantCutoutControls.run(args)
+            return (result.text, result.image.flatMap(Self.previewImage))
+        }
         if name == "ai_brush" {
             let result = try await AssistantNativeTools.aiBrush(args)
             return (result.text, result.image.flatMap(Self.previewImage))
@@ -837,16 +842,6 @@ final class AssistantEditor: ObservableObject {
             fields = args.filter { ["quality", "cached", "adapt"].contains($0.key) }
             fields["name"] = "workspace"
             fields["op"] = changesPreview ? "preview" : "inspect"
-        case "cutout_subject":
-            guard let raw = args["layer"] as? String, let id = UUID(uuidString: raw),
-                  let layer = link.editor?.project.layers.first(where: { $0.id == id && !$0.isLocked }) else {
-                throw AssistantFailure.message("Choose an unlocked image or video layer.")
-            }
-            switch layer.content {
-            case .image, .video: break
-            default: throw AssistantFailure.message("Choose an unlocked image or video layer.")
-            }
-            fields["name"] = "cutoutSubject"
         case "undo": fields["name"] = "undo"
         case "beats": fields["name"] = "detectBeats"
         case "precompose": fields["name"] = "precompose"

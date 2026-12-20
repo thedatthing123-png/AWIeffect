@@ -177,9 +177,16 @@ enum AssistantNativeTools {
     static func aiBrush(_ args: [String: Any]) async throws -> (text: String, image: Data?) {
         guard let editor = AILink.shared.editor, !editor.isLiveGesture, !editor.editGroupOpen,
               let id = (args["layer"] as? String).flatMap(UUID.init(uuidString:)),
-              let layer = editor.project.layers.first(where: { $0.id == id && !$0.isLocked && $0.drawingID != nil }),
+              let layer = editor.project.layers.first(where: { $0.id == id && !$0.isLocked }),
               let engine = editor.makeDrawEngine(editing: layer) else {
-            throw AssistantFailure.message("Select an unlocked Art Studio drawing layer for the AI Brush.")
+            throw AssistantFailure.message("Select an unlocked drawing or still image for the AI Brush.")
+        }
+        if layer.drawingID == nil {
+            guard case .image = layer.content, engine.layers.count >= 3 else {
+                throw AssistantFailure.message("Use a readable still image or linked drawing. For video use Cutout Studio.")
+            }
+            // The native redraw engine places an empty paint layer above the rendered image.
+            engine.activeIndex = engine.layers.count - 2
         }
         let mode = args["mode"] as? String ?? "preview"
         let snap = args["snap"] as? String ?? "subject"
@@ -213,8 +220,9 @@ enum AssistantNativeTools {
               !editor.isLiveGesture, !editor.editGroupOpen else {
             throw AssistantFailure.message("The drawing changed during selection. Inspect it and retry.")
         }
-        try editor.finishDrawing(engine, editing: id, output: .flattened)
-        return ("Applied the AI Brush to the drawing in one undoable edit.", nil)
+        try editor.finishDrawing(engine, editing: layer.drawingID == nil ? nil : id, output: .flattened)
+        return (layer.drawingID == nil ? "Saved the AI Brush result as a separate drawing above the source." :
+                "Applied the AI Brush to the drawing in one undoable edit.", nil)
     }
 
     static func insertMedia(_ url: URL, title: String, editor: EditorState) async throws -> UUID {

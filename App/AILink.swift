@@ -219,7 +219,9 @@ final class AILink: ObservableObject {
             guard let id = (a["layer"] as? String).flatMap(UUID.init(uuidString:)) else { return .json(["error": "needs layer"], status: 400) }
             e.select(id)
             var s = e.selectedLayer?.cutout ?? CutoutSettings()
-            s.mode = CutoutMode(rawValue: a["mode"] as? String ?? "object") ?? .object
+            let mode = a["mode"] as? String ?? "object"
+            s.mode = CutoutMode(rawValue: mode == "person" ? "realistic" : (mode == "anime" ? "drawn" : mode)) ?? .object
+            s.manualOnly = false
             e.setCutout(s)
         case "detectBeats":
             // Auto beat on the selected (or first) music / video track; answers with every marker time.
