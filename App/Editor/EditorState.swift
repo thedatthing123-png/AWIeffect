@@ -349,7 +349,10 @@ final class EditorState: ObservableObject {
     /// color, and only those can be dragged.
     @Published var keyframeFocusEffects: [UUID] = []
     static let focusColors: [Color] = [Theme.ok, Color(red: 0.35, green: 0.75, blue: 1), Theme.warning, Color(red: 1, green: 0.45, blue: 0.75), Color(red: 0.75, green: 0.55, blue: 1)]
-    @Published private(set) var undoStack: [(label: String, project: Project)] = []
+    private var undoBatchID: UUID?
+    @Published private(set) var undoStack: [(label: String, project: Project)] = [] {
+        didSet { undoBatchID = nil }
+    }
     @Published private(set) var redoStack: [(label: String, project: Project)] = []
     @Published var redrawToken = 0 {
         didSet { if oldValue != redrawToken && renderPreviewEnabled { clearRenderPreview() } }
@@ -523,8 +526,11 @@ final class EditorState: ObservableObject {
 
     private func pushUndo(_ label: String) {
         CrashReporter.note(label)
-        undoStack.append((label, project))
+        let batch = AssistantEditOrigin.batchID
+        if let batch, batch == undoBatchID { return }
+        undoStack.append((batch == nil ? label : "Assistant Edit", project))
         if undoStack.count > 200 { undoStack.removeFirst() }
+        undoBatchID = batch
         redoStack.removeAll()
     }
 

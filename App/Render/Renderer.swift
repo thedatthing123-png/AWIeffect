@@ -73,7 +73,7 @@ final class Renderer {
 
     /// The importer preserves a flat library even for very deep graphs. Keep
     /// GPU evaluation bounded separately, including on small worker stacks.
-    @inline(never) private static func hasPrecompStackRoom() -> Bool {
+    @inline(never) private static func hasNestedRenderStackRoom() -> Bool {
         let thread = pthread_self()
         let top = UInt(bitPattern: pthread_get_stackaddr_np(thread))
         let bytes = UInt(pthread_get_stacksize_np(thread))
@@ -102,11 +102,9 @@ final class Renderer {
         let maxSide = Double(max(comp.width, comp.height)) * scale
         let s = maxSide > 4096 ? scale * 4096 / maxSide : scale
         let w = max(1, Int((Double(comp.width) * s).rounded())), h = max(1, Int((Double(comp.height) * s).rounded()))
-        if depth >= 6 {
-            guard depth < 12, Self.hasPrecompStackRoom() else {
-                fx.recordFailure("Nested render limit in \(comp.name). Pre-render the inner composition.", for: cb)
-                return nil
-            }
+        guard depth < 12, Self.hasNestedRenderStackRoom() else {
+            fx.recordFailure("Nested render limit in \(comp.name). Pre-render the inner composition.", for: cb)
+            return nil
         }
         let tex = pool.acquire(width: w, height: h)
         guard !pool.allocationFailed else { return nil }
@@ -189,14 +187,14 @@ final class Renderer {
                            cb: MTLCommandBuffer, pool: TexturePool, mediaURL: (String) -> URL) -> MTLTexture {
         let out = pool.acquire(width: comp.width, height: comp.height)
         fx.run("fxClear", cb, textures: [out], grid: out)
-        guard currentDepth < 8 else { return out }
+        guard currentDepth < 8, Self.hasNestedRenderStackRoom(), !pool.allocationFailed else { return out }
         let library = precompLibrary, depth = currentDepth, savedPool = currentPool
         let savedParts = groupParts, savedCameras = groupCameras
         var sub = project, one = layer
         one.maskBelow = .none; one.trackMatte = .none; one.clipToBelow = false; one.isSolo = false; one.isVisible = true; one.groupID = nil
         one.effects.removeAll { $0.typeID == MotionTrail.id }
         let descendants = layer.isGroup ? EditorState.descendantIDs(of: layer.id, in: project) : []
-        sub.layers = project.layers.filter { $0.content == .camera } + [one] + project.layers.filter { descendants.contains($0.id) }
+        sub.layers = project.layers.filter { $0.content == .camera && $0.id != one.id && !descendants.contains($0.id) } + [one] + project.layers.filter { descendants.contains($0.id) }
         sub.parentContext = project.layers + (project.parentContext ?? [])
         sub.background = RGBA(0, 0, 0, 0); sub.precompDepth = currentDepth + 1
         encode(project: sub, time: time, renderScale: renderScale, into: out, commandBuffer: cb, pool: pool, mediaURL: mediaURL)
@@ -261,7 +259,7 @@ final class Renderer {
     /// this picture with its own transform, masks and effects. The group layer is comp-sized and centered,
     /// so with an untouched group transform the parts land exactly where they are.
     private func renderGroup(_ group: Layer, time: Double, density: Double, cb: MTLCommandBuffer, mediaURL: (String) -> URL) -> MTLTexture? {
-        guard currentDepth < 8, let pool = currentPool else { return nil }
+        guard currentDepth < 8, Self.hasNestedRenderStackRoom(), let pool = currentPool, !pool.allocationFailed else { return nil }
         // Parenting is already baked into the parts this frame: drop links so it is not applied twice.
         var members = (groupParts[group.id] ?? []).map { l -> Layer in var c = l; c.parentID = nil; c.groupID = nil; return c }
         var visited = Set([group.id]), frontier = members.filter(\.isGroup).map(\.id)
@@ -272,16 +270,22 @@ final class Renderer {
             frontier.append(contentsOf: descendants.filter(\.isGroup).map(\.id))
         }
         let hs = Self.layerHalfSize(group, time: time)
-        let w0 = max(1, Int((group.groupCanvasSize?.x ?? (hs.x * 2)).rounded())), h0 = max(1, Int((group.groupCanvasSize?.y ?? (hs.y * 2)).rounded()))
+        let width = group.groupCanvasSize?.x ?? hs.x * 2
+        let height = group.groupCanvasSize?.y ?? hs.y * 2
+        guard width.isFinite, height.isFinite, width > 0, height > 0,
+              width < Double(Int.max), height < Double(Int.max) else { return nil }
+        let w0 = max(1, Int(width.rounded())), h0 = max(1, Int(height.rounded()))
         let scale = min(2, max(0.05, density))
         let maxSide = Double(max(w0, h0)) * scale
         let s = maxSide > 4096 ? scale * 4096 / maxSide : scale
         let tex = pool.acquire(width: max(1, Int((Double(w0) * s).rounded())), height: max(1, Int((Double(h0) * s).rounded())))
+        guard !pool.allocationFailed else { return nil }
         var sub = Project.new(name: "group", width: w0, height: h0, fps: 30, duration: 1, background: RGBA(0, 0, 0, 0))
-        sub.layers = groupCameras + members
+        let memberIDs = Set(members.map(\.id))
+        sub.layers = groupCameras.filter { !memberIDs.contains($0.id) } + members
         if let source = groupSource {
             let ids = EditorState.descendantIDs(of: group.id, in: source)
-            sub.layers = source.layers.filter { $0.content == .camera } + source.layers.filter { ids.contains($0.id) }.map { member in
+            sub.layers = source.layers.filter { $0.content == .camera && !ids.contains($0.id) } + source.layers.filter { ids.contains($0.id) }.map { member in
                 var child = member
                 if child.groupID == group.id { child.groupID = nil }
                 return child
@@ -1648,7 +1652,7 @@ final class Renderer {
     private func encodeSkinnedShutter(_ layer: Layer, project: Project, time: Double, renderScale: Double,
                                       comp: MTLTexture, cb: MTLCommandBuffer, pool: TexturePool,
                                       mediaURL: (String) -> URL) -> Bool {
-        guard currentDepth < 7, let mesh = layer.boneMesh, mesh.previewWeightIndex == nil,
+        guard currentDepth < 7, Self.hasNestedRenderStackRoom(), let mesh = layer.boneMesh, mesh.previewWeightIndex == nil,
               var source = BoneMeshEvaluation.sampleProject(mesh, artworkID: layer.id),
               let owner = source.layers.firstIndex(where: { $0.id == layer.id }) else { return false }
         let shutter = project.shutterOpen

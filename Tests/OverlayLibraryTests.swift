@@ -160,6 +160,32 @@ final class OverlayLibraryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), sample)
     }
 
+    func testSoundRangeAndRenameKeepStableLibraryItem() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let root = directory.appendingPathComponent("Library")
+        let source = directory.appendingPathComponent("source.wav")
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 44_100))
+        buffer.frameLength = buffer.frameCapacity
+        let samples = try XCTUnwrap(buffer.floatChannelData?[0])
+        for i in 0..<Int(buffer.frameLength) { samples[i] = sin(Float(i) * 0.1) * 0.25 }
+        try AVAudioFile(forWriting: source, settings: format.settings).write(from: buffer)
+        let folder = try UserLibrary.createFolder("Impacts", parent: nil, sounds: true, in: root)
+        let saved = try await LibraryMediaTransfer.save(source, to: .sound, title: "Slice", folder: folder.id,
+                                                         start: 0.25, end: 0.65, root: root)
+        XCTAssertTrue(saved.sound)
+        let duration = try await AVURLAsset(url: saved.url).load(.duration)
+        XCTAssertEqual(duration.seconds, 0.4, accuracy: 0.05)
+        try UserLibrary.organize(saved, name: saved.name, folder: nil, in: root)
+        try UserLibrary.rename(saved, to: "Hit", in: root)
+        let current = try XCTUnwrap(UserLibrary.snapshot(in: root).items.first)
+        XCTAssertEqual(current.id, saved.id)
+        XCTAssertEqual(current.name, "Hit")
+        XCTAssertNil(current.folder, "Renaming with a stale item must preserve its current location")
+    }
+
     func testLibrarySearchUsesNestedFoldersWordsAndFormatsWithoutCrossingShelves() throws {
         let pack = UserLibrary.Folder(name: "Pack")
         let fx = UserLibrary.Folder(name: "Éclairs", parent: pack.id)

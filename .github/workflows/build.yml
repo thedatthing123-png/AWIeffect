@@ -14,7 +14,7 @@ on:
       validation:
         description: Test scope (audit runs do not publish an IPA)
         type: choice
-        options: [all, editor, editor-review, native-review, orbit-film, preview-repairs, repairs, final-repairs, audit, export, import-art, timing, stability, authoring, segmentation, motion-blur, reference-repairs, reference-controls, source-import, text-studio, text-premades, home, ui-remaster, motion-rig, spatial-light, core-polish, cinematic-rig, effect-polish, quick]
+        options: [all, editor, editor-review, native-review, orbit-film, preview-repairs, repairs, final-repairs, audit, export, import-art, timing, stability, authoring, segmentation, motion-blur, reference-repairs, reference-controls, source-import, text-studio, text-premades, home, ui-remaster, motion-rig, spatial-light, core-polish, cinematic-rig, effect-polish, cat-editor, quick]
         default: all
       live_overlay:
         description: Exercise the full Drive pack on an editor simulator (downloads 2.43 GB)
@@ -210,7 +210,7 @@ jobs:
           expected=len(json.loads(Path('test-inventory.json').read_text())['selectors'])
           assert summary['totalTestCount']==expected, f"Executed {summary['totalTestCount']} of {expected} assigned tests"
           assert 'SKIP-GPU' not in Path('test.log').read_text(), 'GPU coverage was skipped'
-          if json.loads(Path('test-inventory.json').read_text())['scope'] == 'all':
+          if json.loads(Path('test-inventory.json').read_text())['scope'] in ('all', 'cat-editor'):
               assert summary['passedTests'] == expected, 'Full validation requires every assigned test to pass'
           PY
             python3 scripts/compact_test_summary.py test-summary.json
@@ -253,7 +253,7 @@ jobs:
       ${{ always() && needs.compile.result == 'success' &&
           (needs.tests.result == 'success' || inputs.validation == 'quick') &&
           (github.event_name != 'workflow_dispatch' || inputs.package_ipa) &&
-          (inputs.validation == 'all' || inputs.validation == 'repairs' || inputs.validation == 'final-repairs' || inputs.validation == 'source-import' || inputs.validation == 'export' || inputs.validation == 'import-art' || inputs.validation == 'timing' || inputs.validation == 'text-studio' || inputs.validation == 'text-premades' || inputs.validation == 'home' || inputs.validation == 'ui-remaster' || inputs.validation == 'motion-rig' || inputs.validation == 'spatial-light' || inputs.validation == 'core-polish' || inputs.validation == 'effect-polish' || inputs.validation == 'preview-repairs' || inputs.validation == 'cinematic-rig' || inputs.validation == 'quick' || github.event_name != 'workflow_dispatch') }}
+          (inputs.validation == 'all' || inputs.validation == 'repairs' || inputs.validation == 'final-repairs' || inputs.validation == 'source-import' || inputs.validation == 'export' || inputs.validation == 'import-art' || inputs.validation == 'timing' || inputs.validation == 'text-studio' || inputs.validation == 'text-premades' || inputs.validation == 'home' || inputs.validation == 'ui-remaster' || inputs.validation == 'motion-rig' || inputs.validation == 'spatial-light' || inputs.validation == 'core-polish' || inputs.validation == 'effect-polish' || inputs.validation == 'preview-repairs' || inputs.validation == 'cinematic-rig' || inputs.validation == 'cat-editor' || inputs.validation == 'quick' || github.event_name != 'workflow_dispatch') }}
     runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: ${{ inputs.runner == 'macos-26-intel' && 80 || 35 }}
     steps:

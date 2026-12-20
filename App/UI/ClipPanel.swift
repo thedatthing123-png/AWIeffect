@@ -179,6 +179,7 @@ struct ClipPanel: View {
     @State private var renderTask: Task<Void, Never>?
     @State private var renderID: UUID?
     @State private var twixtorFactor = 4.0
+    @State private var librarySelection: ClipLibrarySelection?
     @AppStorage("awi.freezeHold") private var freezeHold = 1.0
 
     var body: some View {
@@ -192,6 +193,14 @@ struct ClipPanel: View {
                         if l.supportsSourceTiming && !l.isGroup { freeze(l) }
                         if case .video = l.content { twixtor(l) }
                         if l.hasAudio { sound(l) }
+                        if let source = librarySource(l) {
+                            Button { librarySelection = source } label: {
+                                Label("Save to Library", systemImage: "square.and.arrow.down")
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .buttonStyle(.bordered)
+                            .foregroundStyle(Theme.text)
+                        }
                         tools(l)
                         Divider().overlay(Theme.stroke)
                         Button { state.panel = .beats } label: {
@@ -203,6 +212,9 @@ struct ClipPanel: View {
                     .padding(.horizontal, 12).padding(.bottom, 14)
                 }.scrollDisabled(state.remapDragging).accessibilityIdentifier("clip-settings-scroll")
             }
+        }
+        .awiSheet(isPresented: Binding(get: { librarySelection != nil }, set: { if !$0 { librarySelection = nil } })) {
+            if let selection = librarySelection { ClipLibrarySheet(selection: selection) }
         }
         .onDisappear { renderTask?.cancel() }
         .onChange(of: state.selectedLayerID) { _, _ in renderTask?.cancel(); slowMoMessage = nil }
@@ -408,6 +420,20 @@ struct ClipPanel: View {
         }
     }
 
+    private func librarySource(_ layer: Layer) -> ClipLibrarySelection? {
+        switch layer.content {
+        case .video(let name, _, _, let hasAudio):
+            return .init(url: state.mediaURL(name), title: layer.name, hasVideo: true, hasAudio: hasAudio,
+                         duration: mediaDuration(layer), start: layer.sourceTime(at: layer.inPoint),
+                         end: layer.sourceTime(at: layer.outPoint), unretimed: layer.timeRemap == nil)
+        case .audio(let name, let duration):
+            return .init(url: state.mediaURL(name), title: layer.name, hasVideo: false, hasAudio: true,
+                         duration: duration, start: layer.sourceTime(at: layer.inPoint),
+                         end: layer.sourceTime(at: layer.outPoint), unretimed: layer.timeRemap == nil)
+        default: return nil
+        }
+    }
+
     private func mediaDuration(_ l: Layer) -> Double {
         switch l.content {
         case .video(let f, _, _, _): return VideoSources.shared.duration(state.mediaURL(f))
@@ -426,6 +452,97 @@ struct ClipPanel: View {
                           onEnd: { if undo { state.endEdit(); AudioPreview.shared.invalidate() } })
         }
         .frame(minHeight: 44)
+    }
+}
+
+private struct ClipLibrarySelection {
+    let url: URL
+    let title: String
+    let hasVideo: Bool
+    let hasAudio: Bool
+    let duration: Double
+    let start: Double
+    let end: Double
+    let unretimed: Bool
+}
+
+private struct ClipLibrarySheet: View {
+    let selection: ClipLibrarySelection
+    @Environment(\.dismiss) private var dismiss
+    @State private var destination: LibraryMediaTransfer.Destination
+    @State private var title: String
+    @State private var useRange: Bool
+    @State private var start: Double
+    @State private var end: Double
+    @State private var error: String?
+    @State private var work: Task<Void, Never>?
+
+    init(selection: ClipLibrarySelection) {
+        self.selection = selection
+        _destination = State(initialValue: selection.hasVideo ? .overlay : .sound)
+        _title = State(initialValue: selection.title)
+        let duration = selection.duration.isFinite ? max(0, selection.duration) : 0
+        let lower = min(duration, max(0, min(selection.start, selection.end)))
+        let upper = min(duration, max(0, max(selection.start, selection.end)))
+        _useRange = State(initialValue: selection.unretimed && upper > lower && (lower > 0 || upper < duration - 0.001))
+        _start = State(initialValue: upper > lower ? lower : 0)
+        _end = State(initialValue: upper > lower ? upper : duration)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Name", text: $title)
+                Picker("Library", selection: $destination) {
+                    if selection.hasVideo { Text("Overlays").tag(LibraryMediaTransfer.Destination.overlay) }
+                    if selection.hasAudio { Text("Sounds").tag(LibraryMediaTransfer.Destination.sound) }
+                }
+                Toggle("Use source range", isOn: $useRange)
+                    .disabled(!selection.duration.isFinite || selection.duration <= 0)
+                if useRange {
+                    LabeledContent("Start (seconds)") {
+                        TextField("Start", value: $start, format: .number.precision(.fractionLength(3)))
+                            .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                    }
+                    LabeledContent("End (seconds)") {
+                        TextField("End", value: $end, format: .number.precision(.fractionLength(3)))
+                            .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                    }
+                }
+                Text("Saves source media. Timeline effects and speed changes stay in your project.")
+                    .font(.footnote)
+                if let error { Text(error).foregroundStyle(.red) }
+                if work != nil { ProgressView("Saving media…") }
+            }
+            .navigationTitle("Save to Library")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: save)
+                        .disabled(work != nil || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                  || (useRange && (start < 0 || end <= start || end > selection.duration + 0.000001)))
+                }
+            }
+        }
+        .onDisappear { work?.cancel() }
+    }
+
+    private func save() {
+        error = nil
+        work = Task {
+            defer { work = nil }
+            do {
+                try await LibraryMediaTransfer.save(selection.url, to: destination, title: title,
+                                                    folder: nil, start: useRange ? start : nil, end: useRange ? end : nil)
+                NotificationCenter.default.post(name: AssistantNativeTools.libraryChanged, object: nil)
+                dismiss()
+            } catch is CancellationError {
+                return
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
     }
 }
 

@@ -391,7 +391,7 @@ struct AssistantOverlay: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if assistant.thread?.messages.isEmpty != false {
-                        Text("Hey, what are we editing?")
+                        Text("What are we making? I’ve got the layers.")
                             .font(.headline).foregroundStyle(.primary)
                     }
                     ForEach(assistant.thread?.messages ?? []) { message in

@@ -169,6 +169,33 @@ final class AuditRenderRegressionTests: XCTestCase {
         XCTAssertGreaterThan(px[(32 * 64 + 32) * 4 + 3], 240)
         XCTAssertLessThan(px[(4 * 64 + 4) * 4 + 3], 8, "group canvas must not become the matte")
     }
+    func testThreeDGroupWithNestedPrecompAndTrackMatteRendersCoverage() throws {
+        let renderer = try renderer()
+        let transparent = RGBA(0, 0, 0, 0)
+        var p = Project.new(name: "3D group", width: 64, height: 64, fps: 30, duration: 1, background: transparent)
+        var inner = Project.new(name: "Matted art", width: 64, height: 64, fps: 30, duration: 1, background: transparent)
+        var matte = inner.makeLayer(name: "Matte", content: .solid, size: Vec2(24, 24))
+        matte.fill = Animated(.white)
+        var art = inner.makeLayer(name: "Artwork", content: .solid, size: Vec2(64, 64))
+        art.fill = Animated(RGBA(1, 0, 0, 1))
+        art.trackMatte = .alpha
+        art.matteSourceID = matte.id
+        inner.layers = [matte, art]
+        var group = p.makeLayer(name: "Group", content: .solid, size: Vec2(64, 64))
+        group.isGroup = true
+        group.fill = Animated(transparent)
+        group.is3D = true
+        var nested = p.makeLayer(name: "Precomp", content: .precomp(id: inner.id), size: Vec2(64, 64))
+        nested.groupID = group.id
+        nested.is3D = true
+        p.precomps = [inner]
+        p.layers = [group, nested]
+        let image = try XCTUnwrap(renderer.renderPixels(project: p, time: 0.25, preserveAlpha: true,
+                                                         mediaURL: { URL(fileURLWithPath: $0) }))
+        XCTAssertGreaterThan(image.rgba[(32 * 64 + 32) * 4 + 3], 200)
+        XCTAssertLessThan(image.rgba[(4 * 64 + 4) * 4 + 3], 8)
+    }
+
     func testClippedAdjustmentUsesArtworkAlphaWithoutBlackRectangle() throws {
         let r = try renderer()
         var p = Project.new(name: "clipped adjustment", width: 64, height: 64, fps: 30, duration: 1,

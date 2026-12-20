@@ -21,9 +21,10 @@ extension ExpressionResolver {
     ]
 
     /// Every layer's (pre-expression) values at `time`, by name and by index, for `thisComp.layer(...)`.
-    static func layerReferences(_ project: Project, time: Double) -> (byName: [String: Any], byIndex: [Any]) {
+    static func layerReferences(_ project: Project, time: Double) -> (byName: [String: Any], byIndex: [Any], byID: [String: Int]) {
         var byName: [String: Any] = [:]
         var byIndex: [Any] = []
+        var byID: [String: Int] = [:]
         for (i, l) in project.layers.enumerated() {
             let t = l.transform
             let p = t.position.value(at: time), s = t.scale.value(at: time), a = t.anchor.value(at: time)
@@ -39,6 +40,8 @@ extension ExpressionResolver {
                 let controls = sourceProperties(l, time: time, layers: project.layers)
                 if !controls.isEmpty { entry["__controls"] = controls }
             }
+            entry["id"] = l.id.uuidString
+            byID[l.id.uuidString.lowercased()] = i + 1
             entry["name"] = l.name
             entry["index"] = i + 1
             entry["inPoint"] = l.inPoint
@@ -46,7 +49,7 @@ extension ExpressionResolver {
             byIndex.append(entry)
             if byName[l.name] == nil { byName[l.name] = entry }
         }
-        return (byName, byIndex)
+        return (byName, byIndex, byID)
     }
 }
 
@@ -67,7 +70,8 @@ extension EditorState {
         let scope = ExpressionScope(time: currentTime, fps: project.fps, compWidth: project.width, compHeight: project.height,
                                     compDuration: project.duration, layerIndex: i + 1, layerName: l.name,
                                     inPoint: l.inPoint, outPoint: l.outPoint, seed: 1, layerCount: project.layers.count,
-                                    layerRefs: refs.byName, layerRefsByIndex: refs.byIndex)
+                                    layerRefs: refs.byName, layerRefsByIndex: refs.byIndex, layerRefsByID: refs.byID,
+                                    markerTimes: project.markers.filter(\.isFinite).sorted())
         let engine = ExpressionEngine.shared
         let probe = "__live/\(l.id)/\(key.rawValue)"
         func run<V: ExpressionValue>(_ a: Animated<V>) -> String? {

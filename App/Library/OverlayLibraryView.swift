@@ -140,6 +140,7 @@ struct MyLibrarySection: View {
             }
         }
         .foregroundStyle(Theme.text)
+        .onReceive(NotificationCenter.default.publisher(for: AssistantNativeTools.libraryChanged)) { _ in reload() }
         .task(id: listingRevision) {
             // Directory scans can touch hundreds of files and contend with a
             // concurrent publish. Do not block the editor or install stale lists.
@@ -316,7 +317,12 @@ struct MyLibrarySection: View {
             } label: {
                 Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
             }.accessibilityLabel("Manage \(item.name)")
-        }.buttonStyle(.plain).disabled(adding).glass(radius: 8)
+        }
+        .buttonStyle(.plain).disabled(adding).glass(radius: 8)
+        .contextMenu {
+            Button("Rename", systemImage: "pencil") { audition.stop(); draft = item.name; naming = .item(item) }
+            Button("Move to Folder", systemImage: "folder") { audition.stop(); moving = item }
+        }
     }
 
     private func place(_ item: UserLibrary.Item, replacing target: MediaReplacement? = nil) {
@@ -390,7 +396,7 @@ struct MyLibrarySection: View {
             switch action {
             case .newFolder: location = try UserLibrary.createFolder(name, parent: location, sounds: sounds).id
             case .folder(let id): try UserLibrary.renameFolder(id, to: name)
-            case .item(let item): try UserLibrary.organize(item, name: name, folder: item.folder)
+            case .item(let item): try UserLibrary.rename(item, to: name)
             }
         }
     }

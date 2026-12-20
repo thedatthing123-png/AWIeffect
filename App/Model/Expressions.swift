@@ -45,6 +45,8 @@ struct ExpressionScope {
     /// Other layers' values at `time` for `thisComp.layer("Name")` / `thisComp.layer(index)` (pick-whip references).
     var layerRefs: [String: Any] = [:]
     var layerRefsByIndex: [Any] = []
+    var layerRefsByID: [String: Int] = [:]
+    var markerTimes: [Double] = []
 }
 
 /// AE-compatible expression evaluator on JavaScriptCore (ES2018+, like AE's modern JavaScript engine).
@@ -58,7 +60,8 @@ final class ExpressionEngine {
     init() {
         ctx = JSContext()!
         let wiggle: @convention(block) (Double, Double, Double, Double, Double, Double) -> Double = { freq, amp, oct, mult, t, seed in
-            Wiggle.value(t: t, freq: freq, octaves: max(1, Int(oct)), ampMult: mult, seed: seed) * amp
+            guard [freq, amp, oct, mult, t, seed].allSatisfy(\.isFinite) else { return 0 }
+            return Wiggle.value(t: t, freq: freq, octaves: Int(min(32, max(1, oct))), ampMult: mult, seed: seed) * amp
         }
         ctx.setObject(wiggle, forKeyedSubscript: "__wiggle" as NSString)
         ctx.evaluateScript(Self.prelude)
@@ -94,6 +97,8 @@ final class ExpressionEngine {
         ctx.setObject(scope.outPoint, forKeyedSubscript: "outPoint" as NSString)
         ctx.setObject(scope.layerRefs, forKeyedSubscript: "__layers" as NSString)
         ctx.setObject(scope.layerRefsByIndex, forKeyedSubscript: "__layersByIndex" as NSString)
+        ctx.setObject(scope.layerRefsByID, forKeyedSubscript: "__layerIDs" as NSString)
+        ctx.setObject(scope.markerTimes, forKeyedSubscript: "__markers" as NSString)
         ctx.setObject(src, forKeyedSubscript: "__src" as NSString)
         ctx.exception = nil
 
@@ -169,6 +174,29 @@ final class ExpressionEngine {
             if (!L) throw new Error("No layer " + (typeof n === "number" ? n : "named \"" + n + "\""));
             L.effect = function(name) { return __sourceEffect(L, name); };
             return L;
+        };
+        thisComp.layerById = function(id) {
+            if (typeof id !== "string") throw new Error("Provide a layer UUID");
+            var i = __layerIDs[id.toLowerCase()];
+            if (typeof i !== "number") throw new Error("No layer with ID " + id);
+            return thisComp.layer(i);
+        };
+        thisComp.marker = {
+            numKeys: __markers.length,
+            key: function(i) {
+                if (!Number.isInteger(i) || i < 1 || i > __markers.length) throw new Error("No marker " + i);
+                return {index:i, time:__markers[i - 1]};
+            },
+            nearestKey: function(t) {
+                if (!__markers.length || !Number.isFinite(t)) throw new Error("No matching marker");
+                var lo = 0, hi = __markers.length;
+                while (lo < hi) {
+                    var mid = (lo + hi) >>> 1;
+                    if (__markers[mid] < t) lo = mid + 1; else hi = mid;
+                }
+                if (lo === __markers.length || (lo > 0 && t - __markers[lo - 1] <= __markers[lo] - t)) lo--;
+                return this.key(lo + 1);
+            }
         };
         // Fresh scope per evaluation; `eval` returns the value of the last statement, like AE.
         return (function () { return eval(__src); })();
@@ -354,6 +382,7 @@ enum ExpressionResolver {
         // The built-in source wiggle path never enters JS. Build layer and
         // effect snapshots only when the first JS expression needs them.
         lazy var refs = layerReferences(project, time: time)
+        let markers = project.markers.filter(\.isFinite).sorted()
         for i in p.layers.indices {
             let l = p.layers[i]
             func scope(_ salt: String) -> ExpressionScope {
@@ -361,7 +390,7 @@ enum ExpressionResolver {
                 ExpressionScope(time: time, fps: project.fps, compWidth: project.width, compHeight: project.height, compDuration: project.duration,
                                 layerIndex: i + 1, layerName: l.name, inPoint: l.inPoint, outPoint: l.outPoint,
                                 seed: stableSeed(l.id, salt), layerCount: project.layers.count,
-                                layerRefs: refs.byName, layerRefsByIndex: refs.byIndex)
+                                layerRefs: refs.byName, layerRefsByIndex: refs.byIndex, layerRefsByID: refs.byID, markerTimes: markers)
             }
             func bake<V: ExpressionValue>(_ a: inout Animated<V>, _ key: String) {
                 guard a.hasActiveExpression else { return }

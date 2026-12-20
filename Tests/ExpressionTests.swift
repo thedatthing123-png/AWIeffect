@@ -19,6 +19,20 @@ final class ExpressionTests: XCTestCase {
         XCTAssertEqual(eval(Animated(Vec2(10, 20)), "[value[0] * 2, value[1]]", 0), Vec2(20, 20))
     }
 
+    func testMarkersAndStableLayerIDsDrivePropertiesAfterRenameAndReorder() throws {
+        var project = Project.new(name: "Controls", width: 120, height: 90, fps: 30)
+        project.markers = [1, 2, 3]
+        var target = project.makeLayer(name: "Target", content: .solid, size: Vec2(12, 12))
+        var control = project.makeLayer(name: "Controller", content: .solid, size: Vec2(12, 12))
+        control.transform.rotation = Animated(26)
+        target.transform.rotation.expression = "thisComp.layerById('\(control.id)').rotation + thisComp.marker.nearestKey(time).time"
+        project.layers = [target, control]
+        XCTAssertEqual(ExpressionResolver.resolve(project, time: 2.2).layers.first?.transform.rotation.staticValue, 28)
+        control.name = "Renamed"
+        project.layers = [control, target]
+        XCTAssertEqual(ExpressionResolver.resolve(project, time: 1.5).layers.last?.transform.rotation.staticValue, 27)
+    }
+
     func testMultiStatementReturnsLastValue() {
         XCTAssertEqual(eval(Animated(0.0), "var a = 3;\nvar b = 4;\nMath.sqrt(a*a + b*b)", 0), 5)
     }

@@ -269,6 +269,13 @@ final class AILink: ObservableObject {
                 case .choice(let opts): o["kind"] = "choice"; o["options"] = opts
                 default: o["kind"] = "\(p.kind)"
                 }
+                switch p.defaultValue {
+                case .number(let value): o["default"] = value.staticValue
+                case .point(let value): o["default"] = [value.staticValue.x, value.staticValue.y]
+                case .color(let value): o["default"] = [value.staticValue.r, value.staticValue.g, value.staticValue.b, value.staticValue.a]
+                case .toggle(let flag): o["default"] = flag
+                case .choice(let i): o["default"] = i
+                }
                 return o
              }]
         }

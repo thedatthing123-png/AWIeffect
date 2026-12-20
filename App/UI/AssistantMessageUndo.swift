@@ -1,6 +1,7 @@
 import Foundation
 
 enum AssistantEditOrigin {
+    @TaskLocal static var batchID: UUID?
     @TaskLocal static var messageID: UUID?
 }
 

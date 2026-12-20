@@ -185,6 +185,15 @@ enum UserLibrary {
         try update(in: root) { $0.details[item.id] = .init(name: name, folder: target) }
     }
 
+    static func rename(_ item: Item, to value: String, in root: URL = folder) throws {
+        let name = try cleanName(value)
+        try update(in: root) { index in
+            guard fm.fileExists(atPath: item.url.path) else { throw Failure.missingItem }
+            let folder = index.details[item.id] == nil ? item.folder : index.details[item.id]?.folder
+            index.details[item.id] = .init(name: name, folder: folder)
+        }
+    }
+
     static func remove(_ item: Item, in root: URL = folder) throws {
         try fm.removeItem(at: item.url)
         try update(in: root) { $0.details.removeValue(forKey: item.id) }
@@ -200,11 +209,12 @@ enum UserLibrary {
         try store(ext: ext, name: name, target: target, root: root) { try data.write(to: $0, options: .atomic) }
     }
 
-    static func save(file: URL, name: String? = nil, to target: UUID?, in root: URL = folder) throws {
+    @discardableResult
+    static func save(file: URL, name: String? = nil, to target: UUID?, in root: URL = folder) throws -> Item {
         let granted = file.startAccessingSecurityScopedResource()
         defer { if granted { file.stopAccessingSecurityScopedResource() } }
         let ext = file.pathExtension.isEmpty ? "mov" : file.pathExtension
-        try store(ext: ext, name: name ?? file.deletingPathExtension().lastPathComponent, target: target, root: root) {
+        return try store(ext: ext, name: name ?? file.deletingPathExtension().lastPathComponent, target: target, root: root) {
             try fm.copyItem(at: file, to: $0)
         }
     }
@@ -236,20 +246,25 @@ enum UserLibrary {
         return failures
     }
 
-    private static func store(ext: String, name: String, target: UUID?, root: URL, write: (URL) throws -> Void) throws {
+    @discardableResult
+    private static func store(ext: String, name: String, target: UUID?, root: URL, write: (URL) throws -> Void) throws -> Item {
+        let name = try cleanName(name)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         let id = UUID().uuidString + "." + ext
         let staged = root.appendingPathComponent("." + id)
         let visible = root.appendingPathComponent(id)
         defer { try? fm.removeItem(at: staged) }
         try write(staged)
-        try fm.moveItem(at: staged, to: visible)
         do {
-            try update(in: root) { $0.details[id] = .init(name: try cleanName(name), folder: target) }
+            try update(in: root) { index in
+                try fm.moveItem(at: staged, to: visible)
+                index.details[id] = .init(name: name, folder: target)
+            }
         } catch {
             try? fm.removeItem(at: visible)
             throw error
         }
+        return Item(url: visible, name: name, folder: target)
     }
 
     static func installPack(from file: URL, in root: URL = folder, progress: Progress) throws {
@@ -343,10 +358,11 @@ enum UserLibrary {
     }
 
     enum Failure: LocalizedError {
-        case emptyName, unexpectedPack, alreadyInstalled, unreadableMedia
+        case emptyName, unexpectedPack, alreadyInstalled, unreadableMedia, missingItem
         var errorDescription: String? {
             switch self {
             case .emptyName: return "Enter a name."
+            case .missingItem: return "That library file is no longer available."
             case .unexpectedPack: return "The download doesn't match the Molob overlay pack."
             case .alreadyInstalled: return "This overlay pack is already in My Library."
             case .unreadableMedia: return "This file can't play on iPhone. Convert it to MP4 and import the copy."

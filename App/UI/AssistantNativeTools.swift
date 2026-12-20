@@ -28,9 +28,12 @@ enum AssistantNativeTools {
         return """
         editor_action accepts action and args. Common native tools such as draw_strokes, draw_operation, cutout_subject, motion_path and expression also have dedicated calls.
         open_studio {studio,layer?}. Studio = \(ToolPanel.allCases.map(\.rawValue).joined(separator: ", ")), or artStudio. Optional layer ID selects a target.
+        relight {layer,operation:inspect/generate/addLight/removeLight/preview, type?, light?, pass?, split?}. Works on image, video, group or precomp. For native material, maps and local light settings, inspect then patch relight fields.
         viewport {mode: 2d, 3d or camera}. Omit mode to inspect. Viewport controls do not convert layer geometry.
         library {query?, sounds?, folder?, offset?}. Overlay and Sound Library return IDs and folder names.
         insert_library {item}. Insert an existing library item at the playhead.
+        rename_library_item {item,title}. Rename either an Overlay or Sound Library item by its ID.
+        library_import is a dedicated tool for saving a whole file or time range to either library.
         import_web_media {url,title?}. Download a direct public HTTPS image, audio or video file and insert it at the playhead. Use only when the user requests bringing a web asset into the project. A web page is not a media file.
         recover_deleted_layer {layer}. Restore a known missing layer only when the latest undo entry is the deletion of that layer. Use only for an accidental removal of a layer needed for the current edit.
         library_folder {title, sounds?, parent?}. Create a folder in Overlay or Sound Library.
@@ -52,11 +55,13 @@ enum AssistantNativeTools {
             open {layer?}; inspect returns canvas size, active part, selection, controls and layers.
             files; new {name?}; openFile {id}; save; send {output:flattened/parts/frames/selected,part?}; undo; redo.
             layers {layerOperation:list/add/select/duplicate/delete/up/down/set/mergeDown,index?,name?,opacity?,blend?,visible?,clipping?,alphaLock?}.
-            tool {tool?,brush?,size?,opacity?,hardness?,stabilizer?,color?,snap?,subtract?}. Tools: \(DrawTool.allCases.map(\.rawValue).joined(separator: ", ")).
+            tool {tool?,brush?,size?,opacity?,hardness?,stabilizer?,color?,snap?,subtract?,selectionMode?,sampleSource?,fillTolerance?,gapClose?,fillExpand?,wandContiguous?}. Tools: \(DrawTool.allCases.map(\.rawValue).joined(separator: ", ")).
             draw {strokes:[{points:[[x,y,pressure?],...]}],brush?,size?,opacity?,color?,mode:paint/smudge/blur,erase?}. With no mode override, use the current painting tool.
             line {from:[x,y],to:[x,y],brush?,size?,color?}. For all coordinates, use drawing pixels from the upper-left.
             selection {operations:[{name,point?,tolerance?}]}. Names: fill, eraseFill, selectWand, selectOpaque, clearSelection, invertSelection, deleteSelection, deleteOutside, liftSelection, flipHorizontal, flipVertical.
             aiBrush {points:[[x,y],...],radius?,snap:subject/edges/none,subtract?,mode:preview/erase/keep}. Preview keeps the painted selection without erasing artwork.
+            refine {feather?,shift?,smooth?,output:selection/part/removeBackground/invert}. Uses the current selection.
+            path {anchors:[{point:[x,y],handle:[dx,dy]?}],closed?,action:stroke/fill/select/draft,brush?,size?,color?,opacity?}. Bézier handles mirror around each anchor. Draft leaves anchors editable in the Pen tool.
             transform {translate:[x,y]?,scale:[x,y]?,rotationDegrees?}; animation {enabled?,fps?,onionSkin?,addFrame?,copyCurrent?,step?}; preview.
             """, nil)
         }
@@ -116,10 +121,15 @@ enum AssistantNativeTools {
                 let brush = tools?.activeBrush ?? engine.brush
                 return try json(["liveDraft": true, "width": engine.width, "height": engine.height,
                                  "layer": active.layer?.uuidString ?? "", "activePart": engine.activeIndex,
-                                 "parts": engine.layers.map { ["id": $0.id.uuidString, "name": $0.name, "visible": $0.visible] as [String: Any] },
+                                 "parts": engine.layers.map { ["id": $0.id.uuidString, "name": $0.name, "visible": $0.visible,
+                                                                "opacity": $0.opacity, "clipping": $0.clipping, "alphaLock": $0.alphaLock] as [String: Any] },
                                  "tool": tools?.tool.rawValue ?? "", "brush": brush.kind.rawValue,
                                  "brushSize": brush.size, "brushOpacity": brush.opacity, "stabilizer": brush.stabilizer,
-                                 "hasSelection": engine.hasSelection, "animating": engine.animating, "fps": engine.fps,
+                                 "hasSelection": engine.hasSelection, "selectionMode": engine.selectionMode.rawValue,
+                                 "sampleSource": engine.sampleSource.rawValue, "fillExpand": engine.fillExpand,
+                                 "fillTolerance": tools?.fillTolerance ?? 0.12, "gapClose": tools?.gapClose ?? 0,
+                                 "wandContiguous": tools?.wandContiguous ?? true,
+                                 "animating": engine.animating, "fps": engine.fps,
                                  "undo": engine.canUndo, "redo": engine.canRedo])
             case "files":
                 let drafts = workspace.drafts?() ?? []
@@ -138,6 +148,11 @@ enum AssistantNativeTools {
                 guard let tools = workspace.tools else { throw AssistantFailure.message("The new draft tools are still loading.") }
                 try configureDrawingTool(tools, args: args)
                 return try json(["tool": tools.tool.rawValue, "brush": tools.activeBrush.kind.rawValue, "size": tools.activeBrush.size])
+            case "refine":
+                try refineDrawingSelection(engine, args: args)
+            case "path":
+                guard let tools = workspace.tools else { throw AssistantFailure.message("The draft tools are still loading.") }
+                try setDrawingPath(engine, tools: tools, args: args)
             case "transform":
                 try transformDrawing(engine, args: args)
             case "animation":
@@ -175,6 +190,10 @@ enum AssistantNativeTools {
             return try json(["ok": true, "undo": engine.canUndo, "redo": engine.canRedo])
         }
 
+        if action == "relight" {
+            guard let editor = link.editor else { throw AssistantFailure.message("Open a project first.") }
+            return try relightSurface(in: editor, args: args)
+        }
         if action == "library" {
             let snapshot = try UserLibrary.snapshot()
             let sounds = args["sounds"] as? Bool ?? false
@@ -188,6 +207,15 @@ enum AssistantNativeTools {
                 ["id": $0.id.uuidString, "name": $0.name, "parent": $0.parent?.uuidString ?? ""]
             }
             return try json(["items": page, "folders": folders, "total": items.count])
+        }
+        if action == "rename_library_item" {
+            guard let id = args["item"] as? String, let title = args["title"] as? String,
+                  let item = try UserLibrary.snapshot().items.first(where: { $0.id == id }) else {
+                throw AssistantFailure.message("Choose a library item ID and give it a new title.")
+            }
+            try UserLibrary.rename(item, to: title)
+            NotificationCenter.default.post(name: libraryChanged, object: nil)
+            return try json(["item": item.id, "name": title.trimmingCharacters(in: .whitespacesAndNewlines)])
         }
         if action == "library_folder" {
             guard let title = (args["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else {
@@ -315,12 +343,73 @@ enum AssistantNativeTools {
         return reply
     }
 
+    private static func relightSurface(in editor: EditorState, args: [String: Any]) throws -> String {
+        guard let id = AILink.uuid(args["layer"]),
+              let i = editor.project.layers.firstIndex(where: { $0.id == id && $0.supportsRelight }) else {
+            throw AssistantFailure.message("Choose an image, video, group or precomp layer.")
+        }
+        let layer = editor.project.layers[i]
+        var surface = layer.relight ?? RelightSurface()
+        let operation = args["operation"] as? String ?? "inspect"
+        if operation == "inspect" {
+            let settings = try JSONSerialization.jsonObject(with: JSONEncoder().encode(surface))
+            return try json(["layer": id.uuidString, "configured": layer.relight != nil, "surface": settings])
+        }
+        guard !layer.isLocked, !editor.isLiveGesture, !editor.editGroupOpen else {
+            throw AssistantFailure.message("Choose an unlocked layer and finish the current gesture.")
+        }
+        switch operation {
+        case "generate":
+            if surface.generated == nil { surface.generated = GeneratedRelief() }
+            surface.enabled = true
+        case "addLight":
+            let type = (args["type"] as? String ?? "point")
+            guard let kind = LightType(rawValue: type), surface.hasSurface, (surface.localLights?.count ?? 0) < 6 else {
+                throw AssistantFailure.message("Generate or load a surface and choose a native light type. A surface can hold up to six local lights.")
+            }
+            let light = RelightLocalLight.starter(type: kind, size: layer.size.value(at: editor.currentTime),
+                                                 number: (surface.localLights?.count ?? 0) + 1)
+            surface.enabled = true
+            if surface.localLights == nil {
+                surface.sceneLights = false
+                surface.localLights = []
+            }
+            surface.localLights?.append(light)
+            editor.mutate("Add Local Relight Light") { $0.layers[i].relight = surface }
+            return try json(["layer": id.uuidString, "light": light.id.uuidString])
+        case "removeLight":
+            guard let lightID = AILink.uuid(args["light"]), surface.localLights?.contains(where: { $0.id == lightID }) == true else {
+                throw AssistantFailure.message("Choose a local light ID from this layer.")
+            }
+            surface.localLights?.removeAll { $0.id == lightID }
+        case "preview":
+            let values: [String: RelightPreview] = ["split": .split, "depth": .depth, "normals": .normals, "matte": .matte, "baseColor": .baseColor]
+            let name = args["pass"] as? String ?? "composite"
+            guard name == "composite" || values[name] != nil else {
+                throw AssistantFailure.message("Choose composite, split, depth, normals, matte or baseColor.")
+            }
+            editor.select(id)
+            editor.panel = .relight
+            editor.relightComparisonLayer = nil
+            editor.relightPreview = values[name]
+            if let split = args["split"] as? Double, split.isFinite { editor.relightSplit = min(1, max(0, split)) }
+            return try json(["layer": id.uuidString, "preview": name])
+        default: throw AssistantFailure.message("Choose an operation from the relight tool schema.")
+        }
+        editor.mutate("Relight Surface") { $0.layers[i].relight = surface }
+        return try json(["layer": id.uuidString, "generated": surface.generated != nil])
+    }
+
     private static func configureDrawingTool(_ tools: DrawSession, args: [String: Any]) throws {
         let tool = (args["tool"] as? String).flatMap(DrawTool.init(rawValue:))
         let kind = (args["brush"] as? String).flatMap(BrushKind.init(rawValue:))
         let snap = (args["snap"] as? String).flatMap(SelectBrushSnap.init(rawValue:))
         let color = AILink.color(args["color"])
-        guard args["tool"] == nil || tool != nil, args["brush"] == nil || kind != nil,
+        let selectionMode = (args["selectionMode"] as? String).flatMap(SelectionMode.init(rawValue:))
+        let sampleSource = (args["sampleSource"] as? String).flatMap(SampleSource.init(rawValue:))
+        guard args["selectionMode"] == nil || selectionMode != nil,
+              args["sampleSource"] == nil || sampleSource != nil,
+              args["tool"] == nil || tool != nil, args["brush"] == nil || kind != nil,
               args["snap"] == nil || snap != nil, args["color"] == nil || color != nil else {
             throw AssistantFailure.message("Choose a native drawing tool, brush, snap mode and valid hex color.")
         }
@@ -335,6 +424,71 @@ enum AssistantNativeTools {
         tools.activeBrush = brush
         if let snap { tools.selectSnap = snap }
         if let subtract = args["subtract"] as? Bool { tools.selectSubtract = subtract }
+        if let selectionMode { tools.engine.selectionMode = selectionMode }
+        if let sampleSource { tools.engine.sampleSource = sampleSource }
+        if let tolerance = args["fillTolerance"] as? Double, tolerance.isFinite { tools.fillTolerance = min(1, max(0, tolerance)) }
+        if let gap = args["gapClose"] as? Int { tools.gapClose = min(6, max(0, gap)) }
+        if let expand = args["fillExpand"] as? Int { tools.engine.fillExpand = min(8, max(0, expand)) }
+        if let contiguous = args["wandContiguous"] as? Bool { tools.wandContiguous = contiguous }
+        tools.engine.touch()
+    }
+
+    private static func refineDrawingSelection(_ engine: DrawEngine, args: [String: Any]) throws {
+        let output = args["output"] as? String ?? "selection"
+        guard engine.hasSelection, !engine.isFloating,
+              ["selection", "part", "removeBackground", "invert"].contains(output) else {
+            throw AssistantFailure.message("Make an active selection and choose a Refine Edge output.")
+        }
+        let feather = min(12, max(0, args["feather"] as? Int ?? 0))
+        let smooth = min(6, max(0, args["smooth"] as? Int ?? 0))
+        let shift = min(12, max(-12, args["shift"] as? Int ?? 0))
+        if feather != 0 || shift != 0 || smooth != 0 { engine.refineSelection(feather: feather, shift: shift, smooth: smooth) }
+        switch output {
+        case "part": engine.liftSelectionToLayer()
+        case "removeBackground": engine.deleteOutsideSelection()
+        case "invert": engine.invertSelection()
+        default: break
+        }
+    }
+
+    private static func setDrawingPath(_ engine: DrawEngine, tools: DrawSession, args: [String: Any]) throws {
+        let action = args["action"] as? String ?? "draft"
+        guard ["draft", "stroke", "fill", "select"].contains(action),
+              let entries = args["anchors"] as? [[String: Any]], (2...256).contains(entries.count),
+              entries.count >= (["fill", "select"].contains(action) ? 3 : 2), !engine.isFloating else {
+            throw AssistantFailure.message("Provide valid Bézier anchors and finish any floating transform.")
+        }
+        let maximum = 4 * Double(max(engine.width, engine.height))
+        func point(_ input: Any?) -> SIMD2<Double>? {
+            guard let vector = AILink.vec(input), vector.x.isFinite, vector.y.isFinite,
+                  abs(vector.x) <= maximum, abs(vector.y) <= maximum else { return nil }
+            return SIMD2(vector.x, vector.y)
+        }
+        let anchors = try entries.map { entry -> PenAnchor in
+            guard let p = point(entry["point"]),
+                  let handle = entry["handle"] == nil ? SIMD2<Double>(0, 0) : point(entry["handle"]) else {
+                throw AssistantFailure.message("Each anchor needs a point and can include a handle offset in canvas pixels.")
+            }
+            return PenAnchor(point: p, handle: handle)
+        }
+        let closed = action == "fill" || action == "select" || args["closed"] as? Bool == true
+        let path = PenPath(anchors: anchors, closed: closed)
+        if action == "draft" {
+            tools.tool = .pen
+            tools.penPath = path
+        } else if action == "select" {
+            engine.selectPath(path)
+        } else {
+            try configureDrawingTool(tools, args: args)
+            let original = engine.brush
+            let originalMode = engine.strokeMode
+            let erasing = engine.erasing
+            defer { engine.brush = original; engine.strokeMode = originalMode; engine.erasing = erasing }
+            engine.brush = tools.activeBrush
+            engine.strokeMode = .paint
+            engine.erasing = false
+            engine.applyPath(path, filled: action == "fill")
+        }
     }
 
     private static func transformDrawing(_ engine: DrawEngine, args: [String: Any]) throws {
@@ -424,6 +578,58 @@ enum AssistantNativeTools {
         try editor.finishDrawing(engine, editing: layer?.drawingID == nil ? nil : id, output: .flattened)
         return (layer?.drawingID == nil ? "Saved the AI Brush result as a separate drawing above the source." :
                 "Applied the AI Brush to the drawing in one undoable edit.", nil)
+    }
+
+    static func importLibraryMedia(_ args: [String: Any], attachment: AssistantAttachment?) async throws -> String {
+        guard let rawDestination = args["destination"] as? String,
+              let destination = LibraryMediaTransfer.Destination(rawValue: rawDestination) else {
+            throw AssistantFailure.message("Choose destination overlay or sound.")
+        }
+        let folder = AILink.uuid(args["folder"])
+        guard args["folder"] == nil || folder != nil else {
+            throw AssistantFailure.message("Choose a destination folder ID returned by the library tool.")
+        }
+        let source: URL
+        let temporary: Bool
+        let title: String?
+        switch args["source"] as? String ?? "attachment" {
+        case "attachment":
+            guard let attachment else { throw AssistantFailure.message("Choose an attached image, audio or video file.") }
+            (source, temporary) = try attachment.localFile()
+            title = args["title"] as? String ?? attachment.name
+        case "web":
+            guard let raw = args["url"] as? String, let url = URL(string: raw) else {
+                throw AssistantFailure.message("Use a direct public HTTPS link to the media file.")
+            }
+            let download = try await AssistantMediaDownload.fetch(url, title: args["title"] as? String)
+            source = download.0
+            title = download.1
+            temporary = true
+        case "layer":
+            guard let editor = AILink.shared.editor,
+                  let id = AILink.uuid(args["layer"]),
+                  let layer = editor.project.layers.first(where: { $0.id == id }) else {
+                throw AssistantFailure.message("Choose a media layer from the active timeline.")
+            }
+            let file: String
+            switch layer.content {
+            case .image(let name, _, _), .video(let name, _, _, _), .audio(let name, _): file = name
+            default: throw AssistantFailure.message("Choose an image, audio or video layer with a source file.")
+            }
+            source = editor.mediaURL(file)
+            title = args["title"] as? String ?? layer.name
+            temporary = false
+        default: throw AssistantFailure.message("Choose source attachment, web or layer.")
+        }
+        defer { if temporary { try? FileManager.default.removeItem(at: source) } }
+        let start = args["start"] as? Double
+        let end = args["end"] as? Double
+        guard args["start"] == nil || start != nil, args["end"] == nil || end != nil else {
+            throw LibraryMediaTransfer.Failure.invalidRange
+        }
+        let item = try await LibraryMediaTransfer.save(source, to: destination, title: title, folder: folder, start: start, end: end)
+        NotificationCenter.default.post(name: libraryChanged, object: nil)
+        return try json(["item": item.id, "name": item.name, "destination": destination.rawValue])
     }
 
     static func insertMedia(_ url: URL, title: String, editor: EditorState) async throws -> UUID {

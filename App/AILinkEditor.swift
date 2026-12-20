@@ -127,7 +127,7 @@ extension AILink {
                           "actions": ["openMotionPath", "motionPathCapture", "simplifyMotionPath", "writeMotionPath", "addBeatMarker"],
                           "lutRoutes": ["/studio/luts", "/studio/lut/apply", "/studio/lut/preview"],
                           "editingRoutes": ["/timeline", "/groups/create", "/groups/ungroup", "/editor/group",
-                                            "/precomp/open", "/precomp/close", "/masks/path", "/layers/expression",
+                                            "/precomp/open", "/precomp/close", "/masks/path", "/layers/expression", "/effects/expression",
                                             "/layers/graph", "/rig/ik", "/rig/remove"] + Self.advancedEditingRoutes])
         }
         switch (r.method, r.path) {
@@ -367,15 +367,58 @@ extension AILink {
             guard let id = Self.uuid(a["id"]) else { return Self.need("id") }
             e.select(id); e.seek((a["time"] as? Double) ?? e.currentTime); e.splitSelected(); return .json(["ok": true])
         case ("POST", "/effects/add"):
-            guard let id = Self.uuid(a["layer"]), let type = a["type"] as? String, let d = EffectRegistry.definition(type) else { return Self.need("layer, type (effect id from get_catalog)") }
-            e.select(id); e.addEffect(d)
-            guard let eid = e.selectedLayer?.effects.last?.id else { return .json(["error": "couldn't add"], status: 500) }
-            if let params = a["params"] as? [String: Any] { setParams(e, layer: id, effect: eid, params, at: a["time"] as? Double, key: a["keyframe"] as? Bool ?? false) }
-            return .json(["ok": true, "effect": eid.uuidString])
+            guard let id = Self.uuid(a["layer"]),
+                  let layer = e.project.layers.first(where: { $0.id == id && !$0.isLocked }),
+                  let type = a["type"] as? String, let definition = EffectRegistry.definition(type) else {
+                return Self.need("unlocked layer and installed effect type")
+            }
+            let previous = Set(layer.effects.map(\.id))
+            e.select(id)
+            e.addEffect(definition)
+            guard let effect = e.project.layers.first(where: { $0.id == id })?.effects.last,
+                  !previous.contains(effect.id) else { return .json(["error": "Effect could not be added."], status: 409) }
+            if let params = a["params"] as? [String: Any] {
+                setParams(e, layer: id, effect: effect.id, params, at: a["time"] as? Double, key: a["keyframe"] as? Bool ?? false)
+            }
+            return .json(["ok": true, "effect": effect.id.uuidString])
         case ("POST", "/effects/set"):
-            guard let id = Self.uuid(a["layer"]), let eid = Self.uuid(a["effect"]), let params = a["params"] as? [String: Any] else { return Self.need("layer, effect, params") }
+            guard let id = Self.uuid(a["layer"]), let eid = Self.uuid(a["effect"]), let params = a["params"] as? [String: Any],
+                  let layer = e.project.layers.first(where: { $0.id == id && !$0.isLocked }),
+                  let effect = layer.effects.first(where: { $0.id == eid }) else {
+                return Self.need("unlocked layer, effect instance and params")
+            }
+            guard params.allSatisfy({ effect.params[$0.key] != nil }) else { return Self.need("registered effect parameter IDs") }
             setParams(e, layer: id, effect: eid, params, at: a["time"] as? Double, key: a["keyframe"] as? Bool ?? false)
             return .json(["ok": true])
+        case ("POST", "/effects/expression"):
+            guard let id = Self.uuid(a["layer"]), let eid = Self.uuid(a["effect"]), let key = a["param"] as? String,
+                  let i = e.project.layers.firstIndex(where: { $0.id == id && !$0.isLocked }),
+                  let j = e.project.layers[i].effects.firstIndex(where: { $0.id == eid }),
+                  let param = e.project.layers[i].effects[j].params[key] else {
+                return Self.need("unlocked layer, effect instance and parameter ID")
+            }
+            let clear = a["clear"] as? Bool == true || a["expression"] is NSNull
+            let source = (a["expression"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard clear || (source.map { !$0.isEmpty } ?? false) else {
+                return Self.need("expression text or clear true")
+            }
+            let value = clear ? nil : source
+            let enabled = a["enabled"] as? Bool ?? true
+            func apply<V: ExpressionValue>(_ animation: Animated<V>) -> Animated<V> {
+                var copy = animation
+                copy.expression = value
+                copy.expressionEnabled = enabled
+                return copy
+            }
+            let edited: ParamValue
+            switch param {
+            case .number(let animation): edited = .number(apply(animation))
+            case .point(let animation): edited = .point(apply(animation))
+            case .color(let animation): edited = .color(apply(animation))
+            default: return Self.need("numeric, point or color effect parameter")
+            }
+            e.mutate("Effect Expression") { $0.layers[i].effects[j].params[key] = edited }
+            return .json(["ok": true, "effect": eid.uuidString, "param": key])
         case ("POST", "/effects/remove"):
             guard let id = Self.uuid(a["layer"]), let eid = Self.uuid(a["effect"]) else { return Self.need("layer, effect") }
             e.mutate("AI Remove Effect") { p in if let i = p.layers.firstIndex(where: { $0.id == id }) { p.layers[i].effects.removeAll { $0.id == eid } } }
@@ -577,6 +620,7 @@ extension AILink {
 
     private func addLayer(_ a: [String: Any], _ e: EditorState) -> HTTPResponse {
         let type = (a["type"] as? String) ?? "shape"
+        let previous = Set(e.project.layers.map(\.id))
         switch type {
         case "text":
             e.addText(); e.endTyping()
@@ -593,11 +637,15 @@ extension AILink {
             e.addImage(data: data, ext: (f as NSString).pathExtension)
         case "video":
             guard let f = a["file"] as? String else { return Self.need("file (from upload_media)") }
-            e.addVideo(from: e.mediaURL(f))
+            guard e.addVideo(from: e.mediaURL(f)) else {
+                return .json(["error": "The source video could not be added."], status: 409)
+            }
         default:
             return .json(["error": "unknown type", "types": ["text", "shape", "solid", "adjustment", "null", "camera", "light", "particles", "image", "video"]], status: 400)
         }
-        guard let id = e.selectedLayerID else { return .json(["error": "couldn't add"], status: 500) }
+        guard let id = e.selectedLayerID, !previous.contains(id) else {
+            return .json(["error": "A new layer could not be created."], status: 409)
+        }
         // Extra fields (position, size, fill, font...) are edit_layer's "set" values.
         var set = (a["set"] as? [String: Any]) ?? [:]
         for (k, v) in a where !["type", "shape", "text", "file", "light", "set"].contains(k) { set[k] = v }

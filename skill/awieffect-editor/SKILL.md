@@ -171,3 +171,18 @@ landing on hits, ending on the main font.
 - `references/editing-craft.md` — earlier deeper notes on AMV technique, motion, typography, 2.5D/3D.
 - `references/effects.md` — effect ids by category.
 - `scripts/analyze_audio.py` — song map + spectrogram.
+
+
+## In-app cat editor
+
+In the app, use native tool names supplied by discover_editor. The installed
+catalog is authoritative for every effect ID and parameter. Keep the existing
+genre and workflow references alongside the new practice chapters. Use a
+one-call edit_batch for connected build steps when that serves the brief, and
+inspect results before repeating work. Work independently inside the active
+editor and respect the owner's changes and creative direction.
+
+- `references/installed-editor-workflows.md` maps installed studios, media, discovery and batch operations.
+- `references/design-editorial-mastery.md` covers graphic design, motion graphics, editorial pacing, compositing, grade and sound.
+- `references/art-animation-mastery.md` covers redraw, painting, manga, cels, rigs, group/precomp decisions and lighting.
+- `references/expression-studio-craft.md` covers native expressions for layout, controls, color, timing and movement.
