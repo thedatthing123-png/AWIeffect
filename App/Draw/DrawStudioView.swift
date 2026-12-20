@@ -1073,8 +1073,16 @@ struct DrawStudioView: View {
                     Text("Tap for a corner. Tap and pull for a curve. Tap the first point to close.").font(.system(size: 12)).foregroundStyle(Theme.textDim)
                 } else {
                     chip("Draw Line", "scribble") { finishPen { engine.applyPath($0, filled: false) } }
+                        .disabled(session.penPath.anchors.count < 2)
                     chip("Fill", "drop.fill") { finishPen { engine.applyPath($0, filled: true) } }
+                        .disabled(session.penPath.anchors.count < 3)
                     chip("Select", "lasso") { finishPen { engine.selectPath($0) } }
+                        .disabled(session.penPath.anchors.count < 3)
+                    if session.penPath.anchors.count >= 3 {
+                        chip(session.penPath.closed ? "Open Path" : "Close Path", "point.topleft.down.curvedto.point.bottomright.up") {
+                            session.penPath.closed.toggle()
+                        }
+                    }
                     chip("Back", "arrow.uturn.backward") {
                         if session.penPath.closed { session.penPath.closed = false } else { _ = session.penPath.anchors.popLast() }
                     }

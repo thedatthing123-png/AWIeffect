@@ -33,6 +33,20 @@ final class ExpressionTests: XCTestCase {
         XCTAssertEqual(ExpressionResolver.resolve(project, time: 1.5).layers.last?.transform.rotation.staticValue, 27)
     }
 
+    func testNativeEffectsExposeUnderlyingParameterValuesByInstanceAndID() throws {
+        var project = Project.new(name: "Native Controls", width: 64, height: 64, fps: 30)
+        var source = project.makeLayer(name: "Control", content: .solid, size: Vec2(20, 20))
+        let definition = EffectRegistry.gaussianBlur
+        let setting = try XCTUnwrap(definition.params.first(where: { if case .number = $0.kind { return true }; return false }))
+        var effect = definition.makeInstance()
+        effect.params[setting.id] = .number(Animated(13))
+        source.effects = [effect]
+        var target = project.makeLayer(name: "Target", content: .solid, size: Vec2(16, 16))
+        target.transform.rotation.expression = "thisComp.layer('Control').nativeEffect('" + effect.id.uuidString + "')('" + setting.id + "')"
+        project.layers = [target, source]
+        XCTAssertEqual(ExpressionResolver.resolve(project, time: 0).layers.first?.transform.rotation.staticValue, 13)
+    }
+
     func testMultiStatementReturnsLastValue() {
         XCTAssertEqual(eval(Animated(0.0), "var a = 3;\nvar b = 4;\nMath.sqrt(a*a + b*b)", 0), 5)
     }

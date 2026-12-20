@@ -777,7 +777,7 @@ final class AssistantEditor: ObservableObject {
                                     "library_import": "Saving to your library",
                                     "preview_motion": "Reviewing motion", "inspect_reference": "Inspecting your reference", "enhance_video": "Enhancing video"]
     private static let tools: [[String: Any]] = (routes.map { ($0.key, $0.value.2) } + [
-        ("read_layer", "Read a native layer field as JSON. Args layer and optional field. Use field fields for patchable fields, shapeContents for editable paths, expressionProperties for expression targets."),
+        ("read_layer", "Read native layer data. Args layer and field (can be a dotted path, e.g. effects.0.params). For paged arrays pass offset and limit. Use fields for patchable fields, shapeContents for editable paths, and expressionProperties for expression targets."),
         ("find_effects", "Discover any installed effect. Args query?, category?, offset?, limit?, details? or exact id for the complete settings schema. Page through results with nextOffset."),
         ("edit_batch", "Execute a related sequence of native edits in one request. Args steps [{id,tool,args}]. Reuse earlier JSON results as $step.field or $step.array.0.field. Runs in order and stops at the first failure with the completed steps. Request preview or art_studio preview as the final step to see pixels."),
         ("library_import", "Save media directly to the library. Args source attachment/web/layer, destination overlay/sound, attachmentIndex?, url?, layer?, title?, folder?, start?, end?. Start and end are seconds in the source file. A video can supply Sound Library audio."),
@@ -847,9 +847,10 @@ final class AssistantEditor: ObservableObject {
         let steps = try AssistantEditBatch.steps(args)
         // Project navigation, exports and history have their own standalone workflow.
         let separate: Set<String> = ["create_project", "open_project", "open_precomp", "close_precomp", "undo", "play", "pause", "physics_bake"]
-        let extra: Set<String> = ["art_studio", "ai_brush", "cutout_studio", "add_timed_captions", "library_import", "import_attachment"]
+        let extra: Set<String> = ["art_studio", "ai_brush", "cutout_studio", "add_timed_captions", "library_import", "import_attachment", "read_layer", "find_effects"]
         let editorActions: Set<String> = ["select_layer", "viewport", "open_studio", "create_drawing", "letter_repeat", "apply_preset",
-                                         "rename_library_item", "library_folder", "insert_library", "drawing_layers", "art_workspace", "relight"]
+                                         "rename_library_item", "library_folder", "insert_library", "drawing_layers", "art_workspace", "relight", "text_template",
+                                         "library", "studio_status", "import_web_media"]
         var expected = AILink.shared.editor?.project
         var values: [String: Any] = [:]
         var completed: [[String: Any]] = []
@@ -867,7 +868,7 @@ final class AssistantEditor: ObservableObject {
                 let adapted = try AssistantEditBatch.resolve(step.args, values: values) as? [String: Any] ?? [:]
                 guard (Self.routes[step.tool] != nil && !separate.contains(step.tool)) || extra.contains(step.tool)
                     || (step.tool == "editor_action" && editorActions.contains(adapted["action"] as? String ?? "")) else {
-                    throw AssistantFailure.message("Use (step.tool) as a standalone call.")
+                    throw AssistantFailure.message("Use " + step.tool + " as a standalone call.")
                 }
                 let reference = try Self.attachment(for: step.tool, args: adapted, from: references)
                 let result = try await (step.tool == "art_studio"
@@ -987,19 +988,40 @@ final class AssistantEditor: ObservableObject {
                 throw AssistantFailure.message("Select an existing layer from the open timeline.")
             }
             let field = args["field"] as? String ?? "transform"
-            let value: Any
-            switch field {
+            let components = field.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+            guard let root = components.first, !root.isEmpty else { throw AssistantFailure.message("Choose a layer field.") }
+            var value: Any
+            switch root {
             case "fields": value = AILink.nativeEditableLayerFields.sorted()
             case "expressionProperties": value = PropertyKey.allCases.map(\.rawValue)
             case "shapeContents":
                 value = try JSONSerialization.jsonObject(with: JSONEncoder().encode(layer.editableShapeContents))
             default:
                 let names = Set(fields.keys).union(AILink.nativeEditableLayerFields)
-                guard names.contains(field) else { return ("Available fields: " + names.sorted().joined(separator: ", "), nil) }
-                value = fields[field] ?? NSNull()
+                guard names.contains(root) else { return ("Available fields: " + names.sorted().joined(separator: ", "), nil) }
+                value = fields[root] ?? NSNull()
             }
-            let data = try JSONSerialization.data(withJSONObject: [field: value], options: [.sortedKeys])
-            guard data.count <= 24_000 else { throw AssistantFailure.message("This field is too large to inspect in one call.") }
+            for part in components.dropFirst() {
+                if let array = value as? [Any], let index = Int(part), array.indices.contains(index) {
+                    value = array[index]
+                } else if let object = value as? [String: Any], let nested = object[part] {
+                    value = nested
+                } else {
+                    throw AssistantFailure.message("The requested nested field is unavailable. Inspect its parent first.")
+                }
+            }
+            var response = [field: value]
+            if let array = value as? [Any], args["offset"] != nil || args["limit"] != nil {
+                let start = min(array.count, max(0, args["offset"] as? Int ?? 0))
+                let end = min(array.count, start + min(100, max(1, args["limit"] as? Int ?? 20)))
+                response[field] = Array(array[start..<end])
+                response["total"] = array.count
+                response["nextOffset"] = end < array.count ? end as Any : NSNull()
+            }
+            let data = try JSONSerialization.data(withJSONObject: response, options: [.sortedKeys])
+            guard data.count <= 24_000 else {
+                throw AssistantFailure.message("Choose a more specific nested field or page through the array.")
+            }
             return (String(decoding: data, as: UTF8.self), nil)
         }
         if name == "add_timed_captions" {

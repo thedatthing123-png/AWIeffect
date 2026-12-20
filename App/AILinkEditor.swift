@@ -87,7 +87,15 @@ extension AILink {
                 ["id": part.id.uuidString, "index": index, "name": part.name, "visible": part.visible, "opacity": part.opacity] as [String: Any]
             }, "activeIndex": engine.activeIndex, "liveDraft": target.isDraft])
         }
-        let index = a["index"] as? Int ?? engine.activeIndex
+        let index: Int
+        if a["part"] != nil {
+            guard let part = Self.uuid(a["part"]), let found = engine.layers.firstIndex(where: { $0.id == part }) else {
+                return Self.need("existing Art Studio part ID")
+            }
+            index = found
+        } else {
+            index = a["index"] as? Int ?? engine.activeIndex
+        }
         guard engine.layers.indices.contains(index),
               ["add", "duplicate", "delete", "up", "down", "set", "select", "mergeDown"].contains(operation) else {
             return Self.need("valid drawing layer index and operation")
@@ -98,7 +106,8 @@ extension AILink {
             guard engine.addLayer(name: a["name"] as? String) != nil else {
                 return .json(["error": "could not allocate drawing layer"], status: 500)
             }
-        case "select": return .json(["ok": true, "activeIndex": index, "liveDraft": target.isDraft])
+        case "select": return .json(["ok": true, "activeIndex": index, "part": engine.layers[index].id.uuidString,
+                                      "liveDraft": target.isDraft])
         case "duplicate": engine.duplicateActiveLayer()
         case "delete": engine.deleteActiveLayer()
         case "mergeDown": engine.mergeDown()
@@ -115,7 +124,8 @@ extension AILink {
             engine.revision += 1
         default: return .json(["error": "unsupported drawing operation"], status: 400)
         }
-        return finishDrawingTarget(target, in: e, result: ["layers": engine.layers.count])
+        return finishDrawingTarget(target, in: e, result: ["layers": engine.layers.count, "activeIndex": engine.activeIndex,
+                                                          "part": engine.activeLayer?.id.uuidString ?? ""])
     }
 
     func handleEditor(_ r: HTTPRequest) -> HTTPResponse? {
@@ -537,15 +547,18 @@ extension AILink {
         do { target = try drawingTarget(a, e, allowNew: true) }
         catch { return .json(["error": error.localizedDescription], status: 409) }
         let engine = target.engine
+        let tools = target.isDraft ? e.assistantArtWorkspace?.tools : nil
         for operation in operations {
             let name = operation["name"] as? String ?? ""
             let point = Self.vec(operation["point"])
-            let requestedTolerance = operation["tolerance"] as? Double ?? 0.15
+            let gap = min(6, max(0, operation["gapClose"] as? Int ?? tools?.gapClose ?? 0))
+            let contiguous = operation["contiguous"] as? Bool ?? tools?.wandContiguous ?? true
+            let requestedTolerance = operation["tolerance"] as? Double ?? tools?.fillTolerance ?? 0.15
             let tolerance = requestedTolerance.isFinite ? min(1, max(0, requestedTolerance)) : 0.15
             switch name {
-            case "fill": guard let point else { return Self.need("point") }; engine.fill(at: SIMD2(point.x, point.y), tolerance: tolerance)
-            case "eraseFill": guard let point else { return Self.need("point") }; engine.eraseFill(at: SIMD2(point.x, point.y), tolerance: tolerance, gapClose: 0)
-            case "selectWand": guard let point else { return Self.need("point") }; engine.selectWand(at: SIMD2(point.x, point.y), tolerance: tolerance)
+            case "fill": guard let point else { return Self.need("point") }; engine.fill(at: SIMD2(point.x, point.y), tolerance: tolerance, gapClose: gap)
+            case "eraseFill": guard let point else { return Self.need("point") }; engine.eraseFill(at: SIMD2(point.x, point.y), tolerance: tolerance, gapClose: gap)
+            case "selectWand": guard let point else { return Self.need("point") }; engine.selectWand(at: SIMD2(point.x, point.y), tolerance: tolerance, contiguous: contiguous, gapClose: gap)
             case "selectOpaque": engine.selectOpaque()
             case "clearSelection": engine.clearSelection(recordUndo: true)
             case "invertSelection": engine.invertSelection()

@@ -17,7 +17,7 @@ enum AssistantNativeTools {
         "remove_ik": ("POST", "/rig/remove", "layer"),
         "move_keyframe_velocity": ("POST", "/keyframes/velocity", "layer, property, segment; inspect the editing guide"),
         "import_model": ("POST", "/layers/model", "file, previously imported into this project"),
-        "apply_preset": ("POST", "/presets/apply", "layer, preset, duration"),
+        "apply_preset": ("POST", "/presets/apply", "layer, kind (text/title/look/layer), id, duration?"),
         "effect_catalog": ("GET", "/catalog", ""),
         "lut_preview": ("POST", "/studio/lut/preview", "layer, name, strength, time"),
         "rig": ("POST", "/editor/rig", "command, layer; use inspect first"),
@@ -34,6 +34,7 @@ enum AssistantNativeTools {
         insert_library {item}. Insert an existing library item at the playhead.
         rename_library_item {item,title}. Rename either an Overlay or Sound Library item by its ID.
         library_import is a dedicated tool for saving a whole file or time range to either library.
+        text_template {operation:list/save/apply, layer?, id?, title?, fit?, wholeTitle?}. Native My Motion templates retain editable animators. fit scales timing to the destination layer's duration.
         import_web_media {url,title?}. Download a direct public HTTPS image, audio or video file and insert it at the playhead. Use only when the user requests bringing a web asset into the project. A web page is not a media file.
         recover_deleted_layer {layer}. Restore a known missing layer only when the latest undo entry is the deletion of that layer. Use only for an accidental removal of a layer needed for the current edit.
         library_folder {title, sounds?, parent?}. Create a folder in Overlay or Sound Library.
@@ -54,7 +55,7 @@ enum AssistantNativeTools {
             Art Studio uses the open draft. Choose one operation per call.
             open {layer?}; inspect returns canvas size, active part, selection, controls and layers.
             files; new {name?}; openFile {id}; save; send {output:flattened/parts/frames/selected,part?}; undo; redo.
-            layers {layerOperation:list/add/select/duplicate/delete/up/down/set/mergeDown,index?,name?,opacity?,blend?,visible?,clipping?,alphaLock?}.
+            layers {layerOperation:list/add/select/duplicate/delete/up/down/set/mergeDown,part?,index?,name?,opacity?,blend?,visible?,clipping?,alphaLock?}.
             tool {tool?,brush?,size?,opacity?,hardness?,stabilizer?,color?,snap?,subtract?,selectionMode?,sampleSource?,fillTolerance?,gapClose?,fillExpand?,wandContiguous?}. Tools: \(DrawTool.allCases.map(\.rawValue).joined(separator: ", ")).
             draw {strokes:[{points:[[x,y,pressure?],...]}],brush?,size?,opacity?,color?,mode:paint/smudge/blur,erase?}. With no mode override, use the current painting tool.
             line {from:[x,y],to:[x,y],brush?,size?,color?}. For all coordinates, use drawing pixels from the upper-left.
@@ -193,6 +194,9 @@ enum AssistantNativeTools {
         if action == "relight" {
             guard let editor = link.editor else { throw AssistantFailure.message("Open a project first.") }
             return try relightSurface(in: editor, args: args)
+        }
+        if action == "text_template" {
+            return try textTemplate(args, editor: link.editor)
         }
         if action == "library" {
             let snapshot = try UserLibrary.snapshot()
@@ -341,6 +345,42 @@ enum AssistantNativeTools {
             NotificationCenter.default.post(name: libraryChanged, object: nil)
         }
         return reply
+    }
+
+    private static func textTemplate(_ args: [String: Any], editor: EditorState?) throws -> String {
+        let library = TextMotionLibrary()
+        let operation = args["operation"] as? String ?? "list"
+        if operation == "list" {
+            let page = try library.load().map { template in
+                ["id": template.id.uuidString, "name": template.name, "duration": template.duration,
+                 "hasLetterTargets": template.hasLetterTargets] as [String: Any]
+            }
+            return try json(["templates": page])
+        }
+        guard let editor, !editor.isLiveGesture, !editor.editGroupOpen,
+              let id = AILink.uuid(args["layer"]),
+              let i = editor.project.layers.firstIndex(where: { $0.id == id && $0.text != nil }) else {
+            throw AssistantFailure.message("Choose a text layer and finish the current timeline gesture.")
+        }
+        let layer = editor.project.layers[i]
+        switch operation {
+        case "save":
+            guard let title = args["title"] as? String, let template = TextMotionTemplate(name: title, layer: layer) else {
+                throw AssistantFailure.message("Give the template a name and use a text layer with editable motion.")
+            }
+            try library.save(template)
+            return try json(["id": template.id.uuidString, "name": template.name, "duration": template.duration])
+        case "apply":
+            guard !layer.isLocked, var text = layer.text, let templateID = AILink.uuid(args["id"]),
+                  let template = try library.load().first(where: { $0.id == templateID }),
+                  let animator = template.apply(to: &text, start: layer.inPoint, duration: layer.outPoint - layer.inPoint,
+                                                fit: args["fit"] as? Bool ?? true, wholeTitle: args["wholeTitle"] as? Bool ?? false) else {
+                throw AssistantFailure.message("Choose an unlocked title and a compatible template from My Motion.")
+            }
+            editor.mutate("Apply Text Motion Template") { $0.layers[i].text = text }
+            return try json(["layer": id.uuidString, "animator": animator.uuidString])
+        default: throw AssistantFailure.message("Choose list, save or apply for My Motion templates.")
+        }
     }
 
     private static func relightSurface(in editor: EditorState, args: [String: Any]) throws -> String {

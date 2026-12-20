@@ -139,12 +139,14 @@ final class ExpressionEngine {
     // Snapshot the source controls once per frame in the host and resolve
     // by layer, effect and field. An absent name must never fall through to
     // a same-named native effect or a different property.
-    function __sourceEffect(layer, name) {
-        var rows = (layer && layer.__controls) || [];
+    function __sourceEffect(layer, name, native) {
+        var rows = (layer && (native ? layer.__nativeControls : layer.__controls)) || [];
         var row = rows.find(function (item) {
             return typeof name === "number" ? item.index === name : item.name === name;
         });
-        if (!row) row = rows.find(function (item) { return item.id === name; });
+        if (!row && typeof name === "string") {
+            row = rows.find(function (item) { return item.instance === name.toLowerCase() || item.id === name; });
+        }
         if (!row) throw new Error("No source effect " + name);
         function read(field) {
             var key = (typeof field === "number" ? "i:" : "n:") + field;
@@ -164,15 +166,18 @@ final class ExpressionEngine {
         return read;
     }
     Object.defineProperty(Number.prototype, "value", {get: function() { return this.valueOf(); }, configurable: true});
-    function effect(name) { return __sourceEffect(__layersByIndex[index - 1], name); }
+    function effect(name) { return __sourceEffect(__layersByIndex[index - 1], name, false); }
+    function nativeEffect(name) { return __sourceEffect(__layersByIndex[index - 1], name, true); }
     function __run() {
         thisLayer.effect = effect;
+        thisLayer.nativeEffect = nativeEffect;
         // Same frame + same property = same random numbers, like AE: restart the stream every evaluation.
         __rng = null; __rngKey = null; __seedOverride = null; __timeless = false;
         thisComp.layer = function (n) {
             var L = (typeof n === "number") ? __layersByIndex[n - 1] : __layers[n];
             if (!L) throw new Error("No layer " + (typeof n === "number" ? n : "named \"" + n + "\""));
-            L.effect = function(name) { return __sourceEffect(L, name); };
+            L.effect = function(name) { return __sourceEffect(L, name, false); };
+            L.nativeEffect = function(name) { return __sourceEffect(L, name, true); };
             return L;
         };
         thisComp.layerById = function(id) {

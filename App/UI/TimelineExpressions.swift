@@ -39,6 +39,8 @@ extension ExpressionResolver {
             if !l.effects.isEmpty {
                 let controls = sourceProperties(l, time: time, layers: project.layers)
                 if !controls.isEmpty { entry["__controls"] = controls }
+                let native = nativeEffectProperties(l, time: time)
+                if !native.isEmpty { entry["__nativeControls"] = native }
             }
             entry["id"] = l.id.uuidString
             byID[l.id.uuidString.lowercased()] = i + 1

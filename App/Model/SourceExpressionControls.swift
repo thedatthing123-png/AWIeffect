@@ -78,4 +78,39 @@ extension ExpressionResolver {
         }
         return rows
     }
+
+    /// Native parameters use their actual stored units and zero-based choices.
+    /// Snapshot the underlying keyed value, just like the layer transform bridge.
+    static func nativeEffectProperties(_ layer: Layer, time: Double) -> [[String: Any]] {
+        layer.effects.enumerated().compactMap { index, effect in
+            guard effect.imported == nil else { return nil }
+            return nativeEffectRow(effect, index: index, time: time)
+        }
+    }
+
+    private static func nativeEffectRow(_ effect: EffectInstance, index: Int, time: Double) -> [String: Any]? {
+        guard let definition = EffectRegistry.definition(effect.typeID) else { return nil }
+        var fields: [String: Any] = [:]
+        for (index, parameter) in definition.params.enumerated() {
+            let value = effect.params[parameter.id] ?? parameter.defaultValue
+            let result: Any
+            switch value {
+            case .point:
+                let point = value.point(at: time)
+                result = [point.x, point.y]
+            case .color:
+                result = value.color(at: time).exprComponents
+            case .number, .toggle, .choice:
+                result = value.number(at: time)
+            }
+            fields["i:" + String(index + 1)] = result
+            fields["n:" + parameter.id] = result
+            let label = "n:" + parameter.name
+            if fields[label] == nil { fields[label] = result }
+        }
+        guard !fields.isEmpty else { return nil }
+        return ["index": index + 1, "name": definition.name, "id": effect.typeID,
+                "instance": effect.id.uuidString.lowercased(), "fields": fields]
+    }
+
 }
