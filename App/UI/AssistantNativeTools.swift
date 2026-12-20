@@ -169,7 +169,7 @@ enum AssistantNativeTools {
                 }
                 do {
                     while engine.isSelectingSubject {
-                        guard workspace.canvas?()?.engine === engine, AILink.shared.editor === editor else {
+                        guard workspace.canvas?().engine === engine, AILink.shared.editor === editor else {
                             throw AssistantFailure.message("The active Art Studio draft changed.")
                         }
                         try await Task.sleep(for: .milliseconds(50))
@@ -179,7 +179,7 @@ enum AssistantNativeTools {
                     if engine.isSelectingSubject { engine.cancelSubjectSelection() }
                     throw error
                 }
-                guard workspace.canvas?()?.engine === engine, AILink.shared.editor === editor,
+                guard workspace.canvas?().engine === engine, AILink.shared.editor === editor,
                       let part = engine.activeLayer, !existing.contains(part.id), engine.selectionMessage == nil else {
                     throw AssistantFailure.message(engine.selectionMessage ?? "No repair was added. Inspect the selection and surrounding paint.")
                 }
