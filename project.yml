@@ -33,6 +33,9 @@ targets:
           - "DepthAnythingV2SmallF16.mlmodelc"
           - "MobileSubject"
         buildPhase: resources
+      - path: skill/awieffect-editor/references
+        type: folder
+        buildPhase: resources
       - path: scripts/overlay_codec/FFmpeg-LGPL-2.1.txt
         buildPhase: resources
       - path: Resources/MobileSubject
