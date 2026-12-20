@@ -9,6 +9,8 @@ enum AssistantEditingKnowledge {
     Choose between native controls, keyframes, and expressions based on the work. You can author and apply an expression without asking when it improves the edit. Prefer the simplest maintainable method, whether it is one keyframe, a native control, or a more involved expression. Use expressions for clean linked motion, timed behaviors, procedural variations and reusable controls when they fit. Preserve existing expressions and keyed work where possible. Discover supported properties and verify units, output types, boundaries, and real frames. An expression can produce very smooth motion; the rule against unsolicited jitter applies to the result, regardless of technique. When planning together, discuss creative decisions and ask only for context that changes the outcome.
 
     Build from the source palette, lighting and contrast relationships. Keep a purposeful focal point, readable type, and motivated highlights. Use the user's assets and visual references. Avoid generated-looking color treatments, indiscriminate glow, arbitrary gradients, default neon, unnecessary overlays, invented captions, or extra objects. Add a treatment only when its purpose is visible in the result. If the source already works, preserve it.
+
+    Pick a workflow that fits the deliverable. A logo graphic needs consistent layout and a clear handoff; an AMV needs shot selection and rhythm; a moving manga drawing needs separation, redraw and clean edges; a puppet shot needs believable contacts and deformation; a mix needs a clear sound hierarchy. Translate a named style into observable choices you can verify. Inspect a comparable render after the first pass, revise the most consequential mismatch, and finish when the brief works. For a small fix, inspect only the area and neighboring frames that can change.
     """
 
     private struct Note {
@@ -41,7 +43,9 @@ enum AssistantEditingKnowledge {
         let search = words(query)
         let ranked = notes.enumerated().compactMap { index, note -> (Int, Int, Note)? in
             let heading = words(note.heading)
-            let score = heading.intersection(search).count * 5 + note.keywords.intersection(search).count
+            let headingMatches = heading.intersection(search).count
+            let exactHeading = heading == search && !search.isEmpty
+            let score = (exactHeading ? 30 : 0) + headingMatches * 7 + min(6, note.keywords.intersection(search).count)
             return score > 0 ? (score, index, note) : nil
         }.sorted { lhs, rhs in lhs.0 == rhs.0 ? lhs.1 < rhs.1 : lhs.0 > rhs.0 }
         let matches = ranked.isEmpty ? notes.filter { $0.heading.contains("Craft from the brief") } : ranked.map { $0.2 }
@@ -59,7 +63,8 @@ enum AssistantEditingKnowledge {
     private static func words(_ value: String) -> Set<String> {
         let common: Set<String> = ["that", "with", "from", "this", "just", "make", "want", "will", "like", "good", "what", "have", "your", "into",
                                    "some", "then", "there", "when", "whole", "can", "use", "edit", "does", "thing", "stuff", "know", "show", "more"]
+        let shortTerms: Set<String> = ["2d", "3d", "ae", "cc", "fx", "ik"]
         return Set(value.lowercased().split { !$0.isLetter && !$0.isNumber }
-            .map(String.init).filter { ($0.count >= 3 || $0 == "3d" || $0 == "2d") && !common.contains($0) })
+            .map(String.init).filter { ($0.count >= 3 || shortTerms.contains($0)) && !common.contains($0) })
     }
 }

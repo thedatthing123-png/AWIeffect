@@ -11,11 +11,40 @@ enum BeatDetector {
     struct Analysis { var times: [Double]; var bpm: Double? }
 
     static func analyze(samples: [Float], sampleRate: Double, sensitivity: Double = 0.5, bpm: Double? = nil) -> Analysis {
-        guard sampleRate.isFinite, sampleRate >= 1000, samples.allSatisfy(\.isFinite) else { return Analysis(times: [], bpm: nil) }
+        guard let signal = spectralFlux(samples: samples, sampleRate: sampleRate) else { return Analysis(times: [], bpm: nil) }
+        return track(flux: signal.values, hopSeconds: signal.hop, offset: signal.offset, sensitivity: sensitivity, bpm: bpm)
+    }
+
+    /// Unquantized acoustic attacks for SFX, cuts, and other non-periodic cues.
+    static func onsets(samples: [Float], sampleRate: Double) -> [Double] {
+        guard let signal = spectralFlux(samples: samples, sampleRate: sampleRate) else { return [] }
+        return transientTimes(flux: signal.values, hop: signal.hop, offset: signal.offset)
+    }
+
+    static func transientTimes(flux: [Double], hop: Double, offset: Double) -> [Double] {
+        guard flux.count >= 3, hop.isFinite, hop > 0, let maximum = flux.max(), maximum > 1e-8 else { return [] }
+        var peaks: [Int] = []
+        let minimumGap = 0.065
+        for i in 1..<(flux.count - 1) {
+            let peak = flux[i]
+            guard peak >= flux[i - 1], peak > flux[i + 1], peak >= maximum * 0.08 else { continue }
+            let lead = flux[max(0, i - 8)..<i]
+            guard peak >= lead.reduce(0, +) / Double(lead.count) * 1.8 else { continue }
+            if let last = peaks.last, Double(i - last) * hop < minimumGap {
+                if peak > flux[last] { peaks[peaks.count - 1] = i }
+            } else {
+                peaks.append(i)
+            }
+        }
+        return peaks.map { Double($0) * hop + offset }
+    }
+
+    private static func spectralFlux(samples: [Float], sampleRate: Double) -> (values: [Double], hop: Double, offset: Double)? {
+        guard sampleRate.isFinite, sampleRate >= 1000, samples.allSatisfy(\.isFinite) else { return nil }
         let n = 1024, hop = 512
-        guard samples.count > n * 2 else { return Analysis(times: [], bpm: nil) }
+        guard samples.count > n * 2 else { return nil }
         let log2n = vDSP_Length(log2(Double(n)))
-        guard let setup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) else { return Analysis(times: [], bpm: nil) }
+        guard let setup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) else { return nil }
         defer { vDSP_destroy_fftsetup(setup) }
         var window = [Float](repeating: 0, count: n)
         vDSP_hann_window(&window, vDSP_Length(n), Int32(vDSP_HANN_NORM))
@@ -26,7 +55,7 @@ enum BeatDetector {
         var mags = [Float](repeating: 0, count: n / 2)
         var i = 0
         while i + n <= samples.count {
-            if Task.isCancelled { return Analysis(times: [], bpm: nil) }
+            if Task.isCancelled { return nil }
             vDSP_vmul(Array(samples[i..<(i + n)]), 1, window, 1, &frame, 1, vDSP_Length(n))
             real.withUnsafeMutableBufferPointer { rp in
                 imag.withUnsafeMutableBufferPointer { ip in
@@ -49,9 +78,7 @@ enum BeatDetector {
             flux.append(f)
             i += hop
         }
-        let hopSec = Double(hop) / sampleRate
-        return track(flux: flux.map(Double.init), hopSeconds: hopSec, offset: Double(n) / 2 / sampleRate,
-                     sensitivity: sensitivity, bpm: bpm)
+        return (flux.map(Double.init), Double(hop) / sampleRate, Double(n) / 2 / sampleRate)
     }
 
     /// Independently implemented from the onset/tempo/sequence method described by Ellis (2007).

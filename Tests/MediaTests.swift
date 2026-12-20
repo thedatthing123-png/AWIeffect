@@ -61,6 +61,18 @@ final class MediaTests: XCTestCase {
         }
     }
 
+    func testAudioCueFinderKeepsIrregularAttacksWithoutDoubleCounting() {
+        var flux = [Double](repeating: 0, count: 80)
+        flux[8] = 0.6
+        flux[10] = 0.9
+        flux[27] = 0.7
+        flux[39] = 0.02
+        flux[61] = 0.8
+        let cues = BeatDetector.transientTimes(flux: flux, hop: 0.01, offset: 0.032)
+        XCTAssertEqual(cues.map { Int(($0 * 1_000).rounded()) }, [132, 302, 642])
+        XCTAssertTrue(BeatDetector.transientTimes(flux: Array(repeating: 0, count: 80), hop: 0.01, offset: 0).isEmpty)
+    }
+
     // MARK: Video decode through the renderer
 
     /// Writes a tiny 2-second video: red for 1s, then blue.

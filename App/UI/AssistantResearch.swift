@@ -74,7 +74,7 @@ enum AssistantResearch {
         let attachmentType = attachment.flatMap { UTType(filenameExtension: $0.ext) }
         let hasAudioAttachment = attachmentType.map { $0.conforms(to: .audio) || $0.conforms(to: .movie) } ?? false
         let source = args["source"] as? String ?? (hasAudioAttachment ? "attachment" : "project")
-        let limit = action == "waveform" ? 120.0 : 45.0
+        let limit = ["waveform", "audio_cues"].contains(action) ? 120.0 : 45.0
         let start = args["start"] as? Double ?? 0
         guard start.isFinite, start >= 0 else { throw AssistantFailure.message("Choose a valid audio start time.") }
         var temporary: [URL] = []
@@ -124,6 +124,18 @@ enum AssistantResearch {
         let samples = await withTaskCancellationHandler { await decode.value } onCancel: { decode.cancel() }
         try Task.checkCancellation()
         guard !samples.isEmpty else { throw AssistantFailure.message("No audio samples were available.") }
+        if action == "audio_cues" {
+            let analysis = Task.detached(priority: .userInitiated) {
+                BeatDetector.onsets(samples: samples, sampleRate: Double(rate))
+            }
+            let onsets = await withTaskCancellationHandler { await analysis.value } onCancel: { analysis.cancel() }
+            try Task.checkCancellation()
+            let peak = samples.reduce(Float(0)) { max($0, abs($1)) }
+            let level = 20 * log10(max(1e-6, Double(peak)))
+            let times = onsets.prefix(240).map { String(format: "%.3f", start + $0) }.joined(separator: ", ")
+            let overflow = onsets.count > 240 ? " Only the first 240 cues are shown. Use a narrower range for the rest." : ""
+            return "Measured candidate audio attacks in \(source) seconds from \(start) to \(end). These include non-musical sounds and do not establish tempo or lyrics. Mono sample peak \(String(format: "%.1f", level)) dBFS.\n\(times.isEmpty ? "No strong attacks detected." : times)\(overflow)"
+        }
         if action == "waveform" {
             let bucket = max(1, (samples.count + 239) / 240)
             let peaks = stride(from: 0, to: samples.count, by: bucket).map { i -> String in
