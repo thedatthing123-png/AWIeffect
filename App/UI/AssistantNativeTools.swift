@@ -1,5 +1,6 @@
 import Foundation
 import UniformTypeIdentifiers
+import UIKit
 
 @MainActor
 enum AssistantNativeTools {
@@ -53,17 +54,18 @@ enum AssistantNativeTools {
         if operation == "discover" {
             return ("""
             Art Studio uses the open draft. Choose one operation per call.
-            open {layer?}; inspect returns canvas size, active part, selection, controls and layers.
-            files; new {name?}; openFile {id}; save; send {output:flattened/parts/frames/selected,part?}; undo; redo.
+            open {layer?, sourceOnly?}. Pass an image/video layer and sourceOnly true to make an independent draft from the current rendered frame. inspect returns canvas size, active part, selection, controls and layers.
+            files; new {name?}; openFile {id}; save {name?}; send {output:flattened/parts/frames/selected,part?}; undo; redo.
             layers {layerOperation:list/add/select/duplicate/delete/up/down/set/mergeDown,part?,index?,name?,opacity?,blend?,visible?,clipping?,alphaLock?}.
             tool {tool?,brush?,size?,opacity?,hardness?,stabilizer?,color?,snap?,subtract?,selectionMode?,sampleSource?,fillTolerance?,gapClose?,fillExpand?,wandContiguous?}. Tools: \(DrawTool.allCases.map(\.rawValue).joined(separator: ", ")).
             draw {strokes:[{points:[[x,y,pressure?],...]}],brush?,size?,opacity?,color?,mode:paint/smudge/blur,erase?}. With no mode override, use the current painting tool.
             line {from:[x,y],to:[x,y],brush?,size?,color?}. For all coordinates, use drawing pixels from the upper-left.
             selection {operations:[{name,point?,tolerance?}]}. Names: fill, eraseFill, selectWand, selectOpaque, clearSelection, invertSelection, deleteSelection, deleteOutside, liftSelection, flipHorizontal, flipVertical.
             aiBrush {points:[[x,y],...],radius?,snap:subject/edges/none,subtract?,mode:preview/erase/keep}. Preview keeps the painted selection without erasing artwork.
-            refine {feather?,shift?,smooth?,output:selection/part/removeBackground/invert}. Uses the current selection.
+            refine {feather?,shift?,smooth?,output:selection/part/removeBackground/invert,name?}. Uses the current selection.
+            repair {mode:ink/edge/smooth/texture,name?}. Repairs a small selected gap on a separate editable layer using surrounding pixels.
             path {anchors:[{point:[x,y],handle:[dx,dy]?}],closed?,action:stroke/fill/select/draft,brush?,size?,color?,opacity?}. Bézier handles mirror around each anchor. Draft leaves anchors editable in the Pen tool.
-            transform {translate:[x,y]?,scale:[x,y]?,rotationDegrees?}; animation {enabled?,fps?,onionSkin?,addFrame?,copyCurrent?,step?}; preview.
+            transform {translate:[x,y]?,scale:[x,y]?,rotationDegrees?}; animation {enabled?,fps?,onionSkin?,addFrame?,copyCurrent?,step?}; preview {region:[u,v,width,height]?, part?, background:light/dark/both?}. Crop coordinates are normalized from the top left of the full draft.
             """, nil)
         }
         if operation == "open" {
@@ -87,6 +89,7 @@ enum AssistantNativeTools {
                   active.composition == editor.project.id else {
                 throw AssistantFailure.message("Open Art Studio before working on its draft.")
             }
+            if operation == "preview" { return try artworkPreview(active.engine, args: args) }
             let payload = try JSONSerialization.data(withJSONObject: body)
             let reply = AILink.shared.handleEditingRequest(.init(method: "POST", path: path, query: [:], headers: [:], body: payload))
             guard reply.status == 200 else { throw AssistantFailure.message(String(decoding: reply.body, as: UTF8.self)) }
@@ -150,7 +153,38 @@ enum AssistantNativeTools {
                 try configureDrawingTool(tools, args: args)
                 return try json(["tool": tools.tool.rawValue, "brush": tools.activeBrush.kind.rawValue, "size": tools.activeBrush.size])
             case "refine":
-                try refineDrawingSelection(engine, args: args)
+                return try refineDrawingSelection(engine, args: args)
+            case "repair":
+                guard engine.hasSelection, !engine.isFloating, !engine.isSelectingSubject, !engine.hasActiveStroke else {
+                    throw AssistantFailure.message("Finish the current action and select a small gap on the artwork layer.")
+                }
+                let name = try artworkName(args)
+                let existing = Set(engine.layers.map(\.id))
+                switch args["mode"] as? String ?? "ink" {
+                case "ink": engine.repairInkSelection()
+                case "edge": engine.repairEdgeSelection()
+                case "smooth": engine.repairSmoothSelection()
+                case "texture": engine.repairTextureSelection()
+                default: throw AssistantFailure.message("Use ink, edge, smooth or texture.")
+                }
+                do {
+                    while engine.isSelectingSubject {
+                        guard workspace.canvas?()?.engine === engine, AILink.shared.editor === editor else {
+                            throw AssistantFailure.message("The active Art Studio draft changed.")
+                        }
+                        try await Task.sleep(for: .milliseconds(50))
+                    }
+                    try Task.checkCancellation()
+                } catch {
+                    if engine.isSelectingSubject { engine.cancelSubjectSelection() }
+                    throw error
+                }
+                guard workspace.canvas?()?.engine === engine, AILink.shared.editor === editor,
+                      let part = engine.activeLayer, !existing.contains(part.id), engine.selectionMessage == nil else {
+                    throw AssistantFailure.message(engine.selectionMessage ?? "No repair was added. Inspect the selection and surrounding paint.")
+                }
+                if let name { engine.renameActive(name) }
+                return try json(["part": part.id.uuidString, "name": part.name])
             case "path":
                 guard let tools = workspace.tools else { throw AssistantFailure.message("The draft tools are still loading.") }
                 try setDrawingPath(engine, tools: tools, args: args)
@@ -166,9 +200,10 @@ enum AssistantNativeTools {
                 }
                 return try json(["animating": engine.animating, "fps": engine.fps, "frames": engine.frameLayers.count])
             case "save":
+                let name = try artworkName(args)
                 engine.commitFloating()
-                guard workspace.save?() == true else { throw AssistantFailure.message("The draft could not be saved.") }
-                return "Saved the active draft in Art Studio."
+                guard let saved = workspace.save?(name) else { throw AssistantFailure.message("The draft could not be saved.") }
+                return try json(["draft": saved.id.uuidString, "name": saved.name])
             case "undo": engine.undo()
             case "redo": engine.redo()
             case "send":
@@ -258,9 +293,10 @@ enum AssistantNativeTools {
             case "open_studio", "select_layer":
                 let target = (args["layer"] as? String).flatMap(UUID.init(uuidString:))
                 let name = args["studio"] as? String ?? ""
+                let sourceOnly = args["sourceOnly"] as? Bool == true
                 if action == "open_studio", name.caseInsensitiveCompare("artStudio") == .orderedSame,
                    let active = e.assistantArtWorkspace?.canvas?() {
-                    guard args["layer"] == nil || (target != nil && target == active.layer) else {
+                    guard !sourceOnly, args["layer"] == nil || (target != nil && target == active.layer) else {
                         throw AssistantFailure.message("Art Studio already has a different draft open. Save or Send it before opening another timeline drawing.")
                     }
                     return "Art Studio is open on its active draft."
@@ -273,13 +309,22 @@ enum AssistantNativeTools {
                 }
                 if action == "select_layer" { return try json(["selected": e.selectedLayerID?.uuidString ?? ""]) }
                 if name.caseInsensitiveCompare("artStudio") == .orderedSame {
-                    let id = e.selectedLayer?.drawingID != nil ? e.selectedLayerID : nil
-                    NotificationCenter.default.post(name: openArt, object: e, userInfo: id.map { ["layer": $0] })
+                    if sourceOnly {
+                        guard target != nil, e.selectedLayer?.mediaFile != nil else {
+                            throw AssistantFailure.message("Choose an existing image or video layer as the draft source.")
+                        }
+                    }
+                    let id = sourceOnly || e.selectedLayer?.drawingID != nil ? e.selectedLayerID : nil
+                    let userInfo: [AnyHashable: Any]? = id.map { ["layer": $0, "sourceOnly": sourceOnly] }
+                    NotificationCenter.default.post(name: openArt, object: e, userInfo: userInfo)
                     for _ in 0..<40 where e.assistantArtOpening && e.assistantArtWorkspace?.canvas?() == nil {
                         try await Task.sleep(for: .milliseconds(50))
                     }
                     guard e.assistantArtWorkspace?.canvas?() != nil else {
-                        throw AssistantFailure.message("Art Studio has not finished opening. Check studio_status before drawing.")
+                        let message = sourceOnly && !e.assistantArtOpening
+                            ? "Could not copy visible pixels. Check the layer, playhead and canvas size (up to 12 MP)."
+                            : "Art Studio has not finished opening. Check studio_status before drawing."
+                        throw AssistantFailure.message(message)
                     }
                     return "Opened Art Studio. Drawing tools now target its active draft."
                 }
@@ -473,22 +518,94 @@ enum AssistantNativeTools {
         tools.engine.touch()
     }
 
-    private static func refineDrawingSelection(_ engine: DrawEngine, args: [String: Any]) throws {
+    private static func artworkName(_ args: [String: Any]) throws -> String? {
+        guard let raw = args["name"] else { return nil }
+        guard let name = raw as? String, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw AssistantFailure.message("Use a nonempty artwork name.")
+        }
+        return String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+    }
+
+    private static func artworkPreview(_ engine: DrawEngine, args: [String: Any]) throws -> (text: String, image: Data?) {
+        let width = CGFloat(engine.width), height = CGFloat(engine.height)
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        var crop = bounds
+        if let raw = args["region"] {
+            guard let uv = raw as? [Double], uv.count == 4,
+                  uv.allSatisfy({ (0...1).contains($0) }),
+                  uv[2] > 0, uv[3] > 0, uv[0] < 1, uv[1] < 1,
+                  uv[0] + uv[2] <= 1.000001, uv[1] + uv[3] <= 1.000001 else {
+                throw AssistantFailure.message("Use a normalized crop [x,y,width,height] inside the Art Studio canvas.")
+            }
+            crop = CGRect(x: uv[0] * width, y: uv[1] * height, width: uv[2] * width, height: uv[3] * height)
+                .integral.intersection(bounds)
+        }
+
+        let background = args["background"] as? String ?? "transparent"
+        guard ["transparent", "light", "dark", "both"].contains(background) else {
+            throw AssistantFailure.message("Use light, dark, both, or transparent for the preview background.")
+        }
+        let image: CGImage?
+        if let raw = args["part"] {
+            guard let text = raw as? String, let part = UUID(uuidString: text),
+                  engine.layers.contains(where: { $0.id == part }) else {
+                throw AssistantFailure.message("Choose a part ID from Art Studio inspect.")
+            }
+            image = engine.partImage(for: part, region: crop)
+        } else {
+            image = engine.flattenedImage(includeReference: background == "transparent", region: crop)
+        }
+        guard let image else { throw AssistantFailure.message("Could not render the Art Studio preview.") }
+
+        let source = UIImage(cgImage: image)
+        let description = "Art Studio crop x=\(Int(crop.minX)), y=\(Int(crop.minY)), \(image.width) × \(image.height) canvas pixels."
+        if args["region"] == nil && args["part"] == nil && background == "transparent" {
+            guard let png = source.pngData() else { throw AssistantFailure.message("Could not encode the Art Studio preview.") }
+            return (description, png)
+        }
+        let count = background == "both" ? 2 : 1
+        let scale = min(1, 1024 / max(CGFloat(count) * crop.width, crop.height))
+        let panel = CGSize(width: max(1, floor(crop.width * scale)), height: max(1, floor(crop.height * scale)))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = background != "transparent"
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: panel.width * CGFloat(count), height: panel.height), format: format)
+        let png = renderer.pngData { context in
+            for index in 0..<count {
+                let rect = CGRect(origin: CGPoint(x: CGFloat(index) * panel.width, y: 0), size: panel)
+                if background != "transparent" {
+                    let white: CGFloat = (background == "light" || (background == "both" && index == 0)) ? 0.94 : 0.13
+                    context.cgContext.setFillColor(UIColor(white: white, alpha: 1).cgColor)
+                    context.cgContext.fill(rect)
+                }
+                source.draw(in: rect)
+            }
+        }
+        return (description + (count == 2 ? " Light on the left, dark on the right." : ""), png)
+    }
+
+    private static func refineDrawingSelection(_ engine: DrawEngine, args: [String: Any]) throws -> String {
         let output = args["output"] as? String ?? "selection"
         guard engine.hasSelection, !engine.isFloating,
               ["selection", "part", "removeBackground", "invert"].contains(output) else {
             throw AssistantFailure.message("Make an active selection and choose a Refine Edge output.")
         }
+        let name = try artworkName(args)
         let feather = min(12, max(0, args["feather"] as? Int ?? 0))
         let smooth = min(6, max(0, args["smooth"] as? Int ?? 0))
         let shift = min(12, max(-12, args["shift"] as? Int ?? 0))
         if feather != 0 || shift != 0 || smooth != 0 { engine.refineSelection(feather: feather, shift: shift, smooth: smooth) }
         switch output {
-        case "part": engine.liftSelectionToLayer()
+        case "part":
+            guard let part = engine.liftSelectionToLayer(name: name) else {
+                throw AssistantFailure.message(engine.selectionMessage ?? "Could not copy the selection into a part.")
+            }
+            return try json(["part": part.id.uuidString, "name": part.name])
         case "removeBackground": engine.deleteOutsideSelection()
         case "invert": engine.invertSelection()
         default: break
         }
+        return try json(["output": output, "hasSelection": engine.hasSelection])
     }
 
     private static func setDrawingPath(_ engine: DrawEngine, tools: DrawSession, args: [String: Any]) throws {

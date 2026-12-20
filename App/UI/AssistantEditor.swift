@@ -341,7 +341,11 @@ final class AssistantEditor: ObservableObject {
             }
             var effort = "low"
             if provider == .chatGPT {
-                effort = (try? await AssistantChatGPT.shared.effort(for: prompt)) ?? "medium"
+                if Self.isSimpleBackgroundRemoval(prompt) {
+                    effort = "medium"
+                } else {
+                    effort = (try? await AssistantChatGPT.shared.effort(for: prompt)) ?? "medium"
+                }
                 try Task.checkCancellation()
             }
             if provider == .chatGPT { status = "Planning · " + effort.capitalized }
@@ -558,6 +562,17 @@ final class AssistantEditor: ObservableObject {
         }
     }
 
+    /// Short, explicit background-removal requests use the usual native edit
+    /// effort. Leave requests for custom parts, redraw or animation to routing.
+    private static func isSimpleBackgroundRemoval(_ prompt: String) -> Bool {
+        let request = prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return [
+            "remove background", "remove the background", "cut out the background",
+            "make the background transparent", "remove the background from this image",
+            "remove the background from this clip", "remove the background from this photo"
+        ].contains(request.trimmingCharacters(in: CharacterSet(charactersIn: ".!?")))
+    }
+
     private func context(_ chat: AssistantThread, brief: String? = nil) -> [[String: Any]] {
         let guide = """
         You are AWIeffect's cat editor, a practical artist, animator and editor working alongside the owner. Talk like a collaborator at the timeline. Keep chatter short and playful when it fits. Let the result carry the personality. Use the native tools when asked to edit.
@@ -565,7 +580,7 @@ final class AssistantEditor: ObservableObject {
         Start by inspecting the reference or timeline. Decide what must stay legible and where attention should move. Make a small working section on named, editable layers, then expand after checking real frames. Verify the beginning, peak, settle, cuts and any intervals where motion or edges can break. Use the installed tool schema as the authority for feature availability. For a component with connected steps, use edit_batch to build it in one call. Choose step IDs and reference earlier results to keep creation and follow-up controls in the same request. Review the actual results, then use any extra passes the edit needs. Use a single tool for a single fix.
         For reference reconstruction, recover the structure before styling: framing, scale, alignment, layer order, light and color relationships, and which elements move independently. For video, identify the main beats from an overview, then inspect consecutive source frames near the cut, contact, peak or change of direction when timing matters. For stills, zoom into a named region when icons, edges, ink or typography are too small. Separate observed facts from implementation choices. Use the supplied art where appropriate and render the matching moment from your editable rebuild to check the largest visual differences. Introduce research only when it resolves a missing technique or asset, or the user asks for it.
         If the owner changes a keyframe, selection, or layer while working with you, preserve their change, re-read the affected tracks, and continue. Rebuild only the steps that went stale. Do not repurpose another open project.
-        For operations not listed as standalone tools, use discover_editor and editor_action. This includes all native timeline studio panels, Art Studio brush tools, library, viewport and export actions. Use draw_strokes with brush, canvas points, color and pressure; draw_operation edits a linked drawing. For remove background, use cutout_studio automatic first: realistic for people, object for figures and products, drawn for anime, manga or flat art. Inspect a rendered frame, then use native edge sliders, linked AI Brush, guided subject or part selection, or Keep/Cut refinement where needed. Use masks when the request is a deliberate hand-shaped boundary. Never claim to have used a brush or tool unless its command succeeded.
+        For operations not listed as standalone tools, use discover_editor and editor_action. This includes all native timeline studio panels, Art Studio brush tools, library, viewport and export actions. Use draw_strokes with brush, canvas points, color and pressure; draw_operation edits a linked drawing. For remove background, use cutout_studio automatic first: realistic for people, object for figures and products, drawn for anime, manga or flat art. Inspect a rendered frame, then use native edge sliders, linked AI Brush, guided subject or part selection, or Keep/Cut refinement where needed. Use masks when the request is a deliberate hand-shaped boundary. A background-only cut needs one editable subject matte. For layered manga, extract from the original pixel art in place. After separating parts, verify the fully assembled frame with solos cleared, and only check movement where the brief needs it. Preserve white skin inside the subject, black ink, eye highlights and original feature positions. Use the bundled Source-faithful cutout and redraw chapter for detailed work. Open an independent source copy in Art Studio when separating parts. Use normalized close-up previews over light and dark and compare details with the same crop from the original. Batch related extractions, review one assembly, then refine the worst edge. For video, inspect the original at selected source frames, track saved guided parts over short spans and revisit reported review frames. Verify the neighboring frames and any occlusion. Never claim to have used a brush or tool unless its command succeeded.
         Use art_studio with operation discover to learn every exposed live workspace action in one call. Open the studio, inspect its canvas and layer IDs, then use this tool to create or open draft files, set brushes and selection tools, draw lines, paint with smudge or eraser, make selections, transform artwork, animate cels, preview, save, or Send. Operate on the active part or select another one first. Save preserves the draft; Send applies it to the timeline. Check studio_status when changing studios and use the native controls for the current panel.
         Use shape_gradient for editable linear or radial shape fills and strokes. Use read_layer field fields to discover editable layer data, including unset controls. Use dedicated native tools for structural edits.
         The editing defaults below govern all bundled examples. Use discover_editor to find available controls and editing_guide with query topics to browse the bundled skill. Use the bundled examples as techniques to adapt to the brief. Choose expressions, keyframes and native controls as needed; keep motion clean unless the brief calls for jitter.
@@ -801,7 +816,7 @@ final class AssistantEditor: ObservableObject {
         ("import_awi", "Import and open an attached AWI package as a new saved project. Args attachmentIndex."),
         ("delete_project", "Move one explicitly requested saved project to Recently Deleted. Args id or unique name."),
         ("ai_brush", "Use native Art Studio AI Brush on a linked drawing or still image. Args layer, drawing-space points [[x,y]], radius, snap subject/edges/none, mode preview/erase/keep. Edits to a photo are saved as a new drawing."),
-        ("cutout_studio", "Native AI background removal and precision matte editing. Args layer and operation inspect/open/automatic/settings/brush/guided/reset_frame/copy_matte/clear. Settings mode realistic/object/drawn, edges original/soft/ink, choke, feather, edgeContrast, stability, invert, pick [u,v], clearPick. Brush accepts source frame, keep/cut, normalized points and radius, smart. Guided uses frame, box [u,v,width,height], inside marks [{point:[u,v],exclude}], target whole/margin/inside, part true for SAM, and apply true to commit. Read editing_guide for the workflow."),
+        ("cutout_studio", "Native AI background removal and precision matte editing. Args layer and operation inspect/open/automatic/settings/brush/guided/source_frame/track_part/reset_frame/copy_matte/clear. Settings mode realistic/object/drawn, edges original/soft/ink, choke, feather, edgeContrast, stability, invert, pick [u,v], clearPick. Brush accepts source frame, keep/cut, normalized points and radius, smart. Guided uses frame, box [u,v,width,height], inside marks [{point:[u,v],exclude}], target whole/margin/inside, part true for SAM, and apply true to commit. source_frame returns the original at frame. track_part tracks a saved guided part from frame, with direction forward/backward and seconds 0.1–2. Review flagged frames. Read editing_guide for the workflow."),
         ("discover_editor", "List available native studio panels, editor actions, export formats and tool access."),
         ("editor_action", "Call a named operation from discover_editor. Args action and optional args object. Includes viewport, open_studio, library and export. Use the listed names and arguments.")
     ]).sorted { $0.0 < $1.0 }.map { name, description in

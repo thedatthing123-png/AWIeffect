@@ -23,7 +23,8 @@ TEXT = {'TextPremadeTests', 'CraftPresets33Tests', 'TextPresetLibraryTests', 'Te
         'TextStudioEngineTests', 'Text3DTests', 'TextTests'}
 SCOPES = {
     'cat-editor': ['AssistantNativeControlsTests', 'AssistantMessageUndoTests', 'ExpressionTests',
-                   'ArtStudioRenewTests', 'OverlayLibraryTests', 'AuditRenderRegressionTests'],
+                   'ArtStudioRenewTests', 'OverlayLibraryTests', 'AuditRenderRegressionTests',
+                   'CutoutArtHandoffTests', 'PartTrackerTests', 'DrawnInkRepairTests'],
     'orbit-film': ['OrbitFilmTests'],
     'preview-repairs': ['VideoEnhanceRetimingTests', 'EditorPolishUITests'],
     'native-review': ['LandmarkMorphTests', 'NestedAudioTests', 'VideoEnhanceRetimingTests',

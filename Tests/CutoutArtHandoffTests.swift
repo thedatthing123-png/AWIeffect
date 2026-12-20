@@ -42,6 +42,54 @@ import UIKit
         XCTAssertFalse(e.hasSelection)
     }
 
+    func testSourceFrameDraftAndNamedPartPreserveEyeInkAndHighlight() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProjectStore(root: root)
+        var project = Project.new(name: "Portrait prep", width: 64, height: 64, fps: 30, duration: 1)
+        let original = try engine()
+        var pixels = [UInt8](repeating: 255, count: 64 * 64 * 4)
+        for y in 12..<16 {
+            for x in 40..<49 where x != 43 || y != 13 {
+                let start = (y * 64 + x) * 4
+                pixels.replaceSubrange(start..<start + 4, with: [0, 0, 0, 255])
+            }
+        }
+        let image = try XCTUnwrap(original.cgImage(pixels))
+        let file = try store.importMedia(data: XCTUnwrap(UIImage(cgImage: image).pngData()), ext: "png", into: project.id)
+        let source = project.makeLayer(name: "Portrait", content: .image(fileName: file, pixelWidth: 64, pixelHeight: 64),
+                                       size: Vec2(64, 64))
+        project.layers = [source]
+        let editor = EditorState(project: project, store: store)
+        let draft = try XCTUnwrap(editor.makeDrawEngine(editing: source, independentSource: true))
+        let sourceCopy = try XCTUnwrap(draft.activeLayer)
+        XCTAssertEqual(sourceCopy.name, "Portrait · Source copy")
+
+        let crop = CGRect(x: 40, y: 12, width: 9, height: 4)
+        let sourceImage = try XCTUnwrap(draft.partImage(for: sourceCopy.id, region: crop))
+        XCTAssertEqual(sourceImage.width, 9)
+        XCTAssertEqual(sourceImage.height, 4)
+        let sourceBytes = try XCTUnwrap(sourceImage.dataProvider?.data) as Data
+        let highlights = sourceBytes.enumerated().filter { $0.offset % 4 == 0 && $0.element > 240 }
+        XCTAssertEqual(highlights.count, 1, "The white highlight must survive the source handoff.")
+        XCTAssertEqual(highlights.first?.offset, (1 * 9 + 3) * 4)
+
+        var mask = [UInt8](repeating: 0, count: 64 * 64)
+        for y in 12..<16 {
+            for x in 40..<49 { mask[y * 64 + x] = 255 }
+        }
+        draft.restoreSelection(mask)
+        let part = try XCTUnwrap(draft.liftSelectionToLayer(name: "Eye · viewer right"))
+        XCTAssertEqual(part.name, "Eye · viewer right")
+        sourceCopy.visible = false
+        let preview = try XCTUnwrap(draft.flattenedImage(region: crop))
+        let partBytes = try XCTUnwrap(preview.dataProvider?.data) as Data
+        XCTAssertEqual(partBytes, sourceBytes, "Every eye pixel should match in the assembled preview.")
+        XCTAssertFalse(sourceCopy.visible)
+        XCTAssertEqual(editor.project.layers, [source])
+        XCTAssertEqual(draft.partPNG(for: part.id)?.rect, crop)
+    }
+
     func testEmptySelectionCannotEraseLayerOrCreatePhantomPart() throws {
         let e = try engine()
         let layer = try XCTUnwrap(e.activeLayer)

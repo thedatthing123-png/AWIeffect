@@ -32,10 +32,10 @@ enum AssistantCutoutControls {
             return (try summary(settings, layer: id), nil)
         }
 
-        guard ["brush", "guided", "reset_frame", "copy_matte"].contains(op) else {
-            throw AssistantFailure.message("Use inspect, open, automatic, settings, brush, guided, reset_frame, copy_matte or clear.")
+        guard ["brush", "guided", "reset_frame", "copy_matte", "track_part", "source_frame"].contains(op) else {
+            throw AssistantFailure.message("Use inspect, open, automatic, settings, brush, guided, track_part, source_frame, reset_frame, copy_matte or clear.")
         }
-        guard layer.cutout != nil || op == "guided" else {
+        guard layer.cutout != nil || ["guided", "source_frame"].contains(op) else {
             throw AssistantFailure.message("Apply Automatic Background Removal first, then refine its matte.")
         }
         editor.select(id); editor.pause()
@@ -63,6 +63,39 @@ enum AssistantCutoutControls {
         let frame = model.frame
 
         switch op {
+        case "source_frame":
+            guard let png = model.picture?.pngData() else { throw AssistantFailure.message("Could not encode the source frame.") }
+            return ("Original source frame \(frame) at \(Double(frame) / model.rate) seconds. Use this image for source-normalized Cutout Studio coordinates.", png)
+        case "track_part":
+            let direction = args["direction"] as? String ?? "forward"
+            let seconds = args["seconds"] as? Double ?? 0.5
+            guard ["forward", "backward"].contains(direction), (0.1...2).contains(seconds) else {
+                throw AssistantFailure.message("Use forward or backward and 0.1–2 source seconds.")
+            }
+            model.tool = .guide
+            guard model.canTrackSavedPart else {
+                throw AssistantFailure.message("Apply a guided video part matte at this source frame before tracking.")
+            }
+            model.trackSeconds = seconds
+            model.trackPart(forward: direction == "forward") {
+                (try? requireCurrent(editor, original, layer: id)) != nil
+            }
+            while model.autoProgress != nil {
+                try requireCurrent(editor, original, layer: id)
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            try Task.checkCancellation()
+            guard AILink.shared.editor === editor, editor.project.id == original.id,
+                  let after = editor.project.layers.first(where: { $0.id == id })?.cutout,
+                  (after.bakeRevision ?? 0) > (layer.cutout?.bakeRevision ?? 0) else {
+                throw AssistantFailure.message("No tracked change was saved. Check the seed, playback range, and any nearby hand-edited frames.")
+            }
+            let written = (after.bakeOverrides ?? [:]).compactMap { key, value in
+                layer.cutout?.bakeOverrides?[key] == value ? nil : Int(key)
+            }.sorted()
+            let review = after.review?.frames.keys.sorted() ?? []
+            let result: [String: Any] = ["seedFrame": frame, "trackedFrames": written, "reviewFrames": review]
+            return (String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self), nil)
         case "reset_frame": model.resetFrame()
         case "copy_matte":
             guard let offset = args["offset"] as? Int, [-1, 1].contains(offset) else {

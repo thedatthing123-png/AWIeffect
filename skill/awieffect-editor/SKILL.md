@@ -186,3 +186,5 @@ editor and respect the owner's changes and creative direction.
 - `references/design-editorial-mastery.md` covers graphic design, motion graphics, editorial pacing, compositing, grade and sound.
 - `references/art-animation-mastery.md` covers redraw, painting, manga, cels, rigs, group/precomp decisions and lighting.
 - `references/expression-studio-craft.md` covers native expressions for layout, controls, color, timing and movement.
+
+- `references/source-faithful-art-prep.md` maps source-matched cutouts, close-up edge checks, named movable parts, small local repairs and multi-frame rotoscope review.

@@ -1438,7 +1438,24 @@ extension EditorState {
 
 extension EditorState {
     /// Engine for a new drawing (canvas = composition size) or the selected drawing layer.
-    func makeDrawEngine(editing layer: Layer?) -> DrawEngine? {
+    func makeDrawEngine(editing layer: Layer?, independentSource: Bool = false) -> DrawEngine? {
+        if independentSource {
+            guard let layer, layer.mediaFile != nil, let renderer = Renderer.shared,
+                  layer.isActive(at: currentTime),
+                  project.width > 0, project.height > 0, max(project.width, project.height) <= 8192,
+                  project.width * project.height <= 12_000_000 else { return nil }
+            let source = Self.artworkSourceProject(project, layer: layer)
+            let folder = store.mediaFolder(for: rootProject.id)
+            guard let image = renderer.renderInspectorImage(project: source, time: currentTime, renderScale: 1,
+                mediaURL: { folder.appendingPathComponent($0) })?.cgImage else { return nil }
+            let pixels = CutoutBake.pixels(of: image, width: project.width, height: project.height)
+            guard stride(from: 3, to: pixels.count, by: 4).contains(where: { pixels[$0] > 0 }),
+                  let engine = DrawEngine(width: project.width, height: project.height),
+                  let art = engine.activeLayer else { return nil }
+            art.name = layer.name + " · Source copy"
+            engine.setBytes(pixels, of: art)
+            return engine
+        }
         if let id = layer?.drawingID, let e = DrawEngine.load(doc: id, folder: store.mediaFolder(for: rootProject.id)) { return e }
         guard let e = DrawEngine(width: project.width, height: project.height) else { return nil }
         // Redraw on a photo / video frame: bring the layer in exactly where it sits in the scene.
@@ -1458,6 +1475,22 @@ extension EditorState {
             }
         }
         return e
+    }
+
+    nonisolated static func artworkSourceProject(_ project: Project, layer: Layer) -> Project {
+        var solo = project
+        solo.background = RGBA(0, 0, 0, 0)
+        // Keep the original hierarchy and other inputs needed for masks and placement.
+        var path = Set([layer.id])
+        var group = layer.groupID
+        while let id = group, path.insert(id).inserted {
+            group = project.layers.first(where: { $0.id == id })?.groupID
+        }
+        for i in solo.layers.indices {
+            solo.layers[i].isSolo = path.contains(project.layers[i].id)
+            if project.layers[i].camera?.affects2D == true { solo.layers[i].isVisible = false }
+        }
+        return solo
     }
 
     /// Every Art Studio layer becomes its own image layer, cropped tight and placed exactly where it was drawn

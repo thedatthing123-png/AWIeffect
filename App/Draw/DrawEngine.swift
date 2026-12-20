@@ -1993,9 +1993,10 @@ final class DrawEngine: ObservableObject {
 
     /// Copy a selected part in place. Leave both the source and clipboard alone,
     /// and record the stack and mask together only after allocation succeeds.
-    func liftSelectionToLayer() {
+    @discardableResult
+    func liftSelectionToLayer(name: String? = nil) -> DrawLayer? {
         guard hasSelection, !isSelectingSubject, !isFloating, let layer = activeLayer,
-              layer.visible, layer.opacity.isFinite, layer.opacity > 0 else { return }
+              layer.visible, layer.opacity.isFinite, layer.opacity > 0 else { return nil }
         let mask = selectionBytes()
         var pixels = bytes(of: layer)
         var visible = false
@@ -2009,23 +2010,28 @@ final class DrawEngine: ObservableObject {
         }
         guard visible else {
             selectionMessage = "Select painted pixels on the active layer."
-            return
+            return nil
         }
         guard let texture = Self.makeTexture(device, width, height, .rgba8Unorm) else {
             selectionMessage = "Couldn’t create a part layer. Selection unchanged."
-            return
+            return nil
         }
         texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
                         withBytes: pixels, bytesPerRow: width * 4)
         record(UndoState(layer: nil, selection: mask, structure: layers, activeIndex: activeIndex))
-        let part = insertLayer(texture, name: layer.name + " · Part", at: nil)
+        let part = insertLayer(texture, name: name ?? layer.name + " · Part", at: nil)
         part.opacity = layer.opacity
         selectionMessage = nil
         clearSelection()
+        return part
     }
 
     /// Flattened drawing as PNG (transparent background).
     func flattenedPNG(includeReference: Bool = false) -> Data? {
+        flattenedImage(includeReference: includeReference).flatMap { UIImage(cgImage: $0).pngData() }
+    }
+
+    func flattenedImage(includeReference: Bool = false, region: CGRect? = nil) -> CGImage? {
         let ref = layers.first { $0.id == referenceLayerID }
         let wasVisible = ref?.visible ?? false
         if !includeReference { ref?.visible = false }
@@ -2033,10 +2039,24 @@ final class DrawEngine: ObservableObject {
         guard let cb = queue.makeCommandBuffer() else { return nil }
         encodeComposite(cb)
         cb.commit(); cb.waitUntilCompleted()
-        var b = [UInt8](repeating: 0, count: width * height * 4)
-        canvas.getBytes(&b, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
-        guard let img = cgImage(b) else { return nil }
-        return UIImage(cgImage: img).pngData()
+        guard cb.status == .completed else { return nil }
+        return previewImage(from: canvas, region: region)
+    }
+
+    func partImage(for id: UUID, region: CGRect? = nil) -> CGImage? {
+        guard let layer = layers.first(where: { $0.id == id }) else { return nil }
+        return previewImage(from: layer.texture, region: region)
+    }
+
+    private func previewImage(from texture: MTLTexture, region: CGRect?) -> CGImage? {
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        let crop = (region ?? bounds).integral.intersection(bounds)
+        guard !crop.isEmpty else { return nil }
+        let w = Int(crop.width), h = Int(crop.height)
+        let pixels = MTLRegionMake2D(Int(crop.minX), Int(crop.minY), w, h)
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        texture.getBytes(&bytes, bytesPerRow: w * 4, from: pixels, mipmapLevel: 0)
+        return cgImage(bytes, width: w, height: h)
     }
 
     /// Imports an image as a new layer, fitted to the canvas.

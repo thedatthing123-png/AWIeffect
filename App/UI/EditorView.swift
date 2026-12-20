@@ -343,14 +343,15 @@ struct EditorView: View {
         .onReceive(NotificationCenter.default.publisher(for: AssistantNativeTools.openArt, object: state)) { note in
             guard drawLauncher.session == nil else { return }
             state.assistantArtOpening = true
-            drawLauncher.open(note.userInfo?["layer"] as? UUID)
+            drawLauncher.open(note.userInfo?["layer"] as? UUID, sourceOnly: note.userInfo?["sourceOnly"] as? Bool == true)
         }
         .onChange(of: drawLauncher.request) { _, req in
             guard let req else { return }
             state.pause()
             let layer = req.layerID.flatMap { id in state.project.layers.first { $0.id == id } }
-            if let e = state.makeDrawEngine(editing: layer) {
-                drawLauncher.session = DrawLauncher.Session(engine: e, layerID: req.layerID)
+            if let e = state.makeDrawEngine(editing: layer, independentSource: req.sourceOnly) {
+                drawLauncher.session = DrawLauncher.Session(engine: e, layerID: req.sourceOnly ? nil : req.layerID,
+                                                            sourceName: req.sourceOnly ? layer.map { $0.name + " · Parts" } : nil)
             } else {
                 state.assistantArtOpening = false
             }

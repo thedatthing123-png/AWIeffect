@@ -472,7 +472,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
 
     /// The range is in source seconds, just like the frame strip. No partial
     /// result becomes visible while the model is running.
-    func trackPart(forward: Bool) {
+    func trackPart(forward: Bool, canCommit: (@MainActor @Sendable () -> Bool)? = nil) {
         guard active, canTrackSavedPart, let guide, let matte, loadedFrame == frame,
               !frameLoading, !state.isPlaying, autoTask == nil, rate > 0, rate <= 60 else { return }
         let count = max(1, Int((rate * min(2, max(0.1, trackSeconds))).rounded()))
@@ -499,6 +499,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
                 self.autoTask = nil
                 self.trackingPart = false
                 self.autoProgress = nil
+                guard canCommit?() != false else { return }
                 guard let result, !result.storageFailed else {
                     self.state.recoveryNotice = result?.storageFailed == true
                         ? "Couldn’t save tracking. Check free space. No frames changed."
@@ -626,23 +627,9 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         }
         let pixels = await Task.detached(priority: .userInitiated) { () -> [UInt8]? in
             guard let mask = preview ?? CutoutBake.load(saved) else { return nil }
-            var solo = project, cutout = config
+            var solo = EditorState.artworkSourceProject(project, layer: source), cutout = config
             cutout.draft = CutoutDraft(frame: f, matte: mask)
             solo.layers[index].cutout = cutout
-            solo.background = RGBA(0, 0, 0, 0)
-            // Solo the whole path through nested groups. The renderer still needs
-            // the original hierarchy, masks and other layer inputs for placement.
-            var path = Set([source.id])
-            var group = source.groupID
-            while let id = group, path.insert(id).inserted {
-                group = solo.layers.first(where: { $0.id == id })?.groupID
-            }
-            for i in solo.layers.indices {
-                let layer = solo.layers[i]
-                solo.layers[i].isSolo = path.contains(layer.id)
-                // The new 2D artwork will pass through this camera on the timeline.
-                if layer.camera?.affects2D == true { solo.layers[i].isVisible = false }
-            }
             guard let image = renderer.renderInspectorImage(project: solo, time: time, renderScale: 1,
                          mediaURL: { folder.appendingPathComponent($0) })?.cgImage else { return nil }
             let bytes = CutoutBake.pixels(of: image, width: w, height: h)

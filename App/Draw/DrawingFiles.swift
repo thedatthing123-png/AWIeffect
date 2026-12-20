@@ -14,7 +14,7 @@ enum DrawingOutputError: LocalizedError {
 final class AssistantArtWorkspace {
     var canvas: (() -> (engine: DrawEngine, layer: UUID?, composition: UUID))?
     weak var tools: DrawSession?
-    var save: (() -> Bool)?
+    var save: ((String?) -> DrawingFiles.Draft?)?
     var send: ((DrawingOutput) -> Bool)?
     var newDraft: ((String?) -> Bool)?
     var drafts: (() -> [DrawingFiles.Draft])?
@@ -253,7 +253,7 @@ struct ArtStudioWorkspace: View {
         let folder = editor.store.folder(for: editor.rootProject.id).appendingPathComponent("Drawings", isDirectory: true)
         let files = DrawingFiles(folder: folder)
         self.files = files
-        let name = editor.project.layers.first { $0.id == initial.layerID }?.name ?? "Drawing"
+        let name = editor.project.layers.first { $0.id == initial.layerID }?.name ?? initial.sourceName ?? "Drawing"
         // A draft linked to an existing source resumes independently from the timeline version.
         let previous = initial.layerID.flatMap { layer in files.list(in: editor.project.id).first { $0.layer == layer } }
         if let previous, let reopened = files.open(previous) {
@@ -285,7 +285,14 @@ struct ArtStudioWorkspace: View {
         } message: { Text(error ?? "") }
         .onAppear {
             assistantWorkspace.canvas = { (engine, draft.layer, draft.composition) }
-            assistantWorkspace.save = { save(force: true) }
+            assistantWorkspace.save = { name in
+                guard save(force: true) else { return nil }
+                if let name, name != draft.name {
+                    do { draft = try files.rename(draft, to: name) }
+                    catch { self.error = error.localizedDescription; return nil }
+                }
+                return draft
+            }
             assistantWorkspace.send = { send($0) }
             assistantWorkspace.newDraft = { title in
                 engine.commitFloating()
