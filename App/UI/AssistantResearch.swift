@@ -4,26 +4,34 @@ import UniformTypeIdentifiers
 
 @MainActor
 enum AssistantResearch {
-    static func search(_ phrase: String, limit: Int = 6) async throws -> String {
+    static func publicQuery(_ phrase: String) throws -> String {
         let query = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty, query.count <= 400 else { throw AssistantFailure.message("Use a short public search query.") }
-        let references = editingReferences(for: query)
-        do {
-            let results = try await searchSnippets(query, limit: min(20, max(1, limit)))
-            let sections = [references, results.isEmpty ? "" : "Public search snippets (source pages have not been opened):\n" + results]
-            let combined = sections.filter { !$0.isEmpty }.joined(separator: "\n\n")
-            guard !combined.isEmpty else {
-                throw AssistantFailure.message("No relevant public results. Try a more specific technique or source name.")
-            }
-            return combined
-        } catch {
-            try Task.checkCancellation()
-            guard !references.isEmpty else { throw error }
-            return references + "\nLive search did not return usable results."
-        }
+        return query
     }
 
-    private static func searchSnippets(_ query: String, limit: Int) async throws -> String {
+    static func search(_ query: String, limit: Int) async throws -> String {
+        let references = editingReferences(for: query)
+        async let web = try? searchSnippets(query, limit: limit)
+        async let encyclopedia = try? AssistantWebResearch.encyclopedia(query, limit: min(4, limit))
+        let (webRows, encyclopediaRows) = await (web, encyclopedia)
+        try Task.checkCancellation()
+        var rows = webRows ?? []
+        let topicRows = encyclopediaRows ?? []
+        if let first = topicRows.first, !rows.contains(first) {
+            rows.insert(first, at: 0)
+        }
+        rows.append(contentsOf: topicRows.dropFirst().filter { !rows.contains($0) })
+        let snippets = rows.prefix(limit).joined(separator: "\n\n")
+        guard !snippets.isEmpty else {
+            if !references.isEmpty { return references + "\nLive search did not return usable results." }
+            throw AssistantFailure.message("Public search returned no usable results. Try shorter, more specific search terms.")
+        }
+        return ["Public search snippets (source pages have not been opened):\n" + snippets, references]
+            .filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    private static func searchSnippets(_ query: String, limit: Int) async throws -> [String] {
         var endpoint = URLComponents(string: "https://www.bing.com/search")!
         endpoint.queryItems = [URLQueryItem(name: "format", value: "rss"), URLQueryItem(name: "q", value: query)]
         guard let url = endpoint.url else { throw AssistantFailure.message("Invalid research query.") }
@@ -35,11 +43,11 @@ enum AssistantResearch {
             throw AssistantFailure.message("Web search is temporarily unavailable.")
         }
         let parser = XMLParser(data: data)
-        let feed = AssistantSearchFeed(query: query, limit: limit)
+        let feed = AssistantSearchFeed(limit: limit)
         parser.shouldResolveExternalEntities = false
         parser.delegate = feed
         guard parser.parse() else { throw AssistantFailure.message("Web search returned an unreadable feed.") }
-        return feed.results.joined(separator: "\n\n")
+        return feed.results
     }
 
     private static func editingReferences(for query: String) -> String {
@@ -195,20 +203,14 @@ enum AssistantResearch {
 }
 
 private final class AssistantSearchFeed: NSObject, XMLParserDelegate {
-    private let searchTerms: Set<String>
     private let limit: Int
     private var item: [String: String]?
     private var field = ""
     private(set) var results: [String] = []
 
-    init(query: String, limit: Int) {
+    init(limit: Int) {
         self.limit = limit
-        searchTerms = Self.words(query)
         super.init()
-    }
-
-    private static func words(_ text: String) -> Set<String> {
-        Set(text.lowercased().split { !$0.isLetter && !$0.isNumber }.filter { $0.count >= 4 }.map { String($0) })
     }
 
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
@@ -228,8 +230,6 @@ private final class AssistantSearchFeed: NSObject, XMLParserDelegate {
         guard results.count < limit, let title = row["title"], let address = row["link"]?.trimmingCharacters(in: .whitespacesAndNewlines),
               let link = URL(string: address), ["http", "https"].contains(link.scheme ?? ""), link.host != nil else { return }
         let snippet = (row["description"] ?? "").replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-        let matches = Self.words(title + " " + snippet).intersection(searchTerms).count
-        if !searchTerms.isEmpty, matches < min(3, searchTerms.count) { return }
         results.append("\(String(title.prefix(180)))\n\(String(snippet.prefix(440)))\n\(address)")
     }
 }

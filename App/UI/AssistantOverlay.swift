@@ -610,7 +610,7 @@ struct AssistantOverlay: View {
                     Text("Context \(text)").font(.caption2).foregroundStyle(.secondary).fixedSize()
                     ProgressView(value: percent, total: 100).frame(width: 68)
                 }
-                .accessibilityLabel("\(assistant.contextIsMeasured ? "Context" : "Estimated context") \(text)")
+                .accessibilityLabel("\(assistant.contextIsMeasured ? "Peak context since compacting this chat" : "Estimated context") \(text)")
                 .accessibilityValue("\(assistant.usedTokens.formatted()) of \(assistant.contextLimit.formatted()) tokens")
                 if assistant.busy {
                     tool("stop.fill", label: "Stop") { assistant.stop() }
