@@ -67,6 +67,8 @@ struct AssistantThread: Codable, Identifiable {
     var messages: [AssistantMessage] = []
     var handoff = ""
     var compactedCount = 0
+    var measuredTokens: Int?
+    var measuredProvider: String?
 }
 
 struct AssistantAttachment: Codable {
@@ -171,6 +173,7 @@ final class AssistantEditor: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var status = ""
     @Published private(set) var usedTokens = 0
+    var contextIsMeasured: Bool { thread?.measuredProvider == provider.rawValue && thread?.measuredTokens != nil }
     private var task: Task<Void, Never>?
     private let storage: URL
 
@@ -249,11 +252,12 @@ final class AssistantEditor: ObservableObject {
         guard !busy else { throw AssistantFailure.message("Stop the current edit before deleting a chat.") }
         guard let index = threads.firstIndex(where: { $0.id == id }) else { return }
         var remaining = threads
-        remaining.remove(at: index)
+        let removed = remaining.remove(at: index)
         if remaining.isEmpty { remaining = [AssistantThread()] }
         try writeChats(remaining)
         threads = remaining
         if selected == id { selected = remaining[min(index, remaining.count - 1)].id }
+        removed.messages.forEach { AssistantMessageUndo.shared.discard($0.id) }
         let reference = referenceURL(for: id)
         if FileManager.default.fileExists(atPath: reference.path) {
             let saved = savedReferences(at: reference)
@@ -264,14 +268,38 @@ final class AssistantEditor: ObservableObject {
 
     func stop() { task?.cancel() }
 
+    func undoMessage(_ id: UUID) throws -> Bool {
+        guard !busy, let index = threads.firstIndex(where: { $0.id == selected }),
+              let start = threads[index].messages.firstIndex(where: { $0.id == id && $0.role == "user" }) else {
+            throw AssistantFailure.message("Stop the active request before undoing a message.")
+        }
+        var chat = threads[index]
+        let end = chat.messages.indices.dropFirst(start + 1).first { chat.messages[$0].role == "user" } ?? chat.messages.endIndex
+        let changed = try AssistantMessageUndo.shared.restore(id, editor: AILink.shared.editor)
+        chat.messages.removeSubrange(start..<end)
+        chat.measuredTokens = nil
+        chat.measuredProvider = nil
+        if start < chat.compactedCount {
+            chat.compactedCount = 0
+            chat.handoff = ""
+        }
+        threads[index] = chat
+        status = changed ? "Message and edits undone" : "Message removed"
+        refreshContextEstimate()
+        save()
+        return changed
+    }
+
     func send(_ prompt: String, attachments: [AssistantAttachment]) {
         guard !busy, enabled, !prompt.isEmpty, let chat = thread else { return }
         let key = provider == .nvidia ? AssistantKey.read() : nil
         var messages = context(chat)
         var content: [[String: Any]] = [["type": "text", "text": prompt]]
         let names = attachments.map(\.name).joined(separator: ", ")
-        append(AssistantMessage(role: "user", text: prompt + (names.isEmpty ? "" : "\nAttachments: " + names)), to: chat.id)
+        let userMessage = AssistantMessage(role: "user", text: prompt + (names.isEmpty ? "" : "\nAttachments: " + names))
+        append(userMessage, to: chat.id)
         start("Planning edit") { [self] in
+            defer { AssistantMessageUndo.shared.flush(userMessage.id) }
             let referenceURL = referenceURL(for: chat.id)
             let previous = savedReferences(at: referenceURL)
             let references = attachments.isEmpty ? previous : attachments
@@ -306,7 +334,9 @@ final class AssistantEditor: ObservableObject {
             messages.append(["role": "user", "content": content])
             var transcript = messages
             var expected = AILink.shared.editor?.project
-            for _ in 0..<10 {
+            var previousBatch: Data?
+            var repeats = 0
+            while true {
                 try Task.checkCancellation()
                 let result = try await complete(Self.recentMedia(transcript), key: key, useTools: true, maxTokens: 2_048, effort: effort)
                 try Task.checkCancellation()
@@ -321,7 +351,11 @@ final class AssistantEditor: ObservableObject {
                 if let items = response["response_items"] { modelTurn["response_items"] = items }
                 transcript.append(modelTurn)
                 var observations: [[String: Any]] = []
-                for call in calls.prefix(12) {
+                let startedFrom = expected
+                let batch = try JSONSerialization.data(withJSONObject: calls.map {
+                    $0["function"] as? [String: Any] ?? [:]
+                }, options: [.sortedKeys])
+                for call in calls {
                     try Task.checkCancellation()
                     guard let callID = call["id"] as? String, let function = call["function"] as? [String: Any],
                           let name = function["name"] as? String else { throw AssistantFailure.message("Invalid editing command.") }
@@ -346,7 +380,9 @@ final class AssistantEditor: ObservableObject {
                         if name == "inspect_reference" {
                             reply = try await inspectReference(reference, args: args)
                         } else {
-                            let result = try await execute(name, args: args, attachment: reference, key: key)
+                            let result = try await AssistantEditOrigin.$messageID.withValue(userMessage.id) {
+                                try await execute(name, args: args, attachment: reference, key: key)
+                            }
                             reply = (result.text, result.image.map { [$0] } ?? [])
                         }
                     } catch {
@@ -363,12 +399,15 @@ final class AssistantEditor: ObservableObject {
                         observations.append(contentsOf: reply.images.map(Self.imagePart))
                     }
                 }
-                if calls.count > 12 { throw AssistantFailure.message("That edit batch exceeded the action limit. Ask me to continue.") }
+                repeats = previousBatch == batch && startedFrom == expected ? repeats + 1 : 0
+                previousBatch = batch
+                if repeats >= 3 {
+                    throw AssistantFailure.message("The assistant repeated the same actions without making progress. Tell it what to try differently.")
+                }
                 if !observations.isEmpty {
                     transcript.append(["role": "user", "content": observations])
                 }
             }
-            throw AssistantFailure.message("The edit reached its action limit. Ask me to continue.")
         }
     }
 
@@ -384,6 +423,8 @@ final class AssistantEditor: ObservableObject {
                   let index = threads.firstIndex(where: { $0.id == chat.id }) else { throw AssistantFailure.message("No handoff was returned.") }
             threads[index].handoff = handoff
             threads[index].compactedCount = chat.messages.count
+            threads[index].measuredTokens = nil
+            threads[index].measuredProvider = nil
             refreshContextEstimate()
             save()
         }
@@ -415,7 +456,9 @@ final class AssistantEditor: ObservableObject {
     private func context(_ chat: AssistantThread) -> [[String: Any]] {
         let guide = """
         You are AWIeffect's second editor. Talk naturally, keep replies short, and use the native tools when asked to edit.
+        Use list_projects to find saved projects and open_project to open them by name or ID. Ask for clarification if names are ambiguous. Settings are outside your access.
         Inspect the timeline before choosing layer IDs or editing. Time is composition seconds and canvas positions are pixels.
+        When the user says Motion Path, use the native Motion Path Studio via motion_path. Keep its canvas curve visible and verify the path. For an explicit path without the studio, use position keyframes and spatial Bézier handles, and leave the studio closed.
         For motion, use sparse keyframes, motivated timing, and preview the edit. Use native expression fields for repeated motion.
         Use research_web for requested research or unfamiliar techniques. Decide how many results you need. For deeper research, refine your public queries, compare sources, and connect findings to the edit. Cite returned sources with Markdown links and distinguish snippets from sources you have read.
         For visual review, inspect the playhead with preview or a short range with preview_motion. Inspect the render after a visual edit.
@@ -440,6 +483,10 @@ final class AssistantEditor: ObservableObject {
 
     private func refreshContextEstimate() {
         guard let chat = thread, !chat.messages.isEmpty else { usedTokens = 0; return }
+        if chat.measuredProvider == provider.rawValue, let measured = chat.measuredTokens {
+            usedTokens = measured
+            return
+        }
         let bytes = chat.messages.dropFirst(chat.compactedCount).suffix(60)
             .reduce(chat.handoff.utf8.count) { $0 + $1.text.utf8.count }
         usedTokens = 1_600 + bytes / 4
@@ -471,15 +518,22 @@ final class AssistantEditor: ObservableObject {
     private func complete(_ messages: [[String: Any]], key: String?, useTools: Bool, maxTokens: Int, effort: String = "low") async throws -> [String: Any] {
         if provider == .chatGPT {
             let (result, tokens) = try await AssistantChatGPT.shared.complete(messages, tools: useTools ? Self.tools : [], effort: effort)
-            if useTools, let tokens { usedTokens = tokens }
+            if useTools, let tokens { recordUsage(tokens) }
             return result
         }
         guard let key else { throw AssistantFailure.message("Set up an NVIDIA API key in Editor Assistant.") }
         let (result, tokens) = try await AssistantNVIDIA.complete(
             messages, key: key, tools: useTools ? Self.tools : [], maxTokens: maxTokens,
             reasoningBudget: useTools ? 512 : 0, allowFallback: useTools)
-        if useTools, let tokens { usedTokens = tokens }
+        if useTools, let tokens { recordUsage(tokens) }
         return result
+    }
+
+    private func recordUsage(_ tokens: Int) {
+        guard tokens > 0, let index = threads.firstIndex(where: { $0.id == selected }) else { return }
+        threads[index].measuredTokens = tokens
+        threads[index].measuredProvider = provider.rawValue
+        usedTokens = tokens
     }
 
     private static func recentMedia(_ messages: [[String: Any]]) -> [[String: Any]] {
@@ -516,6 +570,8 @@ final class AssistantEditor: ObservableObject {
         "seek": ("POST", "/action", "Move the active playhead. Args time in composition seconds."),
         "play": ("POST", "/action", "Start playback in the open editor."),
         "pause": ("POST", "/action", "Pause playback in the open editor."),
+        "list_projects": ("GET", "/projects", "List saved projects by name, optionally filter by query. Returns project IDs."),
+        "open_project": ("POST", "/projects/open", "Open a saved project by ID or unique name. Use before editing a named project."),
         "create_project": ("POST", "/projects/create", "Create a project. Args name, width, height, fps."),
         "add_layer": ("POST", "/layers/add", "Add a text, shape, solid, adjustment, null, camera or light layer. Args type, text or shape, optional set."),
         "edit_layer": ("POST", "/layers/edit", "Edit a layer. Args id, set with position [x,y], scale, rotation, opacity, size or name; optional time and keyframe."),
@@ -544,7 +600,7 @@ final class AssistantEditor: ObservableObject {
         "list_luts": ("GET", "/studio/luts", "List native LUTs available for grading."),
         "apply_lut": ("POST", "/studio/lut/apply", "Apply an available native LUT to a layer. Check list_luts and the editing guide for arguments."),
         "mask": ("POST", "/masks/path", "Add a mask. Args layer, points in layer-local pixels, optional feather and inverted."),
-        "motion_path": ("POST", "/action", "Write a timed motion path. Args layer, samples [[seconds,x,y]], smoothing 0–1, ease."),
+        "motion_path": ("POST", "/action", "Create and show a native Motion Path Studio take. Args layer, samples [[seconds,x,y]], smoothing 0–1, ease."),
         "open_motion_path": ("POST", "/action", "Show the native Motion Path editor for a visual layer or camera. Args layer."),
         "preview_quality": ("POST", "/action", "Inspect or adjust editor playback. Use no args to inspect. Optional quality 1, 0.5, 0.25 or 0.125, cached boolean, adapt boolean. Preview quality does not affect exports."),
         "cutout_subject": ("POST", "/action", "Apply native Object or Person background removal to an image or video. Args layer and optional mode object or person. Verify the resulting edges with a preview."),
@@ -652,7 +708,24 @@ final class AssistantEditor: ObservableObject {
             fields["width"] = min(8192, max(16, args["width"] as? Int ?? 1080))
             fields["height"] = min(8192, max(16, args["height"] as? Int ?? 1080))
             fields["fps"] = min(120, max(1, args["fps"] as? Double ?? 30))
-        case "motion_path": fields["name"] = "writeMotionPath"
+        case "open_project":
+            if (args["id"] as? String).flatMap(UUID.init(uuidString:)) == nil {
+                guard let name = (args["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
+                    throw AssistantFailure.message("Give the saved project name or ID.")
+                }
+                let projects = ProjectStore.shared.list()
+                let exact = projects.filter { $0.name.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
+                let matches = exact.isEmpty ? projects.filter { $0.name.localizedCaseInsensitiveContains(name) } : exact
+                guard let match = matches.first else { throw AssistantFailure.message("No saved project matched that name.") }
+                guard matches.count == 1 else {
+                    let choices = matches.prefix(10).map { "\($0.name) (\($0.id.uuidString))" }.joined(separator: ", ")
+                    throw AssistantFailure.message("Several saved projects match. Choose one by ID: " + choices)
+                }
+                fields["id"] = match.id.uuidString
+            }
+        case "motion_path":
+            fields["name"] = "writeMotionPath"
+            fields["showStudio"] = true
         case "open_motion_path": fields["name"] = "openMotionPath"
         case "preview_quality":
             let changesPreview = ["quality", "cached", "adapt"].contains { args[$0] != nil }
@@ -679,6 +752,7 @@ final class AssistantEditor: ObservableObject {
         default: break
         }
         var query: [String: String] = [:]
+        if name == "list_projects", let phrase = args["query"] as? String { query["query"] = phrase }
         if name == "preview" || name == "preview_motion" {
             guard let editor = link.editor else { throw AssistantFailure.message("Open a composition to review it.") }
             let lastFrame = max(0, editor.project.duration - 1.0 / Double(max(1, editor.project.fps)))
@@ -692,11 +766,14 @@ final class AssistantEditor: ObservableObject {
         }
         let body = try JSONSerialization.data(withJSONObject: fields)
         let reply = link.handleEditingRequest(.init(method: method, path: path, query: query, headers: [:], body: body))
-        if name == "create_project", reply.status == 200,
+        if ["create_project", "open_project"].contains(name), reply.status == 200,
            let payload = (try? JSONSerialization.jsonObject(with: reply.body)) as? [String: Any],
            let id = (payload["id"] as? String).flatMap(UUID.init(uuidString:)) {
-            for _ in 0..<50 where link.editor?.project.id != id { try await Task.sleep(for: .milliseconds(100)) }
-            guard link.editor?.project.id == id else { return ("Project created. Wait until the editor opens before making more edits.", nil) }
+            if name == "create_project", let message = AssistantEditOrigin.messageID, let created = try? ProjectStore.shared.load(id) {
+                AssistantMessageUndo.shared.recordCreation(created, message: message)
+            }
+            for _ in 0..<150 where link.editor?.rootProject.id != id { try await Task.sleep(for: .milliseconds(100)) }
+            guard link.editor?.rootProject.id == id else { return ("The project is still opening. Check the timeline before making edits.", nil) }
         }
         if reply.status == 200, reply.type == "image/png", let data = Self.previewImage(reply.body) {
             return ("Rendered the open composition. Timestamps are shown on the frames.", data)

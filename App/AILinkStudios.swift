@@ -44,7 +44,15 @@ extension AILink {
                              ease: args["ease"] as? Bool ?? false)
                 project.layers[index].transform.motionPathSource = source
             }
-            return .json(["ok": true, "samples": ordered.count])
+            let showStudio = args["showStudio"] as? Bool == true
+            if showStudio {
+                editor.select(id)
+                editor.panel = .motionPath
+                editor.viewMode = .comp
+                if layer.content == .camera { editor.cameraView = false }
+                editor.showMotionPath = true
+            }
+            return .json(["ok": true, "samples": ordered.count, "studioVisible": showStudio])
         }
         let mode: MotionPathCaptureMode
         switch args["mode"] as? String {

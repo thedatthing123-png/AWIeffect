@@ -171,3 +171,11 @@ landing on hits, ending on the main font.
 - `references/editing-craft.md` — earlier deeper notes on AMV technique, motion, typography, 2.5D/3D.
 - `references/effects.md` — effect ids by category.
 - `scripts/analyze_audio.py` — song map + spectrogram.
+
+## Saved projects, Motion Path Studio and assistant undo
+
+Use list_projects and open_project to work on a saved project. Resolve duplicate names before changing anything. Wait for the correct timeline to open. App Settings are outside assistant access.
+
+“Motion Path” means the native Motion Path Studio. Use motion_path with sparse timed local points, keep the canvas curve visible, and inspect the motion at its turns. Use open_motion_path to show the canvas handles for an existing path. If the user explicitly asks for a path without the studio, edit position keyframes and their spatial Bézier tangents, keep temporal easing separate, and leave the studio closed.
+
+When the user long-presses their message and chooses Undo Message, AWIeffect checks the attributed project changes against the current timeline. Later edits take priority. Do not call timeline Undo to imitate this message-specific operation.

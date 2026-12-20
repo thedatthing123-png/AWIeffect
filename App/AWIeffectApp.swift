@@ -286,7 +286,7 @@ struct RootView: View {
             }
         }
         // AI Link can create / open projects.
-        .onAppear { AILink.openProject = openEditor }
+        .onAppear { AILink.openProject = openEditor; AILink.closeProject = closeEditor }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { CrashReporter.endEditorOpening() }
         }

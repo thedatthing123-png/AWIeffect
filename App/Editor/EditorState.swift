@@ -83,6 +83,9 @@ final class EditorState: ObservableObject {
         didSet {
             geometryRevision &+= 1
             propertyLaneCache.invalidate(old: oldValue, new: project)
+            if let message = AssistantEditOrigin.messageID, oldValue.id == project.id {
+                AssistantMessageUndo.shared.record(before: rootProject(using: oldValue), after: rootProject, message: message)
+            }
             if project.id != oldValue.id || project.fps != oldValue.fps { previewArea = PreviewWorkArea() }
             if renderPreviewEnabled { clearRenderPreview() }
             scheduleAutosave()
@@ -524,6 +527,7 @@ final class EditorState: ObservableObject {
 
     /// One-shot mutation with its own undo step.
     func mutate(_ label: String, _ change: (inout Project) -> Void) {
+        if AssistantEditOrigin.messageID != nil, AssistantMessageUndo.shared.suppressCurrentEdit { return }
         if !editGroupOpen { pushUndo(label) }
         // Mid-gesture (slider / pad / canvas drag): edit the live copy so only the preview redraws.
         if liveGesture, var lp = live.project {
@@ -619,6 +623,14 @@ final class EditorState: ObservableObject {
         undoStack.append((next.label, project))
         project = next.project
         validateSelection()
+    }
+
+    func applyAssistantUndo(_ restored: Project) {
+        while !compStack.isEmpty { closePrecomp() }
+        pause()
+        mutate("Undo Assistant Message") { $0 = restored }
+        validateSelection()
+        saveNow(thumbnail: true)
     }
 
     func jumpToHistory(index: Int) {
@@ -1511,7 +1523,9 @@ extension EditorState {
             try finishDrawingParts([part], canvas: canvas); return
         case .flattened: break
         }
-        let docID = existing.flatMap { id in project.layers.first { $0.id == id }?.drawingID } ?? UUID()
+        // Keep the prior editable drawing document available for message-local undo.
+        let previousDoc = existing.flatMap { id in project.layers.first { $0.id == id }?.drawingID }
+        let docID = AssistantEditOrigin.messageID == nil ? previousDoc ?? UUID() : UUID()
         let folder = store.mediaFolder(for: rootProject.id)
         guard let png = engine.flattenedPNG() else { throw DrawingOutputError.empty }
         try engine.save(doc: docID, folder: folder)
@@ -1520,7 +1534,10 @@ extension EditorState {
         Renderer.shared?.clearImageCache()
         let w = engine.width, h = engine.height
         if let id = existing, let i = project.layers.firstIndex(where: { $0.id == id }), project.layers[i].drawingID != nil {
-            mutate("Edit Drawing") { $0.layers[i].content = .image(fileName: file, pixelWidth: w, pixelHeight: h) }
+            mutate("Edit Drawing") {
+                $0.layers[i].content = .image(fileName: file, pixelWidth: w, pixelHeight: h)
+                $0.layers[i].drawingID = docID
+            }
         } else if let id = existing, let i = project.layers.firstIndex(where: { $0.id == id }),
                   case .image = project.layers[i].content, project.layers[i].cutout == nil {
             // A redrawn photo: becomes an editable drawing at canvas (= comp) placement.
@@ -1559,6 +1576,7 @@ extension EditorState {
         beatTask?.cancel()
         isDetectingBeats = true; beatStatus = "Analyzing audio..."
         let url = mediaURL(file), projectID = project.id
+        let assistantMessage = AssistantEditOrigin.messageID
         beatTask = Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 var bounded = layer
@@ -1576,13 +1594,15 @@ extension EditorState {
                         self.beatStatus = "The clip changed during analysis. Detect again to update its markers."
                         return
                     }
-                    self.mutate("Detect Beats") { p in
-                        let oldAuto = Set((p.detectedBeatTimes ?? []).map { Int(($0 * 1000).rounded()) })
-                        let manual = p.markers.filter { !oldAuto.contains(Int(($0 * 1000).rounded())) }
-                        let manualSet = Set(manual.map { Int(($0 * 1000).rounded()) })
-                        let automatic = Array(Set(times.map { ($0 * 1000).rounded() / 1000 })).filter { !manualSet.contains(Int(($0 * 1000).rounded())) }.sorted()
-                        p.markers = manual + automatic
-                        p.detectedBeatTimes = automatic.isEmpty ? nil : automatic
+                    AssistantEditOrigin.$messageID.withValue(assistantMessage) {
+                        self.mutate("Detect Beats") { p in
+                            let oldAuto = Set((p.detectedBeatTimes ?? []).map { Int(($0 * 1000).rounded()) })
+                            let manual = p.markers.filter { !oldAuto.contains(Int(($0 * 1000).rounded())) }
+                            let manualSet = Set(manual.map { Int(($0 * 1000).rounded()) })
+                            let automatic = Array(Set(times.map { ($0 * 1000).rounded() / 1000 })).filter { !manualSet.contains(Int(($0 * 1000).rounded())) }.sorted()
+                            p.markers = manual + automatic
+                            p.detectedBeatTimes = automatic.isEmpty ? nil : automatic
+                        }
                     }
                     let tempo = result.bpm.map { "Suggested tempo: \(Int($0.rounded())) BPM. " } ?? ""
                     let limit = layer.outPoint - layer.inPoint > 600 ? " First 10 minutes analyzed." : ""

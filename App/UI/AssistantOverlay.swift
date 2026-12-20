@@ -134,6 +134,8 @@ struct AssistantOverlay: View {
     @State private var renameTarget: UUID?
     @State private var deleteTarget: AssistantThread?
     @State private var confirmingDelete = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var undoError: String?
     @State private var chatError = ""
     @State private var title = ""
     @State private var revealing: UUID?
@@ -269,6 +271,11 @@ struct AssistantOverlay: View {
                 }
             }
         }
+        .alert("Couldn’t undo message", isPresented: Binding(get: { undoError != nil }, set: { if !$0 { undoError = nil } })) {
+            Button("OK", role: .cancel) { undoError = nil }
+        } message: {
+            Text(undoError ?? "")
+        }
         .alert("Rename chat", isPresented: $rename) {
             TextField("Chat name", text: $title)
             Button("Save") { if let renameTarget { assistant.rename(title, chatID: renameTarget) } }
@@ -352,8 +359,7 @@ struct AssistantOverlay: View {
                 composer
             }
         }
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
-        .background(Theme.surface.opacity(0.34), in: RoundedRectangle(cornerRadius: 24))
+        .background(Theme.surface.opacity(reduceTransparency ? 1 : 0.70), in: RoundedRectangle(cornerRadius: 24))
         .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(Theme.accentGlow.opacity(0.23)).allowsHitTesting(false))
         .clipShape(RoundedRectangle(cornerRadius: 24))
         .contentShape(RoundedRectangle(cornerRadius: 24))
@@ -377,6 +383,15 @@ struct AssistantOverlay: View {
                             .background(message.role == "user" ? Theme.accent.opacity(0.19) : .clear,
                                         in: RoundedRectangle(cornerRadius: 12))
                             .frame(maxWidth: .infinity, alignment: message.role == "user" ? .trailing : .leading)
+                            .contextMenu {
+                                if message.role == "user" {
+                                    Button("Undo Message", systemImage: "arrow.uturn.backward") {
+                                        do { _ = try assistant.undoMessage(message.id) }
+                                        catch { undoError = error.localizedDescription }
+                                    }
+                                    .disabled(assistant.busy)
+                                }
+                            }
                             .id(message.id)
                     }
                 }
@@ -589,11 +604,14 @@ struct AssistantOverlay: View {
                 tool("arrow.down.right.and.arrow.up.left", label: "Compact context") { assistant.compact() }
                     .disabled(assistant.busy || assistant.thread?.messages.isEmpty != false)
                 Spacer(minLength: 4)
-                let percent = min(100, Int(Double(assistant.usedTokens) / Double(assistant.contextLimit) * 100))
+                let percent = min(100, max(0, Double(assistant.usedTokens) / Double(assistant.contextLimit) * 100))
+                let text = percent > 0 && percent < 1 ? "<1%" : String(format: "%.0f%%", percent)
                 VStack(alignment: .trailing, spacing: 3) {
-                    Text("Context \(percent)%").font(.caption2).foregroundStyle(.secondary)
-                    ProgressView(value: Double(percent), total: 100).frame(width: 68)
-                }.accessibilityLabel("Estimated context \(percent) percent")
+                    Text("Context \(text)").font(.caption2).foregroundStyle(.secondary).fixedSize()
+                    ProgressView(value: percent, total: 100).frame(width: 68)
+                }
+                .accessibilityLabel("\(assistant.contextIsMeasured ? "Context" : "Estimated context") \(text)")
+                .accessibilityValue("\(assistant.usedTokens.formatted()) of \(assistant.contextLimit.formatted()) tokens")
                 if assistant.busy {
                     tool("stop.fill", label: "Stop") { assistant.stop() }
                 } else {

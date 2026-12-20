@@ -7,6 +7,7 @@ import UIKit
 extension AILink {
     /// Set by the root view: opens a project in the editor.
     static var openProject: ((Project) -> Void)?
+    static var closeProject: (() -> Void)?
 
     private func rigAction(_ a: [String: Any], _ e: EditorState) -> HTTPResponse {
         let command = a["command"] as? String ?? "inspect"
@@ -110,22 +111,31 @@ extension AILink {
             exporter.cancel()
             return .json(["ok": true])
         case ("GET", "/projects"):
-            let list = ProjectStore.shared.list().map { ["id": $0.id.uuidString, "name": $0.name, "width": $0.width, "height": $0.height,
-                                                         "fps": $0.fps, "duration": $0.duration, "open": $0.id == editor?.project.id] as [String: Any] }
+            let query = r.query["query"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let list = ProjectStore.shared.list().filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }.map { ["id": $0.id.uuidString, "name": $0.name, "width": $0.width, "height": $0.height,
+                                                         "fps": $0.fps, "duration": $0.duration, "open": $0.id == editor?.rootProject.id] as [String: Any] }
             return .json(["projects": list])
         case ("POST", "/projects/create"):
+            guard let open = Self.openProject else { return .json(["error": "Project navigation is unavailable."], status: 409) }
+            editor?.saveNow()
+            if let error = editor?.saveError { return .json(["error": error], status: 409) }
             let w = (a["width"] as? Int) ?? 1080, h = (a["height"] as? Int) ?? 1920
             var p = Project.new(name: (a["name"] as? String) ?? "AI Project", width: min(8192, max(16, w / 2 * 2)), height: min(8192, max(16, h / 2 * 2)),
                                 fps: (a["fps"] as? Double) ?? 30, duration: 5, background: Self.color(a["background"]) ?? .black)
             p.autoLength = true
-            try? ProjectStore.shared.save(p)
-            Self.openProject?(p)
+            do { try ProjectStore.shared.save(p) }
+            catch { return .json(["error": "Could not save the new project."], status: 500) }
+            open(p)
             return .json(["ok": true, "id": p.id.uuidString, "note": "opened in the editor"])
         case ("POST", "/projects/open"):
-            guard let id = Self.uuid(a["id"]), let p = try? ProjectStore.shared.load(id) else { return .json(["error": "project not found"], status: 404) }
+            guard let id = Self.uuid(a["id"]) else { return Self.need("project ID") }
+            if editor?.rootProject.id == id { return .json(["ok": true, "id": id.uuidString]) }
+            guard let open = Self.openProject else { return .json(["error": "Project navigation is unavailable."], status: 409) }
+            guard let p = try? ProjectStore.shared.load(id) else { return .json(["error": "project not found"], status: 404) }
             editor?.saveNow()
-            Self.openProject?(p)
-            return .json(["ok": true])
+            if let error = editor?.saveError { return .json(["error": error], status: 409) }
+            open(p)
+            return .json(["ok": true, "id": id.uuidString])
         case ("POST", "/projects/duplicate"):
             guard let id = Self.uuid(a["id"]), let p = try? ProjectStore.shared.duplicate(id) else { return .json(["error": "project not found"], status: 404) }
             return .json(["ok": true, "id": p.id.uuidString])

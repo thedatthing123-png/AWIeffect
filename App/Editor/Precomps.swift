@@ -46,9 +46,10 @@ extension EditorState {
     }
 
     /// The top-level project (what gets saved).
-    var rootProject: Project {
-        guard !compStack.isEmpty else { return project }
-        var child = project
+    var rootProject: Project { rootProject(using: project) }
+
+    func rootProject(using active: Project) -> Project {
+        var child = active
         for entry in compStack.reversed() { child = Self.applying(child, to: entry) }
         return child
     }
