@@ -355,6 +355,14 @@ extension AILink {
             return .json(["error": "AWIeffect is in the background: come back to the app to preview frames (edits still work)."], status: 409)
         case ("POST", "/render/sheet"):
             // start/end (seconds) give a dense strip over a range: scrub-like motion check, frame numbers labeled.
+            if let value = a["times"] {
+                let lastFrame = max(0, e.project.duration - 1 / Double(max(e.project.fps, 1)))
+                guard let times = value as? [Double], (1...8).contains(times.count),
+                      times.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= lastFrame }) else {
+                    return Self.need("1–8 valid composition timestamps")
+                }
+                return contactSheet(e, count: times.count, size: 360, explicitTimes: times.sorted())
+            }
             return contactSheet(e, count: max(1, min(36, Int(r.query["count"] ?? "") ?? 6)), size: Double(r.query["size"] ?? "") ?? 360,
                                 start: Double(r.query["start"] ?? ""), end: Double(r.query["end"] ?? ""))
         default:
@@ -612,7 +620,8 @@ extension AILink {
 
     // MARK: Contact sheet
 
-    private func contactSheet(_ e: EditorState, count: Int, size: Double, start: Double? = nil, end: Double? = nil) -> HTTPResponse {
+    private func contactSheet(_ e: EditorState, count: Int, size: Double, start: Double? = nil, end: Double? = nil,
+                              explicitTimes: [Double]? = nil) -> HTTPResponse {
         guard let r = Renderer.shared else { return .json(["error": "no renderer"], status: 500) }
         let pid = e.rootProject.id, store = e.store
         let t0 = max(0, start ?? 0)
@@ -620,7 +629,9 @@ extension AILink {
         let t1 = min(max(e.project.duration, 0.1), end ?? e.project.duration)
         let span = max(t1 - t0, 0.01)
         // A range includes both ends (every frame step); the whole-clip sheet keeps its old spacing.
-        let times: [Double] = (0..<count).map { k in ranged ? t0 + span * Double(k) / Double(max(count - 1, 1)) : t0 + span * Double(k) / Double(count) }
+        let times = explicitTimes ?? (0..<count).map { k in
+            ranged ? t0 + span * Double(k) / Double(max(count - 1, 1)) : t0 + span * Double(k) / Double(count)
+        }
         let fps = Double(max(e.project.fps, 1))
         let frames: [(Double, UIImage)] = times.compactMap { t in
             r.renderImage(project: e.project, time: t, maxDimension: size, mediaURL: { store.mediaURL($0, projectID: pid) }).map { (t, $0) }
@@ -628,7 +639,9 @@ extension AILink {
         guard let first = frames.first?.1 else { return .json(["error": "render failed"], status: 500) }
         let cols = min(count, count > 16 ? 6 : 4), rows = (frames.count + cols - 1) / cols
         let cw = first.size.width, ch = first.size.height
-        let sheet = UIGraphicsImageRenderer(size: CGSize(width: cw * CGFloat(cols), height: ch * CGFloat(rows))).image { ctx in
+        let format = UIGraphicsImageRendererFormat()
+        if explicitTimes != nil { format.scale = 1 }
+        let sheet = UIGraphicsImageRenderer(size: CGSize(width: cw * CGFloat(cols), height: ch * CGFloat(rows)), format: format).image { ctx in
             UIColor.black.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: cw * CGFloat(cols), height: ch * CGFloat(rows)))
             for (k, frame) in frames.enumerated() {
                 let (t, im) = frame
