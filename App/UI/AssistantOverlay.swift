@@ -221,7 +221,7 @@ struct AssistantOverlay: View {
         }
         .onPreferenceChange(AssistantPanelBounds.self) { frame in AssistantPanelHitArea.frame = frame }
         .onDisappear { AssistantPanelHitArea.frame = .null }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.image, .movie, .audio, UTType(filenameExtension: "awi") ?? .data], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             do {
                 attachmentError = ""
                 let urls = try result.get()
@@ -376,7 +376,19 @@ struct AssistantOverlay: View {
                             .font(.headline).foregroundStyle(.primary)
                     }
                     ForEach(assistant.thread?.messages ?? []) { message in
-                        messageText(message)
+                        VStack(alignment: .leading, spacing: 6) {
+                            if let file = message.file {
+                                ShareLink(item: file.url) {
+                                    Label(file.name, systemImage: "square.and.arrow.up")
+                                        .font(.subheadline.weight(.medium))
+                                        .lineLimit(2)
+                                        .frame(minHeight: 44, alignment: .leading)
+                                }
+                                .accessibilityHint("Share or save this file to Files")
+                            } else {
+                                messageText(message)
+                            }
+                        }
                             .font(.subheadline)
                             .textSelection(.enabled)
                             .padding(9)
@@ -537,7 +549,7 @@ struct AssistantOverlay: View {
     private func addAttachment(_ file: AssistantAttachment) throws {
         guard cards.count < AssistantAttachment.maxCount,
               cards.reduce(file.data.count, { $0 + $1.file.data.count }) <= AssistantAttachment.batchLimit else {
-            throw AssistantFailure.message("Use up to four attachments. Photos and audio can total up to 40 MB.")
+            throw AssistantFailure.message("Use up to four attachments. Smaller files can total up to 40 MB per message.")
         }
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
             cards.append(AssistantAttachmentCard(file))
