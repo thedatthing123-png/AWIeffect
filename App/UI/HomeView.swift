@@ -88,6 +88,7 @@ struct HomeView: View {
         .background(Theme.shell.ignoresSafeArea())
         .disabled(importing || openingID != nil || !loadedLibrary)
         .task(id: refreshID) { await readLibrary() }
+        .onReceive(NotificationCenter.default.publisher(for: AssistantNativeTools.libraryChanged)) { _ in reload() }
         .task(id: openingID) {
             if let id = openingID { await readProject(id) }
         }

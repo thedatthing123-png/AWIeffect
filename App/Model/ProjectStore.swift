@@ -262,6 +262,13 @@ final class ProjectStore {
         return ((try? FileManager.default.attributesOfItem(atPath: dir.path))?[.modificationDate] as? Date) ?? Date()
     }
 
+    func loadDeleted(_ id: UUID) throws -> Project {
+        ioLock.lock()
+        defer { ioLock.unlock() }
+        let url = deletedFolder(for: id).appendingPathComponent("project.json")
+        return try decoder.decode(Project.self, from: Data(contentsOf: url, options: .mappedIfSafe))
+    }
+
     /// Puts a deleted project back in the project list.
     func restoreDeleted(_ id: UUID) throws {
         ioLock.lock(); defer { ioLock.unlock() }

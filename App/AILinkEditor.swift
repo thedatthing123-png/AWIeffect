@@ -43,6 +43,11 @@ extension AILink {
         guard let id = (a["layer"] as? String).flatMap(UUID.init(uuidString:)),
               let layer = e.project.layers.first(where: { $0.id == id }), layer.drawingID != nil,
               let engine = e.makeDrawEngine(editing: layer) else { return Self.need("linked Art Studio drawing layer") }
+        if a["operation"] as? String == "list" {
+            return .json(["layers": engine.layers.enumerated().map { index, part in
+                ["index": index, "name": part.name, "visible": part.visible, "opacity": part.opacity] as [String: Any]
+            }, "activeIndex": engine.activeIndex])
+        }
         let index = a["index"] as? Int ?? engine.activeIndex
         guard engine.layers.indices.contains(index) else { return Self.need("valid drawing layer index") }
         engine.activeIndex = index
@@ -281,8 +286,15 @@ extension AILink {
         case ("POST", "/layers/add"): return addLayer(a, e)
         case ("POST", "/layers/edit"): return editLayer(a, e)
         case ("POST", "/layers/delete"):
-            guard let id = Self.uuid(a["id"]) else { return Self.need("id") }
-            e.select(id); e.deleteSelected(); return .json(["ok": true])
+            guard let id = Self.uuid(a["id"]), e.project.layers.contains(where: { $0.id == id && !$0.isLocked }) else {
+                return Self.need("existing unlocked layer id")
+            }
+            e.select(id)
+            e.deleteSelected()
+            guard !e.project.layers.contains(where: { $0.id == id }) else {
+                return .json(["error": "Layer could not be deleted."], status: 409)
+            }
+            return .json(["ok": true, "deleted": id.uuidString])
         case ("POST", "/layers/duplicate"):
             guard let id = Self.uuid(a["id"]) else { return Self.need("id") }
             e.select(id); e.duplicateSelected(); return .json(["ok": true, "id": e.selectedLayerID?.uuidString ?? ""])

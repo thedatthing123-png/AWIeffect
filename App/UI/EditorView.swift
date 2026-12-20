@@ -336,6 +336,10 @@ struct EditorView: View {
         .fullScreenCover(item: $drawLauncher.session) { s in
             ArtStudioWorkspace(editor: state, initial: s) { drawLauncher.session = nil }
         }
+        .onReceive(NotificationCenter.default.publisher(for: AssistantNativeTools.openArt, object: state)) { note in
+            guard drawLauncher.session == nil else { return }
+            drawLauncher.open(note.userInfo?["layer"] as? UUID)
+        }
         .onChange(of: drawLauncher.request) { _, req in
             guard let req else { return }
             state.pause()

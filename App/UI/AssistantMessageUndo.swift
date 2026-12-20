@@ -16,6 +16,7 @@ final class AssistantMessageUndo {
     private struct Entry: Codable {
         var changes: [Change] = []
         var created: [Project] = []
+        var deleted: [UUID]?
     }
 
     private let directory = URL.applicationSupportDirectory.appendingPathComponent("AWI-Assistant/MessageEdits", isDirectory: true)
@@ -42,6 +43,15 @@ final class AssistantMessageUndo {
     func recordCreation(_ project: Project, message: UUID) {
         var record = pending[message] ?? (try? load(message)) ?? Entry()
         record.created.append(project)
+        pending[message] = record
+        scheduleWrite(message)
+    }
+
+    func recordDeletion(_ id: UUID, message: UUID) {
+        var record = pending[message] ?? (try? load(message)) ?? Entry()
+        var deleted = record.deleted ?? []
+        if !deleted.contains(id) { deleted.append(id) }
+        record.deleted = deleted
         pending[message] = record
         scheduleWrite(message)
     }
@@ -81,7 +91,8 @@ final class AssistantMessageUndo {
         let record = try pending[message] ?? load(message)
         let store = editor?.store ?? ProjectStore.shared
         let open = editor?.rootProject
-        let ids = Set(record.changes.map { $0.before.id }).union(record.created.map(\.id))
+        let deleted = Set(record.deleted ?? [])
+        let ids = Set(record.changes.map { $0.before.id }).union(record.created.map(\.id)).union(deleted)
         guard !ids.isEmpty else {
             discard(message)
             return false
@@ -91,11 +102,14 @@ final class AssistantMessageUndo {
         }
         var updates: [Project] = []
         var remove: [UUID] = []
+        var untrash: [UUID] = []
         for id in ids {
-            guard FileManager.default.fileExists(atPath: store.folder(for: id).path) || open?.id == id else { continue }
+            let saved = FileManager.default.fileExists(atPath: store.folder(for: id).path) || open?.id == id
+            if !saved && !deleted.contains(id) { continue }
             let current: Project
             if let open, open.id == id { current = open }
-            else { current = try store.load(id) }
+            else if saved { current = try store.load(id) }
+            else { current = try store.loadDeleted(id) }
             var result = current
             for change in record.changes.reversed() where change.before.id == id {
                 result = try Self.revert(before: change.before, after: change.after, current: result)
@@ -106,13 +120,15 @@ final class AssistantMessageUndo {
             }
             if let created = record.created.first(where: { $0.id == id }),
                try Self.sameProjectContent(created, result) {
-                remove.append(id)
-            } else if current != result {
-                updates.append(result)
+                if saved { remove.append(id) }
+            } else {
+                if !saved { untrash.append(id) }
+                if current != result { updates.append(result) }
             }
         }
 
         // Resolve every conflict before changing anything. Write closed projects first.
+        for id in untrash { try store.restoreDeleted(id) }
         for project in updates where project.id != open?.id { try store.save(project) }
         if let editor, let changed = updates.first(where: { $0.id == open?.id }) {
             editor.applyAssistantUndo(changed)
@@ -128,7 +144,8 @@ final class AssistantMessageUndo {
             }
         }
         discard(message)
-        return !updates.isEmpty || !remove.isEmpty
+        if !untrash.isEmpty || !remove.isEmpty { NotificationCenter.default.post(name: AssistantNativeTools.libraryChanged, object: nil) }
+        return !updates.isEmpty || !remove.isEmpty || !untrash.isEmpty
     }
 
     func discard(_ message: UUID) {

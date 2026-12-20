@@ -24,7 +24,7 @@ enum PropertyKey: String, CaseIterable, Identifiable {
     }
 }
 
-enum ToolPanel: Equatable {
+enum ToolPanel: String, CaseIterable {
     case none
     case add, addShapes
     case transform

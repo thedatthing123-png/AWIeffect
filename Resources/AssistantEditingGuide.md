@@ -5,6 +5,16 @@ description: Be the user's second editor in their AWIeffect iPhone app (through 
 
 # Editing in AWIeffect
 
+## In-app native tools
+
+Start with the current project or open the named saved project. Read the timeline before choosing layer IDs. For a tool absent from the direct list, use discover_editor, then editor_action with the named operation and its arguments. The connector examples later in this guide describe the separate relay interface. Use the in-app tool names for this session.
+
+- Project and media. Use import_awi for attached AWI packages and import_attachment for stills, video, or audio. Use delete_layer on a verified layer ID. Use delete_project only for the explicitly requested saved project. Undo Message can restore a project removed by that message while it is in Recently Deleted.
+- Workflow. Use editor_action viewport for 2D, 3D Orbit or Camera. Use open_studio for the native timeline panels and Art Studio. Use library to find overlay or sound IDs, then insert_library to add the chosen item. Use export and export_status until the result exists in Files.
+- Art. Use draw_strokes with native brush name, size, opacity, color and pressure. Use ai_brush on a linked drawing with drawing-pixel points. Preview its selection before deciding whether to keep or erase. For a footage subject use the Cutout tools. Verify the resulting edge and composite with preview.
+- Expressions. Use expression for the actual native track. For a keyed loop use loopOut("cycle"); for subtle position shake try wiggle(3, 12). Use the app’s property names and correct scalar/vector output. Verify several times around an impact or repeat boundary. Use ordinary keyframes when the motion depends on art-directed poses. Use expressions for repeated, connected, or procedural movement.
+
+
 For Motion Path, patch the native position keyframes' `spatialIn` and
 `spatialOut` tangents for trajectory and use temporal handles for timing.
 To open the on-canvas editor, call `run_action` with `name: openMotionPath`
@@ -148,7 +158,7 @@ landing on hits, ending on the main font.
 5. Fonts: `edit_layer font:"<Google family>"` downloads automatically (Unbounded, Syne, Orbitron, Monoton, Michroma…).
 6. Check with dense `render_sheet` strips and `render_frame`. (App in background → renders refused, edits still apply.)
 7. Units: px in comp space (top-left origin), seconds, scale/opacity %, degrees; layer index 0 = top; "#RRGGBB".
-   Every call is one undo step. Never delete projects or change AI Link settings.
+   Project deletion is only for a specific project the user asks to remove and goes to Recently Deleted. Account and connection settings are out of scope.
 
 ## Vocabulary (ingredients, not recipes)
 - Hits: flash solid 1-5 f, zoom punch (`awi18.zoomPunch` or scale keys 100→110-130→100), impact shake

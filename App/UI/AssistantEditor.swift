@@ -98,6 +98,8 @@ struct AssistantAttachment: Codable {
         UTType(filenameExtension: ext)?.conforms(to: .movie) == true
     }
 
+    var isProjectPackage: Bool { ext.lowercased() == "awi" }
+
     private var videoURL: URL? {
         videoID.map { Self.videoDirectory.appendingPathComponent($0.uuidString).appendingPathExtension(ext) }
     }
@@ -105,7 +107,7 @@ struct AssistantAttachment: Codable {
     func localFile() throws -> (url: URL, temporary: Bool) {
         if let videoURL {
             guard FileManager.default.fileExists(atPath: videoURL.path) else {
-                throw AssistantFailure.message("The saved video is missing. Attach it again.")
+                throw AssistantFailure.message("The saved attachment is missing. Attach it again.")
             }
             return (videoURL, false)
         }
@@ -131,7 +133,7 @@ struct AssistantAttachment: Codable {
             throw AssistantFailure.message("Choose a nonempty attachment.")
         }
         let ext = url.pathExtension
-        if UTType(filenameExtension: ext)?.conforms(to: .movie) == true {
+        if ext.lowercased() == "awi" || UTType(filenameExtension: ext)?.conforms(to: .movie) == true {
             let id = UUID()
             let destination = videoDirectory.appendingPathComponent(id.uuidString).appendingPathExtension(ext)
             let manager = FileManager.default
@@ -369,7 +371,7 @@ final class AssistantEditor: ObservableObject {
                         guard let args = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] else {
                             throw AssistantFailure.message("Send valid JSON arguments before retrying the action.")
                         }
-                        let usesReference = ["inspect_reference", "import_attachment", "enhance_video", "transcribe_audio", "listen_audio", "waveform"].contains(name)
+                        let usesReference = ["inspect_reference", "import_attachment", "import_awi", "enhance_video", "transcribe_audio", "listen_audio", "waveform"].contains(name)
                             && args["source"] as? String != "project"
                         let index = args["attachmentIndex"] as? Int ?? 1
                         if usesReference, !references.isEmpty,
@@ -456,6 +458,9 @@ final class AssistantEditor: ObservableObject {
     private func context(_ chat: AssistantThread) -> [[String: Any]] {
         let guide = """
         You are AWIeffect's second editor. Talk naturally, keep replies short, and use the native tools when asked to edit.
+        For operations not listed as standalone tools, use discover_editor and editor_action. This includes all native timeline studio panels, Art Studio brush tools, library, viewport and export actions. Use draw_strokes with brush, canvas points, color and pressure; draw_operation edits a linked drawing. Use cutout_subject for native automatic cutout and masks for explicit outlines. Never claim to have used a brush or tool unless its command succeeded.
+        Use the native expression language for repeated or linked motion, such as wiggle(3, 12) on position or loopOut("cycle") on a keyed property. Inspect the track, use expression to set it, and preview before finishing.
+        Only delete a saved project when the user asks to delete that specific project. Delete moves it to Recently Deleted. Use import_awi for AWI project packages and import_attachment for timeline media.
         Use list_projects to find saved projects and open_project to open them by name or ID. Ask for clarification if names are ambiguous. Settings are outside your access.
         Inspect the timeline before choosing layer IDs or editing. Time is composition seconds and canvas positions are pixels.
         When the user says Motion Path, use the native Motion Path Studio via motion_path. Keep its canvas curve visible and verify the path. For an explicit path without the studio, use position keyframes and spatial Bézier handles, and leave the studio closed.
@@ -573,6 +578,11 @@ final class AssistantEditor: ObservableObject {
         "list_projects": ("GET", "/projects", "List saved projects by name, optionally filter by query. Returns project IDs."),
         "open_project": ("POST", "/projects/open", "Open a saved project by ID or unique name. Use before editing a named project."),
         "create_project": ("POST", "/projects/create", "Create a project. Args name, width, height, fps."),
+        "delete_layer": ("POST", "/layers/delete", "Delete a specific unlocked layer. Args id from timeline. Deleting a group also removes its members."),
+        "duplicate_layer": ("POST", "/layers/duplicate", "Duplicate a layer by timeline id."),
+        "reorder_layer": ("POST", "/layers/reorder", "Move a layer by id to a zero-based index."),
+        "remove_effect": ("POST", "/effects/remove", "Remove one effect by layer and effect IDs."),
+        "ungroup": ("POST", "/groups/ungroup", "Ungroup an existing group by its layer ID."),
         "add_layer": ("POST", "/layers/add", "Add a text, shape, solid, adjustment, null, camera or light layer. Args type, text or shape, optional set."),
         "edit_layer": ("POST", "/layers/edit", "Edit a layer. Args id, set with position [x,y], scale, rotation, opacity, size or name; optional time and keyframe."),
         "patch_layers": ("POST", "/layers/batch-patch", "Patch native fields atomically. Args patches [{layer,set}]. Inspect existing values with read_layer before changing nested fields or arrays."),
@@ -625,7 +635,12 @@ final class AssistantEditor: ObservableObject {
         ("add_timed_captions", "When requested, create editable native caption layers in one undo step. Args words [{text,start,end}] in active composition seconds, optional highlight none/fill/scale/glow/box/karaokeWipe. Use verified timings."),
         ("inspect_reference", "Inspect a saved image or video by attachmentIndex (1-based). A video defaults to an overview of the full clip. Pass start/end in source seconds and samples (1–100), or step for spacing in seconds. Large requests return multiple pages in chronological order. Pass time for one detailed frame. For audio use listen_audio with source attachment."),
         ("enhance_video", "Use native Video Enhance on a video attachment (attachmentIndex, 1-based). Args mode preview (default) or import. Preview returns a before/after frame at optional time in source seconds. Import makes a new enhanced layer only at the user's request. Optional upscale, hardwareUpscale, reconstruct, temporal, noise, compression, detail, texture, protection, originalMix. Filter amounts are 0–1."),
-        ("import_attachment", "When requested, import a saved reference by attachmentIndex (1-based) at the playhead.")
+        ("import_attachment", "Import an attached image, video or audio at the playhead. Args attachmentIndex. AWI files import as separate projects."),
+        ("import_awi", "Import and open an attached AWI package as a new saved project. Args attachmentIndex."),
+        ("delete_project", "Move one explicitly requested saved project to Recently Deleted. Args id or unique name."),
+        ("ai_brush", "Use Art Studio AI Brush on a linked drawing. Args layer, drawing-space points [[x,y]], radius, snap subject/edges/none, and mode preview/erase/keep."),
+        ("discover_editor", "List available native studio panels, editor actions, export formats and tool access."),
+        ("editor_action", "Call a named operation from discover_editor. Args action and optional args object. Includes viewport, open_studio, library and export. Use the listed names and arguments.")
     ]).sorted { $0.0 < $1.0 }.map { name, description in
         ["type": "function", "function": ["name": name, "description": description,
           "parameters": ["type": "object", "additionalProperties": true]]]
@@ -633,6 +648,75 @@ final class AssistantEditor: ObservableObject {
 
     private func execute(_ name: String, args: [String: Any], attachment: AssistantAttachment?, key: String?) async throws -> (text: String, image: Data?) {
         let link = AILink.shared
+        if name == "ai_brush" {
+            let result = try await AssistantNativeTools.aiBrush(args)
+            return (result.text, result.image.flatMap(Self.previewImage))
+        }
+        if name == "discover_editor" {
+            return (AssistantNativeTools.catalog, nil)
+        }
+        if name == "editor_action" {
+            return (try await AssistantNativeTools.perform(args), nil)
+        }
+        if name == "delete_project" {
+            let id = try Self.savedProjectID(args)
+            let store = ProjectStore.shared
+            guard FileManager.default.fileExists(atPath: store.folder(for: id).path) else {
+                throw AssistantFailure.message("That project is already deleted or unavailable.")
+            }
+            if let editor = link.editor, editor.rootProject.id == id {
+                guard !editor.isLiveGesture, !editor.editGroupOpen, let close = AILink.closeProject else {
+                    throw AssistantFailure.message("Finish the current edit before deleting the project.")
+                }
+                editor.pause()
+                editor.saveNow()
+                if let error = editor.saveError { throw AssistantFailure.message(error) }
+                close()
+            }
+            store.delete(id)
+            guard !FileManager.default.fileExists(atPath: store.folder(for: id).path) else {
+                throw AssistantFailure.message("Could not move that project to Recently Deleted.")
+            }
+            if let message = AssistantEditOrigin.messageID {
+                AssistantMessageUndo.shared.recordDeletion(id, message: message)
+            }
+            NotificationCenter.default.post(name: AssistantNativeTools.libraryChanged, object: nil)
+            return ("Moved the project to Recently Deleted. It can be restored.", nil)
+        }
+        if name == "import_awi" || (name == "import_attachment" && attachment?.isProjectPackage == true) {
+            guard let attachment, attachment.isProjectPackage, let open = AILink.openProject else {
+                throw AssistantFailure.message("Attach an AWI project file first.")
+            }
+            let original = link.editor?.rootProject
+            let (url, temporary) = try attachment.localFile()
+            defer { if temporary { try? FileManager.default.removeItem(at: url) } }
+            let worker = Task.detached(priority: .userInitiated) {
+                try Task.checkCancellation()
+                let data = try Data(contentsOf: url, options: .mappedIfSafe)
+                try Task.checkCancellation()
+                return try ProjectPackage.importPackage(data)
+            }
+            let project = try await withTaskCancellationHandler(operation: { try await worker.value },
+                                                                onCancel: { worker.cancel() })
+            if let message = AssistantEditOrigin.messageID {
+                AssistantMessageUndo.shared.recordCreation(project, message: message)
+            }
+            NotificationCenter.default.post(name: AssistantNativeTools.libraryChanged, object: nil)
+            try Task.checkCancellation()
+            guard link.editor?.rootProject == original,
+                  link.editor?.isLiveGesture != true, link.editor?.editGroupOpen != true else {
+                return ("Imported \(project.name) as a new saved project. Your current edit stayed open. Project ID \(project.id.uuidString).", nil)
+            }
+            link.editor?.saveNow()
+            if let error = link.editor?.saveError {
+                return ("Imported \(project.name), but stayed in the current editor because its save failed. \(error)", nil)
+            }
+            open(project)
+            for _ in 0..<150 where link.editor?.rootProject.id != project.id { try await Task.sleep(for: .milliseconds(100)) }
+            return (link.editor?.rootProject.id == project.id
+                ? "Imported and opened \(project.name). Project ID \(project.id.uuidString)."
+                : "Imported \(project.name). The editor is still opening. Project ID \(project.id.uuidString).", nil)
+        }
         if name == "enhance_video" {
             guard let attachment, UTType(filenameExtension: attachment.ext)?.conforms(to: .movie) == true else {
                 throw AssistantFailure.message("Choose a video attachment to enhance.")
@@ -698,8 +782,8 @@ final class AssistantEditor: ObservableObject {
             guard let attachment, let editor = link.editor else { return ("Open a project and attach a project media file first.", nil) }
             let (url, temporary) = try attachment.localFile()
             defer { if temporary { try? FileManager.default.removeItem(at: url) } }
-            try await editor.addPickedFile(url, title: attachment.name, startingAt: editor.currentTime)
-            return ("Imported the attached file. Read the timeline for its layer ID.", nil)
+            let id = try await AssistantNativeTools.insertMedia(url, title: attachment.name, editor: editor)
+            return ("Imported the attached file as layer \(id.uuidString).", nil)
         }
         guard let (method, path, _) = Self.routes[name] else { return ("Unsupported editor action.", nil) }
         var fields = args
@@ -709,20 +793,7 @@ final class AssistantEditor: ObservableObject {
             fields["height"] = min(8192, max(16, args["height"] as? Int ?? 1080))
             fields["fps"] = min(120, max(1, args["fps"] as? Double ?? 30))
         case "open_project":
-            if (args["id"] as? String).flatMap(UUID.init(uuidString:)) == nil {
-                guard let name = (args["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
-                    throw AssistantFailure.message("Give the saved project name or ID.")
-                }
-                let projects = ProjectStore.shared.list()
-                let exact = projects.filter { $0.name.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
-                let matches = exact.isEmpty ? projects.filter { $0.name.localizedCaseInsensitiveContains(name) } : exact
-                guard let match = matches.first else { throw AssistantFailure.message("No saved project matched that name.") }
-                guard matches.count == 1 else {
-                    let choices = matches.prefix(10).map { "\($0.name) (\($0.id.uuidString))" }.joined(separator: ", ")
-                    throw AssistantFailure.message("Several saved projects match. Choose one by ID: " + choices)
-                }
-                fields["id"] = match.id.uuidString
-            }
+            fields["id"] = try Self.savedProjectID(args).uuidString
         case "motion_path":
             fields["name"] = "writeMotionPath"
             fields["showStudio"] = true
@@ -779,6 +850,22 @@ final class AssistantEditor: ObservableObject {
             return ("Rendered the open composition. Timestamps are shown on the frames.", data)
         }
         return ("HTTP \(reply.status): " + String(String(decoding: reply.body, as: UTF8.self).prefix(24_000)), nil)
+    }
+
+    private static func savedProjectID(_ args: [String: Any]) throws -> UUID {
+        if let id = (args["id"] as? String).flatMap(UUID.init(uuidString:)) { return id }
+        guard let name = (args["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
+            throw AssistantFailure.message("Give the saved project name or ID.")
+        }
+        let projects = ProjectStore.shared.list()
+        let exact = projects.filter { $0.name.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
+        let matches = exact.isEmpty ? projects.filter { $0.name.localizedCaseInsensitiveContains(name) } : exact
+        guard let match = matches.first else { throw AssistantFailure.message("No saved project matched that name.") }
+        guard matches.count == 1 else {
+            let choices = matches.prefix(10).map { "\($0.name) (\($0.id.uuidString))" }.joined(separator: ", ")
+            throw AssistantFailure.message("Several saved projects match. Choose one by ID: " + choices)
+        }
+        return match.id
     }
 
     private func enhanceVideo(_ attachment: AssistantAttachment, args: [String: Any], editor: EditorState?) async throws -> (text: String, image: Data?) {

@@ -221,7 +221,7 @@ struct AssistantOverlay: View {
         }
         .onPreferenceChange(AssistantPanelBounds.self) { frame in AssistantPanelHitArea.frame = frame }
         .onDisappear { AssistantPanelHitArea.frame = .null }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.image, .movie, .audio], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.image, .movie, .audio, UTType(filenameExtension: "awi") ?? .data], allowsMultipleSelection: true) { result in
             do {
                 attachmentError = ""
                 let urls = try result.get()
