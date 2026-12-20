@@ -146,6 +146,7 @@ struct AssistantOverlay: View {
     @State private var loadingPhotos = false
     @State private var cards: [AssistantAttachmentCard] = []
     @State private var attachmentError = ""
+    @State private var previewFile: AssistantChatFile?
     @FocusState private var composing: Bool
 
     var body: some View {
@@ -221,6 +222,9 @@ struct AssistantOverlay: View {
         }
         .onPreferenceChange(AssistantPanelBounds.self) { frame in AssistantPanelHitArea.frame = frame }
         .onDisappear { AssistantPanelHitArea.frame = .null }
+        .sheet(item: $previewFile) { file in
+            AssistantChatFilePreview(file: file)
+        }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             do {
                 attachmentError = ""
@@ -378,13 +382,26 @@ struct AssistantOverlay: View {
                     ForEach(assistant.thread?.messages ?? []) { message in
                         VStack(alignment: .leading, spacing: 6) {
                             if let file = message.file {
-                                ShareLink(item: file.url) {
-                                    Label(file.name, systemImage: "square.and.arrow.up")
-                                        .font(.subheadline.weight(.medium))
-                                        .lineLimit(2)
-                                        .frame(minHeight: 44, alignment: .leading)
+                                HStack(spacing: 8) {
+                                    Button {
+                                        composing = false
+                                        previewFile = file
+                                    } label: {
+                                        Label(file.name, systemImage: "doc.text")
+                                            .font(.subheadline.weight(.medium))
+                                            .lineLimit(2)
+                                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityHint("Opens a preview")
+                                    ShareLink(item: file.url) {
+                                        Image(systemName: "square.and.arrow.up")
+                                            .frame(width: 44, height: 44)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Share \(file.name)")
                                 }
-                                .accessibilityHint("Share or save this file to Files")
                             } else {
                                 messageText(message)
                             }

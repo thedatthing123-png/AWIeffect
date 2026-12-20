@@ -5,7 +5,7 @@ import UIKit
 import UniformTypeIdentifiers
 import ZIPFoundation
 
-struct AssistantChatFile: Codable {
+struct AssistantChatFile: Codable, Identifiable {
     let id: UUID
     let name: String
 
