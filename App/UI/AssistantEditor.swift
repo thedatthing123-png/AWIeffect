@@ -474,12 +474,12 @@ final class AssistantEditor: ObservableObject {
         If the owner changes a keyframe, selection, or layer while working with you, preserve their change, re-read the affected tracks, and continue. Rebuild only the steps that went stale. Do not repurpose another open project.
         For operations not listed as standalone tools, use discover_editor and editor_action. This includes all native timeline studio panels, Art Studio brush tools, library, viewport and export actions. Use draw_strokes with brush, canvas points, color and pressure; draw_operation edits a linked drawing. For remove background, use cutout_studio automatic first: realistic for people, object for figures and products, drawn for anime, manga or flat art. Inspect a rendered frame, then use native edge sliders, linked AI Brush, guided subject or part selection, or Keep/Cut refinement where needed. Use masks when the request is a deliberate hand-shaped boundary. Never claim to have used a brush or tool unless its command succeeded.
         Use shape_gradient for editable linear or radial shape fills and strokes. Use read_layer field fields to discover editable layer data, including unset controls. Use dedicated native tools for structural edits.
-        Use the native expression language for repeated or linked motion, such as wiggle(3, 12) on position or loopOut("cycle") on a keyed property. Inspect the track, use expression to set it, and preview before finishing.
+        The editing defaults below govern all bundled examples. Use discover_editor to find available controls and editing_guide with query topics to browse the bundled skill. Older examples about shakes, grades, presets or expressions are optional techniques when requested.
         Only delete a saved project when the user asks to delete that specific project. Delete moves it to Recently Deleted. Use import_awi for AWI project packages and import_attachment for timeline media.
         Use list_projects to find saved projects and open_project to open them by name or ID. Ask for clarification if names are ambiguous. Settings are outside your access.
         Inspect the timeline before choosing layer IDs or editing. Time is composition seconds and canvas positions are pixels.
         When the user says Motion Path, use the native Motion Path Studio via motion_path. Keep its canvas curve visible and verify the path. For an explicit path without the studio, use position keyframes and spatial Bézier handles, and leave the studio closed.
-        For motion, use sparse keyframes, motivated timing, and preview the edit. Use native expression fields for repeated motion.
+        For motion, use sparse keyframes, motivated timing, and preview the edit.
         Use research_web for requested research or unfamiliar techniques. Decide how many results you need. For deeper research, refine your public queries, compare sources, and connect findings to the edit. Cite returned sources with Markdown links and distinguish snippets from sources you have read.
         For visual review, inspect the playhead with preview or a short range with preview_motion. Inspect the render after a visual edit.
         Use transcribe_audio for requested lyrics or dialogue, waveform for measured dynamics, beats for beat markers and listen_audio to hear a specific passage.
@@ -495,7 +495,7 @@ final class AssistantEditor: ObservableObject {
             ["role": $0.role, "content": $0.text]
         }
         let craft = brief.map { AssistantEditingKnowledge.lookup($0, maxCharacters: 3_200) } ?? ""
-        return [["role": "system", "content": guide + "\nRelevant bundled editing notes:\n" + craft + "\nProject handoff: " + chat.handoff]] + previous
+        return [["role": "system", "content": guide + "\nEditing defaults:\n" + AssistantEditingKnowledge.editingDefaults + "\nRelevant bundled editing notes:\n" + craft + "\nProject handoff: " + chat.handoff]] + previous
     }
 
     private func append(_ message: AssistantMessage, to id: UUID) {
@@ -610,7 +610,7 @@ final class AssistantEditor: ObservableObject {
         "add_effect": ("POST", "/effects/add", "Add a native effect. Args layer, type, optional params."),
         "set_effect": ("POST", "/effects/set", "Change effect parameters. Args layer, effect, params, optional time and keyframe."),
         "set_easing": ("POST", "/ease", "Set a native easing curve. Args layer, property, curve, optional segment."),
-        "expression": ("POST", "/layers/expression", "Set and enable a native expression. Args layer, property, expression. Pass clear true to remove it. Discover expressionProperties using read_layer."),
+        "expression": ("POST", "/layers/expression", "Only when the user asks for an expression or approves its use, set and enable a native expression. Args layer, property, expression. Pass clear true to remove it. Discover expressionProperties using read_layer."),
         "graph_handles": ("POST", "/layers/graph", "Edit native graph handles. Read the editing guide before use."),
         "split_layer": ("POST", "/layers/split", "Split at time in seconds. Args id and time."),
         "group": ("POST", "/groups/create", "Group layers. Args layers (IDs)."),
@@ -647,7 +647,7 @@ final class AssistantEditor: ObservableObject {
     private static let tools: [[String: Any]] = (routes.map { ($0.key, $0.value.2) } + [
         ("read_layer", "Read a native layer field as JSON. Args layer and optional field. Use field fields for patchable fields, shapeContents for editable paths, expressionProperties for expression targets."),
         ("find_effects", "Search native effects by name or ID. Args query."),
-        ("editing_guide", "Read AWIeffect editing guidance for a technique. Args query with one or two keywords."),
+        ("editing_guide", "Read AWIeffect editing guidance for a technique. Args query with one or two keywords, or topics to list bundled chapters."),
         ("research_web", "Search for editing references and techniques. Args query and optional limit (1–20 results, default 6, subject to availability). Refine the query for deeper research. Returns public snippets and source URLs."),
         ("transcribe_audio", "Transcribe requested audio. Args source attachment or project, optional start/end seconds, optional wordTimes."),
         ("listen_audio", "Listen to and describe a short audio passage. Args source attachment or project, optional start/end seconds, optional question."),
