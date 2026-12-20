@@ -5,7 +5,7 @@ extension AILink {
     static let advancedEditingRoutes = [
         "/editor/layer/patch", "/layers/batch-patch", "/puppet/pin", "/physics/bake",
         "/physics/soft-body", "/text/animators", "/layers/remap", "/keyframes/velocity",
-        "/project/patch", "/layers/text3d", "/layers/model"
+        "/project/patch", "/layers/text3d", "/layers/model", "/layers/shape-gradient", "/layers/parent"
     ]
 
     func handleAdvancedEditor(_ request: HTTPRequest, _ args: [String: Any], _ editor: EditorState) -> HTTPResponse? {
@@ -21,6 +21,21 @@ extension AILink {
         case "/editor/layer/patch", "/layers/batch-patch":
             let patches = request.path == "/editor/layer/patch" ? [args] : args["patches"] as? [[String: Any]] ?? []
             return patchNativeLayers(patches, editor)
+        case "/layers/shape-gradient":
+            guard let layer else { return Self.need("existing unlocked shape layer") }
+            return shapeGradient(args, layer: layer, editor: editor)
+        case "/layers/parent":
+            guard let layer else { return Self.need("existing unlocked layer") }
+            editor.select(layer.id)
+            if args["clear"] as? Bool == true {
+                editor.setParent(nil)
+            } else {
+                guard let parent = Self.uuid(args["parent"]), editor.canParent(to: parent) else {
+                    return Self.need("a valid parent without a cycle")
+                }
+                editor.setParent(parent)
+            }
+            return .json(["ok": true, "parent": editor.selectedLayer?.parentID?.uuidString ?? ""])
         case "/project/patch":
             return patchNativeComposition(args, editor)
         case "/layers/text3d":
@@ -143,11 +158,89 @@ extension AILink {
         return .json(["ok": true, "layer": editor.selectedLayerID?.uuidString ?? ""])
     }
 
-    private func patchNativeLayers(_ patches: [[String: Any]], _ editor: EditorState) -> HTTPResponse {
-        let allowed: Set<String> = ["name", "transform", "text", "path", "shapeContents", "effects", "masks",
-            "fill", "stroke", "cornerRadius", "motionBlur", "isVisible", "camera", "light", "timeFX",
-            "relight", "shapeOps", "blendMode", "is3D", "cutout", "clipToBelow", "trackMatte",
-            "matteSourceID", "isCollider", "model3D", "ik", "bone", "boneSkin", "artworkRig", "boneMesh"]
+    private func shapeGradient(_ args: [String: Any], layer: Layer, editor: EditorState) -> HTTPResponse {
+        var items = layer.editableShapeContents
+        let index: Int?
+        if args["component"] != nil {
+            guard let id = Self.uuid(args["component"]) else { return Self.need("shape component ID") }
+            index = items.firstIndex { $0.id == id && $0.component != nil }
+        } else {
+            let components = items.indices.filter { items[$0].component != nil }
+            guard components.count == 1 else {
+                return .json(["error": "Choose a shape path by component ID.",
+                              "components": components.map { ["id": items[$0].id.uuidString, "name": items[$0].name] }], status: 400)
+            }
+            index = components.first
+        }
+        guard let index, var component = items[index].component else { return Self.need("editable shape path") }
+        let target = args["target"] as? String ?? "fill"
+        let mode = args["mode"] as? String ?? "linear"
+        let time = args["time"] as? Double ?? editor.currentTime
+        let keyframe = args["keyframe"] as? Bool == true
+        guard ["fill", "stroke"].contains(target), ["solid", "linear", "radial"].contains(mode), time.isFinite,
+              !keyframe || (layer.inPoint...layer.outPoint).contains(time) else {
+            return Self.need("fill or stroke, solid/linear/radial, and a valid keyframe time")
+        }
+        if mode == "solid" {
+            if target == "stroke" { component.strokeGradient = nil }
+            else { component.fillGradient = nil }
+        } else {
+            let previous = target == "stroke" ? component.strokeGradient : component.fillGradient
+            var gradient = previous ?? ShapeGradient()
+            gradient.radial = mode == "radial"
+            let bounds = component.base(at: time).bounds
+            let mid = (bounds.min + bounds.max) * 0.5
+            let span = max(1, (bounds.max.x - bounds.min.x) * 0.5)
+            if previous == nil {
+                gradient.start = Animated(mode == "radial" ? mid : mid - Vec2(span, 0))
+                gradient.end = Animated(mid + Vec2(span, 0))
+            }
+            for (name, path) in [("first", \ShapeGradient.first), ("last", \ShapeGradient.last)] where args[name] != nil {
+                guard let color = Self.color(args[name]), [color.r, color.g, color.b, color.a].allSatisfy({ (0...1).contains($0) }) else {
+                    return Self.need("colors as #RRGGBB or RGB(A) values from 0 to 1")
+                }
+                if keyframe { gradient[keyPath: path].insertKeyframe(Keyframe(time: time, value: color)) }
+                else { gradient[keyPath: path].set(color, at: time) }
+            }
+            for (name, path) in [("start", \ShapeGradient.start), ("end", \ShapeGradient.end)] where args[name] != nil {
+                guard let point = Self.vec(args[name]), point.x.isFinite, point.y.isFinite else {
+                    return Self.need("path-local gradient points [x,y]")
+                }
+                if keyframe { gradient[keyPath: path].insertKeyframe(Keyframe(time: time, value: point)) }
+                else { gradient[keyPath: path].set(point, at: time) }
+            }
+            let axis = gradient.end.value(at: time) - gradient.start.value(at: time)
+            guard axis.x != 0 || axis.y != 0 else { return Self.need("different start and end points") }
+            if target == "stroke" {
+                component.stroke.enabled = true
+                component.strokeGradient = gradient
+            } else {
+                component.fillOn = true
+                component.fillGradient = gradient
+            }
+        }
+        items[index].component = component
+        let updated = items
+        editor.mutate("Shape Gradient") { project in
+            if let i = project.layers.firstIndex(where: { $0.id == layer.id }) { project.layers[i].shapeContents = updated }
+        }
+        return .json(["ok": true, "layer": layer.id.uuidString, "component": items[index].id.uuidString,
+                      "mode": mode, "target": target])
+    }
+
+    static let nativeEditableLayerFields: Set<String> = [
+        "name", "tag", "transform", "size", "text", "outlineText", "path", "shapeContents",
+        "effects", "masks", "fill", "stroke", "cornerRadius", "sides", "innerRatio",
+        "motionBlur", "isVisible", "isLocked", "isSolo", "camera", "light", "timeFX", "timeRemap",
+        "speed", "sourceStart", "inPoint", "outPoint", "volume", "frameBlending", "audioFX", "layerMarkers",
+        "relight", "shapeOps", "blendMode", "is3D", "spatialRepeater", "extrude", "cutout",
+        "clipToBelow", "trackMatte", "maskBelow", "matteSourceID", "isCollider", "model3D", "ik", "bone",
+        "boneSkin", "artworkRig", "boneMesh", "artworkRigBoneID", "castsShadows", "acceptsShadows",
+        "receivesLightOverride", "smoothSceneStrength", "groupCollapsed", "groupCanvasSize"
+    ]
+
+    func patchNativeLayers(_ patches: [[String: Any]], _ editor: EditorState) -> HTTPResponse {
+        let allowed = Self.nativeEditableLayerFields
         guard (1...256).contains(patches.count) else { return Self.need("1–256 layer patches") }
         let encoder = JSONEncoder()
         let decoder = JSONDecoder()
@@ -155,16 +248,24 @@ extension AILink {
         do {
             for patch in patches {
                 guard let id = Self.uuid(patch["layer"] ?? patch["id"]), replacements[id] == nil,
-                      let original = editor.project.layers.first(where: { $0.id == id && !$0.isLocked }),
+                      let original = editor.project.layers.first(where: { $0.id == id }),
                       let fields = patch["set"] as? [String: Any], !fields.isEmpty,
                       Set(fields.keys).isSubset(of: allowed) else {
-                    return .json(["error": "invalid, duplicate or locked layer patch", "allowed": allowed.sorted()], status: 400)
+                    return .json(["error": "Invalid layer, duplicate target, or unsupported field.", "allowed": allowed.sorted()], status: 400)
+                }
+                guard !original.isLocked || Set(fields.keys) == ["isLocked"] else {
+                    return .json(["error": "The layer is locked. Set isLocked to false in its own patch before editing it."], status: 409)
                 }
                 let raw = try JSONSerialization.jsonObject(with: encoder.encode(original))
                 let data = try JSONSerialization.data(withJSONObject: Self.mergeFields(raw, fields))
                 let updated = try decoder.decode(Layer.self, from: data)
-                guard updated.id == id, Set(updated.effects.map(\.id)).count == updated.effects.count else {
-                    return Self.need("unique effect IDs and unchanged layer identity")
+                guard updated.id == id, Set(updated.effects.map(\.id)).count == updated.effects.count,
+                      Set((updated.shapeContents ?? []).map(\.id)).count == (updated.shapeContents ?? []).count,
+                      Set(updated.masks.map(\.id)).count == updated.masks.count,
+                      updated.inPoint.isFinite, updated.outPoint.isFinite, updated.outPoint > updated.inPoint,
+                      updated.speed.isFinite, updated.sourceStart.isFinite,
+                      updated.matteSourceID == nil || editor.project.layers.contains(where: { $0.id == updated.matteSourceID && $0.id != id }) else {
+                    return Self.need("valid timing, matte source, unique item IDs and unchanged identity")
                 }
                 replacements[id] = updated
             }
@@ -177,15 +278,23 @@ extension AILink {
             }
         }
         editor.redrawToken &+= 1
+        AudioPreview.shared.invalidate()
         return .json(["ok": true, "layers": replacements.count,
                       "revision": editor.project.id.uuidString + "/" + String(editor.geometryRevision)])
     }
 
     private func patchNativeComposition(_ args: [String: Any], _ editor: EditorState) -> HTTPResponse {
         let allowed: Set<String> = ["name", "width", "height", "fps", "duration", "background",
-                                    "motionBlurEnabled", "blurAllLayers", "shutterAngle", "shutterPhase", "blurSamples"]
+                                    "motionBlurEnabled", "blurAllLayers", "shutterAngle", "shutterPhase", "blurSamples", "autoLength", "smoothMotion", "markers", "compMarkers", "guides"]
         guard var fields = args["set"] as? [String: Any], !fields.isEmpty,
               Set(fields.keys).isSubset(of: allowed) else { return .json(["allowed": allowed.sorted()], status: 400) }
+        for (publicName, storageName) in [
+            ("motionBlurEnabled", "motionBlurOn"), ("blurAllLayers", "blurAllLayersStore"),
+            ("shutterAngle", "shutterAngleStore"), ("shutterPhase", "shutterPhaseStore"),
+            ("autoLength", "autoLengthStore"), ("smoothMotion", "smoothMotionStore"), ("markers", "markerTimes")
+        ] {
+            if let value = fields.removeValue(forKey: publicName) { fields[storageName] = value }
+        }
         if let samples = fields.removeValue(forKey: "blurSamples") {
             guard let count = samples as? Int, (2...64).contains(count) else { return Self.need("2–64 blur samples") }
             fields["blurSamplesStore"] = count

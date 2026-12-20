@@ -1340,22 +1340,26 @@ extension EditorState {
         }
     }
 
-    func setExpression(_ key: PropertyKey, _ src: String?) {
+    func setExpression(_ key: PropertyKey, _ src: String?, enable: Bool = false) {
         guard let i = selectedIndex else { return }
         let e = (src?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) ? nil : src
+        func apply<V: Interpolatable>(_ track: inout Animated<V>) {
+            track.expression = e
+            if enable, e != nil { track.expressionEnabled = true }
+        }
         mutate(e == nil ? "Remove Expression" : "Expression") { p in
             switch key {
-            case .position: p.layers[i].transform.position.expression = e
-            case .scale: p.layers[i].transform.scale.expression = e
-            case .rotation: p.layers[i].transform.rotation.expression = e
-            case .opacity: p.layers[i].transform.opacity.expression = e
-            case .anchor: p.layers[i].transform.anchor.expression = e
-            case .size: p.layers[i].size.expression = e
-            case .fill: p.layers[i].fill.expression = e
-            case .cornerRadius: p.layers[i].cornerRadius.expression = e
-            case .positionZ: p.layers[i].transform.positionZ.expression = e
-            case .rotationX: p.layers[i].transform.rotationX.expression = e
-            case .rotationY: p.layers[i].transform.rotationY.expression = e
+            case .position: apply(&p.layers[i].transform.position)
+            case .scale: apply(&p.layers[i].transform.scale)
+            case .rotation: apply(&p.layers[i].transform.rotation)
+            case .opacity: apply(&p.layers[i].transform.opacity)
+            case .anchor: apply(&p.layers[i].transform.anchor)
+            case .size: apply(&p.layers[i].size)
+            case .fill: apply(&p.layers[i].fill)
+            case .cornerRadius: apply(&p.layers[i].cornerRadius)
+            case .positionZ: apply(&p.layers[i].transform.positionZ)
+            case .rotationX: apply(&p.layers[i].transform.rotationX)
+            case .rotationY: apply(&p.layers[i].transform.rotationY)
             }
         }
     }

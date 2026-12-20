@@ -473,6 +473,7 @@ final class AssistantEditor: ObservableObject {
         Start by inspecting the reference or timeline. Decide what must stay legible and where attention should move. Make a small working section on named, editable layers, then expand after checking real frames. Verify the beginning, peak, settle, cuts and any intervals where motion or edges can break. Use the current native tool schema as the authority for tool names and feature availability.
         If the owner changes a keyframe, selection, or layer while working with you, preserve their change, re-read the affected tracks, and continue. Rebuild only the steps that went stale. Do not repurpose another open project.
         For operations not listed as standalone tools, use discover_editor and editor_action. This includes all native timeline studio panels, Art Studio brush tools, library, viewport and export actions. Use draw_strokes with brush, canvas points, color and pressure; draw_operation edits a linked drawing. Use cutout_subject for native automatic cutout and masks for explicit outlines. Never claim to have used a brush or tool unless its command succeeded.
+        Use shape_gradient for editable linear or radial shape fills and strokes. Use read_layer field fields to discover editable layer data, including unset controls. Use dedicated native tools for structural edits.
         Use the native expression language for repeated or linked motion, such as wiggle(3, 12) on position or loopOut("cycle") on a keyed property. Inspect the track, use expression to set it, and preview before finishing.
         Only delete a saved project when the user asks to delete that specific project. Delete moves it to Recently Deleted. Use import_awi for AWI project packages and import_attachment for timeline media.
         Use list_projects to find saved projects and open_project to open them by name or ID. Ask for clarification if names are ambiguous. Settings are outside your access.
@@ -604,10 +605,12 @@ final class AssistantEditor: ObservableObject {
         "edit_layer": ("POST", "/layers/edit", "Edit a layer. Args id, set with position [x,y], scale, rotation, opacity, size or name; optional time and keyframe."),
         "patch_layers": ("POST", "/layers/batch-patch", "Patch native fields atomically. Args patches [{layer,set}]. Inspect existing values with read_layer before changing nested fields or arrays."),
         "patch_composition": ("POST", "/project/patch", "Patch active composition. Args set with name, width, height, fps, duration, background, or motion blur settings."),
+        "shape_gradient": ("POST", "/layers/shape-gradient", "Set an editable shape fill or stroke gradient. Args layer, optional component, target fill/stroke, mode linear/radial/solid, first and last colors, optional start/end in path-local pixels, time and keyframe. Use mode solid to remove the gradient."),
+        "parent_layer": ("POST", "/layers/parent", "Link a layer to a parent while keeping its placement. Args layer and parent, or clear true."),
         "add_effect": ("POST", "/effects/add", "Add a native effect. Args layer, type, optional params."),
         "set_effect": ("POST", "/effects/set", "Change effect parameters. Args layer, effect, params, optional time and keyframe."),
         "set_easing": ("POST", "/ease", "Set a native easing curve. Args layer, property, curve, optional segment."),
-        "expression": ("POST", "/layers/expression", "Set a native expression. Args layer, property, expression. Use the app expression language."),
+        "expression": ("POST", "/layers/expression", "Set and enable a native expression. Args layer, property, expression. Pass clear true to remove it. Discover expressionProperties using read_layer."),
         "graph_handles": ("POST", "/layers/graph", "Edit native graph handles. Read the editing guide before use."),
         "split_layer": ("POST", "/layers/split", "Split at time in seconds. Args id and time."),
         "group": ("POST", "/groups/create", "Group layers. Args layers (IDs)."),
@@ -642,7 +645,7 @@ final class AssistantEditor: ObservableObject {
                                     "listen_audio": "Listening to a passage", "waveform": "Measuring the waveform",
                                     "preview_motion": "Reviewing motion", "inspect_reference": "Inspecting your reference", "enhance_video": "Enhancing video"]
     private static let tools: [[String: Any]] = (routes.map { ($0.key, $0.value.2) } + [
-        ("read_layer", "Read one native layer field as structured JSON. Args layer UUID and optional field, defaults to transform."),
+        ("read_layer", "Read a native layer field as JSON. Args layer and optional field. Use field fields for patchable fields, shapeContents for editable paths, expressionProperties for expression targets."),
         ("find_effects", "Search native effects by name or ID. Args query."),
         ("editing_guide", "Read AWIeffect editing guidance for a technique. Args query with one or two keywords."),
         ("research_web", "Search for editing references and techniques. Args query and optional limit (1–20 results, default 6, subject to availability). Refine the query for deeper research. Returns public snippets and source URLs."),
@@ -670,7 +673,14 @@ final class AssistantEditor: ObservableObject {
             return (result.text, result.image.flatMap(Self.previewImage))
         }
         if name == "discover_editor" {
-            return (AssistantNativeTools.catalog, nil)
+            let tools = Self.tools.compactMap { tool -> String? in
+                guard let entry = tool["function"] as? [String: Any],
+                      let name = entry["name"] as? String, let description = entry["description"] as? String else { return nil }
+                return name + ": " + description
+            }.joined(separator: "\n")
+            return (AssistantNativeTools.catalog + "\n\nDirect tools\n" + tools
+                    + "\n\nPatchable layer fields\n" + AILink.nativeEditableLayerFields.sorted().joined(separator: ", ")
+                    + "\n\nExpression properties\n" + PropertyKey.allCases.map(\.rawValue).joined(separator: ", "), nil)
         }
         if name == "editor_action" {
             return (try await AssistantNativeTools.perform(args), nil)
@@ -747,7 +757,17 @@ final class AssistantEditor: ObservableObject {
                 throw AssistantFailure.message("Select an existing layer from the open timeline.")
             }
             let field = args["field"] as? String ?? "transform"
-            guard let value = fields[field] else { return ("Available fields: " + fields.keys.sorted().joined(separator: ", "), nil) }
+            let value: Any
+            switch field {
+            case "fields": value = AILink.nativeEditableLayerFields.sorted()
+            case "expressionProperties": value = PropertyKey.allCases.map(\.rawValue)
+            case "shapeContents":
+                value = try JSONSerialization.jsonObject(with: JSONEncoder().encode(layer.editableShapeContents))
+            default:
+                let names = Set(fields.keys).union(AILink.nativeEditableLayerFields)
+                guard names.contains(field) else { return ("Available fields: " + names.sorted().joined(separator: ", "), nil) }
+                value = fields[field] ?? NSNull()
+            }
             let data = try JSONSerialization.data(withJSONObject: [field: value], options: [.sortedKeys])
             guard data.count <= 24_000 else { throw AssistantFailure.message("This field is too large to inspect in one call.") }
             return (String(decoding: data, as: UTF8.self), nil)

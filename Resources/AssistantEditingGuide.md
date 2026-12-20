@@ -189,3 +189,9 @@ Use list_projects and open_project to work on a saved project. Resolve duplicate
 “Motion Path” means the native Motion Path Studio. Use motion_path with sparse timed local points, keep the canvas curve visible, and inspect the motion at its turns. Use open_motion_path to show the canvas handles for an existing path. If the user explicitly asks for a path without the studio, edit position keyframes and their spatial Bézier tangents, keep temporal easing separate, and leave the studio closed.
 
 When the user long-presses their message and chooses Undo Message, AWIeffect checks the attributed project changes against the current timeline. Later edits take priority. Do not call timeline Undo to imitate this message-specific operation.
+
+## Native gradients and field discovery
+
+Use discover_editor to find the installed direct tools, studio actions, editable fields and native expression properties. Use read_layer with field fields for patchable layer data, including optional values that are currently unset. Use the dedicated action for parent links, source replacement and other structural changes. Read arrays before changing them.
+
+For a violet-to-cyan ellipse, use shape_gradient with the ellipse layer ID, target fill, mode linear, first "#8B5CF6" and last "#22D3EE". The default axis runs across the entire path. Pass start and end in path-local pixels for custom placement. Use radial for a center-to-edge fill. On a multi-path layer read shapeContents and choose the component ID. Use time and keyframe to animate the colors or axis. Use the same tool with target stroke for a gradient stroke. Preview the result on the canvas before reporting success. Use expression with the exact native property name to install and enable a track expression, then inspect its motion at several times.

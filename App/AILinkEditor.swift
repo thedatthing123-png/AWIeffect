@@ -270,7 +270,12 @@ extension AILink {
             }
             if r.path == "/layers/expression" {
                 e.select(id)
-                e.setExpression(key, a["expression"] as? String)
+                let clear = a["clear"] as? Bool == true || a["expression"] is NSNull
+                let source = (a["expression"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard clear || (source.map { !$0.isEmpty } ?? false) else {
+                    return Self.need("expression text, or clear true")
+                }
+                e.setExpression(key, clear ? nil : source, enable: true)
             } else {
                 guard let out = Self.vec(a["out"]), let into = Self.vec(a["in"]),
                       [out.x, out.y, into.x, into.y].allSatisfy(\.isFinite),

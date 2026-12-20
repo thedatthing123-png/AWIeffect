@@ -112,23 +112,10 @@ extension AILink {
                 enc.dateEncodingStrategy = .iso8601
                 let raw = try JSONSerialization.jsonObject(with:enc.encode(layer))
                 if op == "layer" { return .json(["revision":revision,"layer":raw,"busy":busy]) }
-                guard a["revision"] as? String == revision, !layer.isLocked else {
-                    return .json(["error":"Locked or stale revision. Read layer again."],status:409)
+                guard a["revision"] as? String == revision else {
+                    return .json(["error":"Stale revision. Read layer again."],status:409)
                 }
-                let allowed:Set<String> = ["name","transform","text","path","shapeContents","effects","masks","fill","stroke","cornerRadius","motionBlur","isVisible","camera","light","ik","bone","boneSkin","artworkRig","boneMesh","relight","timeFX","shapeOps","blendMode","is3D","castsShadows","acceptsShadows","isCollider"]
-                guard let fields = a["set"] as? [String:Any], !fields.isEmpty, Set(fields.keys).isSubset(of:allowed) else {
-                    return .json(["allowed":allowed.sorted()],status:400)
-                }
-                let dec = JSONDecoder()
-                dec.dateDecodingStrategy = .iso8601
-                let data = try JSONSerialization.data(withJSONObject:Self.mergeFields(raw,fields))
-                let next = try dec.decode(Layer.self,from:data)
-                guard next.id == id, next != layer, Set(next.effects.map { $0.id }).count == next.effects.count else { return Self.need("valid changed layer fields") }
-                e.mutate("Assistant edit") { project in
-                    if let i = project.layers.firstIndex(where:{$0.id==id}) { project.layers[i] = next }
-                }
-                e.redrawToken &+= 1
-                return .json(["ok":true,"revision":e.project.id.uuidString + "/" + String(e.geometryRevision)])
+                return patchNativeLayers([["layer": id.uuidString, "set": a["set"] ?? [:]]], e)
             case "preview":
                 if a["adapt"] as? Bool == true, ProcessInfo.processInfo.systemUptime - frameSampleTime < 2,
                    frameMilliseconds > 1200.0 / max(1.0,Double(e.project.fps)), !e.renderPreviewEnabled {
