@@ -2,6 +2,8 @@ import AVFoundation
 import UIKit
 
 struct AssistantReferenceVideo {
+    static let maxSamples = 100
+    private static let framesPerPage = 12
     struct Frame {
         let time: CMTime
         let image: CGImage
@@ -10,10 +12,11 @@ struct AssistantReferenceVideo {
 
     let window: ClosedRange<Double>
     let requestedCount: Int
+    let nextSampleTime: Double?
     let frames: [Frame]
 
     static func read(_ url: URL, start: Double? = nil, end: Double? = nil, time: Double? = nil,
-                     samples: Int = 9) async throws -> Self {
+                     samples: Int? = nil, step: Double? = nil) async throws -> Self {
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw AssistantFailure.message("This reference has no video track.")
@@ -30,13 +33,31 @@ struct AssistantReferenceVideo {
             throw AssistantFailure.message("Choose times inside the reference video, with start before end.")
         }
         let window = max(lower, first)...min(last, upper)
-        let count = time != nil || window.lowerBound == window.upperBound ? 1 : min(12, max(2, samples))
+        if let step, !step.isFinite || step <= 0 {
+            throw AssistantFailure.message("Choose a positive sampling interval in seconds.")
+        }
+        let limit = min(maxSamples, max(1, samples ?? (step == nil ? 9 : maxSamples)))
+        let span = window.upperBound - window.lowerBound
+        let count: Int
+        let spacing: Double
+        if time != nil || span == 0 {
+            count = 1
+            spacing = 0
+        } else if let step {
+            count = Int(min(Double(limit), floor(span / step + 0.000_001) + 1))
+            spacing = step
+        } else {
+            count = limit
+            spacing = count > 1 ? span / Double(count - 1) : 0
+        }
+        let nextTime = window.lowerBound + Double(count) * spacing
+        let nextSampleTime = time == nil && step != nil && spacing > 0 && nextTime <= window.upperBound + 0.000_001
+            ? min(nextTime, window.upperBound) : nil
         let frameDuration = 1 / (frameRate.isFinite && frameRate > 0 ? Double(frameRate) : 30)
         let lastReadableTime = upper - min(frameDuration / 2, (upper - lower) / 2)
-        let spacing = count > 1 ? (window.upperBound - window.lowerBound) / Double(count - 1) : 0
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
-        let pixelLimit: CGFloat = count == 1 ? 1200 : 432
+        let pixelLimit: CGFloat = count == 1 ? 1200 : (count > 24 ? 320 : 432)
         generator.maximumSize = CGSize(width: pixelLimit, height: pixelLimit)
 
         var frames: [Frame] = []
@@ -62,26 +83,41 @@ struct AssistantReferenceVideo {
         guard !frames.isEmpty else {
             throw AssistantFailure.message("No frames were readable in that range. Try a different time range or a supported video file.")
         }
-        return Self(window: window, requestedCount: count, frames: frames.sorted { CMTimeCompare($0.time, $1.time) < 0 })
+        return Self(window: window, requestedCount: count, nextSampleTime: nextSampleTime, frames: frames.sorted { CMTimeCompare($0.time, $1.time) < 0 })
     }
 
     var description: String {
         let times = frames.map(\.label).joined(separator: ", ")
         let coverage = frames.count < requestedCount ? " Only \(frames.count) of \(requestedCount) requested samples produced distinct timestamps." : ""
         let interval = String(format: "%.3f–%.3f s", window.lowerBound, window.upperBound)
-        return "Video reference sampled over \(interval). Actual frame times in reading order: \(times).\(coverage)"
+        let continuation = nextSampleTime.map { String(format: " For the next batch at this interval, start at %.6f s.", $0) } ?? ""
+        return "Requested video range \(interval). Actual frame times across pages in reading order: \(times).\(coverage)\(continuation)"
     }
 
     @MainActor
-    func preview() -> Data? {
-        if frames.count == 1 {
-            return UIImage(cgImage: frames[0].image).jpegData(compressionQuality: 0.84)
+    func previewPages() throws -> [Data] {
+        var pages: [Data] = []
+        for offset in stride(from: 0, to: frames.count, by: Self.framesPerPage) {
+            try Task.checkCancellation()
+            let page = frames[offset..<min(offset + Self.framesPerPage, frames.count)]
+            guard let image = autoreleasepool(invoking: { Self.renderPage(page, compact: frames.count > 24) }) else {
+                throw AssistantFailure.message("Could not render the sampled reference frames.")
+            }
+            pages.append(image)
+        }
+        return pages
+    }
+
+    @MainActor
+    private static func renderPage(_ frames: ArraySlice<Frame>, compact: Bool) -> Data? {
+        if frames.count == 1, let frame = frames.first {
+            return UIImage(cgImage: frame.image).jpegData(compressionQuality: 0.84)
         }
         let columns = min(3, frames.count)
         let rows = (frames.count + columns - 1) / columns
-        let portrait = frames[0].image.height > frames[0].image.width
-        let tileWidth: CGFloat = portrait ? 312 : 432
-        let tileHeight: CGFloat = portrait ? 432 : 300
+        let portrait = frames.first.map { $0.image.height > $0.image.width } ?? false
+        let tileWidth: CGFloat = compact ? (portrait ? 240 : 336) : (portrait ? 312 : 432)
+        let tileHeight: CGFloat = compact ? (portrait ? 336 : 240) : (portrait ? 432 : 300)
         let labelHeight: CGFloat = 25
         let size = CGSize(width: CGFloat(columns) * tileWidth, height: CGFloat(rows) * tileHeight)
         let format = UIGraphicsImageRendererFormat()

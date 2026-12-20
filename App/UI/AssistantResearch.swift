@@ -4,12 +4,12 @@ import UniformTypeIdentifiers
 
 @MainActor
 enum AssistantResearch {
-    static func search(_ phrase: String) async throws -> String {
+    static func search(_ phrase: String, limit: Int = 6) async throws -> String {
         let query = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty, query.count <= 400 else { throw AssistantFailure.message("Use a short public search query.") }
         let references = editingReferences(for: query)
         do {
-            let results = try await searchSnippets(query)
+            let results = try await searchSnippets(query, limit: min(20, max(1, limit)))
             let sections = [references, results.isEmpty ? "" : "Public search snippets (source pages have not been opened):\n" + results]
             let combined = sections.filter { !$0.isEmpty }.joined(separator: "\n\n")
             guard !combined.isEmpty else {
@@ -23,7 +23,7 @@ enum AssistantResearch {
         }
     }
 
-    private static func searchSnippets(_ query: String) async throws -> String {
+    private static func searchSnippets(_ query: String, limit: Int) async throws -> String {
         var endpoint = URLComponents(string: "https://www.bing.com/search")!
         endpoint.queryItems = [URLQueryItem(name: "format", value: "rss"), URLQueryItem(name: "q", value: query)]
         guard let url = endpoint.url else { throw AssistantFailure.message("Invalid research query.") }
@@ -35,7 +35,7 @@ enum AssistantResearch {
             throw AssistantFailure.message("Web search is temporarily unavailable.")
         }
         let parser = XMLParser(data: data)
-        let feed = AssistantSearchFeed(query: query)
+        let feed = AssistantSearchFeed(query: query, limit: limit)
         parser.shouldResolveExternalEntities = false
         parser.delegate = feed
         guard parser.parse() else { throw AssistantFailure.message("Web search returned an unreadable feed.") }
@@ -196,11 +196,13 @@ enum AssistantResearch {
 
 private final class AssistantSearchFeed: NSObject, XMLParserDelegate {
     private let searchTerms: Set<String>
+    private let limit: Int
     private var item: [String: String]?
     private var field = ""
     private(set) var results: [String] = []
 
-    init(query: String) {
+    init(query: String, limit: Int) {
+        self.limit = limit
         searchTerms = Self.words(query)
         super.init()
     }
@@ -223,7 +225,7 @@ private final class AssistantSearchFeed: NSObject, XMLParserDelegate {
         field = ""
         guard elementName == "item", let row = item else { return }
         item = nil
-        guard results.count < 6, let title = row["title"], let address = row["link"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+        guard results.count < limit, let title = row["title"], let address = row["link"]?.trimmingCharacters(in: .whitespacesAndNewlines),
               let link = URL(string: address), ["http", "https"].contains(link.scheme ?? ""), link.host != nil else { return }
         let snippet = (row["description"] ?? "").replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
         let matches = Self.words(title + " " + snippet).intersection(searchTerms).count

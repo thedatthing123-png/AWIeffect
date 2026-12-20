@@ -292,9 +292,9 @@ final class AssistantEditor: ObservableObject {
                 if reference.isVideo {
                     status = "Reading video frames"
                     do {
-                        let (description, image) = try await referencePreview(reference, args: [:], defaultSamples: references.count == 1 ? 9 : 6)
+                        let (description, pages) = try await referencePreview(reference, args: [:], defaultSamples: references.count == 1 ? 9 : 6)
                         content.append(["type": "text", "text": description])
-                        if let image { content.append(Self.imagePart(image)) }
+                        content.append(contentsOf: pages.map(Self.imagePart))
                     } catch {
                         try Task.checkCancellation()
                         content.append(["type": "text", "text": error.localizedDescription])
@@ -329,7 +329,7 @@ final class AssistantEditor: ObservableObject {
                         throw AssistantFailure.message("The project changed while I was planning. Ask me to continue from this version.")
                     }
                     status = Self.toolNames[name] ?? "Checking the project"
-                    let reply: (text: String, image: Data?)
+                    let reply: (text: String, images: [Data])
                     do {
                         let raw = Data((function["arguments"] as? String ?? "").utf8)
                         guard let args = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] else {
@@ -343,19 +343,24 @@ final class AssistantEditor: ObservableObject {
                             throw AssistantFailure.message("Choose attachmentIndex from the numbered references in this chat.")
                         }
                         let reference = usesReference && index > 0 && index <= references.count ? references[index - 1] : nil
-                        reply = try await execute(name, args: args, attachment: reference, key: key)
+                        if name == "inspect_reference" {
+                            reply = try await inspectReference(reference, args: args)
+                        } else {
+                            let result = try await execute(name, args: args, attachment: reference, key: key)
+                            reply = (result.text, result.image.map { [$0] } ?? [])
+                        }
                     } catch {
                         try Task.checkCancellation()
                         guard AILink.shared.editor?.project == expected else {
                             throw AssistantFailure.message("The project changed during this action. Continue from the current timeline.")
                         }
-                        reply = ("Action failed: " + error.localizedDescription, nil)
+                        reply = ("Action failed: " + error.localizedDescription, [])
                     }
                     expected = AILink.shared.editor?.project
                     transcript.append(["role": "tool", "name": name, "tool_call_id": callID, "content": reply.text])
-                    if let image = reply.image {
+                    if !reply.images.isEmpty {
                         observations.append(["type": "text", "text": name == "inspect_reference" ? reply.text : "Preview from \(name)."])
-                        observations.append(Self.imagePart(image))
+                        observations.append(contentsOf: reply.images.map(Self.imagePart))
                     }
                 }
                 if calls.count > 12 { throw AssistantFailure.message("That edit batch exceeded the action limit. Ask me to continue.") }
@@ -412,10 +417,10 @@ final class AssistantEditor: ObservableObject {
         You are AWIeffect's second editor. Talk naturally, keep replies short, and use the native tools when asked to edit.
         Inspect the timeline before choosing layer IDs or editing. Time is composition seconds and canvas positions are pixels.
         For motion, use sparse keyframes, motivated timing, and preview the edit. Use native expression fields for repeated motion.
-        Use research_web for requested research or unfamiliar techniques. Cite returned sources with Markdown links.
+        Use research_web for requested research or unfamiliar techniques. Decide how many results you need. For deeper research, refine your public queries, compare sources, and connect findings to the edit. Cite returned sources with Markdown links and distinguish snippets from sources you have read.
         For visual review, inspect the playhead with preview or a short range with preview_motion. Inspect the render after a visual edit.
         Use transcribe_audio for requested lyrics or dialogue, waveform for measured dynamics, beats for beat markers and listen_audio to hear a specific passage.
-        A video overview is a set of real frames sampled across the clip with actual timestamps. Inspect a narrower start/end range or a single time with inspect_reference to verify motion or read small details. Use consecutive ranges for long footage when the brief calls for detailed review. Describe only what the sampled frames support.
+        A video overview is a set of real frames sampled across the clip with actual timestamps. Inspect a narrower start/end range or a single time with inspect_reference to verify motion or read small details. Honor a requested frame count or sampling interval. Request up to 100 frames per review, returned in readable pages, and use follow-up ranges when needed. For dense review, request one range at a time and compare the frames before sampling again. Describe only what the sampled frames support.
         Choose a 1-based attachmentIndex for each reference tool call. Use source project to inspect the timeline mix; import references only at the user's request.
         Report unclear speech or lyrics and distinguish approximate timings from measured timings. Use editing_guide for technique-specific controls.
         Send only public search terms to research_web. Keep private project text, filenames and media out of search queries.
@@ -557,12 +562,12 @@ final class AssistantEditor: ObservableObject {
         ("read_layer", "Read one native layer field as structured JSON. Args layer UUID and optional field, defaults to transform."),
         ("find_effects", "Search native effects by name or ID. Args query."),
         ("editing_guide", "Read AWIeffect editing guidance for a technique. Args query with one or two keywords."),
-        ("research_web", "Search the web for references and techniques. Args query. Returns findings with source URLs."),
+        ("research_web", "Search for editing references and techniques. Args query and optional limit (1–20 results, default 6, subject to availability). Refine the query for deeper research. Returns public snippets and source URLs."),
         ("transcribe_audio", "Transcribe requested audio. Args source attachment or project, optional start/end seconds, optional wordTimes."),
         ("listen_audio", "Listen to and describe a short audio passage. Args source attachment or project, optional start/end seconds, optional question."),
         ("waveform", "Measure audio peaks and strongest accents locally. Args source attachment or project and optional start/end seconds. Use beats for beat markers."),
         ("add_timed_captions", "When requested, create editable native caption layers in one undo step. Args words [{text,start,end}] in active composition seconds, optional highlight none/fill/scale/glow/box/karaokeWipe. Use verified timings."),
-        ("inspect_reference", "Inspect a saved image or video by attachmentIndex (1-based). A video defaults to an overview of the full clip. Pass start/end in source seconds and samples (2–12) to verify motion in a section, or time for one detailed frame. For audio use listen_audio with source attachment."),
+        ("inspect_reference", "Inspect a saved image or video by attachmentIndex (1-based). A video defaults to an overview of the full clip. Pass start/end in source seconds and samples (1–100), or step for spacing in seconds. Large requests return multiple pages in chronological order. Pass time for one detailed frame. For audio use listen_audio with source attachment."),
         ("enhance_video", "Use native Video Enhance on a video attachment (attachmentIndex, 1-based). Args mode preview (default) or import. Preview returns a before/after frame at optional time in source seconds. Import makes a new enhanced layer only at the user's request. Optional upscale, hardwareUpscale, reconstruct, temporal, noise, compression, detail, texture, protection, originalMix. Filter amounts are 0–1."),
         ("import_attachment", "When requested, import a saved reference by attachmentIndex (1-based) at the playhead.")
     ]).sorted { $0.0 < $1.0 }.map { name, description in
@@ -577,12 +582,6 @@ final class AssistantEditor: ObservableObject {
                 throw AssistantFailure.message("Choose a video attachment to enhance.")
             }
             return try await enhanceVideo(attachment, args: args, editor: link.editor)
-        }
-        if name == "inspect_reference" {
-            guard let attachment else { throw AssistantFailure.message("This chat has no saved reference.") }
-            if attachment.isVideo { return try await referencePreview(attachment, args: args) }
-            if let image = Self.previewImage(attachment.data) { return ("Saved image: \(attachment.name).", image) }
-            throw AssistantFailure.message("This reference has no readable image. Use audio tools for sound.")
         }
         if name == "read_layer" {
             guard let rawID = args["layer"] as? String, let id = UUID(uuidString: rawID),
@@ -616,7 +615,7 @@ final class AssistantEditor: ObservableObject {
             return ("Created editable captions from \(words.count) timed entries.", nil)
         }
         if name == "research_web" {
-            return (try await AssistantResearch.search(args["query"] as? String ?? ""), nil)
+            return (try await AssistantResearch.search(args["query"] as? String ?? "", limit: args["limit"] as? Int ?? 6), nil)
         }
         if ["transcribe_audio", "listen_audio", "waveform"].contains(name) {
             let text = try await AssistantResearch.audio(name, args: args, attachment: attachment, editor: link.editor, key: key)
@@ -750,16 +749,21 @@ final class AssistantEditor: ObservableObject {
         return ("Imported the enhanced copy as a new layer. Read the timeline to find its ID.", nil)
     }
 
+    private func inspectReference(_ attachment: AssistantAttachment?, args: [String: Any]) async throws -> (text: String, images: [Data]) {
+        guard let attachment else { throw AssistantFailure.message("This chat has no saved reference.") }
+        if attachment.isVideo { return try await referencePreview(attachment, args: args) }
+        if let image = Self.previewImage(attachment.data) { return ("Saved image: \(attachment.name).", [image]) }
+        throw AssistantFailure.message("This reference has no readable image. Use audio tools for sound.")
+    }
+
     private func referencePreview(_ attachment: AssistantAttachment, args: [String: Any],
-                                  defaultSamples: Int = 9) async throws -> (text: String, image: Data?) {
+                                  defaultSamples: Int? = nil) async throws -> (text: String, images: [Data]) {
         let (url, temporary) = try attachment.localFile()
         defer { if temporary { try? FileManager.default.removeItem(at: url) } }
         let video = try await AssistantReferenceVideo.read(url, start: args["start"] as? Double,
                                                            end: args["end"] as? Double, time: args["time"] as? Double,
-                                                           samples: args["samples"] as? Int ?? defaultSamples)
-        guard let preview = video.preview() else {
-            throw AssistantFailure.message("Could not render the sampled reference frames.")
-        }
-        return ("\(attachment.name) · \(video.description)", preview)
+                                                           samples: args["samples"] as? Int ?? defaultSamples,
+                                                           step: args["step"] as? Double)
+        return ("\(attachment.name) · \(video.description)", try video.previewPages())
     }
 }

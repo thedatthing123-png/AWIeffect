@@ -29,7 +29,7 @@ final class VideoDecodeTests: XCTestCase {
             for y in 0..<h {
                 for x in 0..<w {
                     let o = y * row + x * 4
-                    if x < 48 { let g = UInt8(i * 6); base[o] = g; base[o + 1] = g; base[o + 2] = g }
+                    if x < 48 { let g = UInt8(clamping: i * 6); base[o] = g; base[o + 1] = g; base[o + 2] = g }
                     else if y < h / 2 { base[o] = 0; base[o + 1] = 0; base[o + 2] = 255 }
                     else { base[o] = 255; base[o + 1] = 0; base[o + 2] = 0 }
                     base[o + 3] = 255
@@ -96,6 +96,21 @@ final class VideoDecodeTests: XCTestCase {
         let frame = try XCTUnwrap(detail.frames.first)
         XCTAssertEqual(detail.frames.count, 1)
         XCTAssertEqual(frame.time.seconds, 0.6, accuracy: 1.0 / 30)
+    }
+
+    func testAssistantDenseReferenceKeepsSamplingIntervalAndPaginates() async throws {
+        let url = try makeVideo(rotated: false, frames: 130)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let overview = try await AssistantReferenceVideo.read(url, samples: 6)
+        XCTAssertEqual(overview.frames.count, 6)
+
+        let dense = try await AssistantReferenceVideo.read(url, samples: 150, step: 1.0 / 30)
+        XCTAssertEqual(dense.requestedCount, 100)
+        XCTAssertEqual(dense.frames.count, 100)
+        XCTAssertEqual(try XCTUnwrap(dense.nextSampleTime), 100.0 / 30, accuracy: 0.001)
+        let pages = try await dense.previewPages()
+        XCTAssertEqual(pages.count, 9)
     }
 
     func testUprightFramesInOrderAndAfterJumps() throws {
