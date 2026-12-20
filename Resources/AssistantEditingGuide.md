@@ -104,7 +104,7 @@ Then build only what the brief calls for. If an element doesn't serve the concep
 - Unknown style, term or trend → research it (web) and/or ask for an example; never guess. `references/pro-craft.md`
   has profiles of every common edit style.
 - Talk like an editing partner: short, concrete, with times and frames. Show renders. Offer the next creative step.
-- When shown a reference image or comp: talk effects, color, light and compositing only; they supply all materials.
+- When shown a reference, read its layout or motion and identify the editable parts, timing, effects, color, light and compositor order. Build from the supplied assets when asked to reconstruct, and use the source as visual evidence.
 
 ## Hearing the music
 You can't hear, so analyze. When the user gives a song or a video with the song:

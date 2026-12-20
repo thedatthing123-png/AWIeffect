@@ -322,7 +322,11 @@ final class AssistantEditor: ObservableObject {
                 attachments.forEach { $0.keepVideo() }
                 previous.forEach { $0.removeVideo() }
             }
-            let effort = provider == .chatGPT ? try await AssistantChatGPT.shared.effort(for: prompt) : "low"
+            var effort = "low"
+            if provider == .chatGPT {
+                effort = (try? await AssistantChatGPT.shared.effort(for: prompt)) ?? "medium"
+                try Task.checkCancellation()
+            }
             if provider == .chatGPT { status = "Planning · " + effort.capitalized }
             for (index, reference) in references.enumerated() {
                 try Task.checkCancellation()
@@ -486,6 +490,7 @@ final class AssistantEditor: ObservableObject {
         You are AWIeffect's second editor. Talk naturally, keep replies short, and use the native tools when asked to edit.
         Think in editable components: identify the visual or editorial goal, break it into sources, timing, geometry, mattes, color and sound, then choose the simplest native stack that reproduces the behavior. A missing effect name is a reason to design a combination, not to stop the edit. Use presets only when they actually solve the brief.
         Start by inspecting the reference or timeline. Decide what must stay legible and where attention should move. Make a small working section on named, editable layers, then expand after checking real frames. Verify the beginning, peak, settle, cuts and any intervals where motion or edges can break. Use the current native tool schema as the authority for tool names and feature availability.
+        For reference reconstruction, recover the structure before styling: framing, scale, alignment, layer order, light and color relationships, and which elements move independently. For video, identify the main beats from an overview, then inspect consecutive source frames near the cut, contact, peak or change of direction when timing matters. For stills, zoom into a named region when icons, edges, ink or typography are too small. Separate observed facts from implementation choices. Use the supplied art where appropriate and render the matching moment from your editable rebuild to check the largest visual differences. Introduce research only when it resolves a missing technique or asset, or the user asks for it.
         If the owner changes a keyframe, selection, or layer while working with you, preserve their change, re-read the affected tracks, and continue. Rebuild only the steps that went stale. Do not repurpose another open project.
         For operations not listed as standalone tools, use discover_editor and editor_action. This includes all native timeline studio panels, Art Studio brush tools, library, viewport and export actions. Use draw_strokes with brush, canvas points, color and pressure; draw_operation edits a linked drawing. For remove background, use cutout_studio automatic first: realistic for people, object for figures and products, drawn for anime, manga or flat art. Inspect a rendered frame, then use native edge sliders, linked AI Brush, guided subject or part selection, or Keep/Cut refinement where needed. Use masks when the request is a deliberate hand-shaped boundary. Never claim to have used a brush or tool unless its command succeeded.
         Use shape_gradient for editable linear or radial shape fills and strokes. Use read_layer field fields to discover editable layer data, including unset controls. Use dedicated native tools for structural edits.
@@ -594,14 +599,19 @@ final class AssistantEditor: ObservableObject {
         ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + data.base64EncodedString()]]
     }
 
-    private static func previewImage(_ data: Data) -> Data? {
+    private static func previewImage(_ data: Data, region: CGRect? = nil) -> Data? {
         guard let image = UIImage(data: data), image.size.width > 0, image.size.height > 0 else { return nil }
-        let scale = min(1, 960 / max(image.size.width, image.size.height))
-        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let selection = region ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+        let width = image.size.width * selection.width
+        let height = image.size.height * selection.height
+        let scale = min(image.scale, 960 / max(width, height))
+        let size = CGSize(width: max(1, width * scale), height: max(1, height * scale))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.82) { _ in
-            image.draw(in: CGRect(origin: .zero, size: size))
+            image.draw(in: CGRect(x: -selection.minX * image.size.width * scale,
+                                  y: -selection.minY * image.size.height * scale,
+                                  width: image.size.width * scale, height: image.size.height * scale))
         }
     }
 
@@ -674,7 +684,7 @@ final class AssistantEditor: ObservableObject {
         ("listen_audio", "Listen to and describe a short audio passage. Args source attachment or project, optional start/end seconds, optional question."),
         ("waveform", "Measure audio peaks and strongest accents locally. Args source attachment or project and optional start/end seconds. Use beats for beat markers."),
         ("add_timed_captions", "When requested, create editable native caption layers in one undo step. Args words [{text,start,end}] in active composition seconds, optional highlight none/fill/scale/glow/box/karaokeWipe. Use verified timings."),
-        ("inspect_reference", "Inspect a saved image or video by attachmentIndex (1-based). A video defaults to an overview of the full clip. Pass start/end in source seconds and samples (1–100), or step for spacing in seconds. Large requests return multiple pages in chronological order. Pass time for one detailed frame. For audio use listen_audio with source attachment."),
+        ("inspect_reference", "Inspect a saved image or video by attachmentIndex (1-based). For a close view of a still, pass region [x,y,width,height] normalized to the image from its top-left. A video defaults to a full-clip overview. Pass start/end in source seconds and samples (1–100), or step for spacing in seconds. Large requests return multiple pages in chronological order. Pass time for one detailed frame. For audio use listen_audio with source attachment."),
         ("enhance_video", "Use native Video Enhance on a video attachment (attachmentIndex, 1-based). Args mode preview (default) or import. Preview returns a before/after frame at optional time in source seconds. Import makes a new enhanced layer only at the user's request. Optional upscale, hardwareUpscale, reconstruct, temporal, noise, compression, detail, texture, protection, originalMix. Filter amounts are 0–1."),
         ("import_attachment", "Import an attached image, video or audio at the playhead. Args attachmentIndex. AWI files import as separate projects."),
         ("import_awi", "Import and open an attached AWI package as a new saved project. Args attachmentIndex."),
@@ -713,11 +723,11 @@ final class AssistantEditor: ObservableObject {
         let link = AILink.shared
         if name == "cutout_studio" || name == "cutout_subject" {
             let result = try await AssistantCutoutControls.run(args)
-            return (result.text, result.image.flatMap(Self.previewImage))
+            return (result.text, result.image.flatMap { Self.previewImage($0) })
         }
         if name == "ai_brush" {
             let result = try await AssistantNativeTools.aiBrush(args)
-            return (result.text, result.image.flatMap(Self.previewImage))
+            return (result.text, result.image.flatMap { Self.previewImage($0) })
         }
         if name == "discover_editor" {
             let tools = Self.tools.compactMap { tool -> String? in
@@ -1003,6 +1013,21 @@ final class AssistantEditor: ObservableObject {
 
     private func inspectReference(_ attachment: AssistantAttachment?, args: [String: Any]) async throws -> (text: String, images: [Data]) {
         guard let attachment else { throw AssistantFailure.message("This chat has no saved reference.") }
+        if let value = args["region"] {
+            guard !attachment.isVideo else {
+                throw AssistantFailure.message("For a detailed video view, choose one source timestamp with time.")
+            }
+            guard let values = value as? [Double], values.count == 4, values.allSatisfy({ $0.isFinite }),
+                  values[0] >= 0, values[1] >= 0, values[2] > 0, values[3] > 0,
+                  values[0] + values[2] <= 1.000_001, values[1] + values[3] <= 1.000_001 else {
+                throw AssistantFailure.message("Pass a normalized image region [x,y,width,height] within the image.")
+            }
+            let region = CGRect(x: CGFloat(values[0]), y: CGFloat(values[1]),
+                                width: CGFloat(values[2]), height: CGFloat(values[3]))
+            if let image = Self.previewImage(attachment.data, region: region) {
+                return ("Saved image detail: \(attachment.name). This preview covers normalized region \(values).", [image])
+            }
+        }
         if attachment.isVideo { return try await referencePreview(attachment, args: args) }
         if let image = Self.previewImage(attachment.data) { return ("Saved image: \(attachment.name).", [image]) }
         throw AssistantFailure.message("This reference has no readable image. Use audio tools for sound.")
