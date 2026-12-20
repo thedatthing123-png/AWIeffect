@@ -125,7 +125,8 @@ final class AssistantChatGPT: NSObject, ASWebAuthenticationPresentationContextPr
         guard ModelCatalog.hasPreferred(try await authorizedJSON("/models", token: tokens.access)) else {
             throw AssistantFailure.message("This ChatGPT sign-in does not expose GPT-6.2 Sol.")
         }
-        let (reply, _) = try await respond([["role": "user", "content": "Reply OK."]], tools: [], effort: "low", token: tokens.access)
+        let (reply, _) = try await respond([["role": "user", "content": "Reply OK."]], tools: [], effort: "low",
+                                           token: tokens.access, webSearch: false)
         guard let message = reply["message"] as? [String: Any],
               let content = message["content"] as? String, !content.isEmpty else {
             throw AssistantFailure.message("ChatGPT sign-in returned no model response.")
