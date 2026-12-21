@@ -391,7 +391,7 @@ struct AssistantOverlay: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if assistant.thread?.messages.isEmpty != false {
-                        Text("What are we making? I’ve got the layers.")
+                        Text("Paws on the timeline. What are we making?")
                             .font(.headline).foregroundStyle(.primary)
                     }
                     ForEach(assistant.thread?.messages ?? []) { message in
@@ -418,6 +418,9 @@ struct AssistantOverlay: View {
                                     .accessibilityLabel("Share \(file.name)")
                                 }
                             } else {
+                                if assistant.thread?.pinnedBriefID == message.id {
+                                    Label("Creative brief", systemImage: "pin.fill").font(.caption2).foregroundStyle(Theme.accent)
+                                }
                                 messageText(message)
                             }
                         }
@@ -428,7 +431,15 @@ struct AssistantOverlay: View {
                                         in: RoundedRectangle(cornerRadius: 12))
                             .frame(maxWidth: .infinity, alignment: message.role == "user" ? .trailing : .leading)
                             .contextMenu {
+                                Button("Copy text", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
                                 if message.role == "user" {
+                                    Button(assistant.thread?.pinnedBriefID == message.id ? "Unpin brief" : "Pin as creative brief",
+                                           systemImage: assistant.thread?.pinnedBriefID == message.id ? "pin.slash" : "pin") {
+                                        assistant.toggleBrief(message.id)
+                                    }
+                                    .disabled(assistant.busy)
+                                    Button("Reuse in composer", systemImage: "text.insert") { appendDraft(message.text) }
+                                        .disabled(assistant.busy)
                                     Button("Undo Message", systemImage: "arrow.uturn.backward") {
                                         do { _ = try assistant.undoMessage(message.id) }
                                         catch { undoError = error.localizedDescription }
@@ -647,12 +658,13 @@ struct AssistantOverlay: View {
                 .disabled(assistant.busy || loadingPhotos || cards.count >= AssistantAttachment.maxCount)
                 tool("arrow.down.right.and.arrow.up.left", label: "Compact context") { assistant.compact() }
                     .disabled(assistant.busy || assistant.thread?.messages.isEmpty != false)
-                Spacer(minLength: 4)
+                editShortcuts
+                Spacer(minLength: 0)
                 let percent = min(100, max(0, Double(assistant.usedTokens) / Double(assistant.contextLimit) * 100))
                 let text = percent > 0 && percent < 1 ? "<1%" : String(format: "%.0f%%", percent)
                 VStack(alignment: .trailing, spacing: 3) {
-                    Text("Context \(text)").font(.caption2).foregroundStyle(.secondary).fixedSize()
-                    ProgressView(value: percent, total: 100).frame(width: 68)
+                    Text(expanded ? "Context \(text)" : text).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
+                    ProgressView(value: percent, total: 100).frame(width: expanded ? 68 : 40)
                 }
                 .accessibilityLabel("\(assistant.contextIsMeasured ? "Peak context since compacting this chat" : "Estimated context") \(text)")
                 .accessibilityValue("\(assistant.usedTokens.formatted()) of \(assistant.contextLimit.formatted()) tokens")
@@ -668,6 +680,43 @@ struct AssistantOverlay: View {
             }
         }
         .padding(.horizontal, 10).padding(.bottom, 3)
+    }
+
+    private func appendDraft(_ text: String) {
+        prompt += (prompt.isEmpty ? "" : "\n") + text
+        composing = true
+    }
+
+    private var editShortcuts: some View {
+        Menu {
+            Section("Review") {
+                Button("Inspect cut here", systemImage: "film") {
+                    let time = AILink.shared.editor?.currentTime ?? 0
+                    appendDraft("Review the cut at \(String(format: "%.4f", time)) seconds with review_cut. Judge continuity and timing. Give feedback only.")
+                }.disabled(AILink.shared.editor == nil)
+                Button("Compare reference", systemImage: "rectangle.split.2x1") {
+                    appendDraft("Compare the reference and rendered project at corresponding moments. Show me the biggest visual mismatch before changing anything.")
+                }
+                Button("Check playback", systemImage: "speedometer") {
+                    appendDraft("Check playback_report and preview_quality. Diagnose lag with the available evidence. Leave settings and export untouched.")
+                }
+            }
+            Section("Prepare") {
+                Button("Time vocals", systemImage: "waveform") {
+                    appendDraft("Transcribe the full recording with word times. Flag uncertain passages and make a timestamped transcript file. Leave my timeline unchanged.")
+                }
+                Button("Prep artwork", systemImage: "pencil.tip.crop.circle") {
+                    appendDraft("Inspect the artwork and separate only the parts that need independent movement. Preserve the original linework, redraw hidden overlap and review the assembled result. Leave animation to me.")
+                }
+                Button("Plan sequence", systemImage: "square.stack.3d.up") {
+                    appendDraft("Plan the sequence around my brief. Describe the opening, the visual handoffs and the ending. No timeline changes yet.")
+                }
+            }
+        } label: {
+            Image(systemName: "wand.and.stars").font(.system(size: 16, weight: .medium))
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel("Editor shortcuts").disabled(assistant.busy)
     }
 
     private func sendMessage() {

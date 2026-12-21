@@ -62,10 +62,12 @@ final class SpeechTranscriber: CaptionTranscribing {
             let end = min(hi, t + chunkLength)
             let file = FileManager.default.temporaryDirectory.appendingPathComponent("caption-\(UUID().uuidString).m4a")
             defer { try? FileManager.default.removeItem(at: file) }
-            try await Self.exportAudio(asset, from: t, to: end, into: file)
+            // A pre-trimmed voice excerpt can go straight to Speech without a second lossy encode.
+            let direct = t == 0 && end == duration && url.pathExtension.lowercased() == "m4a"
+            if !direct { try await Self.exportAudio(asset, from: t, to: end, into: file) }
             try Task.checkCancellation()
             let chunkStart = t
-            let found = try await Self.recognize(file, recognizer: recognizer) { p in
+            let found = try await Self.recognize(direct ? url : file, recognizer: recognizer) { p in
                 progress(min(1, ((chunkStart - lo) + p * (end - chunkStart)) / (hi - lo)))
             }
             words += found.map { CaptionWord(text: $0.text, start: $0.start + chunkStart, end: $0.end + chunkStart) }

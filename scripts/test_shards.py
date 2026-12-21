@@ -22,7 +22,7 @@ RENDERS = {'ReferenceFragmentAuditTests', 'ReferenceTransitionTests', 'Expansion
 TEXT = {'TextPremadeTests', 'CraftPresets33Tests', 'TextPresetLibraryTests', 'TextStudioTests',
         'TextStudioEngineTests', 'Text3DTests', 'TextTests'}
 SCOPES = {
-    'cat-editor': ['AssistantNativeControlsTests', 'AssistantMessageUndoTests', 'ExpressionTests',
+    'cat-editor': ['CatProductionTests', 'AssistantNativeControlsTests', 'AssistantMessageUndoTests', 'ExpressionTests',
                    'ArtStudioRenewTests', 'OverlayLibraryTests', 'AuditRenderRegressionTests',
                    'CutoutArtHandoffTests', 'PartTrackerTests', 'DrawnInkRepairTests'],
     'orbit-film': ['OrbitFilmTests'],

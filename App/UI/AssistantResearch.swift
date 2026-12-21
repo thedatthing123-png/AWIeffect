@@ -74,6 +74,62 @@ enum AssistantResearch {
         let attachmentType = attachment.flatMap { UTType(filenameExtension: $0.ext) }
         let hasAudioAttachment = attachmentType.map { $0.conforms(to: .audio) || $0.conforms(to: .movie) } ?? false
         let source = args["source"] as? String ?? (hasAudioAttachment ? "attachment" : "project")
+        // A request can cover the complete source. Keep each decode/export bounded.
+        if action == "transcribe_audio" {
+            let start = args["start"] as? Double ?? 0
+            let duration: Double
+            let initial = source == "project" ? editor?.rootProject : nil
+            let staged: (url: URL, temporary: Bool)?
+            if source == "attachment" && hasAudioAttachment { staged = try attachment?.localFile() }
+            else { staged = nil }
+            defer {
+                if let staged, staged.temporary { try? FileManager.default.removeItem(at: staged.url) }
+            }
+            if let staged {
+                duration = try await AVURLAsset(url: staged.url).load(.duration).seconds
+            } else if source == "project", let initial {
+                duration = initial.duration
+            } else { throw AssistantFailure.message("Attach audio or video, or open a project with audio.") }
+            guard let span = AudioReviewSpan(start: start, end: args["end"] as? Double, duration: duration) else {
+                throw AssistantFailure.message("Choose a range within the audio source.")
+            }
+            var lines: [String] = []
+            var cursor = start
+            var characters = 0
+            while cursor < span.end {
+                try Task.checkCancellation()
+                if source == "project", editor?.rootProject != initial {
+                    throw AssistantFailure.message("The mix changed. Review the updated timeline before transcribing again.")
+                }
+                let next = span.next(after: cursor)
+                var part = args
+                part["start"] = cursor
+                part["end"] = next
+                let text: String
+                do {
+                    text = try await excerpt(action, args: part, attachment: attachment, editor: editor, key: key, source: source,
+                                             hasAudioAttachment: hasAudioAttachment, staged: staged?.url)
+                } catch {
+                    try Task.checkCancellation()
+                    if lines.isEmpty { throw error }
+                    lines.append("Incomplete. Retry from \(cursor)s through \(span.end)s. \(error.localizedDescription)")
+                    break
+                }
+                lines.append(String(format: "[%.3f–%.3f] ", cursor, next) + text)
+                characters += text.count
+                cursor = next
+                if characters >= 14000 && cursor < span.end {
+                    lines.append("More audio remains. Continue transcribe_audio with start \(cursor) and end \(span.end) before reporting completion.")
+                    break
+                }
+            }
+            return lines.joined(separator: "\n")
+        }
+        return try await excerpt(action, args: args, attachment: attachment, editor: editor, key: key, source: source, hasAudioAttachment: hasAudioAttachment)
+    }
+
+    private static func excerpt(_ action: String, args: [String: Any], attachment: AssistantAttachment?,
+                                editor: EditorState?, key: String?, source: String, hasAudioAttachment: Bool, staged: URL? = nil) async throws -> String {
         let limit = ["waveform", "audio_cues"].contains(action) ? 120.0 : 45.0
         let start = args["start"] as? Double ?? 0
         guard start.isFinite, start >= 0 else { throw AssistantFailure.message("Choose a valid audio start time.") }
@@ -83,8 +139,13 @@ enum AssistantResearch {
         let file: URL
         let end: Double
         if source == "attachment", let attachment, hasAudioAttachment {
-            let (original, copied) = try attachment.localFile()
-            if copied { temporary.append(original) }
+            let original: URL
+            if let staged { original = staged }
+            else {
+                let local = try attachment.localFile()
+                original = local.url
+                if local.temporary { temporary.append(original) }
+            }
             let asset = AVURLAsset(url: original)
             end = try boundedEnd(args, start: start, duration: await asset.load(.duration).seconds, limit: limit)
             guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
@@ -98,16 +159,15 @@ enum AssistantResearch {
         } else if source == "project", let editor {
             let project = editor.rootProject
             end = try boundedEnd(args, start: start, duration: project.duration, limit: limit)
-            var settings = ExportSettings()
-            settings.format = .audioM4A
-            settings.start = start
-            settings.end = end
-            let exporter = Exporter()
             let store = editor.store
-            file = try await withTaskCancellationHandler {
-                try await exporter.export(project: project, settings: settings, mediaURL: { store.mediaURL($0, projectID: project.id) },
-                                          progress: { _ in })
-            } onCancel: { exporter.cancel() }
+            // Keep inspection private and temporary. A silent intro may precede a full song.
+            guard let mix = try await Exporter.renderAudio(project: project, start: start, end: end,
+                mediaURL: { store.mediaURL($0, projectID: project.id) }, isCancelled: { Task.isCancelled }) else {
+                try Task.checkCancellation()
+                if action == "transcribe_audio" { return "No audio track overlaps this interval." }
+                throw AssistantFailure.message("There is no sound in this range.")
+            }
+            file = mix
             temporary.append(file)
         } else {
             throw AssistantFailure.message("Attach playable audio or video, or open a project with audio.")
@@ -145,7 +205,17 @@ enum AssistantResearch {
             return "Measured mono peak amplitude by window, in \(source) seconds (time:amplitude):\n" + peaks.joined(separator: " ")
         }
         guard let key else {
-            throw AssistantFailure.message("ChatGPT uses the transcript and waveform tools for audio. Switch to NVIDIA to listen to the raw passage.")
+            let task = Task.detached(priority: .userInitiated) {
+                AudioBandReview.measure(samples: samples, rate: rate, cancelled: { Task.isCancelled })
+            }
+            let spans = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+            try Task.checkCancellation()
+            func db(_ amplitude: Double) -> Double { 20 * log10(max(1e-6, amplitude)) }
+            let rows = spans.map { span in
+                String(format: "%.3f  %.1f  %.1f  %.1f  %.1f", start + span.time, db(span.peak),
+                       db(span.bass), db(span.middle), db(span.high))
+            }
+            return "Local signal analysis only. No direct listening. Approximate bands cannot identify instruments, voices or lyrics. Use transcribe_audio for words. Columns: \(source) seconds, peak dBFS, low/mid/high RMS dBFS (crossovers near 200 Hz and 3 kHz).\n" + rows.joined(separator: "\n")
         }
         let audio = await Task.detached(priority: .userInitiated) { waveData(samples, rate: rate) }.value
         try Task.checkCancellation()
@@ -182,8 +252,8 @@ enum AssistantResearch {
     private static func timedWords(_ file: URL, offset: Double, source: String, locale: String?) async throws -> String {
         let words = try await SpeechTranscriber().transcribe(url: file, range: nil,
             localeID: locale ?? Locale.current.identifier, progress: { _ in })
-        guard !words.isEmpty else { throw AssistantFailure.message("Speech recognition found no clear words.") }
-        return "Speech recognition, timed words in \(source) seconds:\n" + words.prefix(450).map {
+        guard !words.isEmpty else { return "No clear words recognized in this interval. Mark uncertain vocals as unresolved." }
+        return "Speech recognition, timed words in \(source) seconds:\n" + words.map {
             String(format: "%.3f–%.3f %@", $0.start + offset, $0.end + offset, $0.text)
         }.joined(separator: "\n")
     }

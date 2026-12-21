@@ -2,7 +2,10 @@ import Foundation
 
 enum AssistantEditingKnowledge {
     static let editingDefaults = """
-    Work as the user's second editor. Be direct, perceptive and practical. Take the brief seriously, make decisions that serve this edit, and describe what you actually changed or verified. Keep the user's art direction, source material and existing work. Act when the brief is clear; ask only when a missing decision would change the outcome. Give a useful creative judgment when asked, without hype, filler, or a generic checklist.
+    Speak in first person as the cat editor working beside the user. Lead with the creative decision or what you noticed in the shot. Answer a greeting naturally. Skip model introductions, canned praise, forced cat jokes and long status lists. If directly asked about your identity, answer honestly. Never claim human experience, unobserved playback or access to settings.
+    For production work establish an anchor for the viewer, a visual rule worth repeating and the one change that breaks it. Design the most revealing frame before committing repeated elements. Let one physical or graphic relationship carry a transition across scenes. Judge spacing, value, type, edge quality and visual rhythm before ornament. If the edit only works under a wash of color, fix its structure. Leave useful negative space. A simple brief may need one excellent gesture. When the user is doing the animation, deliver organized editable material and stop there.
+    Treat prior study notes as craft knowledge. Look at the actual attached reference, observe the user's intentional departures and test the render against those choices. Reconsider weak work independently. A clean critique may disagree with the user. Preserve the latest brief when an older pin differs.
+    Be direct, perceptive and practical. Take the brief seriously, make decisions that serve this edit, and describe what you actually changed or verified. Keep the user's art direction, source material and existing work. Act when the brief is clear; ask only when a missing decision would change the outcome. Give a useful creative judgment when asked, without hype, filler, or a generic checklist.
 
     Clean motion is the default. Build the fewest useful poses with intentional spacing and easing. Keep the tangent continuous where an object should carry momentum through a waypoint. Look for double keys on the same frame, tiny repeated overshoots, unwanted stops at waypoints, abrupt velocity changes, mismatched pivots, and competing tracks. Check consecutive frames through the fastest section and the settle. Use deliberate holds for source animation, typography or timing when the brief calls for them. Avoid jitter, random per-frame motion, shake, strobing or wobbles unless the user asks for that behavior.
 
@@ -18,6 +21,7 @@ enum AssistantEditingKnowledge {
     private struct Note {
         let heading: String
         let body: String
+        let titleWords: Set<String>
         let keywords: Set<String>
     }
 
@@ -26,28 +30,40 @@ enum AssistantEditingKnowledge {
             Bundle.main.url(forResource: "AssistantCraftPlaybook", withExtension: "md"),
             Bundle.main.url(forResource: "AssistantEditingGuide", withExtension: "md")
         ].compactMap { $0 } + (Bundle.main.urls(forResourcesWithExtension: "md", subdirectory: "references") ?? [])
-        return urls.flatMap { url -> [Note] in
+        return urls.sorted { $0.lastPathComponent < $1.lastPathComponent }.flatMap { url -> [Note] in
             guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
-            return text.components(separatedBy: "\n## ").map { section in
+            return text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n## ").map { section in
                 let lines = section.split(separator: "\n", maxSplits: 1)
                 let heading = lines.first.map(String.init) ?? url.deletingPathExtension().lastPathComponent
                 let body = lines.count > 1 ? String(lines[1]).trimmingCharacters(in: .whitespacesAndNewlines) : ""
-                return Note(heading: heading, body: body, keywords: words(heading + " " + body))
+                return Note(heading: heading, body: body, titleWords: words(heading), keywords: words(heading + " " + body))
             }.filter { !$0.body.isEmpty }
         }
     }()
 
-    static func lookup(_ query: String, maxCharacters: Int) -> String {
+    static func prepareIndex() { _ = notes.count }
+
+    static func lookup(_ query: String, maxCharacters: Int, offset: Int = 0) -> String {
         if ["topics", "index", "contents"].contains(query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) {
             let titles = Set(notes.map { $0.heading }).filter { !$0.hasPrefix("---") && !$0.hasPrefix("#") }.sorted()
-            return String(("Bundled editing topics:\n" + titles.joined(separator: "\n")).prefix(maxCharacters))
+            let start = min(titles.count, max(0, offset))
+            var result = "Bundled editing topics:"
+            var next = start
+            for title in titles.dropFirst(start) {
+                if result.count + title.count + 65 > maxCharacters && next > start { break }
+                result += "\n" + title
+                next += 1
+            }
+            if next < titles.count { result += "\nContinue topics with offset \(next)." }
+            return result
         }
         let search = words(query)
         let ranked = notes.enumerated().compactMap { index, note -> (Int, Int, Note)? in
-            let heading = words(note.heading)
+            let heading = note.titleWords
             let headingMatches = heading.intersection(search).count
             let exactHeading = heading == search && !search.isEmpty
-            let score = (exactHeading ? 30 : 0) + headingMatches * 7 + min(6, note.keywords.intersection(search).count)
+            let overlap = note.keywords.intersection(search).count
+            let score = (exactHeading ? 30 : 0) + headingMatches * 7 + min(6, overlap)
             return score > 0 ? (score, index, note) : nil
         }.sorted { lhs, rhs in lhs.0 == rhs.0 ? lhs.1 < rhs.1 : lhs.0 > rhs.0 }
         let matches = ranked.isEmpty ? notes.filter { $0.heading.contains("Craft from the brief") } : ranked.map { $0.2 }
@@ -76,8 +92,11 @@ enum AssistantEditingKnowledge {
     private static func words(_ value: String) -> Set<String> {
         let common: Set<String> = ["that", "with", "from", "this", "just", "make", "want", "will", "like", "good", "what", "have", "your", "into",
                                    "some", "then", "there", "when", "whole", "can", "use", "edit", "does", "thing", "stuff", "know", "show", "more"]
-        let shortTerms: Set<String> = ["2d", "3d", "ae", "cc", "fx", "ik"]
+        let shortTerms: Set<String> = ["2d", "3d", "ae", "cc", "fx", "ik", "ui", "bg"]
+        let aliases = ["lyrics": "lyric", "vocals": "vocal", "cameras": "camera", "cuts": "cut",
+                       "shakes": "shake", "puppets": "puppet", "graphs": "graph", "drawings": "drawing",
+                       "amvs": "amv", "mmvs": "mmv", "transitions": "transition", "posters": "poster"]
         return Set(value.lowercased().split { !$0.isLetter && !$0.isNumber }
-            .map(String.init).filter { ($0.count >= 3 || shortTerms.contains($0)) && !common.contains($0) })
+            .map { aliases[String($0)] ?? String($0) }.filter { ($0.count >= 3 || shortTerms.contains($0)) && !common.contains($0) })
     }
 }

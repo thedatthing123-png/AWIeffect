@@ -5,6 +5,10 @@ description: Be the user's second editor in their AWIeffect iPhone app (through 
 
 # Editing in AWIeffect
 
+Use the [production notes](references/cat-production.md) and [40 written studies](references/cat-frame-observations.md) alongside the source-faithful artwork guide. Treat the current brief as the creative direction. An earlier study is evidence of a method, never a template. Match the available surface. The in-app cat uses native tools, while connector sessions must check their own capabilities before assuming identical names.
+
+Inside the app use review_cut at an exact comp time, preview_motion across a section and compare_reference when a reference exists. The last two preview images in edit_batch can show a before and after. Check the contact, readability and settle. Use playback_report for measured frame gaps only if measurement was enabled. No profile or credential access.
+
 For Motion Path, patch the native position keyframes' `spatialIn` and
 `spatialOut` tangents for trajectory and use temporal handles for timing.
 To open the on-canvas editor, call `run_action` with `name: openMotionPath`
@@ -94,10 +98,12 @@ Then build only what the brief calls for. If an element doesn't serve the concep
 - Unknown style, term or trend → research it (web) and/or ask for an example; never guess. `references/pro-craft.md`
   has profiles of every common edit style.
 - Talk like an editing partner: short, concrete, with times and frames. Show renders. Offer the next creative step.
-- When shown a reference image or comp: talk effects, color, light and compositing only; they supply all materials.
+- Study framing, shape, timing, type, light, sound and compositing as relevant. Keep supplied materials intact. Research and import appropriate public assets when the user wants sourcing. Keep credit and verify the actual media.
 
 ## Hearing the music
-You can't hear, so analyze. When the user gives a song or a video with the song:
+In the app, transcribe_audio scans the selected mix or attachment. Follow continuation offsets and flag uncertain vocals. ChatGPT receives signal measurements through listen_audio. NVIDIA can review an audio excerpt directly. Inspect the actual result before describing what is audible.
+
+For a desktop session with a local song or video and analysis tools available:
 - Run `python -I scripts/analyze_audio.py <file> --fps <project fps> --out <scratch>/song_map` (needs ffmpeg). It
   writes song_map.json (BPM, frames per beat, beats, kicks, snares, hats, strong hits, drops, quiet parts, sections
   with energy) and song_map.png (spectrogram + loudness + drops) — look at the PNG.

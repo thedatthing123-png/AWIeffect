@@ -348,6 +348,11 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/AWIeffect.xcarchive/Products/Applications/AWIeffect.app Payload/
+          for guide in skill/awieffect-editor/references/*.md Resources/AssistantCraftPlaybook.md Resources/AssistantEditingGuide.md; do
+            destination="Payload/AWIeffect.app/${guide#Resources/}"
+            if [[ "$guide" == skill/* ]]; then destination="Payload/AWIeffect.app/references/$(basename "$guide")"; fi
+            cmp "$guide" "$destination" || { echo "Missing or outdated editor guide: $guide"; exit 1; }
+          done
           # The app icon and bundled resources must be inside the app (a missing asset catalog = blank icon).
           test -f Payload/AWIeffect.app/Assets.car || { echo "ERROR: Assets.car missing (no app icon)"; exit 1; }
           test -f Payload/AWIeffect.app/default-preview.jpg || { echo "ERROR: default-preview.jpg missing"; exit 1; }

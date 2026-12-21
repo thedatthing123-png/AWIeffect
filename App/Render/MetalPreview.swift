@@ -491,7 +491,7 @@ struct MetalPreview: UIViewRepresentable {
                   ProcessInfo.processInfo.systemUptime >= suppressFullUntil, let project else { return }
             let fps = max(project.fps, 1)
             guard let count = Int(exactly: (project.duration * fps).rounded(.up)),
-                  let ahead = Int(exactly: (fps * 3).rounded(.down)),
+                  let ahead = Int(exactly: (fps * (ProcessInfo.processInfo.isLowPowerModeEnabled ? 0.5 : 3)).rounded(.down)),
                   count > 0, start >= 0, start < count - 1 else { return }
             let last = start + min(count - 1 - start, ahead)
             enqueuePrerender(from: start + 1, through: last, size: size, scale: scale,
@@ -666,7 +666,7 @@ struct MetalPreview: UIViewRepresentable {
                 // Alight Motion-style playback: one steady, lighter quality for the whole play (a bit soft, never
                 // flickering, never mixing in sharp frames). It's chosen when play starts and only drops if frames
                 // still can't keep up. Paused frames always render full quality.
-                if playing && !wasPlaying { playQuality = min(0.5, quality) }
+                if playing && !wasPlaying { heavyRun = 0; playQuality = min(0.5, quality) }
                 if !playing { playQuality = nil }
                 wasPlaying = playing
                 if playing, let pq = playQuality, quality < pq - 1e-6 { playQuality = quality }
@@ -674,7 +674,7 @@ struct MetalPreview: UIViewRepresentable {
                 // Gestures get an immediate lighter frame. On release the unchanged
                 // full-quality settle path restores detail; export is unaffected.
                 let warm = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
-                let q = !cacheEnabled || (warm && playing) ? min(0.5, requested) : requested
+                let q = warm && playing ? min(0.35, requested) : (!cacheEnabled ? min(0.5, requested) : requested)
                 let scale = fullScale * q
                 let w = max(1, Int((Double(project.width) * scale).rounded()))
                 let h = max(1, Int((Double(project.height) * scale).rounded()))
@@ -790,9 +790,15 @@ struct MetalPreview: UIViewRepresentable {
                         if rendered && completed && playing && frameCost.isFinite {
                             AILink.shared.recordFrameCost(frameCost)
                         }
-                        if rendered {
-                            // Budget ≈16 ms (60 fps): heavy frames drop resolution (down to 1/4 while playing), light ones recover.
-                            let floor = playing ? 0.25 : 0.5
+                        if rendered && completed && playing && self.isPlaying && self.cacheToken == tk {
+                            self.lightRun = 0
+                            var run = self.heavyRun
+                            self.quality = PlaybackBudget.adjusted(self.playQuality ?? 0.5, cost: frameCost,
+                                fps: project.fps, hot: ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue,
+                                heavy: &run)
+                            self.heavyRun = run
+                        } else if rendered && completed && !playing && !self.isPlaying {
+                            let floor = 0.5
                             if frameCost > 0.018 { self.heavyRun += 1; self.lightRun = 0 } else if frameCost < 0.008 { self.lightRun += 1; self.heavyRun = 0 } else { self.heavyRun = 0; self.lightRun = 0 }
                             if self.heavyRun >= 3 || frameCost > 0.05 { self.quality = max(floor, self.quality * (frameCost > 0.04 ? 0.7 : 0.85)); self.heavyRun = 0 }
                             else if self.lightRun >= 12 && !playing && self.cacheEnabled { self.quality = min(1, self.quality * 1.15); self.lightRun = 0 }
