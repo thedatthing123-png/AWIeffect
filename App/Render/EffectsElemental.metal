@@ -57,13 +57,20 @@ kernel void fxBacklightScatter(texture2d<half, access::sample> src [[texture(0)]
         float sum = float(density.sample(smp,at).r)*.36f;
         sum += .16f*(float(density.sample(smp,at+stepUV).r)+float(density.sample(smp,at-stepUV).r));
         sum += .16f*(float(density.sample(smp,at+crossStep).r)+float(density.sample(smp,at-crossStep).r));
+        // Reconstruct along the light ray so a narrow gap is not widened sideways.
+        float2 radial = (ray / max(length(ray),1.0)) / float2(density.get_width(),density.get_height());
+        float along = (float(density.sample(smp,at+radial*1.35).r) +
+                       float(density.sample(smp,at-radial*1.35).r)) * 0.5;
+        sum = mix(sum,along,0.30 * (1 - smoothstep(0.02,0.18,abs(along-sum))));
         transmission = exp(-sum*p.d.z*5.76f);
     }
     const float edgeStep = max(1.0, min(size.x, size.y) * 0.014);
     const float2 direction = ray / max(1.0, length(ray));
     const float nearAlpha = float(src.sample(elementalSampler, pixel + direction * edgeStep).a);
     const float farAlpha = float(src.sample(elementalSampler, pixel + direction * edgeStep * 2.3).a);
-    const float rim = clamp(source.a - mix(nearAlpha, farAlpha, 0.35), 0.0, 1.0) * p.d.y;
+    const float middle = float(src.sample(elementalSampler, pixel + direction * edgeStep * 1.55).a);
+    const float inside = float(src.sample(elementalSampler, pixel + direction * edgeStep * 0.48).a);
+    const float rim = clamp(source.a - (inside * 0.30 + nearAlpha * 0.35 + middle * 0.23 + farAlpha * 0.12), 0.0, 1.0) * p.d.y;
     const float strength = cloud * p.c.w;
     float4 result = source;
     result.rgb += p.c.rgb * strength * (rim * 0.85 + p.d.x * transmission * source.a * 0.12);

@@ -688,6 +688,10 @@ struct DrawStudioView: View {
     @State private var filterControl = 0
     @State private var showRefine = false
     @State private var showRepairHelp = false
+    @State private var showTransformValues = false
+    @State private var transformX = ""
+    @State private var transformY = ""
+    @State private var transformScale = ""
     @State private var playTimer: Timer?
 
     init(engine: DrawEngine, onDone: @escaping (DrawingOutput) -> Void, onCancel: @escaping () -> Void,
@@ -1105,6 +1109,30 @@ struct DrawStudioView: View {
         HStack(spacing: 8) {
             if engine.isFloating {
                 chip("Done", "checkmark") { engine.commitFloating() }
+                chip("Values", "slider.horizontal.3") {
+                    guard let f = engine.floating else { return }
+                    transformX = String(format: "%.2f", f.translate.x)
+                    transformY = String(format: "%.2f", f.translate.y)
+                    transformScale = String(format: "%.2f", abs(f.scale.x) * 100)
+                    showTransformValues = true
+                }
+                .alert("Move and scale", isPresented: $showTransformValues) {
+                    TextField("X offset (px)", text: $transformX).keyboardType(.numbersAndPunctuation)
+                    TextField("Y offset (px)", text: $transformY).keyboardType(.numbersAndPunctuation)
+                    TextField("Scale (%)", text: $transformScale).keyboardType(.numbersAndPunctuation)
+                    Button("Apply") {
+                        guard let f = engine.floating, let x = Double(transformX), let y = Double(transformY),
+                              let scale = Double(transformScale), (1...6400).contains(scale),
+                              abs(x) <= 32768, abs(y) <= 32768 else {
+                            outputError = "Enter offsets within 32768 pixels and a scale from 1 to 6400 percent."
+                            return
+                        }
+                        f.translate = SIMD2(x,y)
+                        f.scale = SIMD2(f.scale.x < 0 ? -1 : 1, f.scale.y < 0 ? -1 : 1) * (scale / 100)
+                        engine.updateFloating()
+                    }
+                    Button("Cancel",role: .cancel) {}
+                } message: { Text("X and Y offsets in pixels, then scale in percent.") }
                 chip("Fit", "arrow.up.left.and.arrow.down.right") {
                     guard let f = engine.floating else { return }
                     let scale = min(Double(engine.width)/Double(f.box.width), Double(engine.height)/Double(f.box.height))

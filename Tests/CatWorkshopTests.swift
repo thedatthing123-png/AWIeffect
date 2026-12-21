@@ -36,6 +36,14 @@ final class CatWorkshopTests: XCTestCase {
         XCTAssertEqual(draft.height,128)
         let report = try await draft.partitionActive([.init(name:"Front", points:[[0,0],[80,0],[80,128],[0,128]])], remainder:"Back")
         XCTAssertEqual(report.count,2)
+        let front = try XCTUnwrap(draft.activeLayer)
+        let before = draft.revision
+        let displaced = try XCTUnwrap(draft.jointPreview(part: front.id, dx: -8, dy: 0, region: CGRect(x: 70,y: 32,width: 16,height: 2)))
+        let gap = CutoutBake.pixels(of: displaced, width: 16, height: 2)
+        XCTAssertEqual(gap[3],255)
+        XCTAssertEqual(gap[4*5+3],0)
+        XCTAssertEqual(gap[4*13+3],255)
+        XCTAssertEqual(draft.revision,before)
         draft.undo()
         XCTAssertEqual(draft.layers.count,1)
         draft.redo()
@@ -65,6 +73,36 @@ final class CatWorkshopTests: XCTestCase {
         XCTAssertTrue(copy.advice(for:"3D camera").isEmpty)
         history.record(UUID(),"partition","failed")
         XCTAssertTrue(history.advice(for:"cutout").contains("failed"))
+    }
+
+    func testVocalRetryPreservesTimingAndSkipsSilence() throws {
+        XCTAssertNil(AssistantResearch.speechBand([Float](repeating:0,count:16000)))
+        var impulse = [Float](repeating:0,count:16000)
+        impulse[8000] = 0.1
+        let result = try XCTUnwrap(AssistantResearch.speechBand(impulse))
+        XCTAssertEqual(result.count,impulse.count)
+        XCTAssertTrue(result.prefix(8000).allSatisfy { $0 == 0 })
+        XCTAssertGreaterThan(result[8000],0.1)
+    }
+
+    @MainActor func testBeamDensityAndOcclusionChangeOutput() throws {
+        guard let r = Renderer.shared else { throw XCTSkip("SKIP-GPU: Renderer unavailable") }
+        func energy(_ density: Double, _ occlusion: Double) throws -> Int {
+            var p = Project.new(name:"Beam",width:96,height:96,fps:30,duration:1,background:.black)
+            var plate = p.makeLayer(name:"Plate",content:.solid,size:Vec2(96,96))
+            plate.fill = Animated(.black)
+            var beam = EffectRegistry.beam10.makeInstance()
+            beam.params["density"] = .number(Animated(density))
+            beam.params["occlusion"] = .number(Animated(occlusion))
+            beam.params["dust"] = .number(Animated(0))
+            plate.effects = [beam]
+            p.layers = [plate]
+            let pixels = try XCTUnwrap(r.renderPixels(project:p,time:0,mediaURL:{URL(fileURLWithPath:$0)})).rgba
+            return stride(from:0,to:pixels.count,by:4).reduce(0) { $0 + Int(pixels[$1]) }
+        }
+        let lit = try energy(0.6,0)
+        XCTAssertGreaterThan(lit,try energy(0,0) + 100)
+        XCTAssertGreaterThan(lit,try energy(0.6,1) + 100)
     }
 
     func testRetryLimits() throws {

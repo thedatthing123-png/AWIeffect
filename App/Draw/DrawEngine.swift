@@ -2085,6 +2085,39 @@ final class DrawEngine: ObservableObject {
         return previewImage(from: canvas, region: region)
     }
 
+    /// Preview an integer offset in stack order. Separate render target, no document
+    /// mutations, texture readback of the requested crop only, no timeline keys.
+    func jointPreview(part id: UUID, dx: Int, dy: Int, region: CGRect) -> CGImage? {
+        guard !animating, !isFloating, !hasActiveStroke, !isSelectingSubject,
+              dx > -width, dx < width, dy > -height, dy < height,
+              let source = layers.first(where: { $0.id == id && $0.visible && $0.id != referenceLayerID }),
+              let moved = Self.makeTexture(device, width, height, .rgba8Unorm),
+              let target = Self.makeTexture(device, width, height, .rgba8Unorm),
+              let cb = queue.makeCommandBuffer(), let blit = cb.makeBlitCommandEncoder() else { return nil }
+        clearNewTexture(moved)
+        clearNewTexture(target)
+        blit.copy(from: source.texture, sourceSlice: 0, sourceLevel: 0,
+                  sourceOrigin: MTLOrigin(x: max(0,-dx), y: max(0,-dy), z: 0),
+                  sourceSize: MTLSize(width: width-abs(dx), height: height-abs(dy), depth: 1),
+                  to: moved, destinationSlice: 0, destinationLevel: 0,
+                  destinationOrigin: MTLOrigin(x: max(0,dx), y: max(0,dy), z: 0))
+        blit.endEncoding()
+        let pose = DrawLayer(name: source.name, texture: moved)
+        pose.opacity = source.opacity
+        pose.blend = source.blend
+        pose.clipping = source.clipping
+        var base = target
+        for part in layers where part.visible && part.id != referenceLayerID {
+            let l = part.id == id ? pose : part
+            if !l.clipping { base = l.texture }
+            composite(l, onto: target, clipBase: base, cb: cb)
+        }
+        cb.commit()
+        cb.waitUntilCompleted()
+        guard cb.status == .completed else { return nil }
+        return previewImage(from: target, region: region)
+    }
+
     func partImage(for id: UUID, region: CGRect? = nil) -> CGImage? {
         guard let layer = layers.first(where: { $0.id == id }) else { return nil }
         return previewImage(from: layer.texture, region: region)

@@ -66,7 +66,7 @@ enum AssistantNativeTools {
             partition {regions:[{name,points:[[x,y],...],inkOnWhite?}],remainder?}. Split a visible normal layer in one undoable step. Trace source pixels front to back. First polygon wins. Unclaimed pixels become the remainder. Clear selection first. Seam counts indicate where to inspect and redraw before movement. For isolated ink features on solid white only, inkOnWhite:true separates soft ink onto transparency and rebuilds white beneath. Never use on color, tone or the outer silhouette. No hidden anatomy is invented.
             repair {mode:ink/edge/smooth/texture,name?}. Repairs a small selected gap on a separate editable layer using surrounding pixels.
             path {anchors:[{point:[x,y],handle:[dx,dy]?}],closed?,action:stroke/fill/select/draft,brush?,size?,color?,opacity?}. Bézier handles mirror around each anchor. Draft leaves anchors editable in the Pen tool.
-            transform {translate:[x,y]?,scale:[x,y]?,rotationDegrees?}; animation {enabled?,fps?,onionSkin?,addFrame?,copyCurrent?,step?}; preview {region:[u,v,width,height]?, part?, background:light/dark/both?}. Crop coordinates are normalized from the top left of the full draft.
+            transform {translate:[x,y]?,scale:[x,y]?,rotationDegrees?}; animation {enabled?,fps?,onionSkin?,addFrame?,copyCurrent?,step?}; preview {region:[u,v,width,height]?, part?, testOffset:[dx,dy]?, background:light/dark/both?}. With a part ID and integer testOffset, inspect the assembled joint under a temporary displacement in source pixels without touching the draft or timeline. Crop coordinates are normalized from the top left of the full draft.
             """, nil)
         }
         if operation == "open" {
@@ -582,15 +582,24 @@ enum AssistantNativeTools {
                   engine.layers.contains(where: { $0.id == part }) else {
                 throw AssistantFailure.message("Choose a part ID from Art Studio inspect.")
             }
-            image = engine.partImage(for: part, region: crop)
+            if let offset = args["testOffset"] {
+                guard let delta = offset as? [Int], delta.count == 2 else {
+                    throw AssistantFailure.message("Use integer [dx,dy] pixels for the joint test.")
+                }
+                image = engine.jointPreview(part: part, dx: delta[0], dy: delta[1], region: crop)
+            } else {
+                image = engine.partImage(for: part, region: crop)
+            }
         } else {
-            image = engine.flattenedImage(includeReference: background == "transparent", region: crop)
+            guard args["testOffset"] == nil else { throw AssistantFailure.message("Select a visible part ID for the joint test.") }
+            image = engine.flattenedImage(includeReference: false, region: crop)
         }
         guard let image else { throw AssistantFailure.message("Could not render the Art Studio preview.") }
 
         let source = UIImage(cgImage: image)
-        let description = "Art Studio crop x=\(Int(crop.minX)), y=\(Int(crop.minY)), \(image.width) × \(image.height) canvas pixels."
-        if args["region"] == nil && args["part"] == nil && background == "transparent" {
+        let label = args["testOffset"] == nil ? "" : "Temporary displacement preview. "
+        let description = label + "Art Studio crop x=\(Int(crop.minX)), y=\(Int(crop.minY)), \(image.width) × \(image.height) canvas pixels."
+        if max(width,height) <= 960 && args["region"] == nil && args["part"] == nil && background == "transparent" {
             guard let png = source.pngData() else { throw AssistantFailure.message("Could not encode the Art Studio preview.") }
             return (description, png)
         }

@@ -518,7 +518,8 @@ final class AssistantEditor: ObservableObject {
                             let art = try await AssistantEditOrigin.$messageID.withValue(userMessage.id) {
                                 try await AssistantNativeTools.artStudio(args)
                             }
-                            reply = (art.text, art.image.flatMap { Self.previewImage($0) }.map { [$0] } ?? [])
+                            let image = art.image.flatMap { data in data.count <= 1_500_000 ? data : Self.previewImage(data) }
+                            reply = (art.text, image.map { [$0] } ?? [])
                         } else if name == "inspect_reference" {
                             reply = try await inspectReference(reference, args: args)
                         } else if name == "inspect_web_media" {
@@ -698,6 +699,7 @@ final class AssistantEditor: ObservableObject {
         For reference reconstruction, recover the structure before styling: framing, scale, alignment, layer order, light and color relationships, and which elements move independently. For video, identify the main beats from an overview, then inspect consecutive source frames near the cut, contact, peak or change of direction when timing matters. For stills, zoom into a named region when icons, edges, ink or typography are too small. Separate observed facts from implementation choices. Use the supplied art where appropriate and render the matching moment from your editable rebuild to check the largest visual differences. Introduce research only when it resolves a missing technique or asset, or the user asks for it.
         If the owner changes a keyframe, selection, or layer while working with you, preserve their change, re-read the affected tracks, and continue. Rebuild only the steps that went stale. Do not repurpose another open project.
         For operations not listed as standalone tools, use discover_editor and editor_action. This includes all native timeline studio panels, Art Studio brush tools, library, viewport and export actions. Use draw_strokes with brush, canvas points, color and pressure; draw_operation edits a linked drawing. For remove background, use cutout_studio automatic first: realistic for people, object for figures and products, drawn for anime, manga or flat art. Inspect a rendered frame, then use native edge sliders, linked AI Brush, guided subject or part selection, or Keep/Cut refinement where needed. Use masks when the request is a deliberate hand-shaped boundary. A background-only cut needs one editable subject matte. For layered manga, extract from the original pixel art in place. After separating parts, verify the fully assembled frame with solos cleared, and only check movement where the brief needs it. Preserve white skin inside the subject, black ink, eye highlights and original feature positions. Use the bundled Source-faithful cutout and redraw chapter for detailed work. Open an independent source copy in Art Studio when separating parts. Use normalized close-up previews over light and dark and compare details with the same crop from the original. Batch related extractions, review one assembly, then refine the worst edge. For video, inspect the original at selected source frames, track saved guided parts over short spans and revisit reported review frames. Verify the neighboring frames and any occlusion. Never claim to have used a brush or tool unless its command succeeded.
+        Before shipping moving parts, use art_studio preview with part, testOffset:[dx,dy], background:both and a small normalized region around the joint. This test leaves the artwork untouched. Check the exposed seam against the original, redraw it if requested, and repeat the same offset. Never infer a successful redraw from a static match.
         Use art_studio with operation discover to learn every exposed live workspace action in one call. Open the studio, inspect its canvas and layer IDs, then use this tool to create or open draft files, set brushes and selection tools, draw lines, paint with smudge or eraser, make selections, transform artwork, animate cels, preview, save, or Send. Operate on the active part or select another one first. Save preserves the draft; Send applies it to the timeline. Check studio_status when changing studios and use the native controls for the current panel.
         Use shape_gradient for editable linear or radial shape fills and strokes. Use read_layer field fields to discover editable layer data, including unset controls. Use dedicated native tools for structural edits.
         The editing defaults below govern all bundled examples. Use discover_editor to find available controls and editing_guide with query topics to browse the bundled skill. Use the bundled examples as techniques to adapt to the brief. Choose expressions, keyframes and native controls as needed; keep motion clean unless the brief calls for jitter.
@@ -818,7 +820,8 @@ final class AssistantEditor: ObservableObject {
     }
 
     private static func imagePart(_ data: Data) -> [String: Any] {
-        ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + data.base64EncodedString()]]
+        let mime = data.starts(with: [137,80,78,71]) ? "image/png" : "image/jpeg"
+        return ["type": "image_url", "image_url": ["url": "data:" + mime + ";base64," + data.base64EncodedString()]]
     }
 
     private static func attachmentImage(_ file: AssistantAttachment, region: CGRect? = nil) -> Data? {
@@ -835,11 +838,11 @@ final class AssistantEditor: ObservableObject {
         let selection = region ?? CGRect(x: 0, y: 0, width: 1, height: 1)
         let width = image.size.width * selection.width
         let height = image.size.height * selection.height
-        let scale = min(image.scale, 960 / max(width, height))
+        let scale = min(image.scale, (region == nil ? 960 : 1440) / max(width, height))
         let size = CGSize(width: max(1, width * scale), height: max(1, height * scale))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
-        return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.82) { _ in
+        return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: region == nil ? 0.87 : 0.96) { _ in
             image.draw(in: CGRect(x: -selection.minX * image.size.width * scale,
                                   y: -selection.minY * image.size.height * scale,
                                   width: image.size.width * scale, height: image.size.height * scale))
@@ -1025,7 +1028,7 @@ final class AssistantEditor: ObservableObject {
                 if let image = result.image {
                     // Retain the before/after pair without re-encoding the original preview.
                     if previews.count == 2 { previews.removeFirst() }
-                    previews.append(image)
+                    previews.append(image.count > 1_500_000 ? Self.previewImage(image) ?? image : image)
                 }
                 expected = AILink.shared.editor?.project
             } catch is CancellationError {

@@ -250,12 +250,49 @@ enum AssistantResearch {
     }
 
     private static func timedWords(_ file: URL, offset: Double, source: String, locale: String?) async throws -> String {
-        let words = try await SpeechTranscriber().transcribe(url: file, range: nil,
+        var words = try await SpeechTranscriber().transcribe(url: file, range: nil,
             localeID: locale ?? Locale.current.identifier, progress: { _ in })
+        var filtered = false
+        if words.isEmpty {
+            try Task.checkCancellation()
+            let retry = await Task.detached(priority: .userInitiated) { () -> Data? in
+                let input = AudioAnalysis.samples(url: file, sampleRate: 16000, maxSeconds: 46)
+                guard let band = AssistantResearch.speechBand(input) else { return nil }
+                return AssistantResearch.waveData(band, rate: 16000)
+            }.value
+            try Task.checkCancellation()
+            if let retry {
+                let temp = FileManager.default.temporaryDirectory.appendingPathComponent("speech-\(UUID().uuidString).wav")
+                defer { try? FileManager.default.removeItem(at: temp) }
+                try retry.write(to: temp, options: [.atomic, .completeFileProtection])
+                words = try await SpeechTranscriber().transcribe(url: temp, range: nil,
+                    localeID: locale ?? Locale.current.identifier, progress: { _ in })
+                filtered = true
+            }
+        }
         guard !words.isEmpty else { return "No clear words recognized in this interval. Mark uncertain vocals as unresolved." }
-        return "Speech recognition, timed words in \(source) seconds:\n" + words.map {
+        let caution = filtered ? "Voice-band retry, tentative words only. Verify before captioning. " : ""
+        return caution + "Speech recognition, timed words in \(source) seconds:\n" + words.map {
             String(format: "%.3f–%.3f %@", $0.start + offset, $0.end + offset, $0.text)
         }.joined(separator: "\n")
+    }
+
+    /// One time-preserving pass for a failed interval. No stem separation or guessed lyrics.
+    nonisolated static func speechBand(_ input: [Float]) -> [Float]? {
+        guard input.count >= 1600 else { return nil }
+        var bass: Float = 0, voice: Float = 0, peak: Float = 0
+        var result = [Float]()
+        result.reserveCapacity(input.count)
+        for sample in input {
+            let x = sample.isFinite ? sample : 0
+            bass += 0.057 * (x - bass)
+            voice += 0.78 * (x - bass - voice)
+            peak = max(peak,abs(voice))
+            result.append(voice)
+        }
+        guard peak.isFinite, peak > 0.001 else { return nil }
+        let gain = min(8, 0.9 / peak)
+        return result.map { $0 * gain }
     }
 
     nonisolated private static func waveData(_ samples: [Float], rate: Int) -> Data {
