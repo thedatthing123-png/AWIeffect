@@ -256,8 +256,11 @@ final class AILink: ObservableObject {
 
     /// Everything the app can do, described as data.
     static func catalog() -> [String: Any] {
-        let effects: [[String: Any]] = EffectRegistry.all.map { d in
-            ["id": d.id, "name": d.name, "category": d.category.rawValue, "summary": d.summary, "transform": d.isTransformEffect,
+        // The editor and renderer use wrapped definitions. They can add controls
+        // (e.g. Background Coverage) that do not exist on the bare shader.
+        let effects: [[String: Any]] = EffectRegistry.all.map { base in
+            let d = EffectRegistry.definition(base.id) ?? base
+            return ["id": d.id, "name": d.name, "category": d.category.rawValue, "summary": d.summary, "transform": d.isTransformEffect,
              "params": d.params.map { p -> [String: Any] in
                 var o: [String: Any] = ["id": p.id, "name": p.name]
                 switch p.kind {

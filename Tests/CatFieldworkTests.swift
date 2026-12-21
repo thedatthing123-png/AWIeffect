@@ -89,13 +89,17 @@ final class CatFieldworkTests: XCTestCase {
         var rows = [[String:Any]]()
         let catalog = try XCTUnwrap(AILink.catalog()["effects"] as? [[String:Any]])
         XCTAssertEqual(catalog.count,EffectRegistry.all.count)
-        for d in EffectRegistry.all {
+        for (base, entry) in zip(EffectRegistry.all, catalog) {
+            let d = try XCTUnwrap(EffectRegistry.definition(base.id))
+            XCTAssertEqual(entry["id"] as? String, d.id)
+            let fields = try XCTUnwrap(entry["params"] as? [[String:Any]])
+            XCTAssertEqual(fields.compactMap { $0["id"] as? String }, d.params.map(\.id), d.id)
             let needsSetup = EffectRegistry.layerRefIDs.contains(d.id) || d.id == "awi20.softBody" || !(d.isPixelEffect || d.isTransformEffect)
             let q = try? AssistantEditor.audition(p,["layer":l.id.uuidString,"add":[["type":d.id]]])
             XCTAssertEqual(q == nil,needsSetup,d.id)
             if let fx = q?.layers.first?.effects.first {
                 XCTAssertEqual(fx.typeID,d.id)
-                XCTAssertEqual(Set(fx.params.keys),Set(d.params.map(\.id)))
+                XCTAssertEqual(Set(fx.params.keys),Set(fields.compactMap { $0["id"] as? String }), d.id)
             }
             rows.append(["id":d.id,"category":d.category.rawValue,"parameters":d.params.count,"trial":q != nil])
         }
