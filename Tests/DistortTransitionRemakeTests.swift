@@ -205,6 +205,15 @@ final class DistortTransitionRemakeTests: XCTestCase {
         num(&loose.layers[0].effects[0], "fit", 0)
         XCTAssertGreaterThan(diff(mid, try render(r, loose, t: 0.64)), 0.4)
         XCTAssertEqual(mid, try render(r, reopened, t: 0.64))
+        var stationary = reopened
+        for i in 0..<4 {
+            let startPoint = stationary.layers[0].effects[0].params["from" + String(i)]
+            stationary.layers[0].effects[0].params["to" + String(i)] = startPoint
+        }
+        let neutral = try render(r, stationary, t: 0.64)
+        XCTAssertGreaterThan(diff(mid, neutral), 0.4)
+        num(&stationary.layers[0].effects[0], "fit", 0)
+        XCTAssertEqual(neutral, try render(r, stationary, t: 0.64))
         let folder = URL(fileURLWithPath: "/tmp/awi-authoring/morph", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for frame in 0...6 {

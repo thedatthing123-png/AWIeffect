@@ -126,7 +126,11 @@ enum LandmarkMorph {
             p.i.z = pins.count > n ? 1 : 0
             p.i.x = UInt32(n)
             p.i.y = ctx.effect.choice("extend") == 1 ? 1 : 0
-            if ctx.cleanMorphText { p.i.w = 2 }
+            // The clean text shortcut samples both inputs at the same coordinate.
+            // Only use it when no authored pair or local timing needs to move.
+            if ctx.cleanMorphText && pins.count == n && pins.allSatisfy({ $0.x == $0.z && $0.y == $0.w }) {
+                p.i.w = 2
+            }
             let out = ctx.temp()
             // Two packed nearest-edge fields share one bounded ping-pong pair.
             var field = ctx.input
@@ -147,6 +151,8 @@ enum LandmarkMorph {
                     swap(&seeds, &next)
                     step /= 2
                 }
+                // The jump step shares this slot with the final surface mode.
+                p.i.w = 1
                 field = seeds
             }
             ctx.gpu.run("fxLandmarkMorph", ctx.cb, textures: [ctx.input, out, ref, field], params: p, extra: pins, grid: out)
