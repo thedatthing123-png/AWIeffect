@@ -78,9 +78,10 @@ struct AssistantReferenceVideo {
             try Task.checkCancellation()
             // A seek at an exact presentation boundary can resolve to the preceding
             // image. Retry just inside this sample before accepting a wider tolerance.
-            let duplicate = result.map { candidate in
-                frames.contains { CMTimeCompare($0.time, candidate.1) == 0 }
-            } ?? false
+            var duplicate = false
+            if let (_, returnedTime) = result {
+                duplicate = frames.contains(where: { frame in CMTimeCompare(frame.time, returnedTime) == 0 })
+            }
             if (result == nil || duplicate), spacing > 0 {
                 let inside = min(lastReadableTime, seconds + min(spacing, frameDuration) * 0.25)
                 if inside > seconds {
