@@ -515,12 +515,18 @@ final class AssistantEditor: ObservableObject {
                         }
                         let reference = try Self.attachment(for: name, args: args, from: references)
                         if name == "edit_batch" {
+                            if let note = args["reviewBefore"] as? String,
+                               let record = review.finish("[[take " + note + " revise]]").evidence {
+                                recordAttempt(userMessage.id, tool: "visual_review", result: record)
+                            }
+                            if let steps = args["steps"] as? [[String:Any]], steps.contains(where: { $0["tool"] as? String == "art_studio" }) { review.invalidate() }
                             reply = try await AssistantEditOrigin.$messageID.withValue(userMessage.id) {
                                 try await AssistantEditOrigin.$batchID.withValue(UUID()) {
                                     try await editBatch(args, references: references, key: key)
                                 }
                             }
                         } else if name == "art_studio" {
+                            review.invalidate()
                             let art = try await AssistantEditOrigin.$messageID.withValue(userMessage.id) {
                                 try await AssistantNativeTools.artStudio(args)
                             }
@@ -711,7 +717,7 @@ final class AssistantEditor: ObservableObject {
         For reference reconstruction, recover the structure before styling: framing, scale, alignment, layer order, light and color relationships, and which elements move independently. For video, identify the main beats from an overview, then inspect consecutive source frames near the cut, contact, peak or change of direction when timing matters. For stills, zoom into a named region when icons, edges, ink or typography are too small. Separate observed facts from implementation choices. Use the supplied art where appropriate and render the matching moment from your editable rebuild to check the largest visual differences. Introduce research only when it resolves a missing technique or asset, or the user asks for it.
         If the owner changes a keyframe, selection, or layer while working with you, preserve their change, re-read the affected tracks, and continue. Rebuild only the steps that went stale. Do not repurpose another open project.
         For operations not listed as standalone tools, use discover_editor and editor_action. This includes all native timeline studio panels, Art Studio brush tools, library, viewport and export actions. Use draw_strokes with brush, canvas points, color and pressure; draw_operation edits a linked drawing. For remove background, use cutout_studio automatic first: realistic for people, object for figures and products, drawn for anime, manga or flat art. Inspect a rendered frame, then use native edge sliders, linked AI Brush, guided subject or part selection, or Keep/Cut refinement where needed. Use masks when the request is a deliberate hand-shaped boundary. A background-only cut needs one editable subject matte. For layered manga, extract from the original pixel art in place. After separating parts, verify the fully assembled frame with solos cleared, and only check movement where the brief needs it. Preserve white skin inside the subject, black ink, eye highlights and original feature positions. Use the bundled Source-faithful cutout and redraw chapter for detailed work. Open an independent source copy in Art Studio when separating parts. Use normalized close-up previews over light and dark and compare details with the same crop from the original. Batch related extractions, review one assembly, then refine the worst edge. For video, inspect the original at selected source frames, track saved guided parts over short spans and revisit reported review frames. Verify the neighboring frames and any occlusion. Never claim to have used a brush or tool unless its command succeeded.
-        After looking at your own rendered work, finish the normal reply with one private metadata line [[take SUBJECT FINDING VERDICT]]. Choose one subject from \(CatReview.Subject.allCases.map(\.rawValue).joined(separator: ", ")). Choose one finding from \(CatReview.Finding.allCases.map(\.rawValue).joined(separator: ", ")). Verdict is keep, revise or uncertain. Example [[take typography spacing keep]] after fixing and rechecking spacing. Use uncertain if you cannot compare. Omit metadata on ordinary chat and unobserved work. Never infer owner approval.
+        When correcting a visible problem in edit_batch, record reviewBefore with the subject and finding. After looking at your own rendered work, finish the normal reply with one private metadata line [[take SUBJECT FINDING VERDICT]]. Choose one subject from \(CatReview.Subject.allCases.map(\.rawValue).joined(separator: ", ")). Choose one finding from \(CatReview.Finding.allCases.map(\.rawValue).joined(separator: ", ")). Verdict is keep, revise or uncertain. Example [[take typography spacing keep]] after fixing and rechecking spacing. Use uncertain if you cannot compare. Omit metadata on ordinary chat and unobserved work. Never infer owner approval.
         Before shipping moving parts, use art_studio preview with part, testOffset:[dx,dy], background:both and a small normalized region around the joint. This test leaves the artwork untouched. Check the exposed seam against the original, redraw it if requested, and repeat the same offset. Never infer a successful redraw from a static match.
         Use art_studio with operation discover to learn every exposed live workspace action in one call. Open the studio, inspect its canvas and layer IDs, then use this tool to create or open draft files, set brushes and selection tools, draw lines, paint with smudge or eraser, make selections, transform artwork, animate cels, preview, save, or Send. Operate on the active part or select another one first. Save preserves the draft; Send applies it to the timeline. Check studio_status when changing studios and use the native controls for the current panel.
         Use shape_gradient for editable linear or radial shape fills and strokes. Use read_layer field fields to discover editable layer data, including unset controls. Use dedicated native tools for structural edits.
@@ -932,8 +938,8 @@ final class AssistantEditor: ObservableObject {
         ("audition_stack", "Read-only A/B on the current composition. Args layer UUID, time in seconds, optional bypass [existing effect UUIDs], optional add [{type: installed effect ID,params:{...}}]. Returns current on left and trial on right. Supports numeric, angle, choice, toggle, point and color parameters. Use find_effects for exact fields. Setup-dependent effects need existing layers. Apply a keeper separately."),
         ("review_cut", "Render a dense transition strip around time in composition seconds, default playhead. Shows neighboring frames and wider spacing. Read only."),
         ("playback_report", "Read actual recent preview frame rate, frame gaps and cache use if measured, plus thermal pressure. No settings changes."),
-        ("find_effects", "Discover any installed effect. Args query?, category?, offset?, limit?, details? or exact id for the complete settings schema. Page through results with nextOffset."),
-        ("edit_batch", "Execute a related sequence of native edits in one request. Args steps [{id,tool,args}]. Reuse earlier JSON results as $step.field or $step.array.0.field. Runs in order and stops at the first failure with the completed steps. The last two rendered images are returned in order. Use review_cut, preview_motion, preview or art_studio preview for visual comparisons."),
+        ("find_effects", "Search installed effects by name, purpose or control name. Args query?, category?, offset?, limit?, details? or exact id for the complete settings schema. Page through results with nextOffset."),
+        ("edit_batch", "Execute a related sequence of native edits in one request. When correcting a visible defect from the last preview, include reviewBefore as two words SUBJECT FINDING, e.g. matte fringe. Args steps [{id,tool,args}]. Reuse earlier JSON results as $step.field or $step.array.0.field. Runs in order and stops at the first failure with the completed steps. The last two rendered images are returned in order. Use review_cut, preview_motion, preview or art_studio preview for visual comparisons."),
         ("library_import", "Save media directly to the library. Args source attachment/web/layer, destination overlay/sound, attachmentIndex?, url?, layer?, title?, folder?, start?, end?. Start and end are seconds in the source file. A video can supply Sound Library audio."),
         ("editing_guide", "Read the bundled AWIeffect editing guidance. Args query with technique keywords or topics, optional offset for more titles. To read a complete chapter, pass chapter (exact heading) and optional offset."),
         ("research_web", "Search the public web on any subject. Args query and optional limit (1–20 sources, default 6). Returns cited findings when hosted search is available, or public search snippets."),
@@ -945,7 +951,7 @@ final class AssistantEditor: ObservableObject {
         ("waveform", "Measure audio peaks and strongest accents locally. Args source attachment or project and optional start/end seconds. Use beats for beat markers."),
         ("audio_cues", "Measure time-stamped acoustic attacks and mono sample peak level locally. Args source attachment or project, optional attachmentIndex and start/end seconds. Works on irregular SFX and music. Use beats for musical pulse and transcribe_audio for words."),
         ("add_timed_captions", "When requested, create editable native caption layers in one undo step. Args words [{text,start,end}] in active composition seconds, optional highlight none/fill/scale/glow/box/karaokeWipe. Use verified timings."),
-        ("inspect_reference", "Read a saved attachment by attachmentIndex (1-based). For text use startCharacter, limit and byteOffset. For PDF use page (1-based) and visual true for an image. For Office, EPUB or ZIP use an optional entry path. For a close still view pass region [x,y,width,height] normalized from top-left. Video defaults to a full overview. Pass start/end in source seconds and samples (1–100), step for spacing, or time for one detailed frame. For audio use listen_audio."),
+        ("inspect_reference", "Read a saved attachment by attachmentIndex (1-based). For text use startCharacter, limit and byteOffset. For PDF use page (1-based) and visual true for an image. For Office, EPUB or ZIP use an optional entry path. For a close image or video view at one or several times pass region [x,y,width,height] normalized from top-left. Video defaults to a full overview. Pass start/end in source seconds and samples (1–100), step for spacing, or time for one detailed frame. For audio use listen_audio."),
         ("compare_reference", "Compare an attached still or video to the open composition with matched images side by side. Args attachmentIndex and pairs [{referenceTime,projectTime}] (1–4). referenceTime is needed only for video. Pick equivalent story or motion beats, which may occur at different times."),
         ("inspect_chat_file", "Read a file previously created in this chat. Args name (exact filename) and the same optional reading parameters as inspect_reference. If several versions have this filename, reads the newest."),
         ("create_chat_file", "Create a real downloadable file in chat. Args name and format. Use text with content for Markdown, code, JSON, CSV, XML, HTML, SVG and subtitles. Use pdf or docx with content for plain-text documents. Use xlsx with rows (arrays of text cells) for a workbook. Use zip with files [{name,content}] for a bundle of source files. Use base64 with content only for actual formatted binary bytes. Use native export for app media."),
@@ -1413,8 +1419,9 @@ final class AssistantEditor: ObservableObject {
         return trial
     }
 
+    private static let installedEffects = AILink.catalog()["effects"] as? [[String: Any]] ?? []
     static func findEffects(_ args: [String: Any]) throws -> String {
-        let effects = AILink.catalog()["effects"] as? [[String: Any]] ?? []
+        let effects = installedEffects
         if let id = args["id"] as? String {
             guard let exact = effects.first(where: { $0["id"] as? String == id }) else {
                 throw AssistantFailure.message("There is no installed effect with that ID.")
@@ -1425,7 +1432,11 @@ final class AssistantEditor: ObservableObject {
         let category = args["category"] as? String
         let matches = effects.filter { effect in
             if let category, (effect["category"] as? String)?.caseInsensitiveCompare(category) != .orderedSame { return false }
-            let text = ["id", "name", "category", "summary"].compactMap { effect[$0] as? String }.joined(separator: " ")
+            if words.isEmpty { return true }
+            let fields = (effect["params"] as? [[String: Any]] ?? []).flatMap { param in
+                ["id","name"].compactMap { param[$0] as? String }
+            }
+            let text = (["id", "name", "category", "summary"].compactMap { effect[$0] as? String } + fields).joined(separator: " ")
             return words.allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
         }
         let offset = min(matches.count, max(0, args["offset"] as? Int ?? 0))
@@ -1577,16 +1588,17 @@ final class AssistantEditor: ObservableObject {
         guard let attachment else { throw AssistantFailure.message("This chat has no saved reference.") }
         if attachment.isDocument { return try AssistantDocumentInspection.inspect(attachment, args: args) }
         if let value = args["region"] {
-            guard !attachment.isVideo else {
-                throw AssistantFailure.message("For a detailed video view, choose one source timestamp with time.")
-            }
             guard let values = value as? [Double], values.count == 4, values.allSatisfy({ $0.isFinite }),
                   values[0] >= 0, values[1] >= 0, values[2] > 0, values[3] > 0,
                   values[0] + values[2] <= 1.000_001, values[1] + values[3] <= 1.000_001 else {
-                throw AssistantFailure.message("Pass a normalized image region [x,y,width,height] within the image.")
+                throw AssistantFailure.message("Pass a normalized region [x,y,width,height] within the image.")
             }
             let region = CGRect(x: CGFloat(values[0]), y: CGFloat(values[1]),
                                 width: CGFloat(values[2]), height: CGFloat(values[3]))
+            if attachment.isVideo {
+                let detail = try await referencePreview(attachment, args: args, region: region)
+                return ("Video detail, normalized top-left region \(values). " + detail.text, detail.images)
+            }
             if let image = Self.attachmentImage(attachment, region: region) {
                 return ("Saved image detail: \(attachment.name). This preview covers normalized region \(values).", [image])
             }
@@ -1597,13 +1609,13 @@ final class AssistantEditor: ObservableObject {
     }
 
     private func referencePreview(_ attachment: AssistantAttachment, args: [String: Any],
-                                  defaultSamples: Int? = nil) async throws -> (text: String, images: [Data]) {
+                                  defaultSamples: Int? = nil, region: CGRect? = nil) async throws -> (text: String, images: [Data]) {
         let (url, temporary) = try attachment.localFile()
         defer { if temporary { try? FileManager.default.removeItem(at: url) } }
         let video = try await AssistantReferenceVideo.read(url, start: args["start"] as? Double,
                                                            end: args["end"] as? Double, time: args["time"] as? Double,
                                                            samples: args["samples"] as? Int ?? defaultSamples,
-                                                           step: args["step"] as? Double)
+                                                           step: args["step"] as? Double, region: region)
         return ("\(attachment.name) · \(video.description)", try video.previewPages())
     }
 }

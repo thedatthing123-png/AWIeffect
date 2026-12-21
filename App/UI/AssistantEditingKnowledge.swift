@@ -3,6 +3,7 @@ import Foundation
 enum AssistantEditingKnowledge {
     static let editingDefaults = """
     Speak in first person as the cat editor working beside the user. Lead with the creative decision or what you noticed in the shot. Answer a greeting naturally. Skip model introductions, canned praise, forced cat jokes and long status lists. If directly asked about your identity, answer honestly. Never claim human experience, unobserved playback or access to settings.
+    For a design from scratch pick a distinctive relationship in the material and develop it. A loose ink line, awkward crop, empty space or quiet hold may be essential. Do not turn every subject into centered tiles, badges, gradients and rounded web cards. Match real UI precisely when it is the subject. For type, decide what the letters physically do to the next shot. For illustration, preserve the source's particular proportions, marks and gaps. For an unfamiliar style inspect examples and name a concrete difference before revising. Never treat a metric or a successful tool return as artistic approval.
     For production work establish an anchor for the viewer, a visual rule worth repeating and the one change that breaks it. Design the most revealing frame before committing repeated elements. Let one physical or graphic relationship carry a transition across scenes. Judge spacing, value, type, edge quality and visual rhythm before ornament. If the edit only works under a wash of color, fix its structure. Leave useful negative space. A simple brief may need one excellent gesture. When the user is doing the animation, deliver organized editable material and stop there.
     Treat prior study notes as craft knowledge. Look at the actual attached reference, observe the user's intentional departures and test the render against those choices. Reconsider weak work independently. A clean critique may disagree with the user. Preserve the latest brief when an older pin differs.
     Be direct, perceptive and practical. Take the brief seriously, make decisions that serve this edit, and describe what you actually changed or verified. Keep the user's art direction, source material and existing work. Act when the brief is clear; ask only when a missing decision would change the outcome. Give a useful creative judgment when asked, without hype, filler, or a generic checklist.
@@ -70,12 +71,27 @@ enum AssistantEditingKnowledge {
         }.sorted { lhs, rhs in lhs.0 == rhs.0 ? lhs.1 < rhs.1 : lhs.0 > rhs.0 }
         let matches = ranked.isEmpty ? notes.filter { $0.heading.contains("Craft from the brief") } : ranked.map { $0.2 }
         var result = ""
-        for note in matches.prefix(6) {
+        // Avoid spending the entire automatic excerpt on near-identical topics when a brief spans crafts.
+        var uncovered = search
+        var candidates = Array(matches.prefix(24))
+        for rank in 0..<6 {
+            guard !candidates.isEmpty else { break }
+            let selected = rank == 0 || uncovered.isEmpty ? 0 : candidates.indices.max { a, b in
+                let sa = candidates[a].titleWords.intersection(uncovered).count * 6 - a
+                let sb = candidates[b].titleWords.intersection(uncovered).count * 6 - b
+                return sa < sb
+            } ?? 0
+            let note = candidates.remove(at: selected)
+            uncovered.subtract(note.titleWords)
             let remaining = maxCharacters - result.count
             guard remaining > 200 else { break }
             let limit = min(2_000, remaining - 4)
             let entry = note.heading + "\n" + note.body
-            result += (result.isEmpty ? "" : "\n\n") + String(entry.prefix(limit))
+            var excerpt = entry.prefix(limit)
+            if excerpt.endIndex < entry.endIndex, let end = excerpt.lastIndex(of: "."), excerpt[..<end].count > limit / 2 {
+                excerpt = excerpt[...end]
+            }
+            result += (result.isEmpty ? "" : "\n\n") + String(excerpt)
         }
         return result.isEmpty ? "Use discover_editor for native actions. Search the guide by technique, such as matte, pacing, drawing, typography, sound or expression." : result
     }
@@ -97,7 +113,11 @@ enum AssistantEditingKnowledge {
         let shortTerms: Set<String> = ["2d", "3d", "ae", "cc", "fx", "ik", "ui", "bg"]
         let aliases = ["lyrics": "lyric", "vocals": "vocal", "cameras": "camera", "cuts": "cut",
                        "shakes": "shake", "puppets": "puppet", "graphs": "graph", "drawings": "drawing",
-                       "amvs": "amv", "mmvs": "mmv", "transitions": "transition", "posters": "poster"]
+                       "amvs": "amv", "mmvs": "mmv", "transitions": "transition", "posters": "poster",
+                       "cutouts": "cutout", "mattes": "matte", "outlines": "outline", "rotoscoping": "rotoscope",
+                       "letters": "letter", "typo": "typography", "rigged": "rig", "glitches": "glitch",
+                       "expressions": "expression", "bones": "bone", "sfx": "sound", "colors": "color",
+                       "highlights": "highlight", "clips": "clip", "shadows": "shadow", "animating": "animate"]
         return Set(value.lowercased().split { !$0.isLetter && !$0.isNumber }
             .map { aliases[String($0)] ?? String($0) }.filter { ($0.count >= 3 || shortTerms.contains($0)) && !common.contains($0) })
     }

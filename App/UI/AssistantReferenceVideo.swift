@@ -16,7 +16,13 @@ struct AssistantReferenceVideo {
     let frames: [Frame]
 
     static func read(_ url: URL, start: Double? = nil, end: Double? = nil, time: Double? = nil,
-                     samples: Int? = nil, step: Double? = nil) async throws -> Self {
+                     samples: Int? = nil, step: Double? = nil, region: CGRect? = nil) async throws -> Self {
+        if let r = region {
+            guard r.origin.x >= 0, r.origin.y >= 0, r.size.width > 0, r.size.height > 0,
+                  r.maxX <= 1.000001, r.maxY <= 1.000001 else {
+                throw AssistantFailure.message("Choose a normalized video detail inside the frame.")
+            }
+        }
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw AssistantFailure.message("This reference has no video track.")
@@ -58,7 +64,8 @@ struct AssistantReferenceVideo {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         let pixelLimit: CGFloat = count == 1 ? 1200 : (count > 24 ? 320 : 432)
-        generator.maximumSize = CGSize(width: pixelLimit, height: pixelLimit)
+        let decodeLimit: CGFloat = region == nil ? pixelLimit : (count == 1 ? 4096 : 1536)
+        generator.maximumSize = CGSize(width: decodeLimit, height: decodeLimit)
 
         var frames: [Frame] = []
         for index in 0..<count {
@@ -78,7 +85,23 @@ struct AssistantReferenceVideo {
             }
             guard let (image, actualTime) = result, actualTime.seconds.isFinite,
                   !frames.contains(where: { CMTimeCompare($0.time, actualTime) == 0 }) else { continue }
-            frames.append(Frame(time: actualTime, image: image))
+            if let region {
+                // Crop in display orientation. Copy the result so a tiny crop never retains the full decoder surface.
+                let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+                let rect = region.applying(CGAffineTransform(scaleX: bounds.width, y: bounds.height)).integral.intersection(bounds)
+                let scale = min(1, pixelLimit / max(rect.width, rect.height))
+                let width = max(1, Int((rect.width * scale).rounded()))
+                let height = max(1, Int((rect.height * scale).rounded()))
+                guard let crop = image.cropping(to: rect),
+                      let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
+                ctx.interpolationQuality = .high
+                ctx.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: height))
+                if let detail = ctx.makeImage() { frames.append(Frame(time: actualTime, image: detail)) }
+            } else {
+                frames.append(Frame(time: actualTime, image: image))
+            }
         }
         guard !frames.isEmpty else {
             throw AssistantFailure.message("No frames were readable in that range. Try a different time range or a supported video file.")

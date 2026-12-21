@@ -109,9 +109,12 @@ struct CatReview {
     private(set) var revisited = false
     private var changedSinceObservation = false
 
-    mutating func change(_ range: ClosedRange<Double>) {
+    mutating func invalidate() {
         if observed { changedSinceObservation = true }
         observed = false
+    }
+    mutating func change(_ range: ClosedRange<Double>) {
+        invalidate()
         if let p = pending {
             pending = min(range.lowerBound,p.lowerBound)...max(range.upperBound,p.upperBound)
         } else { pending = range }
@@ -138,10 +141,11 @@ struct CatReview {
     // An optional footer rides on the existing response. It never triggers a new provider call.
     func finish(_ message: String) -> (text: String, evidence: String?) {
         let clean = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let newline = clean.lastIndex(of: "\n") else { return (message,nil) }
-        let footer = clean[clean.index(after: newline)...]
+        guard let marker = clean.range(of: "[[take ", options: .backwards) else { return (message,nil) }
+        let footer = clean[marker.lowerBound...]
         guard footer.hasPrefix("[[take "), footer.hasSuffix("]]") else { return (message,nil) }
-        let text = String(clean[..<newline]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = String(clean[..<marker.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = body.isEmpty ? "No summary returned." : body
         let words = footer.dropFirst(7).dropLast(2).split(separator: " ").map(String.init)
         guard observed, words.count == 3, let subject = Subject(rawValue: words[0]),
               let finding = Finding(rawValue: words[1]), ["keep","revise","uncertain"].contains(words[2])

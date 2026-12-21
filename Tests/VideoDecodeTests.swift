@@ -96,6 +96,11 @@ final class VideoDecodeTests: XCTestCase {
         let frame = try XCTUnwrap(detail.frames.first)
         XCTAssertEqual(detail.frames.count, 1)
         XCTAssertEqual(frame.time.seconds, 0.6, accuracy: 1.0 / 30)
+        let stripe = try await AssistantReferenceVideo.read(url, start: 0.4, end: 0.8, samples: 4,
+                                                            region: CGRect(x: 0, y: 0, width: 1, height: 0.5))
+        XCTAssertEqual(stripe.frames.map(\.time), range.frames.map(\.time))
+        XCTAssertEqual(stripe.frames.first?.image.height, (frame.image.height + 1) / 2)
+        XCTAssertEqual(stripe.frames.first?.image.width, frame.image.width)
     }
 
     func testAssistantDenseReferenceKeepsSamplingIntervalAndPaginates() async throws {

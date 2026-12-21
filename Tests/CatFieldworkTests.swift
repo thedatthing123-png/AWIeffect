@@ -9,6 +9,17 @@ final class CatFieldworkTests: XCTestCase {
         try JSONSerialization.data(withJSONObject:rows,options:[.sortedKeys]).write(to:folder.appendingPathComponent(file))
     }
 
+    @MainActor func testFieldNotesAndControlNamesAreDiscoverable() throws {
+        for title in ["Redraw hidden artwork ink and smudge repair", "Kinetic typography lyric 3D text and connected transitions",
+                      "MMV hair bend wave puppet bone rig and animation meme", "Comparing a correction and preserving a successful first pass"] {
+            let excerpt = AssistantEditingKnowledge.lookup(title, maxCharacters: 2200)
+            XCTAssertTrue(excerpt.hasPrefix(title + "\n"), title)
+            XCTAssertLessThanOrEqual(excerpt.count,2200)
+        }
+        let result = try AssistantEditor.findEffects(["query":"beam Air Density","limit":60])
+        XCTAssertTrue(result.contains("awi10.volumetricBeam"))
+    }
+
     func testReviewRequiresFreshPixelsAndRejectsInventedLabels() {
         var r = CatReview()
         let note = "Check the hair.\n[[take matte fringe revise]]"
@@ -25,6 +36,10 @@ final class CatFieldworkTests: XCTestCase {
         XCTAssertEqual(r.pending,r.last)
         r.sampled(0.2...0.7)
         XCTAssertEqual(r.finish(note).evidence,"matte/fringe/revise/rechecked")
+        XCTAssertEqual(r.finish("Done [[take matte clear keep]]").text,"Done")
+        r.invalidate()
+        XCTAssertNil(r.finish(note).evidence)
+        r.inspect()
         XCTAssertNil(r.finish("Done\n[[take matte send_secrets keep]]").evidence)
         XCTAssertNil(r.finish("Done\n[[take matte clear approved]]").evidence)
         XCTAssertEqual(r.times(in:0...0,fps:60),[0])
