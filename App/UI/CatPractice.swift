@@ -34,13 +34,23 @@ struct CatPractice: Codable {
         let relevant = families.filter { !$0.0.isDisjoint(with: terms) }.reduce(into: Set<String>()) { $0.formUnion($1.1) }
         let items = recent.filter { relevant.contains($0.tool) }.suffix(12)
         var seen = Set<String>()
-        return items.reversed().compactMap { item -> String? in
+        let diagnoses = recent.reversed().compactMap { item -> String? in
+            guard item.tool == "visual_review", ratings[item.request] != false else { return nil }
+            let tags = item.result.split(separator: "/").map(String.init)
+            guard tags.count == 4, let subject = CatReview.Subject(rawValue: tags[0]),
+                  !subject.terms.isDisjoint(with: terms), let issue = CatReview.Finding(rawValue: tags[1]),
+                  ["keep","revise","uncertain"].contains(tags[2]) else { return nil }
+            return "Previous self-review of " + subject.rawValue + " (" + tags[2] + "): " + issue.rawValue
+                + ". Check this independently on the current material. This is not owner approval."
+        }.prefix(2)
+        let advice: [String] = items.reversed().compactMap { item -> String? in
             guard seen.insert(item.tool).inserted else { return nil }
             if item.result == "failed" { return item.tool + " failed previously. Inspect inputs and state before another attempt." }
             guard let rating = ratings[item.request] else { return nil }
             return item.tool + (rating ? " was part of an owner-approved pass. Recheck suitability." :
                 " was in a rejected pass. Reassess the approach and compare the result before delivery.")
-        }.joined(separator: " ")
+        }
+        return (Array(diagnoses) + advice).joined(separator: " ")
     }
 }
 
@@ -66,5 +76,76 @@ struct CatTemporaryFailure: LocalizedError {
                   [.timedOut,.networkConnectionLost,.cannotConnectToHost,.notConnectedToInternet].contains(url.code) else { return nil }
         }
         return attempt == 0 ? 2 : 6
+    }
+}
+
+
+/// Local review evidence. Only controlled vocabulary is allowed back into a future prompt.
+struct CatReview {
+    enum Subject: String, CaseIterable {
+        case matte, drawing, rig, typography, camera, rhythm, layout, lighting, motion, color
+        var terms: Set<String> {
+            switch self {
+            case .matte: return ["matte","cutout","cut","mask","hair","separate","erase","background","rotoscope","cutouts"]
+            case .drawing: return ["draw","drawing","redraw","illustration","linework","ink","smudge","artwork","manga"]
+            case .rig: return ["rig","bones","bone","rigging","hair","puppet","mmv","bend","wave","ik"]
+            case .typography: return ["type","typography","letters","letter","text","caption","captions","lyric","lyrics"]
+            case .camera: return ["3d","orbit","camera","parallax","dolly","depth","perspective"]
+            case .rhythm: return ["amv","beat","cut","remap","transition","lyrics","sync","impact"]
+            case .layout: return ["layout","icon","poster","graphic","logo","interface","ui","shape","design"]
+            case .lighting: return ["relight","light","lighting","glow","volumetric","beam","shadow"]
+            case .motion: return ["motion","animate","animation","shake","shakes","bounce","movement","velocity"]
+            case .color: return ["color","colour","grade","cc","palette","contrast"]
+            }
+        }
+    }
+    enum Finding: String, CaseIterable {
+        case clear, seam, fringe, drift, overlap, clipping, legibility, spacing, silhouette, timing, overshoot, contrast, banding, depth, continuity, palette
+    }
+    private(set) var pending: ClosedRange<Double>?
+    private(set) var last: ClosedRange<Double>?
+    private(set) var samples = 0
+    private(set) var observed = false
+    private(set) var revisited = false
+    private var changedSinceObservation = false
+
+    mutating func change(_ range: ClosedRange<Double>) {
+        if observed { changedSinceObservation = true }
+        observed = false
+        if let p = pending {
+            pending = min(range.lowerBound,p.lowerBound)...max(range.upperBound,p.upperBound)
+        } else { pending = range }
+    }
+    mutating func inspect() {
+        if changedSinceObservation { revisited = true }
+        changedSinceObservation = false
+        observed = true
+        pending = nil
+    }
+    mutating func sampled(_ range: ClosedRange<Double>) {
+        samples += 1
+        last = range
+        inspect()
+    }
+    func times(in range: ClosedRange<Double>, fps: Double) -> [Double] {
+        let rate = max(1, fps)
+        let low = range.lowerBound, high = range.upperBound
+        return Array(Set((0...6).map { index -> Double in
+            let t = low + (high-low) * Double(index) / 6
+            return min(high,max(low,(t * rate).rounded() / rate))
+        })).sorted()
+    }
+    // An optional footer rides on the existing response. It never triggers a new provider call.
+    func finish(_ message: String) -> (text: String, evidence: String?) {
+        let clean = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let newline = clean.lastIndex(of: "\n") else { return (message,nil) }
+        let footer = clean[clean.index(after: newline)...]
+        guard footer.hasPrefix("[[take "), footer.hasSuffix("]]") else { return (message,nil) }
+        let text = String(clean[..<newline]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = footer.dropFirst(7).dropLast(2).split(separator: " ").map(String.init)
+        guard observed, words.count == 3, let subject = Subject(rawValue: words[0]),
+              let finding = Finding(rawValue: words[1]), ["keep","revise","uncertain"].contains(words[2])
+        else { return (text,nil) }
+        return (text,[subject.rawValue,finding.rawValue,words[2],revisited ? "rechecked" : "single"].joined(separator:"/"))
     }
 }
