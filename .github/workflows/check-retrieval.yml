@@ -1,0 +1,12 @@
+name: Cat knowledge validation
+on:
+  push:
+    branches: [validation/cat-retrieval-9ca39dd]
+permissions:
+  contents: read
+jobs:
+  chapters:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift scripts/check_retrieval.swift
