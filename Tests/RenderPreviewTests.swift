@@ -174,6 +174,8 @@ final class RenderPreviewTests: XCTestCase {
         let editor = EditorState(project: Project.new(name: "Work area", width: 64, height: 64, fps: 24, duration: 3))
         let before = editor.project
         XCTAssertFalse(editor.renderPreviewEnabled)
+        // This test drives the cache completion itself. Full uses an async movie exporter.
+        editor.previewQuality = .half
         editor.renderPreviewEnabled = true
         editor.seek(1)
         editor.setPreviewBoundary(first: true)
@@ -213,6 +215,29 @@ final class RenderPreviewTests: XCTestCase {
         editor.renderPreviewEnabled = false
         XCTAssertNil(editor.previewRun)
         XCTAssertFalse(editor.isPlaying)
+    }
+
+    @MainActor func testMoviePreviewSeeksAndIgnoresCancelledRequests() throws {
+        let editor = EditorState(project: Project.new(name: "Movie", width: 64, height: 64, fps: 24, duration: 3))
+        editor.renderPreviewEnabled = true
+        XCTAssertTrue(editor.usesMoviePreview)
+        editor.seek(1)
+        editor.setPreviewBoundary(first: true)
+        editor.seek(0)
+        editor.play()
+        let old = try XCTUnwrap(editor.previewRun)
+        XCTAssertEqual(old.startFrame, 24)
+        editor.seek(1.5)
+        XCTAssertTrue(old.cancelled)
+        editor.play()
+        let new = try XCTUnwrap(editor.previewRun)
+        XCTAssertEqual(new.startFrame, 36)
+        old.failed(.memory)
+        XCTAssertTrue(editor.previewRun === new)
+        XCTAssertNil(editor.previewError)
+        editor.clearRenderPreview()
+        XCTAssertTrue(new.cancelled)
+        XCTAssertNil(editor.previewRun)
     }
 
     @MainActor func testAudioClockSeeksToWorkAreaAndRestartsAtSameBoundary() async throws {

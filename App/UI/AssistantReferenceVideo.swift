@@ -76,6 +76,18 @@ struct AssistantReferenceVideo {
             generator.requestedTimeToleranceAfter = .zero
             var result = try? await generator.image(at: target)
             try Task.checkCancellation()
+            // A seek at an exact presentation boundary can resolve to the preceding
+            // image. Retry just inside this sample before accepting a wider tolerance.
+            let duplicate = result.map { candidate in
+                frames.contains { CMTimeCompare($0.time, candidate.1) == 0 }
+            } ?? false
+            if (result == nil || duplicate), spacing > 0 {
+                let inside = min(lastReadableTime, seconds + min(spacing, frameDuration) * 0.25)
+                if inside > seconds {
+                    result = try? await generator.image(at: CMTime(seconds: inside, preferredTimescale: 60_000))
+                    try Task.checkCancellation()
+                }
+            }
             if result == nil {
                 let tolerance = CMTime(seconds: min(0.1, frameDuration), preferredTimescale: 60_000)
                 generator.requestedTimeToleranceBefore = tolerance
