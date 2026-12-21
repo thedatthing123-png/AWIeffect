@@ -3,6 +3,17 @@ import UIKit
 @testable import AWIeffect
 
 final class CatWorkshopTests: XCTestCase {
+    func testCompoundPartKeepsIslandsAndExcludesHoles() throws {
+        let rgb = [UInt8](repeating: 255, count: 8*4*4)
+        var part = ArtPartition.Region(name: "Arm", points: [[0,0],[4,0],[4,4],[0,4]],
+            rings: [[[1,1],[3,1],[3,3],[1,3]], [[6,1],[8,1],[8,3],[6,3]]])
+        let split = try ArtPartition(width: 8, height: 4, rgba: rgb, regions: [part])
+        XCTAssertEqual(split.counts, [16,16])
+        XCTAssertEqual(Array(split.owner[8..<16]), [1,0,0,1,0,0,1,1])
+        part.rings = [[[1,1],[3,1]]]
+        XCTAssertThrowsError(try ArtPartition(width: 8, height: 4, rgba: rgb, regions: [part]))
+    }
+
     func testInkOnWhiteUnmatesWithoutChangingArtwork() throws {
         let rgba: [UInt8] = [255,255,255,255, 43,43,43,255, 125,125,125,255, 0,0,0,0]
         let outline = ArtPartition.Region(name: "Eyelid", points: [[0,0],[4,0],[4,1],[0,1]], inkOnWhite: true)

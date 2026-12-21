@@ -7,6 +7,8 @@ struct ArtPartition: Sendable {
         let name: String
         let points: [[Double]]
         var inkOnWhite: Bool? = nil
+        // Even-odd contours. Nested rings cut holes and separate rings add islands.
+        var rings: [[[Double]]]? = nil
     }
     enum Problem: String, LocalizedError {
         case invalid = "Provide named polygons with at least three source-pixel points inside the canvas."
@@ -32,22 +34,32 @@ struct ArtPartition: Sendable {
         var labels = [UInt16](repeating: 0, count: w*h)
         var sizes = [Int](repeating: 0, count: regions.count + 1)
         for (index, region) in regions.enumerated() {
-            let p = region.points
+            let rings = [region.points] + (region.rings ?? [])
             guard !region.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  (3...4096).contains(p.count), p.allSatisfy({ $0.count == 2 &&
+                  rings.count <= 1024, rings.reduce(0, { $0 + $1.count }) <= 16384 else { throw Problem.invalid }
+            // Bucket each non-horizontal edge into just the scanlines it touches.
+            var crossings = [[Int]](repeating: [], count: h)
+            var remaining = 4_000_000
+            for p in rings {
+                guard (3...4096).contains(p.count), p.allSatisfy({ $0.count == 2 &&
                     (0...Double(w)).contains($0[0]) && (0...Double(h)).contains($0[1]) }) else { throw Problem.invalid }
-            let y0 = Int(p.map { $0[1] }.min() ?? 0)
-            let y1 = Int(ceil(p.map { $0[1] }.max() ?? 0))
-            for y in y0..<y1 {
-                if y % 64 == 0 { try Task.checkCancellation() }
-                var xs = [Int]()
-                let row = Double(y) + 0.5
                 for k in p.indices {
+                    if k % 256 == 0 { try Task.checkCancellation() }
                     let a = p[k], b = p[(k+1)%p.count]
-                    if (a[1] > row) == (b[1] > row) { continue }
-                    let fraction = (row - a[1]) / (b[1] - a[1])
-                    xs.append(max(0,min(w,Int(ceil(a[0] + fraction * (b[0]-a[0]) - 0.5)))))
+                    let start = Int(ceil(min(a[1], b[1]) - 0.5))
+                    let end = Int(ceil(max(a[1], b[1]) - 0.5))
+                    remaining -= end - start
+                    guard remaining >= 0 else { throw Problem.memory }
+                    for y in start..<end {
+                        let fraction = (Double(y) + 0.5 - a[1]) / (b[1] - a[1])
+                        let x = Int(ceil(a[0] + fraction * (b[0]-a[0]) - 0.5))
+                        crossings[y].append(max(0, min(w, x)))
+                    }
                 }
+            }
+            for y in crossings.indices where !crossings[y].isEmpty {
+                if y % 64 == 0 { try Task.checkCancellation() }
+                var xs = crossings[y]
                 xs.sort()
                 for j in stride(from: 1, to: xs.count, by: 2) {
                     for x in xs[j-1]..<xs[j] {
