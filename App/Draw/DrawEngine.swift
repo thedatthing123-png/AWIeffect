@@ -127,10 +127,12 @@ struct DrawingDoc: Codable, Equatable {
     var width: Int
     var height: Int
     var layers: [LayerInfo]
+    var placementSource: UUID? = nil
 }
 
 /// Raster painting engine on Metal (ibisPaint-style): brushes, layers, selections, fill, undo.
 final class DrawEngine: ObservableObject {
+    var placementSource: UUID?
     let device: MTLDevice
     let queue: MTLCommandQueue
     let width: Int, height: Int
@@ -274,6 +276,46 @@ final class DrawEngine: ObservableObject {
         layers.remove(at: activeIndex)
         activeIndex = max(0, activeIndex - 1)
         revision += 1
+    }
+
+    @MainActor
+    func partitionActive(_ regions: [ArtPartition.Region], remainder: String) async throws -> [[String: Any]] {
+        guard let layer = activeLayer, layer.visible, !layer.clipping, layer.blend == .normal,
+              !hasActiveStroke, !isSelectingSubject, !isFloating, !hasSelection else {
+            throw AssistantFailure.message("Choose a visible normal layer and clear selections or transforms before separating it.")
+        }
+        guard !regions.contains(where: { $0.inkOnWhite == true }) || layer.opacity == 1 else {
+            throw AssistantFailure.message("Ink on white requires a fully opaque layer. Check the paper before separating.")
+        }
+        let source = bytes(of: layer), expected = revision, w = width, h = height
+        let task = Task.detached(priority: .userInitiated) {
+            try ArtPartition(width: w, height: h, rgba: source, regions: regions)
+        }
+        let map = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
+        var stack = [DrawLayer](), report = [[String: Any]]()
+        let names = [remainder] + regions.map { $0.name }
+        for id in [0] + Array(regions.indices.reversed().map { $0+1 }) where map.counts[id] > 0 {
+            try Task.checkCancellation()
+            guard let texture = Self.makeTexture(device, w, h, .rgba8Unorm) else { throw ArtPartition.Problem.memory }
+            let pixels = await Task.detached(priority: .userInitiated) { map.pixels(id, from: source) }.value
+            texture.replace(region: MTLRegionMake2D(0,0,w,h), mipmapLevel: 0, withBytes: pixels, bytesPerRow: w*4)
+            let piece = DrawLayer(name: names[id], texture: texture)
+            piece.opacity = layer.opacity
+            stack.append(piece)
+            report.append(["name": names[id], "part": piece.id.uuidString, "pixels": map.counts[id],
+                           "touchingSeamPixels": map.seamPixels[id]])
+        }
+        try Task.checkCancellation()
+        guard revision == expected, activeLayer?.id == layer.id, !hasActiveStroke, !isFloating,
+              !hasSelection, !isSelectingSubject else {
+            throw AssistantFailure.message("Artwork changed during separation. Review the draft before retrying.")
+        }
+        recordStructure()
+        let index = activeIndex
+        layers.replaceSubrange(index...index, with: stack)
+        activeIndex = index + stack.count - 1
+        revision += 1
+        return report
     }
 
     func duplicateActiveLayer() {
@@ -2087,7 +2129,7 @@ final class DrawEngine: ObservableObject {
             infos.append(.init(id: l.id, name: l.name, opacity: l.opacity, blend: l.blend, visible: l.visible,
                                clipping: l.clipping, alphaLock: l.alphaLock, file: file))
         }
-        let doc = DrawingDoc(id: id, width: width, height: height, layers: infos)
+        let doc = DrawingDoc(id: id, width: width, height: height, layers: infos, placementSource: placementSource)
         try JSONEncoder().encode(doc).write(to: folder.appendingPathComponent("draw-\(id.uuidString).json"), options: .atomic)
         return doc
     }
@@ -2096,6 +2138,7 @@ final class DrawEngine: ObservableObject {
         guard let data = try? Data(contentsOf: folder.appendingPathComponent("draw-\(id.uuidString).json")),
               let doc = try? JSONDecoder().decode(DrawingDoc.self, from: data),
               let e = DrawEngine(width: doc.width, height: doc.height) else { return nil }
+        e.placementSource = doc.placementSource
         e.layers.removeAll()
         for info in doc.layers {
             var bytes = [UInt8](repeating: 0, count: doc.width * doc.height * 4)

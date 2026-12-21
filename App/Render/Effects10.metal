@@ -250,17 +250,31 @@ kernel void fxLight10(texture2d<half, access::sample> src [[texture(0)]],
             float2 v = c - p.a.xy;
             float d = max(length(v), 1e-3);
             float2 dir = float2(cos(p.a.z), sin(p.a.z));
-            float ang = acos(clamp(dot(v / d, dir), -1.0, 1.0));
-            float spread = max(p.a.w, 1e-3);
-            float cone = 1.0 - smoothstep(spread * 0.55, spread, ang);
-            float fall = pow(clamp(1.0 - d / max(p.c.x, 1.0), 0.0, 1.0), 1.5);
-            float streak = 0.7 + 0.3 * n10(float3(ang * 24.0, 0.5, t * 0.6));
-            float sc = max(p.c.w, 1.0);
-            float dn = n10(float3(c / sc + float2(t * 0.2, -t * 0.35), t * 0.4));
-            float speck = step(0.93, h10(floor(c / max(sc * 0.25, 1.0)) + floor(t * 8.0)));
-            float dust = mix(1.0, 0.35 + 1.3 * dn + speck * 1.5, clamp(p.c.z, 0.0, 1.0));
-            float3 beam = p.b.rgb * cone * fall * streak * dust * p.c.y;
-            o = float4(s.rgb + beam, max(s.a, clamp(l10(beam), 0.0, 1.0)));
+            float spread = max(p.a.w, 0.001);
+            float travel = d / max(p.c.x, 1.0);
+            float angle = d <= 0.001 ? 0.0 : atan2(dot(v,float2(-dir.y,dir.x)),dot(v,dir));
+            float cone = 1 - smoothstep(1 - max(0.025,p.d.y),1.0,abs(angle)/spread);
+            if (cone <= 0 || travel >= 1 || p.c.y <= 0 || p.d.z <= 0) break;
+            float fall = exp(-travel * (0.35 + 2*p.d.z)) * (1-smoothstep(0.45,1.0,travel));
+            float scatter = 1 - exp(-3*p.d.z);
+            float transmittance = 1;
+            if (p.d.w > 0) {
+                for (int i=0; i<16; ++i) {
+                    float2 at = c - v * ((float(i) + 0.5) / 16.0);
+                    transmittance *= 1 - float(src.sample(s10Zero,at).a) * p.d.w * 0.3;
+                }
+            }
+            float dust = 1;
+            if (p.c.z > 0) {
+                float2 q = c/max(1.0,p.c.w) + float2(0.18,-0.24)*t;
+                float cloud = n10(float3(q*0.38,t*0.13));
+                float fine = smoothstep(0.63,0.94,n10(float3(q,t*0.25)));
+                float rays = n10(float3(angle*17,0.5,t*0.12));
+                dust = mix(1.0,0.35 + 0.65*cloud + 0.7*rays + 0.55*fine,p.c.z);
+            }
+            float3 beam = p.b.rgb * (cone * fall * scatter * dust * p.c.y * transmittance);
+            float alpha = saturate(max(beam.r,max(beam.g,beam.b)));
+            o = float4(s.rgb + beam, s.a + (1-s.a)*alpha);
             break;
         }
         case 23: { // lens dirt combine: a = (intensity, scale, density, 0); aux = blurred highlights

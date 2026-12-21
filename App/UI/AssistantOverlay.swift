@@ -432,6 +432,14 @@ struct AssistantOverlay: View {
                             .frame(maxWidth: .infinity, alignment: message.role == "user" ? .trailing : .leading)
                             .contextMenu {
                                 Button("Copy text", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+                                if message.role == "assistant" {
+                                    Button("Approve this pass", systemImage: "hand.thumbsup") {
+                                        assistant.ratePass(message.id, approved: true)
+                                    }.disabled(assistant.busy)
+                                    Button("Needs work", systemImage: "hand.thumbsdown") {
+                                        assistant.ratePass(message.id, approved: false)
+                                    }.disabled(assistant.busy)
+                                }
                                 if message.role == "user" {
                                     Button(assistant.thread?.pinnedBriefID == message.id ? "Unpin brief" : "Pin as creative brief",
                                            systemImage: assistant.thread?.pinnedBriefID == message.id ? "pin.slash" : "pin") {

@@ -33,10 +33,12 @@ enum AssistantNVIDIA {
             (data, response) = try await URLSession.shared.data(for: request)
         }
         try Task.checkCancellation()
+        if let http = response as? HTTPURLResponse, [429,502,503,504].contains(http.statusCode) {
+            throw CatTemporaryFailure(http)
+        }
         switch (response as? HTTPURLResponse)?.statusCode {
         case 200: break
         case 401, 403: throw AssistantFailure.message("NVIDIA rejected this key or denied model access.")
-        case 429: throw AssistantFailure.message("NVIDIA is rate limiting requests. Your completed edits are saved. Try again after the limit resets.")
         case 400, 413, 415, 422: throw AssistantFailure.message("NVIDIA rejected the request format or media size. Try a shorter passage or fewer frames.")
         case let status?: throw AssistantFailure.message("NVIDIA returned HTTP \(status).")
         case nil: throw AssistantFailure.message("NVIDIA did not return an HTTP response.")

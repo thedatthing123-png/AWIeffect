@@ -553,7 +553,7 @@ final class Renderer {
                                 Float(min(1, max(0, material.splitPosition ?? 0.5))))
             pass.reliefShape = SIMD4(Float(min(2, max(0.1, material.depthRange ?? 1))),
                                      Float(min(1, max(0, material.edgeRefinement ?? 0))),
-                                     Float(min(1, max(0, material.reliefSoftness ?? 0))), 0)
+                                     Float(min(1, max(0, material.reliefSoftness ?? 0.24))), 0)
             let estimatedDepth = material.maps[.depth]?.usesEstimatedDepth == true && depth != nil && normal == nil
             let maxNormalStrength = estimatedDepth ? 4.0 : 2.0
             pass.surface = SIMD4(Float(min(500, max(0, material.depth))), Float(min(maxNormalStrength, max(0, material.normalStrength / 100))),

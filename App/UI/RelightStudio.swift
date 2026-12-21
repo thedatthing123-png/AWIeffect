@@ -193,7 +193,7 @@ struct RelightStudio: View {
                 }
                 control("Relief Height", material, \.depth, 0...500, " px")
                 shapeControl("Depth Range", material, \.depthRange, fallback: 1, range: 10...200)
-                shapeControl("Relief Smoothness", material, \.reliefSoftness, fallback: 0)
+                shapeControl("Relief Smoothness", material, \.reliefSoftness, fallback: 0.24)
                 shapeControl("Edge Refinement", material, \.edgeRefinement, fallback: 0)
                 Toggle("Invert Depth", isOn: toggle("Invert Depth", \.invertDepth)).frame(minHeight: 44)
                 Toggle("Relief Shadows", isOn: toggle("Relief Shadows", \.reliefShadows)).frame(minHeight: 44)
@@ -203,6 +203,9 @@ struct RelightStudio: View {
                         material.maps[.depth]?.usesEstimatedDepth == true && material.maps[.normal] == nil ? 0...400 : 0...200, "%")
             }
             if material.maps[.normal] != nil {
+                if material.generated == nil && material.maps[.depth] == nil {
+                    shapeControl("Normal Smoothness", material, \.reliefSoftness, fallback: 0.24)
+                }
                 Toggle("Flip Normal Y", isOn: toggle("Flip Normal Y", \.flipNormalY)).frame(minHeight: 44)
             }
             if material.hasSurface {

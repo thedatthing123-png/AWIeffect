@@ -196,6 +196,25 @@ float reliefDifference(float2 minusTap, float2 center, float2 plusTap) {
     return 2.0 * dot(difference, weight) / max(1.0, weight.x + weight.y);
 }
 
+// Average slopes across the contour too. A wider two-point difference alone
+// leaves grid steps in the perpendicular direction, especially on 8-bit maps.
+float3 filteredRelightNormal(texture2d<half, access::sample> map, float2 uv, float soft) {
+    constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
+    float3 n = float3(map.sample(s, uv).rgb);
+    if (soft <= 0) return n * 2 - 1;
+    float2 r = (0.65 + 1.5 * soft) / float2(map.get_width(), map.get_height());
+    float3 total = n * 2;
+    float weights = 2;
+    for (int i = 0; i < 8; ++i) {
+        float2 v = float2(cos(float(i)*0.78539816), sin(float(i)*0.78539816));
+        float3 tap = float3(map.sample(s, uv + v * r).rgb);
+        float w = 1 - smoothstep(0.15, 0.48, length(tap - n));
+        total += tap * w;
+        weights += w;
+    }
+    return mix(n,total/weights,soft) * 2 - 1;
+}
+
 // Relative inverse-depth maps have arbitrary amplitude. Calibrate their normal slope
 // against the layer size while keeping the actual surface displacement in authored pixels.
 float2 reliefSlope(texture2d<half, access::sample> map, float2 uv, uint flags, float2 layerSize,
@@ -206,8 +225,22 @@ float2 reliefSlope(texture2d<half, access::sample> map, float2 uv, uint flags, f
                                       reliefTap(map, uv + float2(step.x, 0), flags, shape.x));
     const float dy = reliefDifference(reliefTap(map, uv - float2(0, step.y), flags, shape.x), center,
                                       reliefTap(map, uv + float2(0, step.y), flags, shape.x));
+    float2 gradient = float2(dx,dy);
+    if (shape.z > 0.0) {
+        float2 sides = min(step * 0.5, texel * 2.0);
+        float2 across = float2(0);
+        for (int i = -1; i <= 1; i += 2) {
+            float2 row = uv + float2(0, float(i)*sides.y);
+            float2 col = uv + float2(float(i)*sides.x, 0);
+            across.x += reliefDifference(reliefTap(map,row-float2(step.x,0),flags,shape.x), center,
+                                         reliefTap(map,row+float2(step.x,0),flags,shape.x));
+            across.y += reliefDifference(reliefTap(map,col-float2(0,step.y),flags,shape.x), center,
+                                         reliefTap(map,col+float2(0,step.y),flags,shape.x));
+        }
+        gradient = mix(gradient,across * 0.5,0.55 * sqrt(shape.z));
+    }
     const float2 surfaceHeight = (flags & 8u) != 0 ? layerSize * (height / 120.0) : float2(height);
-    float2 slope = float2(dx, dy) * surfaceHeight / max(2 * step * layerSize, float2(0.01));
+    float2 slope = gradient * surfaceHeight / max(2 * step * layerSize, float2(0.01));
     if ((flags & 8u) != 0) {
         const float magnitude = length(slope);
         slope *= min(1.0, 2.5 / max(0.001, magnitude));
@@ -259,7 +292,7 @@ kernel void applyLights(texture2d<half, access::sample> src [[texture(0)]],
         if (preview == 1) appearance = float3(hasDepthMap ? reliefDepth(depthMap, uv, flags, lp.reliefShape.x) : 0.0);
         if (preview == 2) {
             if (hasNormal) {
-                float3 direction = float3(normalMap.sample(sampleMap, uv).rgb) * 2 - 1;
+                float3 direction = filteredRelightNormal(normalMap, uv, lp.reliefShape.z);
                 if ((flags & 2u) != 0) direction.y = -direction.y;
                 appearance = normalize(float3(direction.xy * lp.surface.y * edge, max(0.05, direction.z))) * 0.5 + 0.5;
             } else if (hasDepthMap) {
@@ -286,7 +319,7 @@ kernel void applyLights(texture2d<half, access::sample> src [[texture(0)]],
         P += faceNormal * height;
     }
     if (hasNormal) {
-        const float3 direction = float3(normalMap.sample(sampleMap, uv).rgb) * 2 - 1;
+        const float3 direction = filteredRelightNormal(normalMap, uv, lp.reliefShape.z);
         const float y = (flags & 2u) != 0 ? direction.y : -direction.y;
         N = normalize(faceNormal * max(0.05, direction.z) + (direction.x * tangent + y * down) * lp.surface.y * edge);
         if (lp.surface.y == 0) N = faceNormal;

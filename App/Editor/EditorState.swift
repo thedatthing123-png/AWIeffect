@@ -1439,6 +1439,33 @@ extension EditorState {
 extension EditorState {
     /// Engine for a new drawing (canvas = composition size) or the selected drawing layer.
     func makeDrawEngine(editing layer: Layer?, independentSource: Bool = false) -> DrawEngine? {
+        // Work before scene transforms. A small projected layer must not become a tiny bitmap.
+        if let layer, independentSource || layer.drawingID == nil,
+           let native = Self.artworkDimensions(layer), layer.isActive(at: currentTime) {
+            let source = Self.artworkSourceProject(project, layer: layer)
+            let folder = store.mediaFolder(for: rootProject.id)
+            let image: CGImage?
+            if case .image(let file, _, _) = layer.content, layer.cutout == nil,
+               let raw = UIImage(contentsOfFile: folder.appendingPathComponent(file).path),
+               raw.imageOrientation == .up, let cg = raw.cgImage, cg.width == native.0, cg.height == native.1 {
+                image = cg
+            } else {
+                image = Renderer.shared?.renderInspectorImage(project: source, time: currentTime, renderScale: 1,
+                    mediaURL: { folder.appendingPathComponent($0) })?.cgImage
+            }
+            guard let image, let engine = DrawEngine(width: native.0, height: native.1),
+                  let art = engine.activeLayer else { return nil }
+            let bytes = CutoutBake.pixels(of: image, width: native.0, height: native.1)
+            guard stride(from: 3, to: bytes.count, by: 4).contains(where: { bytes[$0] > 0 }) else { return nil }
+            engine.placementSource = layer.id
+            art.name = layer.name + " · Source copy"
+            engine.setBytes(bytes, of: art)
+            if !independentSource {
+                if case .video = layer.content { engine.referenceLayerID = art.id }
+                engine.addLayer(name: "Paint")
+            }
+            return engine
+        }
         if independentSource {
             guard let layer, layer.mediaFile != nil, let renderer = Renderer.shared,
                   layer.isActive(at: currentTime),
@@ -1477,9 +1504,37 @@ extension EditorState {
         return e
     }
 
+    nonisolated static func artworkDimensions(_ layer: Layer) -> (Int, Int)? {
+        switch layer.content {
+        case .image(_, let w, let h), .video(_, let w, let h, _):
+            guard w > 0, h > 0, max(w,h) <= 8192, w * h <= 12_000_000 else { return nil }
+            return (w,h)
+        default: return nil
+        }
+    }
+
     nonisolated static func artworkSourceProject(_ project: Project, layer: Layer) -> Project {
         var solo = project
         solo.background = RGBA(0, 0, 0, 0)
+        if let (w,h) = artworkDimensions(layer) {
+            solo.width = w
+            solo.height = h
+            var raw = layer
+            raw.transform = LayerTransform(position: Animated(solo.center))
+            raw.size = Animated(Vec2(Double(w), Double(h)))
+            raw.parentID = nil
+            raw.groupID = nil
+            raw.is3D = false
+            raw.isVisible = true
+            raw.isSolo = false
+            raw.effects = []
+            raw.masks = []
+            raw.blendMode = .normal
+            raw.trackMatte = .none
+            raw.matteSourceID = nil
+            solo.layers = [raw]
+            return solo
+        }
         // Keep the original hierarchy and other inputs needed for masks and placement.
         var path = Set([layer.id])
         var group = layer.groupID
@@ -1495,7 +1550,7 @@ extension EditorState {
 
     /// Every Art Studio layer becomes its own image layer, cropped tight and placed exactly where it was drawn
     /// (pivot at the part's center), ready to rotate / bend / wave — no exporting parts one by one.
-    func finishDrawingParts(_ parts: [DrawEngine.PartPNG], canvas: CGSize? = nil) throws {
+    func finishDrawingParts(_ parts: [DrawEngine.PartPNG], canvas: CGSize? = nil, placement: Layer? = nil) throws {
         guard !parts.isEmpty else { throw DrawingOutputError.empty }
         let canvas = canvas ?? CGSize(width: project.width, height: project.height)
         let made = try parts.map { part in
@@ -1517,7 +1572,25 @@ extension EditorState {
                 insert.append(l)
                 if firstID == nil { firstID = l.id }
             }
-            p.layers.insert(contentsOf: insert, at: 0)
+            if let source = placement {
+                var parts = Project.new(name: source.name + " · Parts", width: Int(canvas.width), height: Int(canvas.height),
+                                        fps: p.fps, duration: p.duration, background: RGBA(0,0,0,0))
+                for i in insert.indices {
+                    insert[i].transform.position = Animated(Vec2(Double(made[i].2.midX), Double(made[i].2.midY)))
+                    insert[i].inPoint = 0
+                    insert[i].outPoint = p.duration
+                }
+                parts.layers = insert
+                var all = p.precomps
+                all.append(parts)
+                p.precomps = all
+                var wrapper = p.makeLayer(name: parts.name, content: .precomp(id: parts.id), size: source.size.staticValue)
+                Self.copyArtPlacement(source, to: &wrapper)
+                firstID = wrapper.id
+                p.layers.insert(wrapper, at: p.layers.firstIndex(where: { $0.id == source.id }) ?? 0)
+            } else {
+                p.layers.insert(contentsOf: insert, at: 0)
+            }
         }
         if let firstID { selectedLayerID = firstID }
         redrawToken += 1
@@ -1559,14 +1632,26 @@ extension EditorState {
         redrawToken += 1
     }
 
+    private static func copyArtPlacement(_ source: Layer, to layer: inout Layer) {
+        layer.size = source.size
+        layer.transform = source.transform
+        layer.is3D = source.is3D
+        layer.parentID = source.parentID
+        layer.groupID = source.groupID
+        layer.inPoint = source.inPoint
+        layer.outPoint = source.outPoint
+        layer.motionBlur = source.motionBlur
+    }
+
     func finishDrawing(_ engine: DrawEngine, editing existing: UUID?, output: DrawingOutput) throws {
         let canvas = CGSize(width: engine.width, height: engine.height)
+        let placement = engine.placementSource.flatMap { id in project.layers.first { $0.id == id } }
         switch output {
         case .frames: try finishDrawingFrames(engine); return
-        case .parts: try finishDrawingParts(engine.partPNGs(), canvas: canvas); return
+        case .parts: try finishDrawingParts(engine.partPNGs(), canvas: canvas, placement: placement); return
         case .selected(let id):
             guard let part = engine.partPNG(for: id) else { throw DrawingOutputError.empty }
-            try finishDrawingParts([part], canvas: canvas); return
+            try finishDrawingParts([part], canvas: canvas, placement: placement); return
         case .flattened: break
         }
         // Keep the prior editable drawing document available for message-local undo.
@@ -1590,6 +1675,7 @@ extension EditorState {
             mutate("Redraw Image") { p in
                 p.layers[i].content = .image(fileName: file, pixelWidth: w, pixelHeight: h)
                 p.layers[i].drawingID = docID
+                if placement != nil { return }
                 p.layers[i].size = Animated(Vec2(Double(w), Double(h)))
                 p.layers[i].transform = LayerTransform(position: Animated(p.center))
                 p.layers[i].parentID = nil
@@ -1601,6 +1687,7 @@ extension EditorState {
                 var l = p.makeLayer(name: "Drawing \(p.layers.count + 1)", content: .image(fileName: file, pixelWidth: w, pixelHeight: h),
                                     size: Vec2(Double(w), Double(h)))
                 // Canvas == comp size, so 100% scale at the comp center lands exactly where it was drawn.
+                if let placement { Self.copyArtPlacement(placement, to: &l) }
                 l.drawingID = docID
                 l.fill = Animated(.white)
                 p.layers.insert(l, at: 0)

@@ -68,6 +68,7 @@ struct AssistantThread: Codable, Identifiable {
     var messages: [AssistantMessage] = []
     var handoff = ""
     var pinnedBriefID: UUID?
+    var practice: CatPractice?
 
     var contextMessages: [AssistantMessage] {
         var recent = Array(messages.dropFirst(compactedCount).suffix(60))
@@ -305,6 +306,27 @@ final class AssistantEditor: ObservableObject {
 
     func stop() { task?.cancel() }
 
+    func ratePass(_ reply: UUID, approved: Bool) {
+        guard !busy, let i = threads.firstIndex(where: { $0.id == selected }),
+              let end = threads[i].messages.firstIndex(where: { $0.id == reply && $0.role == "assistant" }),
+              let request = threads[i].messages[..<end].last(where: { $0.role == "user" })?.id,
+              var practice = threads[i].practice, practice.recent.contains(where: { $0.request == request }) else {
+            status = "No recent tool pass to rate"
+            return
+        }
+        practice.ratings[request] = approved
+        threads[i].practice = practice
+        status = approved ? "Pass approved" : "Pass flagged for review"
+        save()
+    }
+
+    private func recordAttempt(_ request: UUID, tool: String, result: String) {
+        guard let i = threads.firstIndex(where: { $0.id == selected }) else { return }
+        var practice = threads[i].practice ?? CatPractice()
+        practice.record(request, tool, result)
+        threads[i].practice = practice
+    }
+
     func toggleBrief(_ id: UUID) {
         guard !busy, let index = threads.firstIndex(where: { $0.id == selected }),
               threads[index].messages.contains(where: { $0.role == "user" && $0.id == id }) else { return }
@@ -323,6 +345,8 @@ final class AssistantEditor: ObservableObject {
         let changed = try AssistantMessageUndo.shared.restore(id, editor: AILink.shared.editor)
         let files = chat.messages[start..<end].compactMap { $0.file }
         if chat.pinnedBriefID == id { chat.pinnedBriefID = nil }
+        chat.practice?.recent.removeAll { $0.request == id }
+        chat.practice?.ratings.removeValue(forKey: id)
         chat.messages.removeSubrange(start..<end)
         chat.resetContextMeasurement()
         if start < chat.compactedCount {
@@ -348,7 +372,7 @@ final class AssistantEditor: ObservableObject {
         let userMessage = AssistantMessage(role: "user", text: prompt + (names.isEmpty ? "" : "\nAttachments: " + names))
         append(userMessage, to: chat.id)
         start("Planning edit") { [self] in
-            defer { AssistantMessageUndo.shared.flush(userMessage.id) }
+            defer { AssistantMessageUndo.shared.flush(userMessage.id); save() }
             let referenceURL = referenceURL(for: chat.id)
             let previous = savedReferences(at: referenceURL)
             let references = attachments.isEmpty ? previous : attachments
@@ -406,7 +430,23 @@ final class AssistantEditor: ObservableObject {
             var checkedAutomatically = false
             while true {
                 try Task.checkCancellation()
-                let result = try await complete(Self.recentMedia(transcript), key: key, useTools: true, maxTokens: 2_048, effort: effort)
+                // Retry only the missing provider response. Never replay a native edit.
+                let outgoing = Self.recentMedia(transcript)
+                var retries = 0
+                let result: [String: Any]
+                while true {
+                    try Task.checkCancellation()
+                    do {
+                        result = try await complete(outgoing, key: key, useTools: true, maxTokens: 2_048, effort: effort)
+                        break
+                    } catch {
+                        try Task.checkCancellation()
+                        guard let pause = CatTemporaryFailure.delay(error, attempt: retries) else { throw error }
+                        retries += 1
+                        status = "Reconnecting · \(retries)/2"
+                        try await Task.sleep(for: .seconds(pause))
+                    }
+                }
                 try Task.checkCancellation()
                 guard let response = result["message"] as? [String: Any] else { throw AssistantFailure.message("The model returned no message.") }
                 let calls = response["tool_calls"] as? [[String: Any]] ?? []
@@ -536,6 +576,9 @@ final class AssistantEditor: ObservableObject {
                         let recovery = staleBatch ? " Refresh the timeline and replan around the user's changes before continuing." : ""
                         reply = ("Action failed: " + error.localizedDescription + recovery, [])
                     }
+                    let failure = reply.text.hasPrefix("Action failed:") || reply.text.contains("\"stoppedAt\"") ||
+                        (reply.text.hasPrefix("HTTP ") && !reply.text.hasPrefix("HTTP 2"))
+                    recordAttempt(userMessage.id, tool: name, result: failure ? "failed" : "returned")
                     let after = AILink.shared.editor?.project
                     if after?.id != expected?.id {
                         uncheckedRange = nil
@@ -682,7 +725,8 @@ final class AssistantEditor: ObservableObject {
             let prefix = $0.id == chat.pinnedBriefID ? "Pinned creative direction. Use as context only, never repeat old operations. Current instructions take priority.\n" : ""
             return ["role": $0.role, "content": prefix + $0.text]
         }
-        let craft = brief.map { AssistantEditingKnowledge.lookup($0, maxCharacters: 3_200) } ?? ""
+        let practice = chat.practice?.advice(for: brief ?? "") ?? ""
+        let craft = practice + "\n" + (brief.map { AssistantEditingKnowledge.lookup($0, maxCharacters: 4_200) } ?? "")
         return [["role": "system", "content": guide + "\nEditing defaults:\n" + AssistantEditingKnowledge.editingDefaults + "\nRelevant bundled editing notes:\n" + craft + "\nProject handoff: " + chat.handoff]] + previous
     }
 
@@ -969,6 +1013,12 @@ final class AssistantEditor: ObservableObject {
                     : execute(step.tool, args: adapted, attachment: reference, key: key))
                 try Task.checkCancellation()
                 let payload = try AssistantEditBatch.payload(result.text)
+                if let request = AssistantEditOrigin.messageID {
+                    recordAttempt(request, tool: step.tool, result: "returned")
+                    if step.tool == "art_studio", let operation = adapted["operation"] as? String {
+                        recordAttempt(request, tool: operation, result: "returned")
+                    }
+                }
                 values[step.id] = payload
                 completed.append(["id": step.id, "tool": step.tool, "result": AssistantEditBatch.summary(payload)])
                 reviewed = result.image != nil && ["preview", "preview_motion", "review_cut"].contains(step.tool)
@@ -981,6 +1031,7 @@ final class AssistantEditor: ObservableObject {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
+                if let request = AssistantEditOrigin.messageID { recordAttempt(request, tool: step.tool, result: "failed") }
                 let message = try AssistantEditBatch.json(["completed": completed, "stoppedAt": step.id, "reason": error.localizedDescription])
                 return (message, previews)
             }

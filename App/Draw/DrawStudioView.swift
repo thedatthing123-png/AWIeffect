@@ -1045,7 +1045,7 @@ struct DrawStudioView: View {
                 }
             }.padding(.horizontal, 10)
         case .move:
-            transformBar
+            transformBar.onAppear { _ = engine.beginFloating() }
         case .eyedropper:
             Text("Tap the canvas to pick a color.")
                 .font(.system(size: 12)).foregroundStyle(Theme.textDim).padding(.horizontal, 10)
@@ -1101,13 +1101,29 @@ struct DrawStudioView: View {
     }
 
     private var transformBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 8) {
             if engine.isFloating {
+                chip("Done", "checkmark") { engine.commitFloating() }
+                chip("Fit", "arrow.up.left.and.arrow.down.right") {
+                    guard let f = engine.floating else { return }
+                    let scale = min(Double(engine.width)/Double(f.box.width), Double(engine.height)/Double(f.box.height))
+                    f.scale = SIMD2(scale,scale)
+                    f.rotation = 0
+                    f.translate = SIMD2(Double(engine.width)/2,Double(engine.height)/2) - f.pivot
+                    engine.updateFloating()
+                }
+                chip("Reset", "arrow.counterclockwise") {
+                    guard let f = engine.floating else { return }
+                    f.scale = SIMD2(1,1)
+                    f.translate = .zero
+                    f.rotation = 0
+                    engine.updateFloating()
+                }
                 chip("Flip H", "arrow.left.and.right") { engine.flipFloating(horizontal: true) }
                 chip("Flip V", "arrow.up.and.down") { engine.flipFloating(horizontal: false) }
                 Spacer(minLength: 0)
                 chip("Cancel", "xmark") { engine.cancelFloating() }
-                chip("Done", "checkmark") { engine.commitFloating() }
             } else {
                 Text(engine.hasSelection ? "Drag to move the selection. Corners scale, the top knob rotates." : "Drag to move this layer. Corners scale, the top knob rotates.")
                     .font(.system(size: 12)).foregroundStyle(Theme.textDim)
@@ -1115,6 +1131,7 @@ struct DrawStudioView: View {
             }
         }
         .padding(.horizontal, 10)
+        }
     }
 
     private var selectionModePicker: some View {

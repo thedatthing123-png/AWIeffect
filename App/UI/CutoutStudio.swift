@@ -620,7 +620,8 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         let preview = guidePreview, saved = path(f), config = settings
         let folder = saved.deletingLastPathComponent()
         let project = state.project
-        let w = project.width, h = project.height
+        let native = EditorState.artworkDimensions(source)
+        let (w,h) = native ?? (project.width,project.height)
         guard w > 0, h > 0, max(w, h) <= 8192, w * h <= 12_000_000 else {
             state.recoveryNotice = "Use a canvas up to 12 MP and 8192 pixels per side for an Art Studio copy."
             return nil
@@ -629,7 +630,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
             guard let mask = preview ?? CutoutBake.load(saved) else { return nil }
             var solo = EditorState.artworkSourceProject(project, layer: source), cutout = config
             cutout.draft = CutoutDraft(frame: f, matte: mask)
-            solo.layers[index].cutout = cutout
+            solo.layers[native == nil ? index : 0].cutout = cutout
             guard let image = renderer.renderInspectorImage(project: solo, time: time, renderScale: 1,
                          mediaURL: { folder.appendingPathComponent($0) })?.cgImage else { return nil }
             let bytes = CutoutBake.pixels(of: image, width: w, height: h)
@@ -642,6 +643,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
             state.recoveryNotice = "Couldn’t copy visible cutout pixels. Check the saved mask and source frame."
             return nil
         }
+        if native != nil { engine.placementSource = source.id }
         art.name = source.name + " · Cutout"
         engine.setBytes(pixels, of: art)
         return DrawLauncher.Session(engine: engine, layerID: nil)

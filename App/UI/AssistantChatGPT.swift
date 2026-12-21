@@ -293,10 +293,12 @@ final class AssistantChatGPT: NSObject, ASWebAuthenticationPresentationContextPr
     }
 
     private static func checkStatus(_ response: URLResponse) throws {
+        if let http = response as? HTTPURLResponse, [429,502,503,504].contains(http.statusCode) {
+            throw CatTemporaryFailure(http)
+        }
         switch (response as? HTTPURLResponse)?.statusCode {
         case 200: return
         case 401, 403: throw AssistantFailure.message("ChatGPT plan access was denied or revoked. Reconnect in Editor Assistant settings.")
-        case 429: throw AssistantFailure.message("ChatGPT plan usage is limited right now. Switch to NVIDIA in settings to continue.")
         case let status?: throw AssistantFailure.message("ChatGPT returned HTTP \(status).")
         case nil: throw AssistantFailure.message("ChatGPT returned no HTTP response.")
         }

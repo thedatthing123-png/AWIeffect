@@ -29,7 +29,7 @@ enum AssistantNativeTools {
         return """
         editor_action accepts action and args. Common native tools such as draw_strokes, draw_operation, cutout_subject, motion_path and expression also have dedicated calls.
         open_studio {studio,layer?}. Studio = \(ToolPanel.allCases.map(\.rawValue).joined(separator: ", ")), or artStudio. Optional layer ID selects a target.
-        relight {layer,operation:inspect/generate/addLight/removeLight/preview, type?, light?, pass?, split?}. Works on image, video, group or precomp. For native material, maps and local light settings, inspect then patch relight fields.
+        relight {layer,operation:inspect/generate/tune/addLight/removeLight/preview, reliefSoftness?,depthCleanup?,edgeRefinement?,depthRange?,normalStrength?,depth?, type?, light?, pass?, split?}. Works on image, video, group or precomp. For native material, maps and local light settings, inspect then patch relight fields.
         viewport {mode: 2d, 3d or camera}. Omit mode to inspect. Viewport controls do not convert layer geometry.
         library {query?, sounds?, folder?, offset?}. Overlay and Sound Library return IDs and folder names.
         insert_library {item}. Insert an existing library item at the playhead.
@@ -54,7 +54,7 @@ enum AssistantNativeTools {
         if operation == "discover" {
             return ("""
             Art Studio uses the open draft. Choose one operation per call.
-            open {layer?, sourceOnly?}. Pass an image/video layer and sourceOnly true to make an independent draft from the current rendered frame. inspect returns canvas size, active part, selection, controls and layers.
+            open {layer?, sourceOnly?}. Pass an image/video layer and sourceOnly true to make an independent source-pixel draft before scene placement and grading (up to 12 MP and 8192 per side, otherwise composition fallback). A saved cutout is included. Send parts returns a placed precomp for native source drafts. inspect returns canvas size, active part, selection, controls and layers.
             files; new {name?}; openFile {id}; save {name?}; send {output:flattened/parts/frames/selected,part?}; undo; redo.
             layers {layerOperation:list/add/select/duplicate/delete/up/down/set/mergeDown,part?,index?,name?,opacity?,blend?,visible?,clipping?,alphaLock?}.
             tool {tool?,brush?,size?,opacity?,hardness?,stabilizer?,color?,snap?,subtract?,selectionMode?,sampleSource?,fillTolerance?,gapClose?,fillExpand?,wandContiguous?}. Tools: \(DrawTool.allCases.map(\.rawValue).joined(separator: ", ")).
@@ -63,6 +63,7 @@ enum AssistantNativeTools {
             selection {operations:[{name,point?,tolerance?}]}. Names: fill, eraseFill, selectWand, selectOpaque, clearSelection, invertSelection, deleteSelection, deleteOutside, liftSelection, flipHorizontal, flipVertical.
             aiBrush {points:[[x,y],...],radius?,snap:subject/edges/none,subtract?,mode:preview/erase/keep}. Preview keeps the painted selection without erasing artwork.
             refine {feather?,shift?,smooth?,output:selection/part/removeBackground/invert,name?}. Uses the current selection.
+            partition {regions:[{name,points:[[x,y],...],inkOnWhite?}],remainder?}. Split a visible normal layer in one undoable step. Trace source pixels front to back. First polygon wins. Unclaimed pixels become the remainder. Clear selection first. Seam counts indicate where to inspect and redraw before movement. For isolated ink features on solid white only, inkOnWhite:true separates soft ink onto transparency and rebuilds white beneath. Never use on color, tone or the outer silhouette. No hidden anatomy is invented.
             repair {mode:ink/edge/smooth/texture,name?}. Repairs a small selected gap on a separate editable layer using surrounding pixels.
             path {anchors:[{point:[x,y],handle:[dx,dy]?}],closed?,action:stroke/fill/select/draft,brush?,size?,color?,opacity?}. Bézier handles mirror around each anchor. Draft leaves anchors editable in the Pen tool.
             transform {translate:[x,y]?,scale:[x,y]?,rotationDegrees?}; animation {enabled?,fps?,onionSkin?,addFrame?,copyCurrent?,step?}; preview {region:[u,v,width,height]?, part?, background:light/dark/both?}. Crop coordinates are normalized from the top left of the full draft.
@@ -72,6 +73,15 @@ enum AssistantNativeTools {
             var input = args
             input["studio"] = "artStudio"
             return (try await perform(["action": "open_studio", "args": input]), nil)
+        }
+        if operation == "partition" {
+            guard let editor = AILink.shared.editor, let draft = editor.assistantArtWorkspace?.canvas?(),
+                  draft.composition == editor.project.id, let regions = args["regions"] as? [[String: Any]] else {
+                throw AssistantFailure.message("Open a draft and supply regions with names and source-pixel outlines.")
+            }
+            let plan = try JSONDecoder().decode([ArtPartition.Region].self, from: JSONSerialization.data(withJSONObject: regions))
+            let parts = try await draft.engine.partitionActive(plan, remainder: args["remainder"] as? String ?? "Remainder")
+            return (try json(["parts": parts, "review": "Inspect the seams and repair exposed areas before animation."]), nil)
         }
         if operation == "aiBrush" { return try await aiBrush(args) }
         let paths = ["layers": "/draw/layer", "draw": "/draw/strokes", "line": "/draw/strokes",
@@ -444,6 +454,27 @@ enum AssistantNativeTools {
             throw AssistantFailure.message("Choose an unlocked layer and finish the current gesture.")
         }
         switch operation {
+        case "tune":
+            let controls: [(String, ClosedRange<Double>, WritableKeyPath<RelightSurface, Double?>)] = [
+                ("reliefSoftness",0...1, \.reliefSoftness), ("depthCleanup",0...1, \.depthCleanup),
+                ("edgeRefinement",0...1, \.edgeRefinement), ("depthRange",0.1...2, \.depthRange)]
+            var changed = false
+            for (key, bounds, path) in controls where args[key] != nil {
+                guard let value = args[key] as? Double, bounds.contains(value) else {
+                    throw AssistantFailure.message("Invalid " + key + " range " + String(describing: bounds))
+                }
+                surface[keyPath: path] = value
+                changed = true
+            }
+            if let strength = args["normalStrength"] as? Double, (0...200).contains(strength) {
+                surface.normalStrength = strength
+                changed = true
+            }
+            if let value = args["depth"] as? Double, (0...500).contains(value) {
+                surface.depth = value
+                changed = true
+            }
+            guard changed else { throw AssistantFailure.message("Supply a valid relief control.") }
         case "generate":
             if surface.generated == nil { surface.generated = GeneratedRelief() }
             surface.enabled = true
@@ -681,11 +712,11 @@ enum AssistantNativeTools {
             throw AssistantFailure.message("Select an unlocked drawing or still image for the AI Brush.")
         }
         if live == nil, let layer, layer.drawingID == nil {
-            guard case .image = layer.content, engine.layers.count >= 3 else {
+            guard case .image = layer.content, engine.layers.count >= 2 else {
                 throw AssistantFailure.message("Use a readable still image or linked drawing. For video use Cutout Studio.")
             }
             // The native redraw engine places an empty paint layer above the rendered image.
-            engine.activeIndex = engine.layers.count - 2
+            engine.activeIndex = engine.placementSource == nil ? engine.layers.count - 2 : 0
         }
         let mode = args["mode"] as? String ?? "preview"
         let snap = args["snap"] as? String ?? "subject"

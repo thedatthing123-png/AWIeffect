@@ -340,13 +340,19 @@ extension EffectRegistry {
         id: "awi10.volumetricBeam", name: "Volumetric Light Beam", category: .generate, aeMatchNames: [],
         summary: "A shaft of light from a point, with drifting dust in the beam.",
         params: [.point("source", "Source", Vec2(0.5, 0.0)), .angle("direction", "Direction", 90),
-                 .number("spread", "Spread", 25, 2, 90, unit: "°"), .number("length", "Length", 220, 20, 1000, unit: "px"),
+                 .number("spread", "Spread", 25, 2, 90, unit: "°"), .number("length", "Length", 720, 20, 6000, unit: "px"),
                  .number("intensity", "Intensity", 0.8, 0, 3, step: 0.01), .number("dust", "Dust", 0.5, 0, 1, step: 0.01),
-                 .number("dustScale", "Dust Scale", 14, 2, 100, unit: "px"), .color("color", "Color", RGBA(1, 0.92, 0.75))],
+                 .number("dustScale", "Dust Scale", 14, 2, 100, unit: "px"),
+                 .number("softness", "Edge Softness", 0.62, 0, 1, step: 0.01),
+                 .number("density", "Air Density", 0.45, 0, 1, step: 0.01),
+                 .number("occlusion", "Alpha Occlusion", 0, 0, 1, step: 0.01), .color("color", "Color", RGBA(1, 0.92, 0.75))],
         stage: .pixels { ctx in r10(ctx, 21) { p in
             let s = pt10(ctx, "source")
             p.a = SIMD4(s.x, s.y, rad10(ctx.num("direction")), rad10(ctx.num("spread")))
             p.b = col10(ctx, "color")
+            p.d.y = ctx.effect.params["softness"] == nil ? 0.62 : Float(ctx.num("softness"))
+            p.d.z = ctx.effect.params["density"] == nil ? 0.45 : Float(ctx.num("density"))
+            p.d.w = Float(ctx.num("occlusion"))
             p.c = SIMD4(Float(ctx.num("length") * ctx.unit), Float(ctx.num("intensity")), Float(ctx.num("dust")),
                         Float(ctx.num("dustScale") * ctx.unit)) } })
 
