@@ -32,6 +32,22 @@ final class CatFieldworkTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: manifest), Data([0xff]))
     }
 
+    func testPublicPageDiscoveryAndContinuation() throws {
+        let base = try XCTUnwrap(URL(string: "https://example.org/help/start"))
+        let html = """
+        <head><meta content="https://cdn.example.org/cover.jpg" property="og:image"></head>
+        <main><a href='../queue'>Queue</a><img src="/sample.png"><a href="http://localhost/secret">Bad</a>
+        <a href="mailto:test@example.org">Skip</a><script>hidden()</script>\(String(repeating: "A", count: 12500))finish</main>
+        """
+        let result = try AssistantWebResearch.pageResult(html, url: base)
+        for value in ["https://cdn.example.org/cover.jpg", "https://example.org/queue", "https://example.org/sample.png", "offset 12000"] {
+            XCTAssertTrue(result.contains(value))
+        }
+        for value in ["localhost", "mailto:", "hidden()", "finish"] { XCTAssertFalse(result.contains(value)) }
+        XCTAssertTrue(try AssistantWebResearch.pageResult(html, url: base, offset: 12000).contains("finish"))
+        XCTAssertThrowsError(try AssistantWebResearch.pageResult("<title>Page not found - Example</title>" + html, url: base))
+    }
+
     func testPublicArticleText() {
         let html = "<header>Menu</header><main class='content'><script>hidden()</script><h1>Play Queue</h1><p>Music &amp; podcasts</p><svg>icon</svg></main>"
         XCTAssertEqual(AssistantWebResearch.articleText(html), "Play Queue Music & podcasts")

@@ -965,7 +965,7 @@ final class AssistantEditor: ObservableObject {
         ("library_import", "Save media directly to the library. Args source attachment/web/layer, destination overlay/sound, attachmentIndex?, url?, layer?, title?, folder?, start?, end?. Start and end are seconds in the source file. A video can supply Sound Library audio."),
         ("editing_guide", "Read the bundled AWIeffect editing guidance. Args query with technique keywords or topics, optional offset for more titles. To read a complete chapter, pass chapter (exact heading) and optional offset."),
         ("research_web", "Search the public web on any subject. Args query and optional limit (1–20 sources, default 6). Returns cited findings when hosted search is available, or public search snippets."),
-        ("read_web_page", "Read a public source URL. Args url and optional question. Reads static page text directly with hosted research or Wikipedia fallback. Text cannot verify precise visuals. If the source cannot be opened, say so."),
+        ("read_web_page", "Read a public source URL. Args url, optional question, offset for more text, linkOffset for more links. Follow returned page URLs via read_web_page and verify image candidates with inspect_web_media. Reads static page text directly with hosted research or Wikipedia fallback. Text cannot verify precise visuals. If the source cannot be opened, say so."),
         ("inspect_web_media", "Review a direct public HTTPS image, audio or video file without editing. Args url, optional title, time/start/end/samples/step/region as in inspect_reference, or audioAction listen_audio/waveform/audio_cues/transcribe_audio."),
         ("search_web_images", "Search Wikimedia Commons and visually inspect up to four thumbnail images. Args query and optional limit (1–12 results, default 6). Returns the source pages and media URLs. Each source page lists its attribution and license."),
         ("transcribe_audio", "Transcribe the full recording or start/end range in seconds. Args source attachment or project, attachmentIndex?, locale?, wordTimes? for speech timestamps. Follow continuation times for long transcripts."),
@@ -1291,7 +1291,7 @@ final class AssistantEditor: ObservableObject {
                   let url = URL(string: address), AssistantMediaDownload.isHTTPSMediaSource(url) else {
                 throw AssistantFailure.message("Choose a public HTTPS source URL.")
             }
-            if let page = try? await AssistantWebResearch.publicPage(url) { return (page, nil) }
+            if let page = try? await AssistantWebResearch.publicPage(url, offset: args["offset"] as? Int ?? 0, linkOffset: args["linkOffset"] as? Int ?? 0) { return (page, nil) }
             try Task.checkCancellation()
             if provider == .chatGPT {
                 let question = String((args["question"] as? String ?? "").prefix(300))
