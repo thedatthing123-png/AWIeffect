@@ -1,0 +1,12 @@
+name: Cat knowledge validation
+on:
+  push:
+    branches: [validation/rehearse-round3]
+permissions:
+  contents: read
+jobs:
+  chapters:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift scripts/old.swift && swift scripts/new.swift
