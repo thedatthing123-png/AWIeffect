@@ -20,6 +20,65 @@ final class CatFieldworkTests: XCTestCase {
         XCTAssertTrue(result.contains("awi10.volumetricBeam"))
     }
 
+    func testShortHandoffCoverageAndRecheck() {
+        for fps in [23.976, 24.0, 25, 30, 50, 59.94, 60, 120] {
+            for index in 1...120 {
+                let range = 0.0...5.0
+                let start = Double(index) / 30
+                var check = CatReview()
+                check.change(range)
+                let baseline = check.times(in: range, fps: fps)
+                check.mark([.nan, .infinity, start, start + 0.16])
+                XCTAssertTrue(check.needsSequence)
+                let actual = check.times(in: range, fps: fps)
+                XCTAssertTrue(Set(baseline).isSubset(of: Set(actual)))
+                XCTAssertLessThanOrEqual(actual.count, 8)
+                XCTAssertTrue(actual.contains { $0 >= start && $0 <= start + 0.16 })
+                check.sampled(range, times: actual)
+                check.change(range)
+                check.mark([1.33, 1.4])
+                XCTAssertEqual(actual, check.times(in: range, fps: fps))
+            }
+        }
+    }
+
+    @MainActor func testBlankHandoffAndRepairedOverlap() throws {
+        guard let renderer = Renderer.shared else { throw XCTSkip("SKIP-GPU") }
+        var rows = [[String:Any]]()
+        for fps in [24.0, 30, 60] {
+            for t in [0.4, 1.2, 2.9, 3.95] {
+                var project = Project.new(name:"Handoff", width:128, height:96, fps:fps, duration:5, background:.black)
+                var outgoing = project.makeLayer(name:"Message", content:.text, size:Vec2(1,1))
+                outgoing.text = TextData(string:"Hi",fontSize:32)
+                outgoing.text?.fill = Animated(.white)
+                outgoing.transform.position = Animated(Vec2(64,48))
+                outgoing.transform.opacity.keyframes = [Keyframe(time:t-0.05,value:100),Keyframe(time:t,value:0)]
+                var incoming = outgoing
+                incoming.id = UUID()
+                incoming.text = TextData(string:"OK",fontSize:32)
+                incoming.text?.fill = Animated(.white)
+                incoming.transform.opacity.keyframes = [Keyframe(time:t+0.16,value:0),Keyframe(time:t+0.21,value:100)]
+                project.layers = [outgoing,incoming]
+                var review = CatReview()
+                review.change(0...5)
+                review.mark(outgoing.keyframeTimes + incoming.keyframeTimes)
+                let times = review.times(in:0...5,fps:fps)
+                let at = try XCTUnwrap(times.first { $0 >= t && $0 <= t + 0.16 })
+                func ink(_ p: Project) throws -> Int {
+                    let pixels = try XCTUnwrap(renderer.renderPixels(project:p,time:at,mediaURL:{ URL(fileURLWithPath:$0) })).rgba
+                    return stride(from:0,to:pixels.count,by:4).filter { pixels[$0] > 64 }.count
+                }
+                let before = try ink(project)
+                XCTAssertEqual(before,0)
+                project.layers[1].transform.opacity.keyframes = [Keyframe(time:t-0.05,value:0),Keyframe(time:t,value:100)]
+                let after = try ink(project)
+                XCTAssertGreaterThan(after,8)
+                rows.append(["fps":fps,"sample":at,"before":before,"after":after])
+            }
+        }
+        try save(rows,"handoffs.json")
+    }
+
     func testReviewRequiresFreshPixelsAndRejectsInventedLabels() {
         var r = CatReview()
         let note = "Check the hair.\n[[take matte fringe revise]]"

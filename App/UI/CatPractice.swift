@@ -119,13 +119,24 @@ struct CatReview {
             pending = min(range.lowerBound,p.lowerBound)...max(range.upperBound,p.upperBound)
         } else { pending = range }
     }
+    var needsSequence: Bool {
+        guard let pending, pending.upperBound > pending.lowerBound else { return false }
+        return accents.contains { $0 > pending.lowerBound && $0 < pending.upperBound }
+    }
+    private var accents = Set<Double>()
+    private var previousTimes = [Double]()
+    mutating func mark(_ times: [Double]) {
+        for time in times where time.isFinite && accents.count < 512 { accents.insert(time) }
+    }
     mutating func inspect() {
+        accents.removeAll(keepingCapacity: true)
         if changedSinceObservation { revisited = true }
         changedSinceObservation = false
         observed = true
         pending = nil
     }
-    mutating func sampled(_ range: ClosedRange<Double>) {
+    mutating func sampled(_ range: ClosedRange<Double>, times: [Double] = []) {
+        previousTimes = times
         samples += 1
         last = range
         inspect()
@@ -133,10 +144,29 @@ struct CatReview {
     func times(in range: ClosedRange<Double>, fps: Double) -> [Double] {
         let rate = max(1, fps)
         let low = range.lowerBound, high = range.upperBound
-        return Array(Set((0...6).map { index -> Double in
+        if last == range && !previousTimes.isEmpty { return previousTimes }
+        let base = Array(Set((0...6).map { index -> Double in
             let t = low + (high-low) * Double(index) / 6
             return min(high,max(low,(t * rate).rounded() / rate))
         })).sorted()
+        // Preserve the overview. Spend the eighth slot on a short handoff or isolated key.
+        let keys = accents.filter { range.contains($0) }.sorted()
+        guard !keys.isEmpty, high > low else { return base }
+        var extra: Double?
+        var best = 0.0
+        func consider(_ t: Double, weight: Double) {
+            let sample = min(high,max(low,(t * rate).rounded() / rate))
+            let gap = base.map { abs($0 - sample) }.min() ?? 0
+            guard gap * rate > 0.49, gap * weight > best else { return }
+            best = gap * weight
+            extra = sample
+        }
+        for k in keys { consider(k, weight: 1) }
+        for (a,b) in zip(keys,keys.dropFirst()) where b-a >= 1.5/rate && b-a <= 0.45 {
+            consider((a+b)/2, weight: 3)
+        }
+        guard let extra else { return base }
+        return (base + [extra]).sorted()
     }
     // An optional footer rides on the existing response. It never triggers a new provider call.
     func finish(_ message: String) -> (text: String, evidence: String?) {

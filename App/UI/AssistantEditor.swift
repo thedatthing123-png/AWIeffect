@@ -461,7 +461,7 @@ final class AssistantEditor: ObservableObject {
                            let image = check.image, AILink.shared.editor?.project == expected {
                             try Task.checkCancellation()
                             let repeatView = review.last == range
-                            review.sampled(range)
+                            review.sampled(range, times: times)
                             let note = (repeatView ? "Correction at the same sample times. Compare it to the earlier pass." : "Rendered samples of the changed interval.")
                                 + " Times in seconds \(times). Inspect focal order, silhouettes and the moving handoff against the brief. Fix the most consequential visible error, then review the same moments. Stop when the brief holds. Use review_cut for between-frame uncertainty."
                             let evidence: [[String: Any]] = [["type": "text", "text": note], Self.imagePart(image)]
@@ -598,13 +598,20 @@ final class AssistantEditor: ObservableObject {
                     } else if let after, let before = expected, before != after,
                               let range = Self.changedVisualRange(before: before, after: after) {
                         review.change(range)
+                        let existing = Dictionary(before.layers.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                        for layer in after.layers where layer.isVisible && !layer.isAudioOnly && existing[layer.id] != layer {
+                            review.mark([layer.inPoint, layer.outPoint])
+                            review.mark(layer.keyframeTimes)
+                        }
                     }
                     if !failure && !staleBatch && !reply.images.isEmpty {
-                        if ["preview", "preview_motion", "review_cut", "compare_reference"].contains(name) {
+                        if ["preview_motion", "review_cut"].contains(name) ||
+                           (["preview", "compare_reference"].contains(name) && !review.needsSequence) {
                             review.inspect()
                         } else if name == "edit_batch",
                                   let report = try? JSONSerialization.jsonObject(with: Data(reply.text.utf8)) as? [String: Any],
-                                  report["reviewedFinalFrame"] as? Bool == true {
+                                  report["reviewedFinalFrame"] as? Bool == true,
+                                  !review.needsSequence || report["reviewedMotion"] as? Bool == true {
                             review.inspect()
                         } else if name == "art_studio", review.pending == nil {
                             review.inspect()
@@ -747,8 +754,10 @@ final class AssistantEditor: ObservableObject {
             let prefix = $0.id == chat.pinnedBriefID ? "Pinned creative direction. Use as context only, never repeat old operations. Current instructions take priority.\n" : ""
             return ["role": $0.role, "content": prefix + $0.text]
         }
-        let practice = chat.practice?.advice(for: brief ?? "") ?? ""
-        let craft = practice + "\n" + (brief.map { AssistantEditingKnowledge.lookup($0, maxCharacters: 4_200) } ?? "")
+        let prior = chat.contextMessages.last(where: { $0.role == "user" })?.text
+        let query = brief.map { AssistantEditingKnowledge.studyQuery($0, previous: prior) }
+        let practice = chat.practice?.advice(for: query ?? "") ?? ""
+        let craft = practice + "\n" + (query.map { AssistantEditingKnowledge.lookup($0, maxCharacters: 4_200) } ?? "")
         return [["role": "system", "content": guide + "\nEditing defaults:\n" + AssistantEditingKnowledge.editingDefaults + "\nRelevant bundled editing notes:\n" + craft + "\nProject handoff: " + chat.handoff]] + previous
     }
 
@@ -1016,6 +1025,7 @@ final class AssistantEditor: ObservableObject {
         var completed: [[String: Any]] = []
         var previews: [Data] = []
         var reviewed = false
+        var reviewedMotion = false
         for step in steps {
             try Task.checkCancellation()
             do {
@@ -1045,6 +1055,7 @@ final class AssistantEditor: ObservableObject {
                 }
                 values[step.id] = payload
                 completed.append(["id": step.id, "tool": step.tool, "result": AssistantEditBatch.summary(payload)])
+                reviewedMotion = ["preview_motion", "review_cut"].contains(step.tool)
                 reviewed = result.image != nil && ["preview", "preview_motion", "review_cut"].contains(step.tool)
                 if let image = result.image {
                     // Retain the before/after pair without re-encoding the original preview.
@@ -1060,7 +1071,7 @@ final class AssistantEditor: ObservableObject {
                 return (message, previews)
             }
         }
-        return (try AssistantEditBatch.json(["completed": completed, "reviewedFinalFrame": reviewed]), previews)
+        return (try AssistantEditBatch.json(["completed": completed, "reviewedFinalFrame": reviewed, "reviewedMotion": reviewedMotion]), previews)
     }
 
     private func execute(_ name: String, args: [String: Any], attachment: AssistantAttachment?, key: String?) async throws -> (text: String, image: Data?) {

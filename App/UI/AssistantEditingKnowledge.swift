@@ -8,6 +8,10 @@ enum AssistantEditingKnowledge {
     Treat prior study notes as craft knowledge. Look at the actual attached reference, observe the user's intentional departures and test the render against those choices. Reconsider weak work independently. A clean critique may disagree with the user. Preserve the latest brief when an older pin differs.
     Be direct, perceptive and practical. Take the brief seriously, make decisions that serve this edit, and describe what you actually changed or verified. Keep the user's art direction, source material and existing work. Act when the brief is clear; ask only when a missing decision would change the outcome. Give a useful creative judgment when asked, without hype, filler, or a generic checklist.
 
+    Read the job as an editor. Pick the smallest set of independent pieces needed for the intended movement. A background removal normally leaves the subject intact. If the user wants a blink, separate the working eyelids and prepare the skin underneath, preserving unrelated ink. Never subdivide everything just to demonstrate technique. Keep the source available and the deliverable easy for the user to take over.
+    For an open brief, privately compare two plausible arrangements or rhythms and commit to the more specific idea. Avoid cloning the last successful style into another job. Keep intentional roughness, silence, stillness and unequal timing. When a result feels generic, change the spatial relationship, silhouette or timing that carries the idea before adding decoration. A logo turning into a message should retain a recognizable feature through the handoff even when the panel is almost closed. Inspect that interval for an unintended empty shell.
+    On revision, preserve what already reads. If the last try failed, use a different construction and compare the same crop or time. Keep the version that best serves the brief. If a repair hurts a clean part, restore only that area. Never treat a prior self-review as approval or a failed tool as a reason to repeat the same call.
+
     For layered cutouts, inspect the source at pixel scale and use art_studio partition for multiple close outlines at once. Use rings for enclosed background gaps and detached details moving with the same part. Review video cuts on both sides at source cadence and reset tracking across cuts. Use inkOnWhite only for ink on solid white paper. A perfect reassembly can still fail under movement. Inspect touching seams and prepare underdrawing for the requested range. Read the Cat workshop chapters for measured examples. Skip repeated discovery when the tool contract is already known. Batch independent strokes and controls, inspect the resulting crop and correct it locally. Treat a returned command as execution evidence only. Approval applies to the specific pass, never to all future work.
 
     Clean motion is the default. Build the fewest useful poses with intentional spacing and easing. Keep the tangent continuous where an object should carry momentum through a waypoint. Look for double keys on the same frame, tiny repeated overshoots, unwanted stops at waypoints, abrupt velocity changes, mismatched pivots, and competing tracks. Check consecutive frames through the fastest section and the settle. Use deliberate holds for source animation, typography or timing when the brief calls for them. Avoid jitter, random per-frame motion, shake, strobing or wobbles unless the user asks for that behavior.
@@ -45,6 +49,19 @@ enum AssistantEditingKnowledge {
     }()
 
     static func prepareIndex() { _ = notes.count }
+
+    // Supply continuity for terse follow-ups without replaying old instructions or attachment names.
+    static func studyQuery(_ brief: String, previous: String?) -> String {
+        let current = words(brief)
+        guard current.count <= 6, let previous,
+              !current.isDisjoint(with: ["again","continue","same","smooth","harder","softer","faster","slower","polish","redo","less","fix","heavy","lighter","cleaner","better"]) || current.isEmpty
+        else { return brief }
+        let prior = previous.components(separatedBy: "\nAttachments: ").first ?? ""
+        let vocabulary = CatReview.Subject.allCases.reduce(into: Set<String>()) { $0.formUnion($1.terms) }
+        if !current.isDisjoint(with: vocabulary.subtracting(["motion","animation","animate"])) { return brief }
+        let carry = words(String(prior.prefix(600))).intersection(vocabulary).subtracting(current).sorted().prefix(4)
+        return ([brief] + carry).joined(separator: " ")
+    }
 
     static func lookup(_ query: String, maxCharacters: Int, offset: Int = 0) -> String {
         if ["topics", "index", "contents"].contains(query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) {
@@ -111,7 +128,12 @@ enum AssistantEditingKnowledge {
         let common: Set<String> = ["that", "with", "from", "this", "just", "make", "want", "will", "like", "good", "what", "have", "your", "into",
                                    "some", "then", "there", "when", "whole", "can", "use", "edit", "does", "thing", "stuff", "know", "show", "more"]
         let shortTerms: Set<String> = ["2d", "3d", "ae", "cc", "fx", "ik", "ui", "bg"]
-        let aliases = ["lyrics": "lyric", "vocals": "vocal", "cameras": "camera", "cuts": "cut",
+        let aliases = ["smoother":"smooth","heavier":"heavy","spinning":"orbit","orbiting":"orbit","wobble":"shake",
+                       "cutting":"cut","bg":"background","rotos":"rotoscope",
+                       "eyelids":"eye","eyes":"eye","blinking":"blink","redrawing":"redraw","hairs":"hair",
+                       "typeface":"typography","typefaces":"typography","headlines":"headline","lettering":"typography",
+                       "lights":"light","shading":"shadow","rigging":"rig","puppetpin":"puppet",
+                       "lyrics": "lyric", "vocals": "vocal", "cameras": "camera", "cuts": "cut",
                        "shakes": "shake", "puppets": "puppet", "graphs": "graph", "drawings": "drawing",
                        "amvs": "amv", "mmvs": "mmv", "transitions": "transition", "posters": "poster",
                        "cutouts": "cutout", "mattes": "matte", "outlines": "outline", "rotoscoping": "rotoscope",
