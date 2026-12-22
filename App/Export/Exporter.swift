@@ -428,7 +428,7 @@ final class Exporter {
                     }
                     let gpuDone = DispatchSemaphore(value: 0)
                     cb.addCompletedHandler { [cvTex, pb] _ in
-                        withExtendedLifetime((cvTex, pb)) { gpuDone.signal() }
+                        withExtendedLifetime((cvTex, pb)) { _ = gpuDone.signal() }
                     }
                     cb.commit()
                     return (pb, cb, gpuDone)
