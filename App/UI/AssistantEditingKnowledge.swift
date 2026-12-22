@@ -58,7 +58,8 @@ enum AssistantEditingKnowledge {
         else { return brief }
         let prior = previous.components(separatedBy: "\nAttachments: ").first ?? ""
         let vocabulary = CatReview.Subject.allCases.reduce(into: Set<String>()) { $0.formUnion($1.terms) }
-        if !current.isDisjoint(with: vocabulary.subtracting(["motion","animation","animate"])) { return brief }
+        let fresh = vocabulary.union(["video","rotoscope","eye","flyer","vector","message","discord","blink","sticker","tracking","sound","voice","song","music","keyframe","layout","expression"])
+        if !current.isDisjoint(with: fresh.subtracting(["motion","animation","animate"])) { return brief }
         let carry = words(String(prior.prefix(600))).intersection(vocabulary).subtracting(current).sorted().prefix(4)
         return ([brief] + carry).joined(separator: " ")
     }
@@ -127,8 +128,16 @@ enum AssistantEditingKnowledge {
     private static func words(_ value: String) -> Set<String> {
         let common: Set<String> = ["that", "with", "from", "this", "just", "make", "want", "will", "like", "good", "what", "have", "your", "into",
                                    "some", "then", "there", "when", "whole", "can", "use", "edit", "does", "thing", "stuff", "know", "show", "more"]
-        let shortTerms: Set<String> = ["2d", "3d", "ae", "cc", "fx", "ik", "ui", "bg"]
-        let aliases = ["smoother":"smooth","heavier":"heavy","spinning":"orbit","orbiting":"orbit","wobble":"shake",
+        let shortTerms: Set<String> = ["2d", "3d", "ae", "cc", "fx", "ik", "ui", "bg", "dm"]
+        let aliases = ["wisps":"hair", "fur":"hair", "roto":"rotoscope", "footage":"video",
+                       "track":"tracking", "flicker":"chatter", "crawls":"chatter", "eyelid":"eye",
+                       "patch":"repair", "repaint":"redraw", "rebuild":"reconstruct", "recreate":"reconstruct",
+                       "ponytail":"hair", "sway":"swing", "nod":"bop", "bob":"bop", "bangs":"hair",
+                       "dms":"message", "badge":"icon", "svg":"vector", "flyer":"poster", "subtitles":"caption",
+                       "words":"word", "verses":"lyric", "foley":"sound","drums":"beat",
+                       "bloom":"glow", "backlight":"rim", "rays":"beam",
+                       "keyframes":"keyframe", "keys":"keyframe", "tangents":"tangent", "handles":"handle",
+                       "smoother":"smooth","heavier":"heavy","spinning":"orbit","orbiting":"orbit","wobble":"shake",
                        "cutting":"cut","bg":"background","rotos":"rotoscope",
                        "eyelids":"eye","eyes":"eye","blinking":"blink","redrawing":"redraw","hairs":"hair",
                        "typeface":"typography","typefaces":"typography","headlines":"headline","lettering":"typography",
