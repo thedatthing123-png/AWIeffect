@@ -29,7 +29,9 @@ private struct AssistantAttachmentCard: Identifiable {
                        kCGImageSourceCreateThumbnailWithTransform: true,
                        kCGImageSourceThumbnailMaxPixelSize: 96] as CFDictionary
         if let type = UTType(filenameExtension: file.ext), type.conforms(to: .image),
-           let source = CGImageSourceCreateWithData(file.data as CFData, nil),
+           let source = file.data.isEmpty
+               ? (try? file.localFile()).flatMap({ CGImageSourceCreateWithURL($0.url as CFURL, nil) })
+               : CGImageSourceCreateWithData(file.data as CFData, nil),
            let frame = CGImageSourceCreateThumbnailAtIndex(source, 0, options) {
             thumbnail = UIImage(cgImage: frame)
         } else {
@@ -254,7 +256,7 @@ struct AssistantOverlay: View {
                             attachmentError = error.localizedDescription
                         }
                     }
-                    if urls.count > available { attachmentError = "Choose up to four attachments." }
+                    if urls.count > available { attachmentError = "Up to \(AssistantAttachment.maxCount) files per message. Check the selected files before sending." }
                 }
             } catch { attachmentError = error.localizedDescription }
         }
@@ -598,9 +600,8 @@ struct AssistantOverlay: View {
     }
 
     private func addAttachment(_ file: AssistantAttachment) throws {
-        guard cards.count < AssistantAttachment.maxCount,
-              cards.reduce(file.data.count, { $0 + $1.file.data.count }) <= AssistantAttachment.batchLimit else {
-            throw AssistantFailure.message("Use up to four attachments. Smaller files can total up to 40 MB per message.")
+        guard cards.count < AssistantAttachment.maxCount else {
+            throw AssistantFailure.message("Use up to \(AssistantAttachment.maxCount) attachments per message.")
         }
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
             cards.append(AssistantAttachmentCard(file))
@@ -612,6 +613,7 @@ struct AssistantOverlay: View {
             if !cards.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(spacing: 6) {
+                        Text("\(cards.count)/\(AssistantAttachment.maxCount)").font(.caption2.monospacedDigit())
                         ForEach(cards) { card in
                             HStack(spacing: 5) {
                                 if let thumbnail = card.thumbnail {

@@ -16,7 +16,7 @@ enum AssistantMediaDownload {
         return true
     }
 
-    private final class Redirects: NSObject, URLSessionTaskDelegate {
+    final class Redirects: NSObject, URLSessionTaskDelegate {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
             completionHandler(request.url.map(AssistantMediaDownload.isHTTPSMediaSource) == true ? request : nil)

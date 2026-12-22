@@ -3,6 +3,40 @@ import UIKit
 @testable import AWIeffect
 
 final class CatFieldworkTests: XCTestCase {
+    func testChatAttachmentBatchesKeepEarlierIndicesAndRejectOverflow() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let manifest = dir.appendingPathComponent("chat.reference")
+        let files = try (0..<50).map { i -> AssistantAttachment in
+            let url = dir.appendingPathComponent("item-\(i)." + (i.isMultiple(of: 2) ? "jpg" : "wav"))
+            try Data([UInt8(i)]).write(to: url)
+            return try AssistantAttachment.read(url)
+        }
+        defer { files.forEach { $0.removeVideo() } }
+        XCTAssertThrowsError(try AssistantAttachment.appendBatch(files + [files[0]], to: manifest))
+        XCTAssertEqual(try AssistantAttachment.appendBatch(Array(files.prefix(4)), to: manifest).count, 4)
+        XCTAssertEqual(try AssistantAttachment.appendBatch(Array(files[4..<8]), to: manifest).count, 8)
+        XCTAssertEqual(try AssistantAttachment.appendBatch(files, to: manifest).count, 58)
+        let restored = try AssistantAttachment.appendBatch([], to: manifest)
+        XCTAssertEqual(restored.map(\.name), (Array(files.prefix(8)) + files).map(\.name))
+        for (i, file) in restored.enumerated() {
+            XCTAssertTrue(file.data.isEmpty)
+            let local = try file.localFile()
+            XCTAssertFalse(local.temporary)
+            XCTAssertEqual(try Data(contentsOf: local.url), Data([UInt8(i < 8 ? i : i - 8)]))
+        }
+        XCTAssertTrue(try AssistantAttachment.appendBatch([], to: dir.appendingPathComponent("other")).isEmpty)
+        try Data([0xff]).write(to: manifest)
+        XCTAssertThrowsError(try AssistantAttachment.appendBatch(files, to: manifest))
+        XCTAssertEqual(try Data(contentsOf: manifest), Data([0xff]))
+    }
+
+    func testPublicArticleText() {
+        let html = "<header>Menu</header><main class='content'><script>hidden()</script><h1>Play Queue</h1><p>Music &amp; podcasts</p><svg>icon</svg></main>"
+        XCTAssertEqual(AssistantWebResearch.articleText(html), "Play Queue Music & podcasts")
+    }
+
     private let folder = URL(fileURLWithPath:"/tmp/awi-authoring/cat-fieldwork", isDirectory:true)
     private func save(_ rows: [[String:Any]], _ file: String) throws {
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
