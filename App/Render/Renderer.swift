@@ -909,16 +909,23 @@ final class Renderer {
         // Echo needs parenting baked over time (costly); everything else bakes just this frame.
         let hasEcho = resolved.layers.contains { ($0.timeFX?.echoCount ?? 0) > 0 }
         let project = hasEcho ? Self.expandEchoes(Self.resolveParentingAnimated(resolved),meshSource: rawProject,time: time) : Self.resolveParenting(resolved, time: time, meshSource: rawProject)
-        var shutterProjects: [Double: Project] = [:]
+        // Share the camera and first matching layer indices across every layer
+        // sampled at the same shutter time, including duplicate source IDs.
+        typealias ShutterFrame = (project: Project, camera: CameraState, indices: [UUID: Int])
+        var shutterProjects: [Double: ShutterFrame] = [:]
         func samplePlacement(_ layer: Layer, at sampleTime: Double) -> simd_double3x3 {
-            let sample: Project
+            let sample: ShutterFrame
             if let cached = shutterProjects[sampleTime] { sample = cached }
             else {
-                sample = Self.resolveParenting(ExpressionResolver.resolve(scopedProject(at: sampleTime), time: sampleTime), time: sampleTime)
+                let pose = Self.resolveParenting(ExpressionResolver.resolve(scopedProject(at: sampleTime), time: sampleTime), time: sampleTime)
+                var indices: [UUID: Int] = [:]
+                indices.reserveCapacity(pose.layers.count)
+                for i in pose.layers.indices where indices[pose.layers[i].id] == nil { indices[pose.layers[i].id] = i }
+                sample = (pose, Self.activeCamera(pose, time: sampleTime), indices)
                 shutterProjects[sampleTime] = sample
             }
-            let sampledLayer = sample.layers.first { $0.id == layer.id } ?? layer
-            return Self.placementMatrix(sampledLayer, camera: Self.activeCamera(sample, time: sampleTime), time: sampleTime, renderScale: renderScale)
+            let sampledLayer = sample.indices[layer.id].map { sample.project.layers[$0] } ?? layer
+            return Self.placementMatrix(sampledLayer, camera: sample.camera, time: sampleTime, renderScale: renderScale)
         }
         precompLibrary = project.precomps.isEmpty ? precompLibrary : project.precomps
         currentPool = pool
@@ -941,7 +948,8 @@ final class Renderer {
         var matteSources: [UUID: Layer] = [:], hiddenMattes = Set<UUID>()
         // Containers are one editing/render row. Their hidden descendants must not break adjacency between a
         // group/precomp and the layer above or below it.
-        let matteRows = project.timelineLayers
+        let matteRows: [Layer] = project.layers.contains { $0.trackMatte != .none || $0.clipToBelow }
+            ? project.timelineLayers : []
         let linkedMattes = matteRows.contains { $0.matteSourceID != nil }
             ? Dictionary(matteRows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             : [:]
@@ -1152,11 +1160,14 @@ final class Renderer {
             guard hs.x.isFinite, hs.y.isFinite else { continue }
             // Text: the buffer and motion-blur checks cover the animated letters (+ stroke / glow / shadow / letter
             // effect room), so nothing clips. `hs` stays the layout size (effects measure the layer by it).
-            var reach = hs
-            if case .text = layer.content, let rb = Self.textRenderBounds(layer, time: time, beats: textBeats) {
+            // Direct text draws do not use expanded bounds. Avoid doing a second
+            // glyph animation/layout pass just to discard its result.
+            lazy var reach: Vec2 = {
+                guard case .text = layer.content,
+                      let rb = Self.textRenderBounds(layer, time: time, beats: self.textBeats) else { return hs }
                 let rx = max(abs(Double(rb.minX)), abs(Double(rb.maxX))), ry = max(abs(Double(rb.minY)), abs(Double(rb.maxY)))
-                if rx.isFinite, ry.isFinite { reach = Vec2(max(hs.x, rx), max(hs.y, ry)) }
-            }
+                return rx.isFinite && ry.isFinite ? Vec2(max(hs.x, rx), max(hs.y, ry)) : hs
+            }()
             // A 3D layer behind (or touching) the camera isn't drawn, like AE: projecting it would explode its bounds.
             if layer.is3D {
                 let near = 1.0
@@ -1191,7 +1202,8 @@ final class Renderer {
                 // Detect the path through the shutter, not just its endpoints: a full spin or
                 // out-and-back move can have identical start/end placements and still need blur.
                 let probes = (0...4).map { samplePlacement(layer, at: time + open + Double($0) / 4 * shutter) }
-                let travel = [(-reach.x, -reach.y), (reach.x, reach.y), (reach.x, -reach.y), (-reach.x, reach.y)].map { c in
+                let extent = reach
+                let travel = [(-extent.x, -extent.y), (extent.x, extent.y), (extent.x, -extent.y), (-extent.x, extent.y)].map { c in
                     (1..<probes.count).reduce(0.0) { distance, k in
                         distance + simd_length(corner(probes[k], c.0, c.1) - corner(probes[k - 1], c.0, c.1))
                     }

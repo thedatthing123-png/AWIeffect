@@ -365,6 +365,15 @@ final class Exporter {
         CVMetalTextureCacheCreate(nil, nil, r.device, nil, &cache)
         guard let cache, let comp = r.makeCompTexture(width: w, height: h) else { throw ExportError.writer("texture") }
         let texPool = r.makePool()
+        // Private, hazard-tracked scratch and composition textures are ordered by
+        // the same Metal queue. Only the BGRA destinations must stay distinct.
+        // Bound the pipeline to one extra frame; avoid extra pressure at 4K.
+        let depth = w * h <= 2_100_000 && ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue ? 2 : 1
+        typealias PendingFrame = (pixel: CVPixelBuffer, buffer: MTLCommandBuffer, done: DispatchSemaphore)
+        var pending: [PendingFrame] = []
+        defer {
+            for frame in pending { _ = frame.done.wait(timeout: .now() + 20) }
+        }
 
         // Interleave the original PCM mix with video in the final container.
         // Remuxing a separate AAC asset could apply its encoder priming twice.
@@ -392,32 +401,43 @@ final class Exporter {
                 try? await Task.sleep(nanoseconds: 2_000_000)
                 continue
             }
+            while pending.count < depth && i + pending.count < frames && !cancelled && !Task.isCancelled {
+                let frameNumber = i + pending.count
+                let submitted: PendingFrame = try autoreleasepool {
+                    guard let pool = adaptor.pixelBufferPool else { throw ExportError.writer("no pixel buffer pool") }
+                    var pbOut: CVPixelBuffer?
+                    CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pbOut)
+                    guard let pb = pbOut else { throw ExportError.writer("pixel buffer") }
+                    if alpha {
+                        CVBufferSetAttachment(pb, kCVImageBufferAlphaChannelModeKey, kCVImageBufferAlphaChannelMode_StraightAlpha, .shouldPropagate)
+                    }
+                    var cvTex: CVMetalTexture?
+                    CVMetalTextureCacheCreateTextureFromImage(nil, cache, pb, nil, .bgra8Unorm, w, h, 0, &cvTex)
+                    guard let cvTex, let outTex = CVMetalTextureGetTexture(cvTex), let cb = r.queue.makeCommandBuffer() else {
+                        throw ExportError.writer("metal texture")
+                    }
+                    let t = start + Double(frameNumber) / fps
+                    texPool.recycle()
+                    r.encode(project: project, time: t, renderScale: renderScale, into: comp, commandBuffer: cb, pool: texPool, mediaURL: mediaURL)
+                    r.encodeToBGRA(comp: comp, out: outTex, commandBuffer: cb, dither: true, preserveAlpha: alpha)
+                    if texPool.allocationFailed {
+                        throw ExportError.writer("Insufficient GPU memory for this frame. Lower the output resolution.")
+                    }
+                    if let problem = r.fx.failure(for: cb) {
+                        throw ExportError.writer("Effect unavailable on frame \(frameNumber) · \(problem)")
+                    }
+                    let gpuDone = DispatchSemaphore(value: 0)
+                    cb.addCompletedHandler { [cvTex, pb] _ in
+                        withExtendedLifetime((cvTex, pb)) { gpuDone.signal() }
+                    }
+                    cb.commit()
+                    return (pb, cb, gpuDone)
+                }
+                pending.append(submitted)
+            }
+            if cancelled || Task.isCancelled { break }
             try autoreleasepool {
-                guard let pool = adaptor.pixelBufferPool else { throw ExportError.writer("no pixel buffer pool") }
-                var pbOut: CVPixelBuffer?
-                CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pbOut)
-                guard let pb = pbOut else { throw ExportError.writer("pixel buffer") }
-                if alpha {
-                    CVBufferSetAttachment(pb, kCVImageBufferAlphaChannelModeKey, kCVImageBufferAlphaChannelMode_StraightAlpha, .shouldPropagate)
-                }
-                var cvTex: CVMetalTexture?
-                CVMetalTextureCacheCreateTextureFromImage(nil, cache, pb, nil, .bgra8Unorm, w, h, 0, &cvTex)
-                guard let cvTex, let outTex = CVMetalTextureGetTexture(cvTex), let cb = r.queue.makeCommandBuffer() else {
-                    throw ExportError.writer("metal texture")
-                }
-                let t = start + Double(i) / fps
-                texPool.recycle()
-                r.encode(project: project, time: t, renderScale: renderScale, into: comp, commandBuffer: cb, pool: texPool, mediaURL: mediaURL)
-                r.encodeToBGRA(comp: comp, out: outTex, commandBuffer: cb, dither: true, preserveAlpha: alpha)
-                if texPool.allocationFailed {
-                    throw ExportError.writer("Insufficient GPU memory for this frame. Lower the output resolution.")
-                }
-                if let problem = r.fx.failure(for: cb) {
-                    throw ExportError.writer("Effect unavailable on frame \(i) · \(problem)")
-                }
-                let gpuDone = DispatchSemaphore(value: 0)
-                cb.addCompletedHandler { _ in gpuDone.signal() }
-                cb.commit()
+                let (pb, cb, gpuDone) = pending.removeFirst()
                 if gpuDone.wait(timeout: .now() + 20) == .timedOut {
                     writer.cancelWriting()
                     throw ExportError.writer("frame \(i) took too long to render (try a lower resolution)")

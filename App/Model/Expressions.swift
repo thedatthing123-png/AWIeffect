@@ -47,6 +47,7 @@ struct ExpressionScope {
     var layerRefsByIndex: [Any] = []
     var layerRefsByID: [String: Int] = [:]
     var markerTimes: [Double] = []
+    var lookup: ((String, String) -> Any)? = nil
 }
 
 /// AE-compatible expression evaluator on JavaScriptCore (ES2018+, like AE's modern JavaScript engine).
@@ -54,6 +55,8 @@ final class ExpressionEngine {
     static let shared = ExpressionEngine()
 
     private let ctx: JSContext
+    // Only populated under lock during a synchronous JS evaluation.
+    private var activeScope: ExpressionScope?
     private let lock = NSLock()
     private(set) var lastErrors: [String: String] = [:]
 
@@ -64,6 +67,12 @@ final class ExpressionEngine {
             return Wiggle.value(t: t, freq: freq, octaves: Int(min(32, max(1, oct))), ampMult: mult, seed: seed) * amp
         }
         ctx.setObject(wiggle, forKeyedSubscript: "__wiggle" as NSString)
+        let lookup: @convention(block) (String, String) -> Any = { [weak self] mode, key in
+            guard let scope = self?.activeScope else { return NSNull() }
+            if let lazyLookup = scope.lookup { return lazyLookup(mode, key) }
+            return ExpressionResolver.lookup(mode, key, scope.layerRefs, scope.layerRefsByIndex, scope.layerRefsByID)
+        }
+        ctx.setObject(lookup, forKeyedSubscript: "__lookup" as NSString)
         ctx.evaluateScript(Self.prelude)
     }
 
@@ -95,9 +104,8 @@ final class ExpressionEngine {
         ctx.setObject(scope.layerIndex, forKeyedSubscript: "index" as NSString)
         ctx.setObject(scope.inPoint, forKeyedSubscript: "inPoint" as NSString)
         ctx.setObject(scope.outPoint, forKeyedSubscript: "outPoint" as NSString)
-        ctx.setObject(scope.layerRefs, forKeyedSubscript: "__layers" as NSString)
-        ctx.setObject(scope.layerRefsByIndex, forKeyedSubscript: "__layersByIndex" as NSString)
-        ctx.setObject(scope.layerRefsByID, forKeyedSubscript: "__layerIDs" as NSString)
+        activeScope = scope
+        defer { activeScope = nil }
         ctx.setObject(scope.markerTimes, forKeyedSubscript: "__markers" as NSString)
         ctx.setObject(src, forKeyedSubscript: "__src" as NSString)
         ctx.exception = nil
@@ -166,15 +174,23 @@ final class ExpressionEngine {
         return read;
     }
     Object.defineProperty(Number.prototype, "value", {get: function() { return this.valueOf(); }, configurable: true});
-    function effect(name) { return __sourceEffect(__layersByIndex[index - 1], name, false); }
-    function nativeEffect(name) { return __sourceEffect(__layersByIndex[index - 1], name, true); }
+    var __rows;
+    function __row(n) {
+        var mode = typeof n === "number" ? "index" : "name";
+        var key = mode + ":" + String(n);
+        if (!(key in __rows)) __rows[key] = __lookup(mode, String(n));
+        return __rows[key];
+    }
+    function effect(name) { return __sourceEffect(__row(index), name, false); }
+    function nativeEffect(name) { return __sourceEffect(__row(index), name, true); }
     function __run() {
+        __rows = Object.create(null);
         thisLayer.effect = effect;
         thisLayer.nativeEffect = nativeEffect;
         // Same frame + same property = same random numbers, like AE: restart the stream every evaluation.
         __rng = null; __rngKey = null; __seedOverride = null; __timeless = false;
         thisComp.layer = function (n) {
-            var L = (typeof n === "number") ? __layersByIndex[n - 1] : __layers[n];
+            var L = __row(n);
             if (!L) throw new Error("No layer " + (typeof n === "number" ? n : "named \"" + n + "\""));
             L.effect = function(name) { return __sourceEffect(L, name, false); };
             L.nativeEffect = function(name) { return __sourceEffect(L, name, true); };
@@ -182,7 +198,7 @@ final class ExpressionEngine {
         };
         thisComp.layerById = function(id) {
             if (typeof id !== "string") throw new Error("Provide a layer UUID");
-            var i = __layerIDs[id.toLowerCase()];
+            var i = __lookup("id", id.toLowerCase());
             if (typeof i !== "number") throw new Error("No layer with ID " + id);
             return thisComp.layer(i);
         };
@@ -362,6 +378,13 @@ enum ExpressionResolver {
         return Vec2(base.x + dx * amount / size.x, base.y + dy * amount / size.y)
     }
 
+    static func lookup(_ mode: String, _ key: String, _ names: [String: Any], _ indices: [Any], _ ids: [String: Int]) -> Any {
+        if mode == "id", let index = ids[key] { return index }
+        if mode == "index", let n = Int(key), n > 0, n <= indices.count { return indices[n - 1] }
+        if mode == "name", let row = names[key] { return row }
+        return NSNull()
+    }
+
     static func hasExpressions(_ p: Project) -> Bool {
         p.layers.contains { l in
             let t = l.transform
@@ -395,7 +418,9 @@ enum ExpressionResolver {
                 ExpressionScope(time: time, fps: project.fps, compWidth: project.width, compHeight: project.height, compDuration: project.duration,
                                 layerIndex: i + 1, layerName: l.name, inPoint: l.inPoint, outPoint: l.outPoint,
                                 seed: stableSeed(l.id, salt), layerCount: project.layers.count,
-                                layerRefs: refs.byName, layerRefsByIndex: refs.byIndex, layerRefsByID: refs.byID, markerTimes: markers)
+                                markerTimes: markers, lookup: { mode, key in
+                                    lookup(mode, key, refs.byName, refs.byIndex, refs.byID)
+                                })
             }
             func bake<V: ExpressionValue>(_ a: inout Animated<V>, _ key: String) {
                 guard a.hasActiveExpression else { return }
@@ -420,8 +445,8 @@ enum ExpressionResolver {
                 let eid = p.layers[i].effects[ei].id
                 for (k, v) in p.layers[i].effects[ei].params {
                     switch v {
-                    case .number(var a): bake(&a, "\(eid)/\(k)"); p.layers[i].effects[ei].params[k] = .number(a)
-                    case .point(var a):
+                    case .number(var a) where a.hasActiveExpression: bake(&a, "\(eid)/\(k)"); p.layers[i].effects[ei].params[k] = .number(a)
+                    case .point(var a) where a.hasActiveExpression:
                         if a.hasActiveExpression, k == "position", l.effects[ei].typeID == "source.ae.v2.ADBE Geometry2",
                            let position = sourceWiggle(a, effects: l.effects, size: l.size.value(at: time),
                                                        time: time, seed: Double(l.effects[ei].text?["ae.positionSeed"] ?? "") ?? 101) {
@@ -430,7 +455,7 @@ enum ExpressionResolver {
                             bake(&a, "\(eid)/\(k)")
                         }
                         p.layers[i].effects[ei].params[k] = .point(a)
-                    case .color(var a): bake(&a, "\(eid)/\(k)"); p.layers[i].effects[ei].params[k] = .color(a)
+                    case .color(var a) where a.hasActiveExpression: bake(&a, "\(eid)/\(k)"); p.layers[i].effects[ei].params[k] = .color(a)
                     default: break
                     }
                 }

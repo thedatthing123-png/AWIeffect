@@ -13,6 +13,21 @@ final class ExpressionTests: XCTestCase {
         return ExpressionEngine.shared.evaluate(p, scope: scope(t), key: "test")
     }
 
+    func testLazyRowsAreLoadedOnlyOnAccessAndNeverLeakBetweenEvaluations() {
+        var count = 0
+        var s = scope(0)
+        s.lookup = { _, _ in count += 1; return ["index": count] }
+        var a = Animated(1.0)
+        a.expression = "value + time"
+        let engine = ExpressionEngine.shared
+        XCTAssertEqual(engine.evaluate(a, scope: s, key: "lazy"), 1)
+        XCTAssertEqual(count, 0)
+        a.expression = "thisComp.layer(1).index + thisComp.layer(1).index"
+        XCTAssertEqual(engine.evaluate(a, scope: s, key: "lazy"), 2)
+        XCTAssertEqual(engine.evaluate(a, scope: s, key: "lazy"), 4)
+        XCTAssertEqual(count, 2)
+    }
+
     func testBasicMathAndTime() {
         XCTAssertEqual(eval(Animated(0.0), "time * 180", 0.5), 90)
         XCTAssertEqual(eval(Animated(5.0), "value + 1", 0), 6)

@@ -255,6 +255,7 @@ struct MetalPreview: UIViewRepresentable {
                 discardRendition()
                 cache.removeAll(); cacheOrder.removeAll(); cacheBytes = 0
                 cacheToken = ""
+                resetLiveCache()
                 cancelDeferredRendering()
                 allowsLookahead = Self.canPrerender(next)
                 publishCache()
@@ -294,6 +295,9 @@ struct MetalPreview: UIViewRepresentable {
                 if rendition != nil { discardRendition() }
             }
             if proxyFrame != nil { proxyFrame = nil; publishCache() }
+            let now = ProcessInfo.processInfo.systemUptime
+            moving = !playing && !isPlaying && now - lastInteraction < 0.12
+            lastInteraction = playing ? -Double.infinity : now
             displayedRevision = renderRevision
             self.time = time
             viewZoom = zoom
@@ -353,6 +357,24 @@ struct MetalPreview: UIViewRepresentable {
         /// Quality locked for the current playback (nil while paused).
         private var playQuality: Double?
         private var wasPlaying = false
+        private var lastInteraction = -Double.infinity
+        private var moving = false
+        // Retain a bounded run at playback resolution. Never put draft frames
+        // into the paused/export cache or reuse them at a different scale.
+        private var liveFrames: [Int: MTLTexture] = [:]
+        private var liveBytes = 0
+        private var liveScale = 0.0
+        private let liveLimit = 32 * 1024 * 1024
+        private func resetLiveCache() {
+            liveFrames.removeAll()
+            liveBytes = 0
+            liveScale = 0
+        }
+
+        static func interactionQuality(_ requested: Double, moving: Bool, settling: Bool, longest: Int) -> Double {
+            guard moving && !settling else { return requested }
+            return min(requested, min(0.5, 540.0 / Double(max(1, longest))))
+        }
         private var measureID: UInt64?
         private var measurementChecked = false
         private var lightRun = 0
@@ -425,6 +447,7 @@ struct MetalPreview: UIViewRepresentable {
             cacheBytes = 0
             cacheToken = ""
             // Submitted command buffers retain their resources until completion.
+            resetLiveCache()
             pools.removeAll()
             prerenderPool = nil
             composites = [nil, nil]
@@ -592,6 +615,7 @@ struct MetalPreview: UIViewRepresentable {
             // Project edited / view resized: forget cached frames.
             let tk = token(project, fw, fh)
             if tk != cacheToken {
+                resetLiveCache()
                 cache.removeAll(); cacheOrder.removeAll(); cacheBytes = 0; cacheToken = tk
                 cancelDeferredRendering()
                 publishCache()
@@ -660,6 +684,7 @@ struct MetalPreview: UIViewRepresentable {
             var renderedFull = false
             var rendered = false
             var cacheCandidate: MTLTexture?
+            var liveCandidate: MTLTexture?
             var compositePass: (() -> String?)?
             if shown == nil {
                 let steps: [Double] = [1, 0.75, 0.5, 0.35, 0.25]
@@ -674,41 +699,55 @@ struct MetalPreview: UIViewRepresentable {
                 // Gestures get an immediate lighter frame. On release the unchanged
                 // full-quality settle path restores detail; export is unaffected.
                 let warm = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
-                let q = warm && playing ? min(0.35, requested) : (!cacheEnabled ? min(0.5, requested) : requested)
+                let interactive = Self.interactionQuality(requested, moving: moving && !playing,
+                    settling: forceFull, longest: max(fw, fh))
+                let q = warm && playing ? min(0.35, requested) : (!cacheEnabled ? min(0.5, interactive) : interactive)
                 let scale = fullScale * q
                 let w = max(1, Int((Double(project.width) * scale).rounded()))
                 let h = max(1, Int((Double(project.height) * scale).rounded()))
                 renderedFull = Self.isSettledFrame(playing: playing, quality: q)
-                preparePools(r)
-                guard pools.count == composites.count else { sem.signal(); return }
-                let slot = frame % pools.count
-                let target: MTLTexture
-                if renderedFull && cacheEnabled {
-                    guard let t = r.makeCompTexture(width: w, height: h) else { sem.signal(); return }
-                    target = t
+                let live = playing && cacheEnabled && renderArea == nil && !warm
+                    && ProcessInfo.processInfo.systemUptime >= suppressFullUntil
+                if live && liveScale != scale {
+                    resetLiveCache()
+                    liveScale = scale
+                }
+                if live, let hit = liveFrames[frameIdx] {
+                    shown = hit
                 } else {
-                    if composites[slot]?.width != w || composites[slot]?.height != h {
-                        composites[slot] = r.makeCompTexture(width: w, height: h)
+                    let storeLive = live && liveBytes + w * h * 8 <= liveLimit
+                    preparePools(r)
+                    guard pools.count == composites.count else { sem.signal(); return }
+                    let slot = frame % pools.count
+                    let target: MTLTexture
+                    if (renderedFull && cacheEnabled) || storeLive {
+                        guard let t = r.makeCompTexture(width: w, height: h) else { sem.signal(); return }
+                        target = t
+                    } else {
+                        if composites[slot]?.width != w || composites[slot]?.height != h {
+                            composites[slot] = r.makeCompTexture(width: w, height: h)
+                        }
+                        guard let c = composites[slot] else { sem.signal(); return }
+                        target = c
                     }
-                    guard let c = composites[slot] else { sem.signal(); return }
-                    target = c
+                    let pool = pools[slot]
+                    frame += 1
+                    let previewSamples = playing ? 4 : (renderedFull ? 12 : 6)
+                    if let openingID { CrashReporter.editorStage("Queued first preview composition", projectID: openingID) }
+                    compositePass = {
+                        pool.recycle()
+                        let mark = pool.beginEncodingScope()
+                        defer { pool.endEncodingScope(mark) }
+                        r.encode(project: project, time: frameTime, renderScale: scale, into: target, commandBuffer: cb,
+                                 pool: pool, mediaURL: mediaURL, previewSamples: previewSamples)
+                        if pool.allocationFailed { return "Could not allocate preview textures" }
+                        return r.fx.failure(for: cb)
+                    }
+                    if renderedFull && cacheEnabled && renderArea == nil { cacheCandidate = target }
+                    if storeLive { liveCandidate = target }
+                    shown = target
+                    rendered = true
                 }
-                let pool = pools[slot]
-                frame += 1
-                let previewSamples = playing ? 4 : (renderedFull ? 12 : 6)
-                if let openingID { CrashReporter.editorStage("Queued first preview composition", projectID: openingID) }
-                compositePass = {
-                    pool.recycle()
-                    let mark = pool.beginEncodingScope()
-                    defer { pool.endEncodingScope(mark) }
-                    r.encode(project: project, time: frameTime, renderScale: scale, into: target, commandBuffer: cb,
-                             pool: pool, mediaURL: mediaURL, previewSamples: previewSamples)
-                    if pool.allocationFailed { return "Could not allocate preview textures" }
-                    return r.fx.failure(for: cb)
-                }
-                if renderedFull && cacheEnabled && renderArea == nil { cacheCandidate = target }
-                shown = target
-                rendered = true
             }
             forceFull = false
             // (playing set above)
@@ -722,7 +761,7 @@ struct MetalPreview: UIViewRepresentable {
             let lifetime = liveLifetime
             if let openingID { CrashReporter.editorStage("Queued first preview presentation", projectID: openingID) }
             // The worker owns encoding and submission order. The UI only hands it a bounded snapshot.
-            Renderer.submitPreview { [weak self, weak view, compositePass, rendered, cacheCandidate] in
+            Renderer.submitPreview { [weak self, weak view, compositePass, rendered, cacheCandidate, liveCandidate, liveResolution = liveScale] in
                 func discardFrame() {
                     PreviewLifetime.drain(cb, slot: sem) { [weak self, weak view] in
                         DispatchQueue.main.async {
@@ -755,7 +794,7 @@ struct MetalPreview: UIViewRepresentable {
                 encoder.setFragmentTexture(texture, index: 0)
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
                 encoder.endEncoding()
-                cb.addCompletedHandler { [weak self, weak view, rendered, cacheCandidate] buffer in
+                cb.addCompletedHandler { [weak self, weak view, rendered, cacheCandidate, liveCandidate] buffer in
                     sem.signal()
                     let completed = buffer.status == .completed && encodingFailure == nil
                     let gpu = buffer.gpuEndTime - buffer.gpuStartTime
@@ -772,6 +811,12 @@ struct MetalPreview: UIViewRepresentable {
                                 let error = encodingFailure.map { String($0.prefix(240)) } ?? buffer.error.map { String(String(describing: $0).prefix(240)) }
                                 CrashReporter.editorStage("Preview GPU error: \(error ?? "unknown")", projectID: openingID)
                             }
+                        }
+                        if completed, let liveCandidate, self.cacheEnabled, self.cacheToken == tk,
+                           self.liveScale == liveResolution, self.liveFrames[frameIdx] == nil,
+                           self.liveBytes + liveCandidate.allocatedSize <= self.liveLimit {
+                            self.liveFrames[frameIdx] = liveCandidate
+                            self.liveBytes += liveCandidate.allocatedSize
                         }
                         if completed, let cacheCandidate, self.cacheEnabled && self.cacheToken == tk && self.requestGeneration == generation {
                             self.remember(cacheCandidate, frame: frameIdx)

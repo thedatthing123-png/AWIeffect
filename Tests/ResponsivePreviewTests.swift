@@ -2,6 +2,15 @@ import XCTest
 @testable import AWIeffect
 
 final class ResponsivePreviewTests:XCTestCase {
+    func testRapidEditingLimitsDraftWorkAndReleaseRestoresResolution() {
+        let quality = MetalPreview.Coordinator.interactionQuality
+        XCTAssertEqual(quality(1, true, false, 1080), 0.5)
+        XCTAssertEqual(quality(1, true, false, 1920) * 1920, 540)
+        XCTAssertEqual(quality(1, true, true, 1920), 1)
+        XCTAssertEqual(quality(1, false, false, 1920), 1)
+        XCTAssertEqual(quality(0.25, true, false, 1080), 0.25)
+    }
+
     func testPlaybackNeverSeedsSettledCacheEvenWhenASettleTimerFires() {
         XCTAssertFalse(MetalPreview.Coordinator.isSettledFrame(playing: true, quality: 1))
         XCTAssertFalse(MetalPreview.Coordinator.isSettledFrame(playing: false, quality: 0.75))
