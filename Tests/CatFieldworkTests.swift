@@ -20,6 +20,16 @@ final class CatFieldworkTests: XCTestCase {
         XCTAssertTrue(result.contains("awi10.volumetricBeam"))
     }
 
+    func testFollowUpCarriesTechniqueWithoutReplayingBrief() {
+        let prior = "Animate the camera orbit in 3D with layers.\nAttachments: secretposter.png"
+        let next = AssistantEditingKnowledge.studyQuery("make it smoother", previous: prior)
+        XCTAssertTrue(next.contains("camera"))
+        XCTAssertFalse(next.contains("secretposter"))
+        XCTAssertFalse(next.contains("layers"))
+        XCTAssertEqual(AssistantEditingKnowledge.studyQuery("fix this poster", previous: prior),"fix this poster")
+        XCTAssertEqual(AssistantEditingKnowledge.studyQuery("continue", previous:nil),"continue")
+    }
+
     func testShortHandoffCoverageAndRecheck() {
         for fps in [23.976, 24.0, 25, 30, 50, 59.94, 60, 120] {
             for index in 1...120 {
@@ -62,6 +72,9 @@ final class CatFieldworkTests: XCTestCase {
                 var review = CatReview()
                 review.change(0...5)
                 review.mark(outgoing.keyframeTimes + incoming.keyframeTimes)
+                for layer in project.layers {
+                    review.markOpacity(layer.transform.opacity.keyframes.map { ($0.time, $0.value) })
+                }
                 let times = review.times(in:0...5,fps:fps)
                 let at = try XCTUnwrap(times.first { $0 >= t && $0 <= t + 0.16 })
                 func ink(_ p: Project) throws -> Int {

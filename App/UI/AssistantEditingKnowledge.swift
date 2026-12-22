@@ -78,7 +78,8 @@ enum AssistantEditingKnowledge {
             if next < titles.count { result += "\nContinue topics with offset \(next)." }
             return result
         }
-        let search = words(query)
+        var search = words(query)
+        if search.contains("around") && search.contains("circle") { search.insert("orbit") }
         let ranked = notes.enumerated().compactMap { index, note -> (Int, Int, Note)? in
             let heading = note.titleWords
             let headingMatches = heading.intersection(search).count
@@ -129,7 +130,8 @@ enum AssistantEditingKnowledge {
         let common: Set<String> = ["that", "with", "from", "this", "just", "make", "want", "will", "like", "good", "what", "have", "your", "into",
                                    "some", "then", "there", "when", "whole", "can", "use", "edit", "does", "thing", "stuff", "know", "show", "more"]
         let shortTerms: Set<String> = ["2d", "3d", "ae", "cc", "fx", "ik", "ui", "bg", "dm"]
-        let aliases = ["wisps":"hair", "fur":"hair", "roto":"rotoscope", "footage":"video",
+        let aliases = ["beams":"beam", "fog":"volumetric", "circling":"orbit", "hits":"hit",
+                       "wisps":"hair", "fur":"hair", "roto":"rotoscope", "footage":"video",
                        "track":"tracking", "flicker":"chatter", "crawls":"chatter", "eyelid":"eye",
                        "patch":"repair", "repaint":"redraw", "rebuild":"reconstruct", "recreate":"reconstruct",
                        "ponytail":"hair", "sway":"swing", "nod":"bop", "bob":"bop", "bangs":"hair",

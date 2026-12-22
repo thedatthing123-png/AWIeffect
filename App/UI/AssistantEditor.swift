@@ -602,6 +602,7 @@ final class AssistantEditor: ObservableObject {
                         for layer in after.layers where layer.isVisible && !layer.isAudioOnly && existing[layer.id] != layer {
                             review.mark([layer.inPoint, layer.outPoint])
                             review.mark(layer.keyframeTimes)
+                            review.markOpacity(layer.transform.opacity.keyframes.map { ($0.time, $0.value) })
                         }
                     }
                     if !failure && !staleBatch && !reply.images.isEmpty {

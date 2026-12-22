@@ -124,12 +124,22 @@ struct CatReview {
         return accents.contains { $0 > pending.lowerBound && $0 < pending.upperBound }
     }
     private var accents = Set<Double>()
+    private var fadeOut = Set<Double>()
+    private var fadeIn = Set<Double>()
+    mutating func markOpacity(_ points: [(Double,Double)]) {
+        for (a,b) in zip(points,points.dropFirst()) where a.0.isFinite && b.0.isFinite && a.0 < b.0 {
+            if a.1 > 1 && b.1 <= 1 && fadeOut.count < 256 { fadeOut.insert(b.0) }
+            if a.1 <= 1 && b.1 > 1 && fadeIn.count < 256 { fadeIn.insert(a.0) }
+        }
+    }
     private var previousTimes = [Double]()
     mutating func mark(_ times: [Double]) {
         for time in times where time.isFinite && accents.count < 512 { accents.insert(time) }
     }
     mutating func inspect() {
         accents.removeAll(keepingCapacity: true)
+        fadeIn.removeAll(keepingCapacity: true)
+        fadeOut.removeAll(keepingCapacity: true)
         if changedSinceObservation { revisited = true }
         changedSinceObservation = false
         observed = true
@@ -164,6 +174,15 @@ struct CatReview {
         for k in keys { consider(k, weight: 1) }
         for (a,b) in zip(keys,keys.dropFirst()) where b-a >= 1.5/rate && b-a <= 0.45 {
             consider((a+b)/2, weight: 3)
+        }
+        // A fade-out followed by a later fade-in can leave an empty card.
+        // Prefer a frame inside that gap to a nearby point on either fade.
+        let arrivals = fadeIn.filter { range.contains($0) }.sorted()
+        for end in fadeOut.filter({ range.contains($0) }).sorted() {
+            guard let start = arrivals.first(where: { $0 >= end }), start-end <= 0.65,
+                  !base.contains(where: { $0 >= end && $0 <= start }) else { continue }
+            let inside = ((end+start)*0.5*rate).rounded()/rate
+            if inside >= end && inside <= start { return (base + [inside]).sorted() }
         }
         guard let extra else { return base }
         return (base + [extra]).sorted()
