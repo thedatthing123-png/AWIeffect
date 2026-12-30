@@ -211,7 +211,11 @@ private final class PinSession: NSObject, ObservableObject, WKNavigationDelegate
 
 private struct PinPage: UIViewRepresentable {
     let session: PinSession
-    func makeUIView(context: Context) -> WKWebView { session.go(PinDestination.home); return session.page }
+    func makeUIView(context: Context) -> WKWebView {
+        // UI automation checks the browser controls without contacting a live account.
+        if !ProcessInfo.processInfo.arguments.contains("-uiTesting") { session.go(PinDestination.home) }
+        return session.page
+    }
     func updateUIView(_ view: WKWebView, context: Context) {}
 }
 
@@ -239,7 +243,8 @@ struct PinBrowser: View {
     var body: some View {
         VStack(spacing:0) {
             HStack(spacing:12) {
-                Button("Close") { dismiss() }.disabled(session.working)
+                Button("Close") { dismiss() }.frame(minWidth:44,minHeight:44)
+                    .disabled(session.working).accessibilityIdentifier("close-pin-browser")
                 Spacer()
                 Label(session.host,systemImage:"lock.fill").font(.caption.weight(.medium)).lineLimit(1)
                 Spacer()
@@ -249,6 +254,7 @@ struct PinBrowser: View {
             HStack(spacing:6) {
                 Image(systemName:"magnifyingglass")
                 TextField("Search Pinterest",text:$query)
+                    .accessibilityIdentifier("pin-search")
                     .focused($editing).textInputAutocapitalization(.never)
                     .submitLabel(.search).onSubmit(search)
                 Button { search() } label: { Image(systemName:"arrow.right.circle.fill").font(.title2).frame(width:44,height:44) }

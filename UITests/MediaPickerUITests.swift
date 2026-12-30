@@ -1,6 +1,34 @@
 import XCTest
 
 final class MediaPickerUITests: XCTestCase {
+    func testPinBrowserIsReachableAndCancelPreservesInsertion() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTesting"]
+        app.launch()
+        for label in ["Create New Project", "Create from scratch", "Add", "At playhead"] {
+            let control = app.buttons[label].firstMatch
+            XCTAssertTrue(control.waitForExistence(timeout: 20), label)
+            control.tap()
+        }
+        let scroll = app.scrollViews["add-panel-scroll"].firstMatch
+        let pins = app.buttons["add-panel-pinterest"].firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 8))
+        for _ in 0..<5 where !pins.isHittable { scroll.swipeUp() }
+        XCTAssertTrue(pins.isHittable)
+        pins.tap()
+        let search = app.textFields["pin-search"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 12))
+        let close = app.buttons["close-pin-browser"].firstMatch
+        XCTAssertTrue(close.isHittable)
+        XCTAssertGreaterThanOrEqual(close.frame.height, 44)
+        XCTAssertTrue(app.buttons["Open in Safari"].firstMatch.exists)
+        close.tap()
+        XCTAssertTrue(search.waitForNonExistence(timeout: 8))
+        for _ in 0..<5 where !app.buttons["At playhead"].firstMatch.isHittable { scroll.swipeDown() }
+        XCTAssertTrue(app.buttons["At playhead"].firstMatch.isSelected)
+    }
+
     func testAddMediaOffersFilesAndReturnsToSelectedStart() {
         continueAfterFailure = false
         let app = XCUIApplication()
