@@ -12,6 +12,54 @@ private struct FakeTranscriber: CaptionTranscribing {
 }
 
 final class CaptionsTests: XCTestCase {
+    func testCaptionReverseRepeatAndEvidence() throws {
+        var p = project()
+        var l = p.makeLayer(name: "Take", content: .audio(fileName: "voice.m4a", duration: 20), size: Vec2(10, 10))
+        l.inPoint = 1; l.outPoint = 5; l.sourceStart = 8; l.speed = -1
+        var word = w("panel", 5, 5.5)
+        word.confidence = 0.32; word.originalText = "panel"; word.alternatives = ["panels"]
+        XCTAssertEqual(CaptionTrack.sourceWindow(for: l), 4.0...8.0)
+        let backwards = try XCTUnwrap(CaptionTrack.compWords([word], for: l).first)
+        XCTAssertEqual(backwards.start, 3.5, accuracy: 1e-8)
+        XCTAssertEqual(backwards.end, 4, accuracy: 1e-8)
+        XCTAssertTrue(backwards.needsReview)
+        XCTAssertEqual(backwards.sourceStart, 5)
+        var map = Animated(4.0)
+        map.keyframes = [Keyframe(time: 1, value: 4, interpolation: .linear),
+                         Keyframe(time: 3, value: 6, interpolation: .linear),
+                         Keyframe(time: 5, value: 4, interpolation: .linear)]
+        l.timeRemap = map
+        let repeated = CaptionTrack.compWords([word], for: l)
+        XCTAssertEqual(repeated.map(\.start), [2, 3.5])
+        XCTAssertEqual(Set(repeated.map(\.id)).count, 2)
+        var copy = try JSONDecoder().decode(CaptionWord.self, from: JSONEncoder().encode(backwards))
+        XCTAssertEqual(copy, backwards)
+        copy.text = "panels"
+        XCTAssertFalse(copy.needsReview)
+        l.timeRemap = Animated(5.0)
+        XCTAssertNil(CaptionTrack.sourceWindow(for: l))
+    }
+
+    func testManualCaptionPhrasesAndRetreatment() throws {
+        var t = CaptionTrack()
+        t.align("one two\nthree four", over: 1...5)
+        XCTAssertEqual(t.lines.map(\.text), ["one two", "three four"])
+        XCTAssertEqual(t.words.map(\.start), [1, 2, 3, 4])
+        t.split(lineID: try XCTUnwrap(t.lines.last?.id), at: 1)
+        XCTAssertEqual(t.lines.last?.end, 5)
+        var p = project()
+        p.applyCaptions(t)
+        var copy = try XCTUnwrap(p.captionTracks?.first)
+        copy.styleID = CaptionStyle.lyric.rawValue
+        copy.positionY = 0.25
+        p.applyCaptions(copy)
+        XCTAssertEqual(p.layers.first?.text?.fontName, CaptionStyle.lyric.fontName)
+        XCTAssertEqual(p.layers.first?.transform.position.staticValue.y, 480)
+        XCTAssertTrue(SpeechTranscriber.isSilent([0, 1e-7, -1e-7]))
+        XCTAssertFalse(SpeechTranscriber.isSilent([]))
+        XCTAssertFalse(SpeechTranscriber.isSilent([0, 0.1, -0.1]))
+    }
+
     private func w(_ t: String, _ s: Double, _ e: Double) -> CaptionWord { CaptionWord(text: t, start: s, end: e) }
 
     private var sample: [CaptionWord] {

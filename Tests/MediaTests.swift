@@ -3,6 +3,26 @@ import AVFoundation
 @testable import AWIeffect
 
 final class MediaTests: XCTestCase {
+    func testAttackSensitivityBandsAndSlip() throws {
+        var flux = Array(repeating: 0.0, count: 100)
+        flux[12] = 1
+        flux[65] = 0.07
+        XCTAssertEqual(BeatDetector.transientTimes(flux: flux, hop: 0.01, offset: 0, sensitivity: 1).count, 2)
+        XCTAssertEqual(BeatDetector.transientTimes(flux: flux, hop: 0.01, offset: 0, sensitivity: 0).count, 1)
+        for hz in [40.0, 179, 180, 2000, 3000, 6000] {
+            XCTAssertEqual(BeatDetector.Band.allCases.filter { $0 != .full && $0.contains(hz) }.count, 1)
+        }
+        var p = Project.new(name: "Sound", width: 720, height: 720, fps: 60, duration: 6)
+        var l = p.makeLayer(name: "Hit", content: .audio(fileName: "hit.wav", duration: 10), size: Vec2(1, 1))
+        l.inPoint = 2; l.outPoint = 5; l.speed = 2; l.sourceStart = 1
+        let hit = l.sourceTime(at: 3)
+        l.sourceStart = try XCTUnwrap(BeatDetector.slipOrigin(l, attack: 3, to: 2.5, duration: 10))
+        XCTAssertEqual(l.sourceTime(at: 2.5), hit, accuracy: 1e-8)
+        XCTAssertNil(BeatDetector.slipOrigin(l, attack: 2.5, to: 4.9, duration: 10))
+        l.isLocked = true
+        XCTAssertNil(BeatDetector.slipOrigin(l, attack: 2.5, to: 3, duration: 10))
+    }
+
     // MARK: Timing
 
     func testSourceTimeSpeedAndTrim() {

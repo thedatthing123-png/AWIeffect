@@ -26,6 +26,7 @@ struct CCStudioPanel: View {
     @State private var picking = false
     @State private var showWheelNumbers = false
     @State private var showScopes = false
+    @State private var scopeBypass = false
 
     private var gradeIndex: Int? { state.selectedLayer?.effects.firstIndex { $0.typeID == EffectRegistry.grade.id } }
     private var grade: EffectInstance? { gradeIndex.flatMap { state.selectedLayer?.effects[$0] } }
@@ -72,7 +73,7 @@ struct CCStudioPanel: View {
                             if picking { pickerFrame(g) }
                         }
                         if showScopes && section != 4 {
-                            CCScopeView(scopes: scopes, kind: $scopeKind)
+                            scopePanel
                         }
                         switch section {
                         case 0:
@@ -86,7 +87,7 @@ struct CCStudioPanel: View {
                             qualifierSection(g)
                         case 4:
                             lutSection(g)
-                            if showScopes { CCScopeView(scopes: scopes, kind: $scopeKind) }
+                            if showScopes { scopePanel }
                         default:
                             looksSection(g)
                         }
@@ -103,6 +104,8 @@ struct CCStudioPanel: View {
         }
         .onAppear(perform: refreshScopes)
         .onChange(of: state.project.modifiedAt) { _, _ in refreshScopes() }
+        .onChange(of: scopeBypass) { _, _ in refreshScopes() }
+        .onChange(of: state.selectedLayerID) { _, _ in refreshScopes() }
         // Scrubbing the playhead refreshes the scopes too.
         .onChange(of: state.currentTime) { _, _ in refreshScopes() }
         .onChange(of: curveChannel) { _, _ in curvePoint = nil; knot = nil }
@@ -500,17 +503,34 @@ struct CCStudioPanel: View {
 
     // MARK: Scopes
 
+    private var scopePanel: some View {
+        VStack(spacing: 6) {
+            Picker("Analyze", selection: $scopeBypass) {
+                Text("Output").tag(false)
+                Text("Without this grade").tag(true)
+            }.pickerStyle(.segmented)
+            CCScopeView(scopes: scopes, kind: $scopeKind)
+        }
+    }
+
     /// Scopes of the frame at the playhead (rendered small, analysed off the main thread). Follows scrubbing and
     /// edits; one render at a time (latest request wins) and waits while a live gesture drives the preview.
     private func refreshScopes() {
         guard showScopes || picking, !state.isLiveGesture else { return }
-        let p = state.project, t = state.currentTime, pid = state.rootProject.id, store = state.store
-        let token = "\(p.modifiedAt.timeIntervalSince1970)|\(t)"
+        let t = state.currentTime, pid = state.rootProject.id, store = state.store
+        var snapshot = state.project
+        if scopeBypass, let i = state.selectedIndex, snapshot.layers.indices.contains(i),
+           let j = gradeIndex, snapshot.layers[i].effects.indices.contains(j) {
+            snapshot.layers[i].effects[j].isEnabled = false
+        }
+        let p = snapshot
+        let token = "\(p.id)|\(p.modifiedAt.timeIntervalSince1970)|\(t)|\(scopeBypass)|\(grade?.id.uuidString ?? "")"
         guard token != scopeToken else { return }
         scopeToken = token
         scopeQueue.submit(token: token) {
             guard let r = Renderer.shared,
-                  let px = r.renderInspectorPixels(project: p, time: t, renderScale: min(1, 200 / Double(max(p.width, p.height))),
+                  let px = r.renderInspectorPixels(project: p, time: t, renderScale: min(1, 256 / Double(max(p.width, p.height))),
+                                          preserveAlpha: true,
                                           mediaURL: { store.mediaURL($0, projectID: pid) }) else { return nil }
             return GradeScopes.analyze(width: px.width, height: px.height, rgba: px.rgba)
         } apply: { s in scopes = s }

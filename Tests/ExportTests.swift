@@ -7,6 +7,31 @@ import Metal
 
 /// Full export pipeline (render → H.264 → audio mix → mux) must finish, with both tracks present.
 final class ExportTests: XCTestCase {
+    func testExportHalfOpenSamplesAndRecipeRecovery() throws {
+        let fps = 30000.0 / 1001
+        var p = Project.new(name: "Delivery", width: 1280, height: 720, fps: fps, duration: 15)
+        var s = ExportSettings(format: .mp4, start: 2, end: 2 + 90 / fps)
+        XCTAssertEqual(s.frameCount(duration: p.duration, fps: fps), 90)
+        s.end = 2 + 90.2 / fps
+        XCTAssertEqual(s.frameCount(duration: p.duration, fps: fps), 91)
+        XCTAssertEqual(s.frameCount(duration: 2, fps: fps), 0)
+        XCTAssertEqual(s.frameCount(duration: p.duration, fps: .nan), 0)
+        let suite = "delivery-test-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let recipe = ExportRecipe(settings: s, name: "Take 03", pending: true)
+        recipe.save(p.id, to: defaults)
+        XCTAssertNil(ExportRecipe.load(UUID(), from: defaults))
+        XCTAssertEqual(ExportRecipe.load(p.id, from: defaults), recipe)
+        p.duration = 4
+        XCTAssertEqual(recipe.adjusted(for: p)?.end, 4)
+        var audio = p.makeLayer(name: "Sound", content: .audio(fileName: "sound.wav", duration: 5), size: Vec2(1, 1))
+        audio.speed = -1; audio.sourceStart = 4
+        p.layers = [audio]
+        XCTAssertEqual(Exporter.estimatedAudioScratch(p, format: .mp4), 8 * 384_000)
+        XCTAssertEqual(Exporter.estimatedAudioScratch(p, format: .gif), 0)
+    }
+
     func testStillOutputMatchesRasterScaleBeforeCropping() throws {
         let project = Project.new(name: "Small", width: 321, height: 181, fps: 30,
                                   duration: 1, background: .black)

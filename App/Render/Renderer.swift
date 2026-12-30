@@ -1988,11 +1988,12 @@ final class Renderer {
         return (w, h, bytes)
     }
 
-    func renderInspectorPixels(project: Project, time: Double, renderScale: Double,
+    func renderInspectorPixels(project: Project, time: Double, renderScale: Double, preserveAlpha: Bool = false,
                                mediaURL: @escaping (String) -> URL) -> (width: Int, height: Int, rgba: [UInt8])? {
         var result: (width: Int, height: Int, rgba: [UInt8])?
         Self.inspectorStack.run {
-            result = self.renderPixels(project: project, time: time, renderScale: renderScale, mediaURL: mediaURL)
+            result = self.renderPixels(project: project, time: time, renderScale: renderScale,
+                                       preserveAlpha: preserveAlpha, mediaURL: mediaURL)
         }
         return result
     }

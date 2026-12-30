@@ -57,7 +57,7 @@ extension ScopeRenderQueueOf where Result == [[Float]] {
 /// Everything CC Studio's scopes show for one frame, computed off the main thread from a small render of the frame.
 struct GradeScopes {
     enum Kind: Int, CaseIterable, Identifiable {
-        case histogram, waveform, parade, vectorscope
+        case histogram, waveform, parade, vectorscope, clipping
         var id: Int { rawValue }
         var title: String {
             switch self {
@@ -65,6 +65,7 @@ struct GradeScopes {
             case .waveform: return "Waveform"
             case .parade: return "RGB Parade"
             case .vectorscope: return "Vectorscope"
+            case .clipping: return "Clipping"
             }
         }
     }
@@ -73,6 +74,9 @@ struct GradeScopes {
     var waveform: CGImage?
     var parade: CGImage?
     var vectorscope: CGImage?
+    var clipping: CGImage?
+    var highlightPercent = 0.0
+    var shadowPercent = 0.0
     /// The analysed frame (for the white-balance eyedropper).
     var frame: CGImage?
     var width = 0
@@ -85,6 +89,7 @@ struct GradeScopes {
         var h = Array(repeating: [Float](repeating: 0, count: 64), count: 3)
         var i = 0
         while i + 3 < rgba.count {
+            guard rgba[i + 3] > 0 else { i += 4; continue }
             for c in 0..<3 { h[c][Int(rgba[i + c]) >> 2] += 1 }
             i += 4
         }
@@ -98,6 +103,7 @@ struct GradeScopes {
         for y in 0..<height {
             for x in 0..<width {
                 let i = (y * width + x) * 4
+                guard rgba[i + 3] > 0 else { continue }
                 let col = min(columns - 1, x * columns / width)
                 let row = min(rows - 1, value(i) * rows / 256)
                 d[(rows - 1 - row) * columns + col] += 1
@@ -111,6 +117,7 @@ struct GradeScopes {
         var d = [Float](repeating: 0, count: size * size)
         var i = 0
         while i + 3 < rgba.count {
+            guard rgba[i + 3] > 0 else { i += 4; continue }
             let r = Double(rgba[i]) / 255, g = Double(rgba[i + 1]) / 255, b = Double(rgba[i + 2]) / 255
             let cb = -0.1146 * r - 0.3854 * g + 0.5 * b, cr = 0.5 * r - 0.4542 * g - 0.0458 * b
             let x = min(size - 1, max(0, Int((cb + 0.5) * Double(size)))), y = min(size - 1, max(0, Int((0.5 - cr) * Double(size))))
@@ -145,9 +152,11 @@ struct GradeScopes {
                        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 
-    /// All scopes of an RGBA8 frame (run on the scope queue, never the main thread).
+    /// Straight-alpha inspection pixels. Exclude transparent margins from every
+    /// scope. Convert only the two CG display images back to premultiplied RGBA.
     static func analyze(width: Int, height: Int, rgba: [UInt8]) -> GradeScopes {
         var s = GradeScopes()
+        guard width > 0, height > 0, width <= rgba.count / 4 / height else { return s }
         s.width = width; s.height = height; s.rgba = rgba
         s.histogram = histogram(rgba)
         let cols = min(160, max(1, width))
@@ -163,22 +172,44 @@ struct GradeScopes {
         s.parade = image([(joined[0], (1, 0.25, 0.25)), (joined[1], (0.25, 1, 0.3)), (joined[2], (0.3, 0.45, 1))], width: pc * 3, height: rows)
         let vs = 96
         s.vectorscope = image([(vectorDensity(rgba, size: vs), (0.8, 1, 0.85))], width: vs, height: vs)
-        s.frame = cgImage(rgba, width: width, height: height)
+        var display = rgba, proof = rgba
+        var highlights = 0, shadows = 0, visible = 0
+        for i in stride(from: 0, to: width * height * 4, by: 4) {
+            let a = Int(rgba[i + 3])
+            let peak = max(rgba[i], rgba[i + 1], rgba[i + 2])
+            if a > 0 {
+                visible += 1
+                if peak == 255 { highlights += 1 }
+                if peak == 0 { shadows += 1 }
+            }
+            for c in 0..<3 {
+                let v = (Int(rgba[i + c]) * a + 127) / 255
+                display[i + c] = UInt8(v)
+                if peak == 255 { proof[i + c] = UInt8(c == 0 ? a : a / 6) }
+                else if peak == 0 { proof[i + c] = UInt8(c == 2 ? a : a / 5) }
+                else { proof[i + c] = UInt8(v / 2) }
+            }
+        }
+        s.highlightPercent = 100 * Double(highlights) / Double(max(1, visible))
+        s.shadowPercent = 100 * Double(shadows) / Double(max(1, visible))
+        s.frame = cgImage(display, width: width, height: height)
+        s.clipping = cgImage(proof, width: width, height: height)
         return s
     }
 
     /// Average color (0...1) of a 5x5 patch around a point given in 0...1 frame coordinates.
     func sample(atX u: Double, y v: Double) -> (Double, Double, Double)? {
-        guard width > 0, height > 0, rgba.count >= width * height * 4 else { return nil }
-        let cx = Int(u * Double(width)), cy = Int(v * Double(height))
+        guard width > 0, height > 0, width <= rgba.count / 4 / height,
+              (0...1).contains(u), (0...1).contains(v) else { return nil }
+        let cx = min(width - 1, Int(u * Double(width))), cy = min(height - 1, Int(v * Double(height)))
         var sum = (0.0, 0.0, 0.0), n = 0.0
         for y in max(0, cy - 2)...min(height - 1, max(0, cy + 2)) {
             for x in max(0, cx - 2)...min(width - 1, max(0, cx + 2)) {
                 let i = (y * width + x) * 4
                 guard rgba[i + 3] > 0 else { continue }
                 let a = Double(rgba[i + 3]) / 255
-                sum.0 += Double(rgba[i]) / 255 / a; sum.1 += Double(rgba[i + 1]) / 255 / a; sum.2 += Double(rgba[i + 2]) / 255 / a
-                n += 1
+                sum.0 += Double(rgba[i]) / 255 * a; sum.1 += Double(rgba[i + 1]) / 255 * a; sum.2 += Double(rgba[i + 2]) / 255 * a
+                n += a
             }
         }
         guard n > 0 else { return nil }
@@ -196,7 +227,7 @@ struct CCScopeView: View {
             RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.55))
             content.padding(.horizontal, 6).padding(.top, 30).padding(.bottom, 6)
         }
-        .frame(height: kind == .vectorscope ? 190 : 132)
+        .frame(height: kind == .vectorscope || kind == .clipping ? 190 : 132)
         .overlay(alignment: .topLeading) {
             Menu {
                 ForEach(GradeScopes.Kind.allCases) { k in
@@ -218,6 +249,15 @@ struct CCScopeView: View {
 
     @ViewBuilder private var content: some View {
         switch kind {
+        case .clipping:
+            VStack(spacing: 3) {
+                if let image = scopes?.clipping {
+                    Image(decorative: image, scale: 1).resizable().scaledToFit()
+                }
+                Text(String(format: "Red · RGB peak %.1f%%    Blue · black %.1f%%",
+                            scopes?.highlightPercent ?? 0, scopes?.shadowPercent ?? 0))
+                    .font(.caption2.monospacedDigit()).foregroundStyle(.white)
+            }
         case .histogram:
             Canvas { ctx, size in
                 guard let h = scopes?.histogram, h.count == 3 else { return }

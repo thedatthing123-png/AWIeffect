@@ -78,6 +78,20 @@ final class RenewColorEffectsTests: XCTestCase {
         XCTAssertEqual(GradeScopes.vectorDensity(px, size: 8).reduce(0, +), 4)
     }
 
+    func testProofExcludesTransparentEdgesAndReadsStraightColor() throws {
+        let px: [UInt8] = [255,255,255,0, 255,54,3,255, 0,0,0,255, 88,62,19,128]
+        let s = GradeScopes.analyze(width: 4, height: 1, rgba: px)
+        XCTAssertEqual(s.histogram[0].reduce(0, +), 3)
+        XCTAssertEqual(s.highlightPercent, 100.0 / 3, accuracy: 1e-8)
+        XCTAssertEqual(s.shadowPercent, 100.0 / 3, accuracy: 1e-8)
+        XCTAssertNotNil(s.clipping)
+        XCTAssertNil(s.sample(atX: .nan, y: 0))
+        let tiny = GradeScopes.analyze(width: 1, height: 1, rgba: [88,62,19,128])
+        let sample = try XCTUnwrap(tiny.sample(atX: 1, y: 0))
+        XCTAssertEqual(sample.0, 88.0 / 255, accuracy: 1e-8)
+        XCTAssertEqual(sample.1, 62.0 / 255, accuracy: 1e-8)
+    }
+
     func testBuiltInLooksIncludeFormerColorEffects() {
         for n in ["Cross Process", "Bleach Bypass", "Infrared", "Day for Night", "Cyberpunk", "Lomo", "Faded Vintage", "Sepia", "Print Film"] {
             XCTAssertTrue(LUTLibrary.builtInFiles.contains(LUTLibrary.builtInFile(n)), n)
