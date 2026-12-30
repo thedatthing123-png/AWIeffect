@@ -38,6 +38,27 @@ final class PartTrackerTests: XCTestCase {
         XCTAssertFalse(PartTracker.agrees([], with: left, seed: left))
     }
 
+    func testSimilarSilhouetteVetoUsesOnlyInteriorAndPermitsExposureOrRecovery() throws {
+        func sample(_ r: UInt8, _ g: UInt8, _ b: UInt8) throws -> PartAppearance {
+            let pixels = Array(repeating: [r,g,b,UInt8(255)], count: 768).flatMap { $0 }
+            return try XCTUnwrap(PartAppearance(rgba: pixels) { _,_ in true })
+        }
+        let base = try sample(135, 12, 18), bright = try sample(217, 95, 89)
+        let other = try sample(20, 80, 183)
+        XCTAssertFalse(bright.conflicts(last: base, anchor: base))
+        XCTAssertTrue(other.conflicts(last: bright, anchor: base))
+        XCTAssertFalse(bright.conflicts(last: other, anchor: base))
+        XCTAssertFalse(other.conflicts(last: nil, anchor: base))
+        let dark = try sample(10, 10, 10), white = try sample(235, 235, 235)
+        XCTAssertTrue(white.conflicts(last: dark, anchor: dark))
+        let pixels = [UInt8](repeating: 255, count: 768*4)
+        XCTAssertNil(PartAppearance(rgba: pixels) { x,y in x < 3 && y < 4 })
+        let img = try image(0.5)
+        let box = CGRect(x: 0.3, y: 0.2, width: 0.3, height: 0.5)
+        XCTAssertNotNil(PartTracker.appearance(img, box: box, shape: IndexSet(integersIn: 0..<(48*48))))
+        XCTAssertNil(PartTracker.appearance(img, box: box, shape: []))
+    }
+
     private func image(_ level: CGFloat) throws -> CGImage {
         let context = try XCTUnwrap(CGContext(data: nil, width: 160, height: 90, bitsPerComponent: 8,
                                                bytesPerRow: 640, space: CGColorSpaceCreateDeviceRGB(),

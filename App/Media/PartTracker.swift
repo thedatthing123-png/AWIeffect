@@ -115,6 +115,22 @@ struct PartTracker {
         return drew ? Shot(rgba: rgba) : nil
     }
 
+    /// Compare only the box-relative selected interior. Same-size subjects
+    /// crossing a shot often pass the global palette and overlap checks.
+    static func appearance(_ image: CGImage, box: CGRect, shape: IndexSet) -> PartAppearance? {
+        let bounds = box.applying(CGAffineTransform(scaleX: CGFloat(image.width), y: CGFloat(image.height))).integral
+        guard bounds.width >= 8, bounds.height >= 8, let crop = image.cropping(to: bounds),
+              let sample = shot(crop) else { return nil }
+        return PartAppearance(rgba: sample.rgba) { x, y in
+            let u = (2*x+1)*48/64
+            let v = 2*y+1
+            let i = v*48+u
+            guard u > 0, u < 47, v < 47 else { return false }
+            return shape.contains(i) && shape.contains(i-1) && shape.contains(i+1)
+                && shape.contains(i-48) && shape.contains(i+48)
+        }
+    }
+
     static func agrees(_ candidate: IndexSet, with prior: IndexSet, seed: IndexSet) -> Bool {
         guard candidate.count >= 3, prior.count >= 3, seed.count >= 3 else { return false }
         func overlap(_ reference: IndexSet) -> Double {
@@ -128,7 +144,7 @@ struct PartTracker {
     /// Require both a large spatial change and a substantially different palette
     /// before declining a frame. Panning alone may change nearly every pixel.
     struct Shot {
-        private let rgba: [UInt8]
+        fileprivate let rgba: [UInt8]
         private let palette: [Int]
 
         init(rgba: [UInt8]) {
@@ -162,6 +178,8 @@ struct PartTracker {
         let first = Self.silhouette(anchor, in: initial.box)
         guard first.count >= 3 else { throw MobileSubjectPredictor.Failure.conflict }
         var last = first
+        var anchorLook: PartAppearance?
+        var lastLook: PartAppearance?
         var observation = VNDetectedObjectObservation(boundingBox:
             CGRect(x: initial.box.minX, y: 1-initial.box.maxY, width: initial.box.width, height: initial.box.height))
         let engine = MobileSubjectPredictor(retainEncoder: true)
@@ -173,8 +191,12 @@ struct PartTracker {
             guard (try? sequence.perform([tracker], on: image)) != nil,
                   let next = tracker.results?.first as? VNDetectedObjectObservation,
                   next.confidence >= 0.45 else { return nil }
-            observation = next
-            if frame == start { return anchor }
+            if frame == start {
+                observation = next
+                anchorLook = Self.appearance(image, box: initial.box, shape: first)
+                lastLook = anchorLook
+                return anchor
+            }
             let b = next.boundingBox
             let box = CGRect(x: b.minX, y: 1-b.maxY, width: b.width, height: b.height)
                 .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
@@ -193,6 +215,11 @@ struct PartTracker {
             guard moved.applyBounds(to: &mask) else { return nil }
             let current = Self.silhouette(mask, in: box)
             guard Self.agrees(current, with: last, seed: first) else { return nil }
+            let look = Self.appearance(image, box: box, shape: current)
+            guard look?.conflicts(last: lastLook, anchor: anchorLook) != true else { return nil }
+            // Only an accepted frame can seed the next request.
+            if let look { lastLook = look }
+            observation = next
             last = current
             return mask
         }
