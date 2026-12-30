@@ -10,13 +10,29 @@ extension SceneRecipe {
         return (EaseHandle(x:a[0],y:a[1]),EaseHandle(x:a[2],y:a[3]))
     }
 
-    static func driveEffects(_ list: [Fields], layer: inout Layer, tag: String) throws {
+    static func linked(_ expression: String, ids: [String:UUID]) throws -> String {
+        guard expression.contains("@{") else { return expression }
+        var rest = expression[...], result = ""
+        while let start = rest.range(of:"@{") {
+            result += rest[..<start.lowerBound]
+            rest = rest[start.upperBound...]
+            guard let end = rest.firstIndex(of:"}"), let id = ids[String(rest[..<end])] else {
+                throw Failure("Unknown layer reference. Use @{id} with an earlier layer's alias.")
+            }
+            result += "thisComp.layerById(\"\(id.uuidString)\")"
+            rest = rest[rest.index(after:end)...]
+        }
+        return result + String(rest)
+    }
+
+    static func driveEffects(_ list: [Fields], layer: inout Layer, tag: String, ids: [String:UUID]) throws {
         guard layer.effects.count == list.count else { throw Failure("\(tag) · Unexpected effect count.") }
         for (index, entry) in list.enumerated() {
             guard let value = entry["drive"] else { continue }
             guard let map = value as? [String:String] else { throw Failure("\(tag) · Check the effect driver map.") }
             var effect = layer.effects[index]
-            for (id,source) in map {
+            for (id,code) in map {
+                let source = try linked(code, ids: ids)
                 guard !source.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
                       let param = effect.params[id] else { throw Failure("\(tag) · Check effect control \(id).") }
                 switch param {

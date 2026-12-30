@@ -27,7 +27,7 @@ enum SceneRecipe {
     static let schema = """
     Build editable layers atomically. args layers bottom to top [{id unique alias,kind rectangle|ellipse|polygon|star|path|text|solid|adjustment|camera|light|media,
     name?,source? existing media layer UUID for media,parent? earlier alias or existing UUID,position? [x,y],size? [w,h],scale? [x,y] percent,anchor? [x,y],rotation?,opacity?,z?,rotationX?,rotationY?,is3D?,color? #RRGGBB,corner?,start?,end?,text?,font?,fontSize?,tracking?,points? path local [[x,y] or [x,y,inX,inY,outX,outY]],closed?,stroke? px, blend? e.g. screen, lightType? point|spot|parallel|ambient, shadows?, dof?, ease? [outX,outY,inX,inY],
-    keys? {position:[[seconds,x,y],...],opacity:[[seconds,value],...]}, interpolation? bezier|linear|hold, drive? {rotation:"time*12"}, effects? [{type,params}]}]. Keys and drive accept position/scale/anchor/size/rotation/rotationX/rotationY/opacity/positionZ/cornerRadius, text tracking, shape stroke, camera zoom/focusDistance/aperture, light intensity/coneAngle/coneFeather, camera or light target [x,y] and targetZ. Extended numeric channels also take static values. Effects accept drive with parameter ID to expression mappings. Times absolute. Optional previewOnly true for validation. Returns layers by alias. Use real media IDs and find_effects for standalone effects.
+    keys? {position:[[seconds,x,y],...],opacity:[[seconds,value],...]}, interpolation? bezier|linear|hold, drive? {rotation:"time*12"}, effects? [{type,params}]}]. Keys and drive accept position/scale/anchor/size/rotation/rotationX/rotationY/opacity/positionZ/cornerRadius, text tracking, shape stroke, camera zoom/focusDistance/aperture, light intensity/coneAngle/coneFeather, camera or light target [x,y] and targetZ. Extended numeric channels also take static values. Effects accept drive with parameter ID to expression mappings. Use @{earlierAlias}.position etc in drive expressions to link to an earlier layer by permanent ID. Values reflect pre-expression state. Times absolute. Optional previewOnly true for validation. Returns layers by alias. Use real media IDs and find_effects for standalone effects.
     """
 
     static func prepare(_ input: Fields, in original: Project) throws -> Draft {
@@ -146,7 +146,7 @@ enum SceneRecipe {
                     guard let code = raw as? String, !code.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
                         throw error("Missing expression for \(name).")
                     }
-                    prop.expression = code
+                    prop.expression = try linked(code, ids: ids)
                 }
                 return prop
             }
@@ -218,11 +218,20 @@ enum SceneRecipe {
                 guard let fx = rawFX as? [Fields] else { throw error("Expected a list of effects.") }
                 if !fx.isEmpty {
                     p = try AssistantEditor.audition(p,["layer":l.id.uuidString,"add":fx])
-                    try driveEffects(fx, layer: &p.layers[0], tag: tag)
+                    try driveEffects(fx, layer: &p.layers[0], tag: tag, ids: ids)
                 }
             }
             ids[tag] = l.id
             last = l.id
+        }
+        if rows.contains(where: { row in
+            row["drive"] != nil || (row["effects"] as? [Fields])?.contains(where: { $0["drive"] != nil }) == true
+        }) {
+            _ = ExpressionResolver.resolve(p, time:0)
+            let fresh = Set(ids.values)
+            if let problem = ExpressionEngine.shared.consumeFirstIssue(for: fresh) {
+                throw Failure("Driver failed at the start · " + problem)
+            }
         }
         return Draft(project:p,ids:ids,selected:last)
     }

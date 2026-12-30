@@ -76,6 +76,18 @@ final class ExpressionEngine {
         ctx.evaluateScript(Self.prelude)
     }
 
+    func consumeFirstIssue(for layers: Set<UUID>) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        let affected = lastErrors.keys.filter { key in
+            guard let id = UUID(uuidString:String(key.prefix(36))) else { return false }
+            return layers.contains(id)
+        }.sorted()
+        let message = affected.first.flatMap { lastErrors[$0] }
+        for key in affected { lastErrors.removeValue(forKey:key) }
+        return message
+    }
+
     func error(for key: String) -> String? { lock.lock(); defer { lock.unlock() }; return lastErrors[key] }
 
     /// Evaluates `prop.expression` at `scope.time`. Returns nil (and records the error) on failure.

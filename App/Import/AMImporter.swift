@@ -610,8 +610,9 @@ enum AMImporter {
                     }
                 }
                 report.add(label, "Drawing (\(strokes.count) strokes)", .native)
-                if let pid = node["parent"] { for s in strokes { parentOf[s.id] = pid } }
-                if let first = strokes.first, let nid = node["id"] { idMap[nid] = first.id }
+                if let first = strokes.first, let nid = node["id"], !nid.isEmpty {
+                    if idMap.updateValue(first.id, forKey: nid) != nil { ambiguousIDs.insert(nid) }
+                }
                 if let pid = node["parent"] {
                     for stroke in strokes { parentOf[stroke.id] = pid }
                 }

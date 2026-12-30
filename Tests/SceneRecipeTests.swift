@@ -87,3 +87,25 @@ extension SceneRecipeTests {
         XCTAssertThrowsError(try SceneRecipe.prepare(["layers":[["kind":"ellipse","drive":["zoom":"time"]]]],in:p))
     }
 }
+
+extension SceneRecipeTests {
+    @MainActor func testBindingsSurviveLayerReorderAndRejectInvalidExpressions() throws {
+        let p = Project.new(name:"Links",width:640,height:360,fps:30)
+        func scene(_ code: String) -> SceneRecipe.Fields {
+            let layers: [SceneRecipe.Fields] = [
+                ["id":"main","kind":"solid","position":[18.0,50.0]],
+                ["id":"chip","kind":"ellipse","drive":["position":code]]
+            ]
+            return ["layers":layers]
+        }
+        var copy = try SceneRecipe.prepare(scene("@{main}.position"),in:p).project
+        copy.layers.reverse()
+        copy.layers[0].name = "New Name"
+        copy.layers[0].transform.position = Animated(Vec2(46,92))
+        XCTAssertEqual(ExpressionResolver.resolve(copy,time:1).layers[1].transform.position.staticValue,Vec2(46,92))
+        XCTAssertThrowsError(try SceneRecipe.prepare(scene("@{missing}.position"),in:p))
+        XCTAssertThrowsError(try SceneRecipe.prepare(scene("badName +"),in:p))
+        XCTAssertThrowsError(try SceneRecipe.prepare(scene("[NaN,Infinity]"),in:p))
+        XCTAssertTrue(p.layers.isEmpty)
+    }
+}

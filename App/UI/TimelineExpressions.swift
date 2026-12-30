@@ -36,6 +36,23 @@ extension ExpressionResolver {
             ]
             var entry = transform
             entry["transform"] = transform
+            entry["size"] = l.size.value(at: time).exprComponents
+            entry["fill"] = l.fill.value(at: time).exprComponents
+            entry["strokeWidth"] = l.stroke.width.value(at: time)
+            if let text = l.text {
+                entry["tracking"] = text.tracking.value(at: time)
+                entry["text"] = text.string
+            }
+            if let camera = l.camera {
+                entry["zoom"] = camera.lensZoom(at: time)
+                entry["focusDistance"] = camera.focusDistance.value(at: time)
+                entry["aperture"] = camera.aperture.value(at: time)
+            }
+            if let light = l.light {
+                entry["intensity"] = light.intensity.value(at: time)
+                entry["coneAngle"] = light.coneAngle.value(at: time)
+                entry["coneFeather"] = light.coneFeather.value(at: time)
+            }
             if !l.effects.isEmpty {
                 let controls = sourceProperties(l, time: time, layers: project.layers)
                 if !controls.isEmpty { entry["__controls"] = controls }

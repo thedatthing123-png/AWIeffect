@@ -152,6 +152,7 @@ struct AddPanel: View {
     @EnvironmentObject private var mediaLauncher: MediaLauncher
 
     @State private var atPlayhead = false
+    @State private var showingBuilder = false
 
     private var start: Double {
         atPlayhead ? state.project.insertionTime(state.currentTime) : 0
@@ -206,10 +207,17 @@ struct AddPanel: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("Layer start")
                     layerGrid
+                    if state.panel != .addShapes {
+                        Button { showingBuilder = true } label: {
+                            Label("Build from recipe",systemImage:"curlybraces")
+                                .font(.subheadline.weight(.medium)).frame(maxWidth:.infinity,minHeight:44)
+                        }.buttonStyle(.bordered)
+                    }
                 }.padding(.horizontal, 12).padding(.bottom, 14)
             }
             .accessibilityIdentifier("add-panel-scroll")
         }
+        .awiSheet(isPresented: $showingBuilder) { SceneRecipeSheet(state: state).presentationDetents([.large]) }
     }
 
     private var orderLabel: some View {
