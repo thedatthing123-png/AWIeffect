@@ -49,22 +49,29 @@ kernel void fxShaftVisibility(texture2d<half, access::sample> guide [[texture(0)
     constexpr sampler tap(coord::normalized, address::clamp_to_zero, filter::linear);
     float optical = 0;
     float cap = 0;
-    const uint count = p.i.y;
-    const float invCount = 1.0 / float(count);
+    // Anchor short rays to the light so neighbouring receivers see the same
+    // blocker samples. Use the spare budget on small plates for thin slats.
+    const float area = float(dst.get_width()) * float(dst.get_height());
+    const uint count = p.i.y + uint(float(p.i.y) * min(1.0f, 65536.0f / area));
+    const float distancePx = length(ray);
+    const float pitch = max(p.i.y == 64u ? 1.5f : 2.0f, distancePx / float(count));
     for (uint i = 0; i < count; ++i) {
-        const float u = (float(i) + 0.5) * invCount;
+        const float start = float(i) * pitch;
+        const float width = min(pitch, distancePx - start);
+        if (width <= 0.0f) break;
+        const float u = (start + 0.5f * width) / max(0.0001f, distancePx);
         float4 plate = float4(guide.sample(tap, (p.a.xy + ray * u) / p.a.zw));
         float density = plate.a;
         if (p.i.x == 1u) density -= l10(plate.rgb);
         if (p.i.x == 2u) density = l10(plate.rgb);
         density = saturate(density);
-        optical += density;
-        cap = max(cap, density);
+        optical += width * density;
+        cap = max(cap, saturate(width) * density);
     }
     // Keep a thin opaque slat visible even when the rest of the ray is clear.
     // Blend the visibility, rather than scaling the extinction exponent.
     // A halfway slider must still leave light on a solid backing.
-    float visibility = exp(-(optical * invCount * reach * 22.0 + cap * 3.8));
+    float visibility = exp(-(optical / max(1.0f, p.b.x) * 22.0 + cap * 3.8));
     float transmission = mix(1.0, visibility, saturate(p.b.y));
     dst.write(half4(half(transmission),0,0,0), gid);
 }

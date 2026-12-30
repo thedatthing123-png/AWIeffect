@@ -1089,6 +1089,8 @@ final class Renderer {
             }
             let pixelFX = layer.effects.filter { e in
                 guard e.isEnabled, let d = EffectRegistry.definition(e.typeID) else { return false }
+                if d.id == "awi14.elasticBounce", e.choice("response") != 0,
+                   EffectRegistry.impactWindow14(e, at: time) == nil { return false }
                 return d.isPixelEffect && !ImportedEffectRenderers.isNeutralWarp(e)
             }
 

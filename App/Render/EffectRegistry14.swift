@@ -166,6 +166,22 @@ extension EffectRegistry {
             }
         })
 
+    // Outside this window the layer should keep its direct vector path. Even an
+    // unchanged texture would introduce another sampling pass through the edges.
+    static func impactWindow14(_ effect: EffectInstance, at time: Double)
+        -> (origin: Double, elapsed: Double, attack: Double, release: Double)? {
+        func bounded(_ key: String, _ bounds: ClosedRange<Double>) -> Double {
+            let x = effect.number(key, time)
+            return min(bounds.upperBound, max(bounds.lowerBound, x.isFinite ? x : 0))
+        }
+        let origin = bounded("hit", 0...600)
+        let elapsed = time - origin
+        let attack = bounded("attack", 0...1000) * 0.001
+        let release = bounded("release", 0.1...8)
+        guard elapsed >= -attack, elapsed < release else { return nil }
+        return (origin, elapsed, attack, release)
+    }
+
     static let elasticBounce14 = EffectDefinition(
         id: "awi14.elasticBounce", name: "Elastic Bounce Warp", category: .distort, aeMatchNames: [],
         summary: "Jelly-like squash and stretch jiggle that settles over time.",
@@ -182,11 +198,7 @@ extension EffectRegistry {
             let response = ctx.effect.choice("response")
             var envelope = 1.0
             if response != 0 {
-                let origin = ctx.num("hit")
-                let elapsed = ctx.time - origin
-                let attack = max(0, ctx.num("attack") * 0.001)
-                let release = max(0.001, ctx.num("release"))
-                guard elapsed >= -attack, elapsed < release else { return ctx.input }
+                guard let (origin, elapsed, attack, release) = impactWindow14(ctx.effect, at: ctx.time) else { return ctx.input }
                 let phase = EffectRate.phase(ctx.effect, key: "frequency", time: ctx.time, range: 0.1...10, origin: origin)
                 let damping = EffectRate.phase(ctx.effect, key: "damping", time: ctx.time, range: 0...10, origin: origin)
                 let decay = max(0, damping)

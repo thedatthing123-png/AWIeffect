@@ -243,7 +243,9 @@ struct PinBrowser: View {
     var body: some View {
         VStack(spacing:0) {
             HStack(spacing:12) {
-                Button("Close") { dismiss() }.frame(minWidth:44,minHeight:44)
+                Button { dismiss() } label: {
+                    Text("Close").frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+                }
                     .disabled(session.working).accessibilityIdentifier("close-pin-browser")
                 Spacer()
                 Label(session.host,systemImage:"lock.fill").font(.caption.weight(.medium)).lineLimit(1)
@@ -292,9 +294,13 @@ struct PinBrowser: View {
             HStack { ProgressView("Getting file…"); Button("Cancel") { session.stop() } }.frame(minHeight:54)
         } else if let file = session.ready {
             HStack {
-                Button("Discard") { session.discardFile() }.frame(minHeight:44)
+                Button { session.discardFile() } label: {
+                    Text("Discard").frame(minHeight:44).contentShape(Rectangle())
+                }
                 Spacer()
-                Button("Add to timeline") { insert(file) }.buttonStyle(.borderedProminent)
+                Button { insert(file) } label: {
+                    Text("Add to timeline").frame(minHeight:44).contentShape(Rectangle())
+                }.buttonStyle(.borderedProminent)
             }.frame(minHeight:54)
         } else {
             HStack {

@@ -32,7 +32,8 @@ extension EffectRegistry {
         if mode == 1 { parameters.append(.number("angle","Light angle",-55,-360,360,unit:"°")) }
         if mode >= 2 {
             parameters.append(.number("speed","Speed",mode == 2 ? 0.45 : 0.24,-5,5))
-            parameters.append(.number("phase","Phase",0,-360,360,unit:"°"))
+            // Start the rolling band on the artwork. Existing clips retain their authored phase.
+            parameters.append(.number("phase","Phase",mode == 3 ? 135 : 0,-360,360,unit:"°"))
         }
         return EffectDefinition(id:id,name:name,category:category,aeMatchNames:[],summary:description,
                                 params:parameters,stage:.pixels { ctx in
@@ -43,7 +44,10 @@ extension EffectRegistry {
             p.a = SIMD4(mix,Float(ctx.num("extent") * ctx.unit),Float(ctx.num("select") / 100),
                         mode == 1 ? Float(ctx.num("angle") * .pi / 180) : 0)
             if mode == 1 || mode == 2 { p.b = ctx.effect.color("tint",ctx.time).simd }
-            if mode >= 2 { p.d.x = Float(ctx.time * ctx.num("speed") + ctx.num("phase") / 360) }
+            if mode >= 2 {
+                let phase = EffectRate.phase(ctx.effect, key: "speed", time: ctx.time, range: -5...5)
+                p.d.x = Float(phase + ctx.num("phase") / 360)
+            }
             let out = ctx.temp()
             ctx.gpu.run("fxStudioPlate",ctx.cb,textures:[ctx.input,out],params:p,grid:out)
             return out
