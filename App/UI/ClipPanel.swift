@@ -234,7 +234,8 @@ struct ClipPanel: View {
                 let clipSource = (l.outPoint - l.inPoint) * l.speed
                 row("Trim Start", value: l.sourceStart, range: 0...max(0.01, l.sourceStart + (l.outPoint - l.inPoint - state.project.frameDuration) * l.speed),
                     unit: "s") { state.trimClipStart(toSource: $0) }
-                row("Trim End", value: l.sourceTime(at: l.outPoint), range: (l.sourceStart + state.project.frameDuration * l.speed)...max(l.sourceStart + 0.02, media),
+                let earliestEnd = l.sourceStart + state.project.frameDuration * l.speed
+                row("Trim End", value: l.sourceTime(at: l.outPoint), range: earliestEnd...max(earliestEnd, media),
                     unit: "s") { state.trimClipEnd(toSource: $0) }
                 row("Slip", value: l.sourceStart, range: 0...max(0.01, media - clipSource), unit: "s") { state.slipClip(toSource: $0) }
                 Text("Trim moves a clip edge. Slip shows different footage inside the same clip position and length.")
@@ -623,6 +624,8 @@ struct ClipWaveformEditor: View {
 struct BeatsPanel: View {
     @ObservedObject var state: EditorState
     @State private var sensitivity = 0.5
+    @State private var band = BeatDetector.Band.full
+    @State private var attacks = false
     @AppStorage("awi.punchStrength") private var punchStrength = 12.0
     @AppStorage("awi.punchDecay") private var punchDecay = 0.18
     @State private var automaticTempo = true
@@ -642,12 +645,23 @@ struct BeatsPanel: View {
                     let hasMusic = state.project.layers.contains { $0.hasAudio }
                     sectionTitle("DETECT")
                     if hasMusic {
+                        Picker("Detection", selection: $attacks) {
+                            Text("Tempo").tag(false)
+                            Text("Individual attacks").tag(true)
+                        }.pickerStyle(.segmented)
+                        Picker("Frequency", selection: $band) {
+                            ForEach(BeatDetector.Band.allCases) { item in Text(item.rawValue).tag(item) }
+                        }.pickerStyle(.segmented)
+                        Text(band.description + (attacks ? " · No tempo grid" : " · Follows the pulse"))
+                            .font(.caption).foregroundStyle(Theme.textDim)
                         HStack {
                             Text("Sensitivity").font(.system(size: 13)).foregroundStyle(Theme.text).frame(width: 84, alignment: .leading)
                             ValueScrubber(value: sensitivity * 100, range: 0...100, unit: "%", onChange: { sensitivity = $0 / 100 })
                         }.frame(minHeight: 44)
-                        Toggle("Estimate tempo automatically", isOn: $automaticTempo).font(.system(size: 13)).tint(Theme.accent).frame(minHeight: 44)
-                        if !automaticTempo {
+                        if !attacks {
+                            Toggle("Estimate tempo automatically", isOn: $automaticTempo).font(.system(size: 13)).tint(Theme.accent).frame(minHeight: 44)
+                        }
+                        if !attacks && !automaticTempo {
                             HStack {
                                 Text("Tempo").font(.system(size: 13)).foregroundStyle(Theme.text).frame(width: 84, alignment: .leading)
                                 ValueScrubber(value: tempo, range: 30...300, step: 1, unit: " BPM", onChange: { tempo = $0 })
@@ -656,8 +670,9 @@ struct BeatsPanel: View {
                         if state.isDetectingBeats {
                             HStack { ProgressView(); Button("Cancel Analysis") { state.cancelBeatDetection() }.frame(minHeight: 44) }
                         } else {
-                            Button { state.detectBeats(sensitivity: sensitivity, bpm: automaticTempo ? nil : tempo) } label: {
-                                Label("Detect Beats from Music", systemImage: "waveform.badge.magnifyingglass")
+                            Button { state.detectBeats(sensitivity: sensitivity, bpm: automaticTempo ? nil : tempo,
+                                                       band: band, attacks: attacks) } label: {
+                                Label(attacks ? "Mark attacks" : "Detect Beats from Music", systemImage: "waveform.badge.magnifyingglass")
                             }.buttonStyle(PrimaryButtonStyle())
                         }
                         if let status = state.beatStatus { Text(status).font(.caption).foregroundStyle(Theme.textDim) }
@@ -688,11 +703,11 @@ struct BeatsPanel: View {
                     HStack(spacing: 8) {
                         ToolTile(icon: "square.grid.3x1.below.line.grid.1x2", title: "Fill Grid") {
                             let times = BeatGrid.times(bpm: gridBPM, offset: gridOffset, subdivision: gridSubdivision, duration: state.project.duration)
-                            state.mutate("BPM Grid") { $0.markers = times }
+                            state.mutate("BPM Grid") { $0.markers = times; $0.detectedBeatTimes = nil }
                         }
                         ToolTile(icon: "arrow.right.to.line", title: "Snap to Grid") {
                             let q = BeatGrid.quantize(state.project.markers, bpm: gridBPM, offset: gridOffset, subdivision: gridSubdivision)
-                            state.mutate("Quantize Beats") { $0.markers = q }
+                            state.mutate("Quantize Beats") { $0.markers = q; $0.detectedBeatTimes = nil }
                         }
                         ToolTile(icon: "scope", title: "First = Playhead") { gridOffset = state.currentTime }
                     }
@@ -754,13 +769,18 @@ struct BeatMarkerStrip: View {
                             .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("beatStrip"))
                                 .onChanged { g in
                                     let from = dragValue ?? m
-                                    if dragValue == nil { state.beginEdit("Move Beat") }
                                     let to = state.project.snapToFrame(min(duration, max(0, start + Double(g.location.x / max(w, 1)) * span)))
                                     guard abs(to - from) > 1e-6 else { return }
-                                    state.mutate("Move Beat") { p in p.markers = p.markers.filter { abs($0 - from) > 1e-6 } + [to] }
+                                    if dragValue == nil { state.beginEdit("Move Beat") }
+                                    state.mutate("Move Beat") { p in
+                                        p.detectedBeatTimes?.removeAll { abs($0 - from) < 1e-6 || abs($0 - to) < 1e-6 }
+                                        p.markers = p.markers.filter { abs($0 - from) > 1e-6 && abs($0 - to) > 1e-6 } + [to]
+                                    }
                                     dragValue = to; selected = to
                                 }
-                                .onEnded { _ in dragValue = nil; state.endEdit() })
+                                .onEnded { _ in
+                                    if dragValue != nil { dragValue = nil; state.endEdit() }
+                                })
                             .position(x: toX(m), y: geo.size.height / 2)
                         }
                     }
@@ -769,7 +789,10 @@ struct BeatMarkerStrip: View {
             }
             Button {
                 guard let s = selected else { return }
-                state.mutate("Delete Beat") { p in p.markers = p.markers.filter { abs($0 - s) > 1e-6 } }
+                state.mutate("Delete Beat") { p in
+                    p.markers = p.markers.filter { abs($0 - s) > 1e-6 }
+                    p.detectedBeatTimes?.removeAll { abs($0 - s) < 1e-6 }
+                }
                 selected = nil
             } label: {
                 Image(systemName: "trash").font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44)
@@ -777,6 +800,40 @@ struct BeatMarkerStrip: View {
             }
             .disabled(selected == nil)
             .accessibilityLabel("Delete selected beat marker")
+            if let cue = selected, state.project.markers.contains(cue),
+               let layer = state.selectedLayer, layer.hasAudio, !layer.isLocked {
+                Menu {
+                    Button("Go to marker") { state.seek(cue) }
+                    Button("Slip sound to playhead") {
+                        let duration: Double
+                        switch layer.content {
+                        case .audio(_, let seconds): duration = seconds
+                        case .video(let file, _, _, _): duration = VideoSources.shared.duration(state.mediaURL(file))
+                        default: return
+                        }
+                        guard let origin = BeatDetector.slipOrigin(layer, attack: cue, to: state.currentTime, duration: duration) else {
+                            state.beatStatus = "This slip needs more source audio on one side of the clip."
+                            return
+                        }
+                        let destination = state.currentTime
+                        state.mutate("Slip sound to playhead") { p in
+                            guard let index = p.layers.firstIndex(where: { $0.id == layer.id }) else { return }
+                            p.layers[index].sourceStart = origin
+                            p.detectedBeatTimes?.removeAll { abs($0 - cue) < 1e-6 }
+                            p.markers = p.markers.filter { abs($0 - cue) > 1e-6 && abs($0 - destination) > 1e-6 } + [destination]
+                        }
+                        selected = destination
+                        state.beatStatus = "Slipped \(layer.name). Other markers stayed fixed."
+                        AudioPreview.shared.invalidate()
+                    }
+                    .disabled(layer.timeRemap != nil || layer.timeFX?.freezeAt != nil ||
+                              !(layer.inPoint..<max(layer.inPoint, layer.outPoint)).contains(cue) ||
+                              state.currentTime < layer.inPoint || state.currentTime >= layer.outPoint)
+                } label: {
+                    Image(systemName: "waveform.path").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Align selected sound")
+            }
         }
     }
 }

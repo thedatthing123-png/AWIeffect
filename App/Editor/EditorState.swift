@@ -1730,7 +1730,8 @@ extension EditorState {
 
 extension EditorState {
     /// Detects beats in the selected audio/video layer and adds them as markers (comp time).
-    func detectBeats(sensitivity: Double = 0.5, bpm: Double? = nil) {
+    func detectBeats(sensitivity: Double = 0.5, bpm: Double? = nil,
+                     band: BeatDetector.Band = .full, attacks: Bool = false) {
         guard let layer = (selectedLayer?.hasAudio == true ? selectedLayer : nil) ?? project.layers.first(where: { $0.hasAudio }),
               let file = layer.mediaFile else { return }
         beatTask?.cancel()
@@ -1743,7 +1744,8 @@ extension EditorState {
                 bounded.outPoint = min(layer.outPoint, layer.inPoint + 600)
                 let source = try RetimedAudio.source(for: bounded, source: url, isCancelled: { Task.isCancelled })
                 let samples = AudioAnalysis.samples(url: source.asset.url, sampleRate: 22050)
-                let result = BeatDetector.analyze(samples: samples, sampleRate: 22050, sensitivity: sensitivity, bpm: bpm)
+                let result = BeatDetector.analyze(samples: samples, sampleRate: 22050, sensitivity: sensitivity, bpm: bpm,
+                                                  band: band, attacks: attacks)
                 withExtendedLifetime(source) {}
                 guard !Task.isCancelled else { return }
                 let times = result.times.map { layer.inPoint + $0 }.filter { $0 >= max(0, layer.inPoint) && $0 < layer.outPoint }
@@ -1752,6 +1754,10 @@ extension EditorState {
                     self.isDetectingBeats = false
                     guard self.project.id == projectID, self.project.layers.first(where: { $0.id == layer.id }) == layer else {
                         self.beatStatus = "The clip changed during analysis. Detect again to update its markers."
+                        return
+                    }
+                    guard !times.isEmpty else {
+                        self.beatStatus = "Nothing detected in this band. Existing markers are unchanged."
                         return
                     }
                     AssistantEditOrigin.$messageID.withValue(assistantMessage) {
@@ -1766,7 +1772,8 @@ extension EditorState {
                     }
                     let tempo = result.bpm.map { "Suggested tempo: \(Int($0.rounded())) BPM. " } ?? ""
                     let limit = layer.outPoint - layer.inPoint > 600 ? " First 10 minutes analyzed." : ""
-                    self.beatStatus = tempo + "\(times.count) beats detected." + limit
+                    let kind = attacks ? "attacks" : "beats"
+                    self.beatStatus = tempo + "\(times.count) \(kind) detected · \(band.rawValue)." + limit
                 }
             } catch {
                 guard !Task.isCancelled else { return }

@@ -11,12 +11,13 @@ protocol CaptionTranscribing {
 }
 
 enum TranscriberError: LocalizedError {
-    case notAuthorized, unavailable(String), noAudio, failed(String)
+    case notAuthorized, unavailable(String), noAudio, silent, failed(String)
     var errorDescription: String? {
         switch self {
         case .notAuthorized: return "Speech recognition is off for AWIeffect. Turn it on in Settings › Privacy › Speech Recognition."
         case .unavailable(let l): return "Speech recognition for \(l) isn't available right now."
         case .noAudio: return "This clip has no audio to caption."
+        case .silent: return "The selected audio is silent or too quiet. Try a louder section or paste the words."
         case .failed(let m): return m
         }
     }
@@ -56,10 +57,12 @@ final class SpeechTranscriber: CaptionTranscribing {
 
         var words: [CaptionWord] = []
         var t = lo
+        var allSilent = true
+        let length = chunkLength.isFinite && chunkLength > 0 ? min(55, chunkLength) : 50
         progress(0)
         while t < hi - 0.05 {
             try Task.checkCancellation()
-            let end = min(hi, t + chunkLength)
+            let end = min(hi, t + length)
             let file = FileManager.default.temporaryDirectory.appendingPathComponent("caption-\(UUID().uuidString).m4a")
             defer { try? FileManager.default.removeItem(at: file) }
             // A pre-trimmed voice excerpt can go straight to Speech without a second lossy encode.
@@ -70,11 +73,28 @@ final class SpeechTranscriber: CaptionTranscribing {
             let found = try await Self.recognize(direct ? url : file, recognizer: recognizer) { p in
                 progress(min(1, ((chunkStart - lo) + p * (end - chunkStart)) / (hi - lo)))
             }
-            words += found.map { CaptionWord(text: $0.text, start: $0.start + chunkStart, end: $0.end + chunkStart) }
+            try Task.checkCancellation()
+            if found.isEmpty, words.isEmpty, allSilent {
+                // Only decode a second time for an empty result. A decode failure
+                // or audible instrumental is different from digital silence.
+                let samples = AudioAnalysis.samples(url: direct ? url : file, sampleRate: 12_000, maxSeconds: length)
+                allSilent = Self.isSilent(samples)
+            }
+            for var word in found where word.start.isFinite && word.end.isFinite {
+                word.start = max(chunkStart, word.start + chunkStart)
+                word.end = min(end, word.end + chunkStart)
+                if word.end > word.start { words.append(word) }
+            }
             progress(min(1, (end - lo) / (hi - lo)))
             t = end
         }
+        try Task.checkCancellation()
+        if t > lo, words.isEmpty, allSilent { throw TranscriberError.silent }
         return words
+    }
+
+    static func isSilent(_ samples: [Float]) -> Bool {
+        !samples.isEmpty && samples.allSatisfy { $0.isFinite && abs($0) < 0.0001 }
     }
 
     private static func exportAudio(_ asset: AVAsset, from a: Double, to b: Double, into url: URL) async throws {
@@ -98,7 +118,28 @@ final class SpeechTranscriber: CaptionTranscribing {
         }
     }
 
-    private final class TaskBox { var task: SFSpeechRecognitionTask? }
+    private final class TaskBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelAction: (() -> Void)?
+        private var cancelled = false
+
+        func install(_ cancel: @escaping () -> Void) {
+            lock.lock()
+            let stopped = cancelled
+            if !stopped { cancelAction = cancel }
+            lock.unlock()
+            if stopped { cancel() }
+        }
+
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            let action = cancelAction
+            cancelAction = nil
+            lock.unlock()
+            action?()
+        }
+    }
 
     private static func recognize(_ url: URL, recognizer: SFSpeechRecognizer,
                                   progress: @escaping (Double) -> Void) async throws -> [CaptionWord] {
@@ -113,12 +154,20 @@ final class SpeechTranscriber: CaptionTranscribing {
         let chunkDuration = max(0.1, loadedDuration.isFinite ? loadedDuration : 0.1)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (c: CheckedContinuation<[CaptionWord], Error>) in
-                box.task = recognizer.recognitionTask(with: req) { result, error in
+                let task = recognizer.recognitionTask(with: req) { result, error in
                     if let result {
                         let segs = result.bestTranscription.segments
                         if let last = segs.last { progress(min(0.99, (last.timestamp + last.duration) / chunkDuration)) }
                         if result.isFinal {
-                            let ws = segs.map { CaptionWord(text: $0.substring, start: $0.timestamp, end: $0.timestamp + $0.duration) }
+                            let ws = segs.map { segment -> CaptionWord in
+                                var word = CaptionWord(text: segment.substring, start: segment.timestamp,
+                                                       end: segment.timestamp + segment.duration)
+                                word.confidence = Double(segment.confidence)
+                                word.originalText = segment.substring
+                                let others = segment.alternativeSubstrings.filter { $0 != segment.substring }
+                                word.alternatives = others.isEmpty ? nil : Array(others.prefix(5))
+                                return word
+                            }
                             once.run { c.resume(returning: ws) }
                             return
                         }
@@ -128,16 +177,18 @@ final class SpeechTranscriber: CaptionTranscribing {
                         let ns = error as NSError
                         if ns.domain == "kAFAssistantErrorDomain" && (ns.code == 1110 || ns.code == 203) {
                             once.run { c.resume(returning: []) }
-                        } else if box.task?.isCancelled == true || box.task?.state == .canceling {
-                            once.run { c.resume(throwing: CancellationError()) }
                         } else {
                             once.run { c.resume(throwing: TranscriberError.failed(error.localizedDescription)) }
                         }
                     }
                 }
+                box.install {
+                    once.run { c.resume(throwing: CancellationError()) }
+                    task.cancel()
+                }
             }
         } onCancel: {
-            box.task?.cancel()
+            box.cancel()
         }
     }
 }

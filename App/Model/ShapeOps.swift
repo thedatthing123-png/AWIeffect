@@ -112,7 +112,7 @@ struct ShapeOps: Codable, Equatable {
 extension BezierPath {
     /// Regular polygon / star (outer radius = half the size; `inner` = inner radius ratio for stars, nil = polygon).
     static func polygon(size: Vec2, sides: Int, inner: Double?) -> BezierPath {
-        let n = max(3, sides)
+        let n = min(4096, max(3, sides))
         let count = inner == nil ? n : n * 2
         var v: [PathVertex] = []
         for i in 0..<count {
@@ -133,7 +133,7 @@ extension BezierPath {
     }
 
     /// Outward normal at vertex i (average of neighbouring edges; y-down, clockwise paths point outward).
-    func normal(at i: Int) -> Vec2 {
+    func normal(at i: Int, center: Vec2? = nil) -> Vec2 {
         let n = vertices.count
         guard n >= 2 else { return .zero }
         let p = vertices[i].point
@@ -143,13 +143,20 @@ extension BezierPath {
         let len = max(1e-9, hypot(d.x, d.y))
         var nrm = Vec2(d.y / len, -d.x / len)
         // Point away from the centroid so "+" always grows the shape.
-        let c = vertices.reduce(Vec2.zero) { $0 + $1.point } * (1 / Double(n))
+        let c = center ?? (vertices.reduce(Vec2.zero) { $0 + $1.point } * (1 / Double(n)))
         if (p.x - c.x) * nrm.x + (p.y - c.y) * nrm.y < 0 { nrm = nrm * -1 }
         return nrm
     }
 }
 
 enum ShapeOpsMath {
+    /// Shape controls can also come from expressions and imported animation.
+    /// Bound before converting to Int so invalid data cannot trap the renderer.
+    static func count(_ raw: Double, _ low: Int, _ high: Int) -> Int {
+        guard raw.isFinite else { return low }
+        return Int(min(Double(high), max(Double(low), raw.rounded())))
+    }
+
     /// Applies the geometry operators in the stack's order (classic AE order: pucker, offset, zig zag, wiggle).
     static func apply(_ ops: ShapeOps, to base: BezierPath, time t: Double) -> BezierPath {
         guard ops.changesGeometry else { return base }
@@ -186,13 +193,16 @@ enum ShapeOpsMath {
 
     static func offset(_ base: BezierPath, by d: Double) -> BezierPath {
         var p = base
-        let normals = p.vertices.indices.map { p.normal(at: $0) }
+        guard p.vertices.count >= 2 else { return p }
+        let center = p.vertices.reduce(Vec2.zero) { $0 + $1.point } * (1 / Double(p.vertices.count))
+        let normals = p.vertices.indices.map { p.normal(at: $0, center: center) }
         for i in p.vertices.indices { p.vertices[i].point = p.vertices[i].point + normals[i] * d }
         return p
     }
 
     static func zigzag(_ p: BezierPath, _ z: ZigZagOp, time t: Double) -> BezierPath {
-        let size = z.size.value(at: t), ridges = max(1, Int(z.ridges.value(at: t).rounded()))
+        let size = z.size.value(at: t)
+        let ridges = Self.count(z.ridges.value(at: t), 1, max(1, 32768 / max(1, p.vertices.count)))
         var out: [PathVertex] = []
         let n = p.vertices.count, count = p.closed ? n : n - 1
         guard n > 1 else { return p }
@@ -213,7 +223,8 @@ enum ShapeOpsMath {
 
     static func wiggle(_ base: BezierPath, _ w: WiggleOp, time t: Double) -> BezierPath {
         var p = base
-        let size = w.size.value(at: t), detail = max(0, Int(w.detail.value(at: t).rounded())), speed = w.speed.value(at: t)
+        let size = w.size.value(at: t), speed = w.speed.value(at: t)
+        let detail = Self.count(w.detail.value(at: t), 0, max(0, 65536 / max(1, p.vertices.count) - 1))
         if detail > 0, p.vertices.count > 1 {
             var out: [PathVertex] = []
             let n = p.vertices.count, count = p.closed ? n : n - 1
@@ -271,7 +282,7 @@ enum ShapeOpsMath {
 
     /// Per-copy transform (layer-local, about the layer center) and opacity for the repeater.
     static func copies(_ r: RepeaterOp, time t: Double) -> [(simd_double3x3, Double)] {
-        let n = max(1, min(200, Int(r.copies.value(at: t).rounded())))
+        let n = Self.count(r.copies.value(at: t), 1, 200)
         let pos = r.position.value(at: t), sc = r.scale.value(at: t), rot = r.rotation.value(at: t) * .pi / 180
         let o0 = r.startOpacity.value(at: t) / 100, o1 = r.endOpacity.value(at: t) / 100
         var out: [(simd_double3x3, Double)] = []

@@ -68,6 +68,8 @@ struct ExportSheet: View {
     @State private var cropAlignment = 0.5
     @State private var framePreview: UIImage?
     @State private var frameFormat: FrameFormat = .pngAlpha
+    @State private var outputName = ""
+    @State private var lastRecipe: ExportRecipe?
     @State private var showPreview = false
     @Environment(\.dismiss) private var dismissSheet
 
@@ -81,6 +83,7 @@ struct ExportSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     let root = state.rootProject
+                    versionSection
                     section("Presets") {
                         chips(ExportPreset.all, selected: ExportPreset.all.first { $0.name == preset }, title: { $0.name }) { p in
                             settings = p.apply(to: settings, project: root); preset = p.name
@@ -100,6 +103,7 @@ struct ExportSheet: View {
                         }
                         Label(settings.format.codecName(settings.codec), systemImage: "cpu")
                             .font(.caption).foregroundStyle(Theme.textDim)
+                        deliveryInfo
                         if settings.format.keepsAlpha {
                             Text("Empty background stays transparent. Add a background layer for an opaque frame.").font(.caption).foregroundStyle(Theme.textDim)
                         }
@@ -227,6 +231,48 @@ struct ExportSheet: View {
             .navigationBarTitleDisplayMode(.inline)
         }
         .interactiveDismissDisabled(exporting || stillBusy)
+        .onAppear { lastRecipe = ExportRecipe.load(state.rootProject.id) }
+    }
+
+    private var versionSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TextField("Export name · \(state.rootProject.name)", text: $outputName)
+                .padding(.horizontal, 12).frame(minHeight: 44)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surface))
+            if let saved = lastRecipe, let restored = saved.adjusted(for: state.rootProject) {
+                Button {
+                    settings = restored
+                    outputName = saved.name
+                    preset = nil
+                    rangeMode = settings.start == 0 && settings.end == nil ? "All" : "Custom"
+                } label: {
+                    Label(saved.pending ? "Restore interrupted export settings" : "Reuse last export settings",
+                          systemImage: "clock.arrow.circlepath")
+                        .font(.subheadline).frame(minHeight: 44)
+                }
+            }
+        }
+    }
+
+    private var deliveryInfo: some View {
+        let root = state.rootProject
+        let scratch = Exporter.estimatedAudioScratch(root, format: settings.format)
+        let fps = settings.format == .gif ? Exporter.gifOutput(root, settings: settings).fps : (settings.fps ?? root.fps)
+        let count = settings.frameCount(duration: root.duration, fps: fps)
+        return VStack(alignment: .leading, spacing: 4) {
+            if !settings.format.isAudioOnly {
+                let profile = settings.format == .pngSequence || settings.format == .gif ? "Image sequence" : "SDR · Rec. 709"
+                Text("\(count) frames · \(profile)")
+                if settings.format == .pngSequence,
+                   count > Int(UInt16.max) || Exporter.estimatedBytes(root, settings: settings) > Double(UInt32.max) {
+                    Text("This range may exceed ZIP limits. Choose a shorter range or smaller frames.").foregroundStyle(Theme.warning)
+                }
+            }
+            if scratch > 0 {
+                Text(String(format: "Allow about %.1f MB extra for audio processing. Nested audio may require more.", scratch / 1e6))
+            }
+        }
+        .font(.caption).foregroundStyle(Theme.textDim)
     }
 
     private var outputSummary: some View {
@@ -235,7 +281,7 @@ struct ExportSheet: View {
         let fps = settings.format == .gif ? Exporter.gifOutput(project, settings: settings).fps : (settings.fps ?? project.fps)
         return HStack(spacing: 6) {
             stat("Output", settings.format.isAudioOnly ? "Sound only" : "\(width)×\(height)")
-            if !settings.format.isAudioOnly { stat("Frame rate", "\(Int(fps)) fps") }
+            if !settings.format.isAudioOnly { stat("Frame rate", String(format: "%.5g fps", fps)) }
             stat("Est. size", estimatedSize)
         }
         .padding(.horizontal, 16)
@@ -298,9 +344,19 @@ struct ExportSheet: View {
 
     private var rangeChoices: [String] {
         var modes = ["All", "From Playhead"]
+        if workArea != nil { modes.append("Work Area") }
         if selectionRange != nil { modes.append("Selected Layer") }
         modes.append("Custom")
         return modes
+    }
+
+    private var workArea: Range<Double>? {
+        guard state.previewArea.first != nil || state.previewArea.last != nil else { return nil }
+        let frames = state.previewFrames
+        let fps = state.project.fps
+        return ExportSettings.clippedRange(state.rootTime(Double(frames.lowerBound) / fps),
+                                           state.rootTime(Double(frames.upperBound) / fps),
+                                           duration: state.rootProject.duration)
     }
 
     private func pickRange(_ m: String) {
@@ -309,8 +365,8 @@ struct ExportSheet: View {
         case "From Playhead":
             settings.start = max(0, min(state.rootTime(state.currentTime), root.duration - root.frameDuration))
             settings.end = nil
-        case "Selected Layer":
-            guard let range = selectionRange else { return }
+        case "Selected Layer", "Work Area":
+            guard let range = (m == "Work Area" ? workArea : selectionRange) else { return }
             settings.start = range.lowerBound
             settings.end = range.upperBound
         case "Custom": settings.end = settings.end ?? root.duration
@@ -372,10 +428,12 @@ struct ExportSheet: View {
         progress = 0
         message = nil
         resultURL = nil
-        let project = state.rootProject
+        let project = namedSnapshot()
         let pid = project.id
         let store = state.store
         let s = settings
+        let recipe = ExportRecipe(settings: s, name: outputName, pending: true)
+        recipe.save(pid)
         let wasIdleDisabled = UIApplication.shared.isIdleTimerDisabled
         UIApplication.shared.isIdleTimerDisabled = true
         Task.detached {
@@ -393,6 +451,9 @@ struct ExportSheet: View {
                     }
                 }
                 await MainActor.run {
+                    let finished = ExportRecipe(settings: s, name: recipe.name, pending: false)
+                    finished.save(pid)
+                    lastRecipe = finished
                     resultURL = url
                     message = "Export finished."
                     showPreview = PhotoLibrarySaver.resourceType(for: url) != nil || s.format.isAudioOnly
@@ -403,6 +464,9 @@ struct ExportSheet: View {
                 }
             } catch {
                 await MainActor.run {
+                    let stopped = ExportRecipe(settings: s, name: recipe.name, pending: !cancelling)
+                    stopped.save(pid)
+                    lastRecipe = stopped
                     message = error.localizedDescription
                     exporting = false
                     exporter = nil
@@ -410,6 +474,13 @@ struct ExportSheet: View {
                 }
             }
         }
+    }
+
+    private func namedSnapshot() -> Project {
+        var copy = state.rootProject
+        let name = outputName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty { copy.name = Exporter.fileStem(name) }
+        return copy
     }
 
     private func saveToPhotos(_ url: URL) {
@@ -427,7 +498,7 @@ struct ExportSheet: View {
 
     private func prepareStill(preview: Bool) {
         guard !stillBusy, !exporting else { return }
-        var root = state.rootProject
+        var root = namedSnapshot()
         let media = state.store.mediaFolder(for: root.id)
         let t = state.rootTime(state.currentTime)
         let format = frameFormat, framing = crop, offset = cropAlignment, scale = settings.scale

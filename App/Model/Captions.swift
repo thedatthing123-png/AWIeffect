@@ -12,6 +12,18 @@ struct CaptionWord: Codable, Equatable, Identifiable {
     var text: String
     var start: Double
     var end: Double
+    // Source evidence survives trimming, repeats, phrase edits and text correction.
+    // Omitted for legacy projects and words typed by hand.
+    var confidence: Double?
+    var alternatives: [String]?
+    var originalText: String?
+    var sourceStart: Double?
+    var sourceEnd: Double?
+
+    var needsReview: Bool {
+        guard let confidence, originalText == nil || originalText == text else { return false }
+        return confidence < 0.65
+    }
 
     init(id: UUID = UUID(), text: String, start: Double, end: Double) {
         self.id = id
@@ -145,6 +157,28 @@ struct CaptionTrack: Codable, Equatable, Identifiable {
 
     mutating func setWords(_ words: [CaptionWord]) { lines = Self.group(words, rules: grouping) }
     mutating func regroup() { lines = Self.group(words, rules: grouping) }
+
+    /// Pasted line breaks are intentional phrase boundaries. These provisional
+    /// times can be corrected at the playhead before applying the track.
+    mutating func align(_ text: String, over window: ClosedRange<Double>) {
+        let phrases = text.split(whereSeparator: { $0.isNewline }).map {
+            $0.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        }.filter { !$0.isEmpty }
+        let count = phrases.reduce(0) { $0 + $1.count }
+        let duration = window.upperBound - window.lowerBound
+        guard count > 0, duration.isFinite, duration > 0 else { return }
+        var index = 0
+        func boundary(_ i: Int) -> Double {
+            i == count ? window.upperBound : window.lowerBound + duration * (Double(i) / Double(count))
+        }
+        lines = phrases.flatMap { phrase in
+            let timed = phrase.map { word -> CaptionWord in
+                defer { index += 1 }
+                return CaptionWord(text: word, start: boundary(index), end: boundary(index + 1))
+            }
+            return Self.group(timed, rules: grouping)
+        }
+    }
 
     /// Splits a line so `wordIndex` starts a new line.
     mutating func split(lineID: UUID, at wordIndex: Int) {
@@ -346,15 +380,67 @@ struct CaptionTrack: Codable, Equatable, Identifiable {
         return result
     }
 
-    /// Converts words heard at source-media seconds into comp seconds for `layer` (trim + speed).
-    static func compWords(_ words: [CaptionWord], for layer: Layer) -> [CaptionWord] {
-        let speed = max(0.01, abs(layer.speed))
-        return words.compactMap { w in
-            let s = layer.inPoint + (w.start - layer.sourceStart) / speed
-            let e = layer.inPoint + (w.end - layer.sourceStart) / speed
-            guard e > layer.inPoint, s < layer.outPoint else { return nil }
-            return CaptionWord(id: w.id, text: w.text, start: max(layer.inPoint, s), end: min(layer.outPoint, e))
+    /// Use the mixer's monotonic clock runs. Holds have no audio. A word heard
+    /// more than once after a repeat or reversal needs distinct editable IDs.
+    private static func speechRuns(_ layer: Layer) -> [(window: Range<Double>, clock: NestedAudio.Clock)] {
+        guard layer.inPoint.isFinite, layer.outPoint.isFinite, layer.outPoint > layer.inPoint,
+              layer.timeFX?.freezeAt == nil else { return [] }
+        let window = layer.inPoint..<layer.outPoint
+        guard let remap = layer.timeRemap else {
+            guard layer.speed.isFinite, layer.speed != 0 else { return [] }
+            return [(window, NestedAudio.Clock(offset: layer.sourceStart - layer.inPoint * layer.speed, rate: layer.speed))]
         }
+        guard !remap.hasActiveExpression, remap.sceneSmoothing == 0 else { return [] }
+        var runs: [(Range<Double>, NestedAudio.Clock)] = []
+        let base = NestedAudio.Clock()
+        for (a, b) in zip(remap.keyframes, remap.keyframes.dropFirst()) {
+            guard a.interpolation != .hold, let span = base.clip(window, from: a.time, to: b.time) else { continue }
+            if a.interpolation == .bezier {
+                base.eased(a, b) { clock in
+                    guard let leg = clock.legs.last, let range = base.clip(span, from: leg.start, to: leg.end) else { return }
+                    runs.append((range, clock))
+                }
+            } else if b.value != a.value {
+                let rate = (b.value - a.value) / (b.time - a.time)
+                runs.append((span, NestedAudio.Clock(offset: a.value - rate * a.time, rate: rate)))
+            }
+        }
+        return runs
+    }
+
+    static func sourceWindow(for layer: Layer) -> ClosedRange<Double>? {
+        var lo = Double.infinity, hi = -Double.infinity
+        for (window, clock) in speechRuns(layer) {
+            let a = clock.local(window.lowerBound), b = clock.local(window.upperBound)
+            guard a.isFinite, b.isFinite else { continue }
+            lo = min(lo, a, b)
+            hi = max(hi, a, b)
+        }
+        guard hi > max(0, lo) else { return nil }
+        return max(0, lo)...hi
+    }
+
+    static func compWords(_ words: [CaptionWord], for layer: Layer) -> [CaptionWord] {
+        var mapped: [CaptionWord] = []
+        var previous: [UUID: Int] = [:]
+        for (window, clock) in speechRuns(layer) {
+            for original in words {
+                guard let span = clock.clip(window, from: original.start, to: original.end) else { continue }
+                if let index = previous[original.id], abs(mapped[index].end - span.lowerBound) < 1e-7 {
+                    mapped[index].end = span.upperBound
+                    continue
+                }
+                var w = original
+                if previous[w.id] != nil { w.id = UUID() }
+                previous[original.id] = mapped.count
+                w.sourceStart = original.start
+                w.sourceEnd = original.end
+                w.start = span.lowerBound
+                w.end = span.upperBound
+                mapped.append(w)
+            }
+        }
+        return mapped.sorted { $0.start < $1.start }
     }
 }
 
@@ -369,7 +455,15 @@ extension Project {
         let removedAbove = layers.prefix(insertAt).filter { track.layerIDs.contains($0.id) }.count
         layers.removeAll { track.layerIDs.contains($0.id) }
         insertAt = min(max(0, insertAt - removedAbove), layers.count)
-        let made = track.makeLayers(in: self, previous: old)
+        let prior = captionTracks?.first { $0.id == track.id }
+        let preserveStyle = prior?.styleID == track.styleID
+        var made = track.makeLayers(in: self, previous: preserveStyle ? old : [])
+        if let prior, prior.positionY != track.positionY {
+            for i in made.indices {
+                let x = made[i].transform.position.staticValue.x
+                made[i].transform.position = Animated(Vec2(x, Double(height) * track.positionY))
+            }
+        }
         layers.insert(contentsOf: made, at: insertAt)
         track.layerIDs = made.map(\.id)
         var all = captionTracks ?? []

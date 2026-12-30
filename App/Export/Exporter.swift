@@ -8,13 +8,13 @@ import CoreVideo
 import Metal
 import UIKit
 
-enum VideoCodec: String, CaseIterable, Identifiable {
+enum VideoCodec: String, CaseIterable, Identifiable, Codable {
     case h264 = "H.264", hevc = "HEVC"
     var id: String { rawValue }
     var avCodec: AVVideoCodecType { self == .h264 ? .h264 : .hevc }
 }
 
-enum ExportFormat: String, CaseIterable, Identifiable {
+enum ExportFormat: String, CaseIterable, Identifiable, Codable {
     case mp4 = "MP4", transparent = "MOV (alpha)", prores422 = "ProRes 422", prores4444 = "ProRes 4444"
     case gif = "GIF", pngSequence = "PNG Sequence", audioM4A = "Audio M4A", audioWAV = "Audio WAV"
     var id: String { rawValue }
@@ -112,7 +112,7 @@ enum FrameFormat: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-struct ExportSettings: Equatable {
+struct ExportSettings: Equatable, Codable {
     var scale: Double = 1
     var codec: VideoCodec = .h264
     var format: ExportFormat = .transparent
@@ -134,6 +134,16 @@ struct ExportSettings: Equatable {
     func hasOutput(in duration: Double) -> Bool {
         let stop = end ?? duration
         return stop > start && Self.clippedRange(start, stop, duration: duration) != nil
+    }
+
+    /// Every presentation instant inside [start, end) belongs to the result.
+    /// Suppress only numerical noise from subtracting frame-aligned doubles.
+    func frameCount(duration: Double, fps: Double) -> Int {
+        guard hasOutput(in: duration), fps.isFinite, fps > 0 else { return 0 }
+        let span = min(end ?? duration, duration) - max(start, 0)
+        let count = span * fps
+        guard count.isFinite, count < Double(Int.max), span < Double(Int64.max) / 120_000 else { return 0 }
+        return max(1, Int(ceil(count - max(1e-8, count.ulp * 4))))
     }
 }
 
@@ -228,7 +238,7 @@ final class Exporter {
         if settings.format == .gif {
             let g = gifOutput(project, settings: settings)
             // Palette-indexed LZW frames: about 0.4 byte per pixel for typical motion-graphics content.
-            return Double(g.width * g.height) * 0.4 * (dur * g.fps).rounded()
+            return Double(g.width * g.height) * 0.4 * Double(settings.frameCount(duration: project.duration, fps: g.fps))
         }
         let fps = settings.fps ?? project.fps
         let (w, h) = outputSize(project, scale: settings.scale)
@@ -239,7 +249,9 @@ final class Exporter {
         switch settings.format {
         case .audioM4A: return Double(audioBitrate) * dur / 8 * 1.01
         case .audioWAV: return 48_000 * 4 * dur + 44
-        case .pngSequence: return Double(w * h) * 1.6 * (dur * fps).rounded()
+        case .pngSequence:
+            guard let size = stillSize(project, scale: settings.scale) else { return 0 }
+            return Double(size.width * size.height) * 1.6 * Double(settings.frameCount(duration: project.duration, fps: fps))
         case .prores422: return (220_000_000 * load + audio) * dur / 8 * 1.01
         case .prores4444: return (330_000_000 * load + audio) * dur / 8 * 1.01
         case .mp4, .transparent, .gif: break
@@ -255,6 +267,20 @@ final class Exporter {
         guard settings.hasOutput(in: project.duration) else {
             throw ExportError.writer("Choose a range inside the project with the out point after the in point.")
         }
+        if !settings.format.isAudioOnly {
+            let fps = settings.fps ?? project.fps
+            guard (1...240).contains(fps), settings.frameCount(duration: project.duration, fps: fps) > 0,
+                  settings.scale.isFinite, settings.scale > 0, settings.bitrateMbps.isFinite else {
+                throw ExportError.writer("Choose a valid frame rate, scale and bit rate.")
+            }
+            if settings.format == .pngSequence, Self.stillSize(project, scale: settings.scale) == nil {
+                throw ExportError.writer(Self.stillSizeError)
+            }
+            if settings.format != .gif,
+               Double(max(project.width, project.height)) * settings.scale > Double(TexturePool.maxSide) {
+                throw ExportError.writer("The longest side exceeds \(TexturePool.maxSide) pixels. Lower the output size.")
+            }
+        }
         // A single frame can synchronously recurse through groups, precomps and mattes.
         // Keep that call stack on a dedicated worker, even after the encoder suspends.
         let executor = RenderStackExecutor(name: "AWIeffect Export Renderer")
@@ -265,8 +291,11 @@ final class Exporter {
 
     private func exportOnWorker(project: Project, settings: ExportSettings, mediaURL: @escaping (String) -> URL,
                                 progress: @escaping (Double) -> Void) async throws -> URL {
-        guard let r = Renderer.shared else { throw ExportError.noRenderer }
         if cancelled { throw ExportError.cancelled }
+        if settings.format.isAudioOnly {
+            return try await exportAudioOnly(project: project, settings: settings, mediaURL: mediaURL, progress: progress)
+        }
+        guard let r = Renderer.shared else { throw ExportError.noRenderer }
         // Full-resolution footage for the final render (editing uses lighter proxies); restored when done.
         VideoSources.shared.setFullQuality(true)
         let savedProxy = Renderer.allowPrecompProxy
@@ -294,7 +323,7 @@ final class Exporter {
 
         let start = max(0, settings.start)
         let end = min(project.duration, settings.end ?? project.duration)
-        let frames = max(1, Int(((end - start) * fps).rounded()))
+        let frames = settings.frameCount(duration: project.duration, fps: fps)
         let length = Double(frames) / fps
         let music = try Self.audioFeed(project: project, start: start, end: min(end, start + length),
                                        mediaURL: mediaURL, isCancelled: { self.cancelled })
@@ -343,6 +372,9 @@ final class Exporter {
         ]
         // ProRes is fixed-quality: its encoder rejects bitrate / keyframe keys.
         if !settings.format.isProRes { outputSettings[AVVideoCompressionPropertiesKey] = compression }
+        guard writer.canApply(outputSettings: outputSettings, forMediaType: .video) else {
+            throw ExportError.writer("This device cannot encode \(settings.format.rawValue) at \(w)×\(h). Try a smaller size or a different format.")
+        }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: outputSettings)
         input.expectsMediaDataInRealTime = false
         // 120000 is divisible by the usual integer and NTSC time bases.
@@ -632,8 +664,9 @@ final class Exporter {
         var project = project
         project.background.a = 0
         let fps = settings.fps ?? project.fps
-        let start = max(0, settings.start), end = min(project.duration, settings.end ?? project.duration)
-        let frames = max(1, Int(((end - start) * fps).rounded()))
+        let start = max(0, settings.start)
+        let frames = settings.frameCount(duration: project.duration, fps: fps)
+        guard frames <= Int(UInt16.max) else { throw ZipArchive.Failure.tooLarge }
         let base = Self.fileStem(project.name)
         let url = Self.resultURL(base + "-PNG", extension: "zip")
         let zip = try ZipArchive.Writer(url: url)
@@ -694,8 +727,8 @@ final class Exporter {
                            progress: @escaping (Double) -> Void) async throws -> URL {
         guard let r = Renderer.shared else { throw ExportError.noRenderer }
         let fps = min(Self.gifMaxFPS, settings.fps ?? project.fps)
-        let start = max(0, settings.start), end = min(project.duration, settings.end ?? project.duration)
-        let frames = max(1, Int(((end - start) * fps).rounded()))
+        let start = max(0, settings.start)
+        let frames = settings.frameCount(duration: project.duration, fps: fps)
         let url = Self.resultURL(project.name, extension: "gif")
         var finished = false
         defer { if !finished { try? FileManager.default.removeItem(at: url) } }
@@ -707,10 +740,12 @@ final class Exporter {
         let props = [kCGImagePropertyGIFDictionary as String: [kCGImagePropertyGIFDelayTime as String: 1 / fps]] as CFDictionary
         for i in 0..<frames {
             if cancelled { throw ExportError.cancelled }
-            guard let img = r.renderImage(project: project, time: start + Double(i) / fps, maxDimension: maxDim, mediaURL: mediaURL)?.cgImage else {
-                throw ExportError.writer("frame \(i)")
+            try autoreleasepool {
+                guard let img = r.renderImage(project: project, time: start + Double(i) / fps, maxDimension: maxDim, mediaURL: mediaURL)?.cgImage else {
+                    throw ExportError.writer("frame \(i)")
+                }
+                CGImageDestinationAddImage(dest, img, props)
             }
-            CGImageDestinationAddImage(dest, img, props)
             progress(0.9 * Double(i + 1) / Double(frames))
             await Task.yield()
         }

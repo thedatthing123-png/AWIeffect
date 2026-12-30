@@ -3,6 +3,41 @@ import Accelerate
 
 /// On-device spectral onsets, tempo estimation, and a tempo-consistent dynamic-programming beat path.
 enum BeatDetector {
+    /// Change the source origin, keeping clip edges, animation and other cues fixed.
+    static func slipOrigin(_ layer: Layer, attack: Double, to target: Double, duration: Double) -> Double? {
+        guard layer.hasAudio, !layer.isLocked, layer.timeRemap == nil, layer.timeFX?.freezeAt == nil,
+              layer.speed.isFinite, layer.speed != 0, duration.isFinite, duration > 0,
+              attack >= layer.inPoint, attack < layer.outPoint, target >= layer.inPoint, target < layer.outPoint else { return nil }
+        let origin = layer.sourceStart + (attack - target) * layer.speed
+        let tail = origin + (layer.outPoint - layer.inPoint) * layer.speed
+        guard min(origin, tail) >= -1e-8, max(origin, tail) <= duration + 1e-8 else { return nil }
+        return min(duration, max(0, origin))
+    }
+
+    enum Band: String, CaseIterable, Identifiable {
+        case full = "Full"
+        case low = "Bass"
+        case mid = "Mid"
+        case high = "High"
+        var id: String { rawValue }
+        var description: String {
+            switch self {
+            case .full: return "All frequencies"
+            case .low: return "Below 180 Hz"
+            case .mid: return "180 Hz to 3 kHz"
+            case .high: return "Above 3 kHz"
+            }
+        }
+
+        func contains(_ hz: Double) -> Bool {
+            switch self {
+            case .full: return true
+            case .low: return hz < 180
+            case .mid: return hz >= 180 && hz < 3000
+            case .high: return hz >= 3000
+            }
+        }
+    }
     /// Returns beat times in seconds for mono `samples` at `sampleRate`.
     static func beats(samples: [Float], sampleRate: Double, sensitivity: Double = 0.5) -> [Double] {
         analyze(samples: samples, sampleRate: sampleRate, sensitivity: sensitivity).times
@@ -10,8 +45,13 @@ enum BeatDetector {
 
     struct Analysis { var times: [Double]; var bpm: Double? }
 
-    static func analyze(samples: [Float], sampleRate: Double, sensitivity: Double = 0.5, bpm: Double? = nil) -> Analysis {
-        guard let signal = spectralFlux(samples: samples, sampleRate: sampleRate) else { return Analysis(times: [], bpm: nil) }
+    static func analyze(samples: [Float], sampleRate: Double, sensitivity: Double = 0.5, bpm: Double? = nil,
+                        band: Band = .full, attacks: Bool = false) -> Analysis {
+        guard let signal = spectralFlux(samples: samples, sampleRate: sampleRate, band: band) else { return Analysis(times: [], bpm: nil) }
+        if attacks {
+            let times = transientTimes(flux: signal.values, hop: signal.hop, offset: signal.offset, sensitivity: sensitivity)
+            return Analysis(times: times, bpm: nil)
+        }
         return track(flux: signal.values, hopSeconds: signal.hop, offset: signal.offset, sensitivity: sensitivity, bpm: bpm)
     }
 
@@ -21,15 +61,18 @@ enum BeatDetector {
         return transientTimes(flux: signal.values, hop: signal.hop, offset: signal.offset)
     }
 
-    static func transientTimes(flux: [Double], hop: Double, offset: Double) -> [Double] {
+    static func transientTimes(flux: [Double], hop: Double, offset: Double, sensitivity: Double = 0.5) -> [Double] {
         guard flux.count >= 3, hop.isFinite, hop > 0, let maximum = flux.max(), maximum > 1e-8 else { return [] }
         var peaks: [Int] = []
         let minimumGap = 0.065
+        let level = min(1, max(0, sensitivity))
+        let relativeFloor = maximum * (0.14 - 0.12 * level)
+        let contrast = 2.4 - 1.2 * level
         for i in 1..<(flux.count - 1) {
             let peak = flux[i]
-            guard peak >= flux[i - 1], peak > flux[i + 1], peak >= maximum * 0.08 else { continue }
+            guard peak >= flux[i - 1], peak > flux[i + 1], peak >= relativeFloor else { continue }
             let lead = flux[max(0, i - 8)..<i]
-            guard peak >= lead.reduce(0, +) / Double(lead.count) * 1.8 else { continue }
+            guard peak >= lead.reduce(0, +) / Double(lead.count) * contrast else { continue }
             if let last = peaks.last, Double(i - last) * hop < minimumGap {
                 if peak > flux[last] { peaks[peaks.count - 1] = i }
             } else {
@@ -39,7 +82,7 @@ enum BeatDetector {
         return peaks.map { Double($0) * hop + offset }
     }
 
-    private static func spectralFlux(samples: [Float], sampleRate: Double) -> (values: [Double], hop: Double, offset: Double)? {
+    private static func spectralFlux(samples: [Float], sampleRate: Double, band: Band = .full) -> (values: [Double], hop: Double, offset: Double)? {
         guard sampleRate.isFinite, sampleRate >= 1000, samples.allSatisfy(\.isFinite) else { return nil }
         let n = 1024, hop = 512
         guard samples.count > n * 2 else { return nil }
@@ -53,10 +96,15 @@ enum BeatDetector {
         var real = [Float](repeating: 0, count: n / 2), imag = [Float](repeating: 0, count: n / 2)
         var frame = [Float](repeating: 0, count: n)
         var mags = [Float](repeating: 0, count: n / 2)
+        let bins = (1..<(n / 2)).filter { band.contains(Double($0) * sampleRate / Double(n)) }
+        guard !bins.isEmpty else { return nil }
+        flux.reserveCapacity(samples.count / hop)
         var i = 0
         while i + n <= samples.count {
             if Task.isCancelled { return nil }
-            vDSP_vmul(Array(samples[i..<(i + n)]), 1, window, 1, &frame, 1, vDSP_Length(n))
+            samples.withUnsafeBufferPointer { input in
+                vDSP_vmul(input.baseAddress!.advanced(by: i), 1, window, 1, &frame, 1, vDSP_Length(n))
+            }
             real.withUnsafeMutableBufferPointer { rp in
                 imag.withUnsafeMutableBufferPointer { ip in
                     var split = DSPSplitComplex(realp: rp.baseAddress!, imagp: ip.baseAddress!)
@@ -69,7 +117,7 @@ enum BeatDetector {
             }
             // Log-compressed half-wave-rectified spectral difference, weighted toward lows (kicks/snares).
             var f: Float = 0
-            for k in 1..<(n / 2) {
+            for k in bins {
                 let m = log1p(mags[k] * 10)
                 let d = m - prev[k]
                 if d > 0 { f += d * (k < 64 ? 1.6 : 1) }
