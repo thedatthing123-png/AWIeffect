@@ -62,7 +62,7 @@ struct TimeRemapEditor: View {
                                 selection: side, label: "Speed handle") { side = $0 }
                 }
                 plot(layer, remap: remap).frame(height: 180)
-                Text(speedGraph ? "Drag vertically for speed or sideways for timing. In and Out isolate a side. Holds and freezes keep their source frames."
+                Text(speedGraph ? "Speed in multiples of normal playback (1×). Drag vertically for speed or sideways for timing. In and Out edit one side. Holds stay frozen."
                      : "Source time in seconds. Drag a key to choose its timing and source frame.")
                     .font(.caption).foregroundStyle(Theme.textDim)
                 keyControls(layer, remap: remap)
