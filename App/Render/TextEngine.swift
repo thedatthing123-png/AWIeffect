@@ -531,14 +531,15 @@ final class TextEngine {
             }
             let lastRank = staggerRanks.values.max() ?? 0
             let cascade = a.cascade?.poses(a, layout: layout, time: sampleTime)
-            if let cascade, cascade.allSatisfy({ $0.travel == 0 && $0.turn == 0 && $0.size == 0 }) { continue }
+            if let cascade, cascade.allSatisfy({ $0.isRest }) { continue }
             let weights = selectionWeights(a, layout: layout, time: sampleTime, beats: beats)
             for (gi, g) in layout.glyphs.enumerated() {
                 let pose = cascade?[gi] ?? .entry
-                if pose.travel == 0 && pose.turn == 0 && pose.size == 0 { continue }
+                if pose.isRest { continue }
                 let weight = weights[gi]
                 if weight == 0 || !weight.isFinite { continue }
                 let amt = weight * pose.travel
+                let opacityAmount = weight * (pose.fade ?? pose.travel)
                 let turnAmount = weight * pose.turn
                 let scaleAmount = weight * pose.size
                 var values = initial
@@ -555,7 +556,7 @@ final class TextEngine {
                 if let sc { states[gi].scale = Vec2(states[gi].scale.x * (1 + (sc.x / 100 - 1) * scaleAmount), states[gi].scale.y * (1 + (sc.y / 100 - 1) * scaleAmount)) }
                 if let rot { states[gi].rotation += rot * turnAmount }
                 if let sk { states[gi].skew += sk * amt }
-                if let op { states[gi].opacity *= max(0, 1 + (op / 100 - 1) * amt) }
+                if let op { states[gi].opacity *= max(0, 1 + (op / 100 - 1) * opacityAmount) }
                 if let col {
                     states[gi].color = RGBA.lerp(states[gi].color, col, c01)
                     states[gi].tintMix += (1 - states[gi].tintMix) * c01
@@ -569,7 +570,7 @@ final class TextEngine {
                 // Outline blends toward the animator's width (0 = back to solid).
                 if let ol { states[gi].outline += (ol - states[gi].outline) * c01 }
                 if let anc { states[gi].anchor = states[gi].anchor + anc * amt }
-                if let fop { states[gi].fillOpacity *= max(0, 1 + (fop / 100 - 1) * amt) }
+                if let fop { states[gi].fillOpacity *= max(0, 1 + (fop / 100 - 1) * opacityAmount) }
                 if let sw { states[gi].strokeWidth += sw * amt }
                 if let scol {
                     states[gi].strokeColor = states[gi].strokeColor.map { RGBA.lerp($0, scol, c01) } ?? scol

@@ -115,7 +115,8 @@ struct TextAnimateTab: View {
             Menu {
                 Button { showTitleTemplates = true } label: { Label("My Templates…", systemImage: "rectangle.stack") }
                 Button { showMotionLibrary = true } label: { Label("My Motion…", systemImage: "bookmark") }
-                Button { addCascade() } label: { Label("Cascade", systemImage: "textformat.abc") }
+                Button { addCascade() } label: { Label("Cascade II", systemImage: "textformat.abc") }
+                Button { addCascade(classic: true) } label: { Label("Classic Cascade", systemImage: "arrow.triangle.2.circlepath") }
                 Divider()
                 ForEach(Array(templates.enumerated()), id: \.offset) { _, tpl in
                     Button { add(tpl.0, tpl.1) } label: { Label(tpl.0, systemImage: tpl.2) }
@@ -140,7 +141,7 @@ struct TextAnimateTab: View {
          ("Turn Y", .rotationY, "arrow.triangle.2.circlepath"), ("Depth Z", .positionZ, "square.3.layers.3d.down.right")]
     }
 
-    private func addCascade() {
+    private func addCascade(classic: Bool = false) {
         guard let layer = state.selectedLayer else { return }
         let duration = min(1.6, layer.outPoint - layer.inPoint)
         guard duration > 0 else { return }
@@ -155,8 +156,17 @@ struct TextAnimateTab: View {
             let targets = zip(t.resolvedCharIDs, t.string).compactMap { id, ch in
                 selected.contains(id) && !ch.isWhitespace ? id : nil
             }
-            let a = TextCascade.make(start: start, end: min(end, layer.outPoint),
-                                     targets: targets.isEmpty ? nil : targets)
+            let scoped = targets.isEmpty ? nil : targets
+            let a: TextAnimator
+            if classic {
+                a = TextCascade.make(start: start, end: min(end, layer.outPoint), targets: scoped)
+            } else {
+                let probe = TextCascade.make(start: start, end: end, targets: scoped)
+                let layout = TextEngine.shared.layout(t, time: start)
+                let count = TextCascade().rankedUnits(probe, layout: layout).last + 1
+                a = TextCascade.editorial(start: start, limit: min(end, layer.outPoint),
+                                          fontSize: t.fontSize, count: count, targets: scoped)
+            }
             t.animators.append(a)
             made = a.id
         }

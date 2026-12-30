@@ -3,7 +3,7 @@ import Foundation
 extension TextCascade {
     /// Build ranks once per sample. Ligature fragments at one character index
     /// share a pose. Unselected text doesn't consume part of the delay.
-    func poses(_ animator: TextAnimator, layout: TextLayout, time: Double) -> [Pose] {
+    func rankedUnits(_ animator: TextAnimator, layout: TextLayout) -> (glyphs: [Int], last: Int) {
         let targets = animator.selectors?.isEmpty != false ? animator.selector.targetIDs.map { Set($0) } : nil
         let indices = layout.glyphs.map { g -> Int in
             if let targets, !targets.contains(g.charID) { return -1 }
@@ -15,11 +15,18 @@ extension TextCascade {
             case .lines: return g.lineIndex
             }
         }
-        let p = progress.value(at: time)
-        let units = Set(indices.filter { $0 >= 0 }).sorted()
+        var seen = Set<Int>()
+        var units = indices.filter { $0 >= 0 && seen.insert($0).inserted }
+        // Core Text enumerates runs in visual order. Logical order remains the legacy default.
+        if timing?.visualOrder != true { units.sort() }
         let ranks = TextStagger(order: order, seed: seed).ranks(for: units)
-        let last = ranks.values.max() ?? 0
+        return (indices.map { ranks[$0] ?? -1 }, ranks.values.max() ?? 0)
+    }
+
+    func poses(_ animator: TextAnimator, layout: TextLayout, time: Double) -> [Pose] {
+        let (indices, last) = rankedUnits(animator, layout: layout)
+        let p = progress.value(at: time)
         let samples = (0...last).map { pose(progress: p, rank: $0, last: last) }
-        return indices.map { index in ranks[index].map { samples[$0] } ?? .rest }
+        return indices.map { index in index >= 0 ? samples[index] : .rest }
     }
 }

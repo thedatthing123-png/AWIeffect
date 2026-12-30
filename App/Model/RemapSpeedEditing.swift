@@ -2,30 +2,79 @@ import Foundation
 
 /// A speed handle changes the source curve's slope on both sides of the same key, not a second speed track.
 enum RemapSpeedEditing {
-    static func settingRate(_ raw: Double, at k: Int, in source: Animated<Double>) -> Animated<Double> {
+    enum Side: String, CaseIterable { case incoming = "In", both = "Linked", outgoing = "Out" }
+
+    /// A graph samples the source track itself. Never differentiate across a cut or a
+    /// jump. Binary search keeps dense key lists inexpensive while dragging.
+    static func rate(atTime time: Double, in source: Animated<Double>, side: Side) -> Double {
+        let keys = source.keyframes
+        guard keys.count > 1, time.isFinite else { return 0 }
+        var a = 0, b = keys.count - 1
+        while b - a > 1 {
+            let mid = (a + b) / 2
+            if keys[mid].time <= time { a = mid } else { b = mid }
+        }
+        if abs(time - keys[a].time) < keyframeTimeEpsilon { return rate(source, at: a, side: side) ?? 0 }
+        if abs(time - keys[b].time) < keyframeTimeEpsilon { return rate(source, at: b, side: side) ?? 0 }
+        guard time > keys[a].time, time < keys[b].time,
+              keys[a].interpolation != .hold,
+              !(keys[a].interpolation == .bezier && keys[a].curve?.kind == .steps) else { return 0 }
+        let left = max(keys[a].time, time - 1.0 / 600)
+        let right = min(keys[b].time, time + 1.0 / 600)
+        let slope = (source.value(at: right) - source.value(at: left)) / (right - left)
+        return slope.isFinite ? slope : 0
+    }
+
+    /// Sample just one side of a contact. A hold is a deliberate jump, not a huge
+    /// sinusoidal velocity spike from differencing across the discontinuity.
+    static func rate(_ source: Animated<Double>, at k: Int, side: Side) -> Double? {
+        let keys = source.keyframes
+        guard keys.indices.contains(k) else { return nil }
+        if side == .both {
+            let rates = [rate(source, at: k, side: .incoming), rate(source, at: k, side: .outgoing)].compactMap { $0 }
+            return rates.isEmpty ? nil : rates.reduce(0, +) / Double(rates.count)
+        }
+        let i = side == .incoming ? k - 1 : k
+        guard i >= 0, i + 1 < keys.count else { return nil }
+        let left = keys[i], right = keys[i + 1]
+        let duration = right.time - left.time
+        guard duration > 1e-8 else { return nil }
+        if left.interpolation == .hold || (left.interpolation == .bezier && left.curve?.kind == .steps) { return 0 }
+        let dt = min(1.0 / 600, duration * 0.0005)
+        let t = keys[k].time
+        let slope = side == .incoming ? (keys[k].value - source.value(at: t - dt)) / dt
+                                      : (source.value(at: t + dt) - keys[k].value) / dt
+        return slope.isFinite ? slope : nil
+    }
+
+    static func settingRate(_ raw: Double, at k: Int, in source: Animated<Double>, side: Side = .both) -> Animated<Double> {
         guard raw.isFinite, source.keyframes.indices.contains(k) else { return source }
         var a = source
         let rate = min(64, max(-64, raw))
-        if k + 1 < a.keyframes.count {
+        if side != .incoming, k + 1 < a.keyframes.count {
             let dt = a.keyframes[k + 1].time - a.keyframes[k].time
             if dt > 1e-8 {
-                if abs(a.keyframes[k + 1].value - a.keyframes[k].value) < 1e-9, abs(rate) > 1e-9 {
-                    a.keyframes[k + 1].value = max(0, a.keyframes[k].value + rate * dt)
-                }
                 let dv = a.keyframes[k + 1].value - a.keyframes[k].value
-                a.keyframes[k].interpolation = .bezier; a.keyframes[k].curve = nil; a.keyframes[k].reversedSegment = nil
-                if abs(dv) > 1e-9 { a.keyframes[k].easeOut = EaseHandle(x: 1.0 / 3, y: rate * dt / (3 * dv)) }
+                if abs(dv) > 1e-9, a.keyframes[k].interpolation != .hold {
+                    if a.keyframes[k].interpolation == .linear { a.keyframes[k + 1].easeIn = .linearIn }
+                    a.keyframes[k].interpolation = .bezier
+                    a.keyframes[k].curve = nil
+                    a.keyframes[k].reversedSegment = nil
+                    a.keyframes[k].easeOut = EaseHandle(x: 1.0 / 3, y: rate * dt / (3 * dv))
+                }
             }
         }
-        if k > 0 {
+        if side != .outgoing, k > 0 {
             let dt = a.keyframes[k].time - a.keyframes[k - 1].time
             if dt > 1e-8 {
-                if abs(a.keyframes[k].value - a.keyframes[k - 1].value) < 1e-9, abs(rate) > 1e-9 {
-                    a.keyframes[k - 1].value = max(0, a.keyframes[k].value - rate * dt)
-                }
                 let dv = a.keyframes[k].value - a.keyframes[k - 1].value
-                a.keyframes[k - 1].interpolation = .bezier; a.keyframes[k - 1].curve = nil; a.keyframes[k - 1].reversedSegment = nil
-                if abs(dv) > 1e-9 { a.keyframes[k].easeIn = EaseHandle(x: 2.0 / 3, y: 1 - rate * dt / (3 * dv)) }
+                if abs(dv) > 1e-9, a.keyframes[k - 1].interpolation != .hold {
+                    if a.keyframes[k - 1].interpolation == .linear { a.keyframes[k - 1].easeOut = .linearOut }
+                    a.keyframes[k - 1].interpolation = .bezier
+                    a.keyframes[k - 1].curve = nil
+                    a.keyframes[k - 1].reversedSegment = nil
+                    a.keyframes[k].easeIn = EaseHandle(x: 2.0 / 3, y: 1 - rate * dt / (3 * dv))
+                }
             }
         }
         return a
@@ -42,7 +91,7 @@ enum RemapSpeedEditing {
         endEdit(); AudioPreview.shared.invalidate()
         return selectedLayer?.timeRemap?.keyframes.first { abs($0.time - time) < keyframeTimeEpsilon }?.id
     }
-    func setSourceKeyRate(_ rate: Double) {
+    func setSourceKeyRate(_ rate: Double, side: RemapSpeedEditing.Side = .both) {
         let snapshot = live.project ?? project
         guard rate.isFinite, let id = selectedLayerID, let l = snapshot.layers.first(where: { $0.id == id }), l.supportsSourceTiming else { return }
         beginEdit("Remap Speed")
@@ -52,7 +101,7 @@ enum RemapSpeedEditing {
             guard var a = l.timeRemap else { return }
             a.insertSampledKey(at: time)
             guard let i = a.keyframes.firstIndex(where: { abs($0.time - time) < keyframeTimeEpsilon }) else { return }
-            l.timeRemap = RemapSpeedEditing.settingRate(rate, at: i, in: a)
+            l.timeRemap = RemapSpeedEditing.settingRate(rate, at: i, in: a, side: side)
         }
         AudioPreview.shared.invalidate()
     }

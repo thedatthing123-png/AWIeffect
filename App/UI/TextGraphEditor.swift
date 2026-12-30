@@ -110,6 +110,8 @@ struct TextGraphPanel: View {
     let targets: [TextEaseTarget]
     @State private var picked: TextEaseTarget?
     @State private var applyToAll = false
+    @State private var speedView = false
+    @State private var clipboard: SavedEase?
 
     private var key: TextEaseTarget { picked ?? targets.first ?? .selector(0, .start) }
 
@@ -149,6 +151,16 @@ struct TextGraphPanel: View {
                         VStack(alignment: .leading, spacing: 8) {
                             plot(ease, segment: segment, index: index)
                                 .frame(height: min(225, max(110, viewport.size.height - 28)))
+                            TSSegmented(options: [(false, "Value"), (true, "Speed")], selection: speedView) { speedView = $0 }
+                            HStack(spacing: 6) {
+                                Button("Copy") { clipboard = ease; FlowGraphPanel.clipboard = ease }
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                Button("Paste") { if let clipboard { applyTiming(clipboard, index: index) } }
+                                    .disabled(clipboard == nil).frame(maxWidth: .infinity, minHeight: 44)
+                                Button("Mirror") { applyTiming(ease.mirroredTiming(), index: index) }
+                                    .disabled(ease.interpolation == .linear).frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .buttonStyle(.bordered)
                             if ease.curve != nil || ease.interpolation != .bezier {
                                 Button("Edit Bézier Handles") {
                                     apply(.bezier, out: .linearOut, into: .linearIn, index: index)
@@ -171,6 +183,7 @@ struct TextGraphPanel: View {
             }
         }
         .onDisappear { state.endEdit() }
+        .onAppear { clipboard = FlowGraphPanel.clipboard }
     }
 
     private func segmentIndex(in segments: [EaseSegment]) -> Int {
@@ -178,7 +191,9 @@ struct TextGraphPanel: View {
     }
 
     @ViewBuilder private func plot(_ ease: SavedEase, segment: EaseSegment, index: Int) -> some View {
-        if let curve = ease.curve, curve.kind.paramA != nil {
+        if speedView {
+            CurvePlot(ease: ease, speed: true, segmentDuration: segment.t1 - segment.t0)
+        } else if let curve = ease.curve, curve.kind.paramA != nil {
             ParameterCurveEditor(ease: ease) { adjusted, done in
                 apply(.bezier, out: ease.out, into: ease.into, curve: adjusted, reversed: ease.reversedSegment,
                       index: index, continuous: true)
@@ -192,6 +207,11 @@ struct TextGraphPanel: View {
         } else {
             CurvePlot(ease: ease, speed: false)
         }
+    }
+
+    private func applyTiming(_ ease: SavedEase, index: Int) {
+        apply(ease.interpolation, out: ease.out, into: ease.into, curve: ease.curve,
+              reversed: ease.reversedSegment, index: index)
     }
 
     private func tile(_ ease: SavedEase, index: Int) -> some View {

@@ -10,6 +10,18 @@ struct SavedEase: Codable, Equatable, Identifiable {
     var curve: EaseCurve?
     var reversedSegment: Bool? = nil
 
+    /// Mirror the timing definition, leaving the keyed values and times in place.
+    func mirroredTiming() -> SavedEase {
+        var result = self
+        if interpolation == .bezier, curve == nil {
+            result.out = EaseHandle(x: 1 - into.x, y: 1 - into.y)
+            result.into = EaseHandle(x: 1 - out.x, y: 1 - out.y)
+        } else if interpolation != .linear {
+            result.reversedSegment = reversedSegment == true ? nil : true
+        }
+        return result
+    }
+
     func velocity(at x: Double, valueDelta: Double, duration: Double) -> Double {
         guard duration > 1e-9, interpolation != .hold, curve?.kind != .steps else { return 0 }
         let a = max(0, x - 0.0001), b = min(1, x + 0.0001)
@@ -39,7 +51,7 @@ struct FlowGraphPanel: View {
     @State private var clipboardEase: SavedEase?
     @State private var presetRevision = 0
     @AppStorage("awi.myCurves") private var savedData = Data()
-    private static var clipboard: SavedEase?
+    static var clipboard: SavedEase?
 
     private var saved: [SavedEase] { (try? JSONDecoder().decode([SavedEase].self, from: savedData)) ?? [] }
 
@@ -282,6 +294,8 @@ struct FlowGraphPanel: View {
                         if let c = clipboardEase { apply(c); presetRevision += 1 }
                     }
                     .disabled(clipboardEase == nil || (state.graphTimeRemap && !Self.isAllowedForRemap(clipboardEase?.curve?.kind)))
+                    small("Mirror", "arrow.left.and.right") { apply(e.mirroredTiming()); presetRevision += 1 }
+                        .disabled(e.interpolation == .linear)
                     small("Save", "star") {
                         var list = saved
                         var n = e; n.id = UUID(); n.name = "My Curve \(list.count + 1)"

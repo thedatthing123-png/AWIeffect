@@ -32,6 +32,7 @@ extension EditorState {
 struct TimeRemapEditor: View {
     @ObservedObject var state: EditorState
     @State private var speedGraph = true
+    @State private var side: RemapSpeedEditing.Side = .both
     @State private var selected: UUID?
     @State private var original: Animated<Double>?
     @State private var dragRange: ClosedRange<Double>?
@@ -56,8 +57,12 @@ struct TimeRemapEditor: View {
                 presetButtons
                 TSSegmented(options: [(false, "Source Time"), (true, "Playback Speed")],
                             selection: speedGraph) { speedGraph = $0 }
+                if speedGraph {
+                    TSSegmented(options: RemapSpeedEditing.Side.allCases.map { ($0, $0.rawValue) },
+                                selection: side, label: "Speed handle") { side = $0 }
+                }
                 plot(layer, remap: remap).frame(height: 180)
-                Text(speedGraph ? "Speed in ×. Drag a key up/down for speed and sideways for timing; smooth both sides with segment easing."
+                Text(speedGraph ? "Drag vertically for speed or sideways for timing. In and Out isolate a side. Holds and freezes keep their source frames."
                      : "Source time in seconds. Drag a key to choose its timing and source frame.")
                     .font(.caption).foregroundStyle(Theme.textDim)
                 keyControls(layer, remap: remap)
@@ -106,8 +111,10 @@ struct TimeRemapEditor: View {
                 }.frame(minHeight: 44)
                 HStack {
                     Text("Speed").font(.caption)
-                    ValueScrubber(value: layer.playbackRate(at: state.currentTime), range: -16...16, step: 0.05, unit: "×",
-                                  onBegin: { state.beginEdit("Remap Speed") }, onChange: { rate in state.setSourceKeyRate(rate) }, onEnd: { state.endEdit() }, allowBeyond: true)
+                    ValueScrubber(value: rate(remap, state.currentTime), range: -16...16, step: 0.05, unit: "×",
+                                  onBegin: { state.beginEdit("Remap Speed") },
+                                  onChange: { rate in state.setSourceKeyRate(rate, side: speedGraph ? side : .both) },
+                                  onEnd: { state.endEdit() }, allowBeyond: true)
                 }.frame(minHeight: 44)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -119,12 +126,33 @@ struct TimeRemapEditor: View {
                     }
                 }
                 if let key = selectedKey(remap) {
+                    if speedGraph, let i = remap.keyframes.firstIndex(where: { $0.id == key.id }) {
+                        HStack {
+                            Text(slopeLabel("In", remap, i, .incoming))
+                            Spacer()
+                            Text(String(format: "%.3f s", key.value))
+                            Spacer()
+                            Text(slopeLabel("Out", remap, i, .outgoing))
+                        }.font(.caption.monospacedDigit()).foregroundStyle(Theme.textDim)
+                    }
                     HStack {
                         Button("−1 frame") { nudge(key, in: layer, delta: -state.project.frameDuration) }.frame(maxWidth: .infinity, minHeight: 44)
+                        Button("To playhead") { nudge(key, in: layer, delta: state.currentTime - key.time) }
+                            .disabled(!canMove(key, in: layer, to: state.currentTime))
+                            .accessibilityLabel("Move selected source frame to playhead")
+                            .frame(maxWidth: .infinity, minHeight: 44)
                         Button("+1 frame") { nudge(key, in: layer, delta: state.project.frameDuration) }.frame(maxWidth: .infinity, minHeight: 44)
                     }.buttonStyle(.bordered)
                 }
         }
+    }
+    private func slopeLabel(_ label: String, _ source: Animated<Double>, _ i: Int, _ side: RemapSpeedEditing.Side) -> String {
+        guard let value = RemapSpeedEditing.rate(source, at: i, side: side) else { return label + " —" }
+        return label + String(format: " %+.2f×", value)
+    }
+
+    private func rate(_ source: Animated<Double>, _ time: Double) -> Double {
+        RemapSpeedEditing.rate(atTime: time, in: source, side: speedGraph ? side : .both)
     }
     private var rampControls: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -153,12 +181,18 @@ struct TimeRemapEditor: View {
         a.insertKeyframe(Keyframe(time: l.outPoint, value: l.sourceTime(at: l.outPoint)))
         return a
     }
-    private func layerWithRemap(_ l: Layer, _ a: Animated<Double>) -> Layer { var l = l; l.timeRemap = a; return l }
+    private func canMove(_ key: Keyframe<Double>, in layer: Layer, to time: Double) -> Bool {
+        let t = state.project.snapToFrame(time)
+        guard let keys = layer.timeRemap?.keyframes, let i = keys.firstIndex(where: { $0.id == key.id }),
+              t >= layer.inPoint, t <= layer.outPoint, abs(t - key.time) >= keyframeTimeEpsilon else { return false }
+        return (i == 0 || t - keys[i - 1].time >= keyframeTimeEpsilon)
+            && (i + 1 == keys.count || keys[i + 1].time - t >= keyframeTimeEpsilon)
+    }
     private func nudge(_ key: Keyframe<Double>, in layer: Layer, delta: Double) {
         guard var a = layer.timeRemap, let index = a.keyframes.firstIndex(where: { $0.id == key.id }) else { return }
         let t = state.project.snapToFrame(key.time + delta)
-        guard t >= layer.inPoint, t <= layer.outPoint, !a.keyframes.contains(where: { $0.id != key.id && abs($0.time - t) < keyframeTimeEpsilon }) else { return }
-        a.keyframes[index].time = t; a.keyframes.sort { $0.time < $1.time }
+        guard canMove(key, in: layer, to: t) else { return }
+        a.keyframes[index].time = t
         state.coalescedEdit("Move Remap Key") { $0.timeRemap = a }; state.seek(t); AudioPreview.shared.invalidate()
     }
 
@@ -168,10 +202,11 @@ struct TimeRemapEditor: View {
             let duration = max(state.project.frameDuration, layer.outPoint - layer.inPoint)
             let values = (0...160).map { i in
                 let t = layer.inPoint + duration * Double(i) / 160
-                return speedGraph ? layer.playbackRate(at: t) : remap.value(at: t)
+                return speedGraph ? rate(remap, t) : remap.value(at: t)
             }
-            let lower = dragRange?.lowerBound ?? min(0, values.min() ?? 0)
-            let upper = dragRange?.upperBound ?? max(lower + 0.1, values.max() ?? 1)
+            let points = remap.keyframes.map { speedGraph ? rate(remap, $0.time) : $0.value }
+            let lower = dragRange?.lowerBound ?? min(0, values.min() ?? 0, points.min() ?? 0)
+            let upper = dragRange?.upperBound ?? max(lower + 0.1, values.max() ?? 1, points.max() ?? 0)
             ZStack {
                 RoundedRectangle(cornerRadius: 12).fill(Theme.surface)
                 Canvas { ctx, _ in
@@ -181,6 +216,20 @@ struct TimeRemapEditor: View {
                         grid.move(to: CGPoint(x: box.minX, y: y)); grid.addLine(to: CGPoint(x: box.maxX, y: y))
                     }
                     ctx.stroke(grid, with: .color(Theme.stroke), lineWidth: 1)
+                    if speedGraph {
+                        let zero = box.maxY + box.height * CGFloat(lower / (upper - lower))
+                        var baseline = Path()
+                        baseline.move(to: CGPoint(x: box.minX, y: zero))
+                        baseline.addLine(to: CGPoint(x: box.maxX, y: zero))
+                        ctx.stroke(baseline, with: .color(Theme.textDim), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    }
+                    let x = box.minX + CGFloat((state.currentTime - layer.inPoint) / duration) * box.width
+                    if x >= box.minX, x <= box.maxX {
+                        var playhead = Path()
+                        playhead.move(to: CGPoint(x: x, y: box.minY))
+                        playhead.addLine(to: CGPoint(x: x, y: box.maxY))
+                        ctx.stroke(playhead, with: .color(Theme.playhead), lineWidth: 1)
+                    }
                     var path = Path()
                     for (i, value) in values.enumerated() {
                         let point = CGPoint(x: box.minX + box.width * CGFloat(i) / 160,
@@ -196,7 +245,7 @@ struct TimeRemapEditor: View {
                         }.buttonStyle(.plain)
                             .accessibilityLabel(String(format: "Source key at %.3f seconds", key.time))
                             .position(x: box.minX + CGFloat((key.time - layer.inPoint) / duration) * box.width,
-                                      y: box.maxY - CGFloat(((speedGraph ? layer.playbackRate(at: key.time) : key.value) - lower) / (upper - lower)) * box.height)
+                                      y: box.maxY - CGFloat(((speedGraph ? rate(remap, key.time) : key.value) - lower) / (upper - lower)) * box.height)
                             .highPriorityGesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("remapPlot"))
                                 .updating($draggingKey) { _, active, _ in active = true }
                                 .onChanged { drag in
@@ -208,8 +257,11 @@ struct TimeRemapEditor: View {
                                     guard first <= last else { return }
                                     a.keyframes[k].time = min(last, max(first, state.project.snapToFrame(base.time + Double(drag.translation.width / box.width) * duration)))
                                     if speedGraph {
-                                        let rate = layerWithRemap(layer, original!).playbackRate(at: base.time) - Double(drag.translation.height / box.height) * (upper - lower)
-                                        a = RemapSpeedEditing.settingRate(rate, at: k, in: a)
+                                        if abs(drag.translation.height) > 2,
+                                           let original, let startRate = RemapSpeedEditing.rate(original, at: k, side: side) {
+                                            let rate = startRate - Double(drag.translation.height / box.height) * (upper - lower)
+                                            a = RemapSpeedEditing.settingRate(rate, at: k, in: a, side: side)
+                                        }
                                     } else {
                                         a.keyframes[k].value = max(0, base.value - Double(drag.translation.height / box.height) * (upper - lower))
                                     }
