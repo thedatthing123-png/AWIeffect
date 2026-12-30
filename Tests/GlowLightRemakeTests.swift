@@ -73,6 +73,37 @@ final class GlowLightRemakeTests: XCTestCase {
         XCTAssertEqual(fast, fine, accuracy: 2)
     }
 
+    func testAnimatedHiddenBeamBlockerSurvivesReopenAndSeek() throws {
+        let r = try renderer()
+        var p = try scene("awi10.volumetricBeam", color: .black, square: 128) { e in
+            num(&e,"occlusion",1)
+            num(&e,"dust",0)
+            num(&e,"length",180)
+            e.params["blocker"] = .choice(0)
+        }
+        var slat = p.makeLayer(name: "Shutter", content: .solid, size: Vec2(28,24))
+        slat.fill = Animated(.white)
+        slat.isVisible = false
+        slat.transform.position.keyframes = [Keyframe(time: 0,value: Vec2(64,30)),
+                                             Keyframe(time: 1,value: Vec2(110,30))]
+        p.layers[0].effects[0].text = ["layer":slat.id.uuidString]
+        p.layers.append(slat)
+        let occluded = try pixels(r,p,t: 0)
+        let restored = try JSONDecoder().decode(Project.self,from: JSONEncoder().encode(p))
+        let clear = try pixels(r,restored,t: 1)
+        XCTAssertGreaterThan(px(clear,64,70).r,px(occluded,64,70).r+10)
+        XCTAssertEqual(try pixels(r,restored,t: 0),occluded)
+        p.layers[0].effects[0].params["blocker"] = .choice(1)
+        let whitePasses = try pixels(r,p,t: 0)
+        XCTAssertEqual(px(whitePasses,64,70).r,px(clear,64,70).r,accuracy: 2)
+        p.layers[0].effects[0].params["blocker"] = .choice(2)
+        let whiteBlocks = try pixels(r,p,t: 0)
+        XCTAssertEqual(px(whiteBlocks,64,70).r,px(occluded,64,70).r,accuracy: 2)
+        p.layers.removeLast()
+        let removed = try pixels(r,p,t: 0)
+        XCTAssertEqual(px(removed,64,70).r,px(clear,64,70).r,accuracy: 2)
+    }
+
     func testGlowKeepsHueAndFallsOff() throws {
         let r = try renderer()
         let p = try scene("ae.glow", color: RGBA(1, 0.1, 0.05)) { e in

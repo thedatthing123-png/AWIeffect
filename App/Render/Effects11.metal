@@ -183,9 +183,11 @@ kernel void fxRepeat11(texture2d<half, access::sample> src [[texture(0)]],
                 float chroma = length(kc.yz);
                 float exposure = clamp(pc.x / max(kc.x, 0.04), 0.16, 1.12);
                 float adaptive = p.c.x * smoothstep(0.025, 0.15, chroma);
-                float gain = mix(1.0, exposure, adaptive);
+                // Normalize using the same bounded gain as the backing model.
+                // A larger denominator near black used to key out dark ink.
+                float gain = mix(1.0, exposure, saturate(adaptive));
                 float2 target = kc.yz * gain;
-                float dist = length(pc.yz - target) / max(gain, 0.25);
+                float dist = length(pc.yz - target) / gain;
                 float matte = smoothstep(p.a.x, p.a.x + max(p.a.y, 0.001), dist);
                 float alpha = matte * s.a;
                 // Use a bounded inverse composite only in the transition.

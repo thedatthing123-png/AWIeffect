@@ -1091,6 +1091,20 @@ final class EffectTests: XCTestCase {
         }
     }
 
+    private func catalogPlate(_ e: EffectInstance) -> Project {
+        var p = scene(effect: e)
+        if EffectRegistry.layerRefIDs.contains(e.typeID),
+           let target = p.layers.firstIndex(where: { $0.effects.contains(where: { $0.id == e.id }) }),
+           let slot = p.layers[target].effects.firstIndex(where: { $0.id == e.id }) {
+            var guide = p.makeLayer(name: "Guide", content: .shape(.star), size: Vec2(72,88))
+            guide.isVisible = false
+            guide.transform.position = Animated(Vec2(62,78))
+            p.layers[target].effects[slot].text = ["layer":guide.id.uuidString]
+            p.layers.append(guide)
+        }
+        return p
+    }
+
     func testDisabledEffectIsIdentity() throws {
         let r = try renderer()
         let base = try render(r, scene(effect: nil))
@@ -1098,7 +1112,7 @@ final class EffectTests: XCTestCase {
             var e = visible(d)
             e.isEnabled = false
             let expected = try specialPlate(d.id, effect: nil).map { try render(r, $0) } ?? base
-            XCTAssertLessThan(diff(expected, try render(r, scene(effect: e))), 0.01, "disabled \(d.name) still changes output")
+            XCTAssertLessThan(diff(expected, try render(r, catalogPlate(e))), 0.01, "disabled \(d.name) still changes output")
         }
     }
 
@@ -1121,15 +1135,7 @@ final class EffectTests: XCTestCase {
         for (index,d) in EffectRegistry.all.enumerated() where index % 8 == shard {
             try autoreleasepool {
                 for (e,time) in [(d.makeInstance(),0.2),(catalogAnimation(d,oneTrack: true),0.65)] {
-                    var p = scene(effect: e)
-                    if EffectRegistry.layerRefIDs.contains(d.id),
-                       let target = p.layers.firstIndex(where: { $0.effects.contains(where: { $0.id == e.id }) }),
-                       let slot = p.layers[target].effects.firstIndex(where: { $0.id == e.id }) {
-                        var guide = p.makeLayer(name: "Guide", content: .shape(.star), size: Vec2(90,88))
-                        guide.isVisible = false
-                        p.layers[target].effects[slot].text = ["layer":guide.id.uuidString]
-                        p.layers.append(guide)
-                    }
+                    let p = catalogPlate(e)
                     let scale = min(0.375,64.0 / Double(max(1,max(p.width,p.height))))
                     let shot = try XCTUnwrap(r.renderPixels(project: p, time: time, renderScale: scale,
                         preserveAlpha: true,mediaURL: { URL(fileURLWithPath: $0) }),"\(d.id) at \(time)")

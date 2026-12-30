@@ -56,11 +56,11 @@ final class NativeMatteProofTests: XCTestCase {
     func testColoredBackingKeysThroughExposureChangeWithoutLosingInk() throws {
         var k = try key("advancedChromaKey")
         k.params["shadows"] = .number(Animated(100))
-        for exposure in [0.25, 0.45, 0.75, 1] {
+        for exposure in [0.16, 0.19, 0.25, 0.45, 0.75, 1] {
             let swatch = RGBA(0.1 * exposure, 0.9 * exposure, 0.2 * exposure)
             XCTAssertLessThan(pixel(try render(plate(k, color: swatch))), 4)
         }
-        for ink in [RGBA(0, 0, 0), RGBA(1, 1, 1), RGBA(1, 0.3, 0.2)] {
+        for ink in [RGBA(0, 0, 0), RGBA(0.025,0.025,0.025), RGBA(1, 1, 1), RGBA(1, 0.3, 0.2)] {
             XCTAssertGreaterThan(pixel(try render(plate(k, color: ink))), 249)
         }
         let dim = RGBA(0.025, 0.225, 0.05)
