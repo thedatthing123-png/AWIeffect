@@ -137,12 +137,46 @@ final class RelightStudioTests: XCTestCase {
         scene.layers[2].relight?.preview = .normals
         let output = URL(fileURLWithPath: "/tmp/awi-authoring/relight-cleanup", isDirectory: true)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        for amount in [0.0, 1.0] {
-            scene.layers[2].relight?.depthCleanup = amount
+        // Compare Surface Fit independently from the earlier cleanup pass.
+        // The authored ramp rises one unit across its width. Its red normal
+        // channel should be near 101 (at depth 25) instead of cycling every
+        // nine pixels, and it must not be flattened all the way to 128.
+        func record(_ name: String) throws {
             let frame = try XCTUnwrap(renderer.renderImage(project: scene, time: 0, maxDimension: 200,
                                                            mediaURL: { root.appendingPathComponent($0) }))
-            try XCTUnwrap(frame.pngData()).write(to: output.appendingPathComponent("normals-\(Int(amount)).png"))
+            try XCTUnwrap(frame.pngData()).write(to: output.appendingPathComponent(name+".png"))
         }
+        for amount in [0.0, 1.0] {
+            scene.layers[2].relight?.depthCleanup = amount
+            try record("normals-\(Int(amount))")
+        }
+        var deviations = [Double]()
+        for fit in [0.0, 0.72, 1.0] {
+            scene.layers[2].relight?.formSmoothing = fit
+            let pixels = try render(1)
+            try record("surface-fit-\(Int((fit*100).rounded()))")
+            let row = (40..<160).map { Double(pixels[(70*200+$0)*4]) }
+            let mean = row.reduce(0,+)/Double(row.count)
+            let variance = row.reduce(0.0) { $0 + ($1-mean)*($1-mean) } / Double(row.count)
+            print("Surface Fit \(fit) mean \(mean) sigma \(sqrt(variance))")
+            deviations.append(sqrt(variance))
+            if fit > 0 {
+                XCTAssertEqual(mean,102,accuracy: 7)
+                XCTAssertLessThan(sqrt(variance),2.5)
+            }
+        }
+        XCTAssertLessThan(deviations[2],deviations[0]*0.60)
+        scene.layers[2].relight?.maps[.depth] = RelightMedia(file: "ledge.png",name: "Estimated Depth",isVideo: false)
+        let sides = try render(1)
+        try record("surface-fit-ledge")
+        // Two opposing slopes separated by a true gap. Require the directions
+        // near the lip as well as a strong depth step over only five pixels.
+        XCTAssertLessThan(sides[(70*200+93)*4],121)
+        XCTAssertGreaterThan(sides[(70*200+106)*4],134)
+        scene.layers[2].relight?.preview = .depth
+        let ledge = try render(1)
+        XCTAssertGreaterThan(Int(ledge[(70*200+102)*4])-Int(ledge[(70*200+97)*4]),96)
+        XCTAssertTrue(stride(from: 3,to: ledge.count,by: 4).allSatisfy { ledge[$0] == coarse[$0] })
     }
 
     @MainActor func testSurfaceFitInspectionAndLegacyDecoding() throws {
@@ -229,6 +263,9 @@ final class RelightStudioTests: XCTestCase {
         try write("alpha.png") { x, y in SIMD3(repeating: min(1, field(x, y) * 55)) }
         try write("depth.png") { x, y in SIMD3(repeating: field(x, y)) }
         try write("stepped.png") { x, _ in SIMD3(repeating: floor(x * 18) / 18) }
+        try write("ledge.png") { x, _ in
+            SIMD3(repeating: x < 0.5 ? 0.14 + 0.5*x : 0.94 - 0.5*(x-0.5))
+        }
         if comb {
             // Eight narrow teeth, with a real slope across each visible surface.
             // Only the depth behind the transparent gaps changes between maps.

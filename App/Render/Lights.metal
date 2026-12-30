@@ -182,6 +182,36 @@ kernel void fxFitRelief(texture2d<half, access::sample> map [[texture(0)]],
     const float2 uv = (float2(gid) + 0.5) / size;
     const bool cleaned = p.i.x == 1u;
     const float4 origin = float4(map.sample(s, uv));
+    if (p.i.y != 0u) {
+        // The local plane fit is biased toward each quantized terrace. Smooth
+        // its derivatives over a wider support in two axes, preserving the
+        // original fitted Z and coverage at this point. The depth gate stops
+        // shoulders, ink silhouettes and overlapping objects sharing a slope.
+        if (origin.a <= 0.001) { dst.write(half4(0),gid); return; }
+        const float z0 = origin.r / origin.a;
+        const float2 slope0 = origin.gb / origin.a;
+        const float2 axis = p.i.y == 1u ? float2(1,0) : float2(0,1);
+        const float2 stepUV = axis * p.b.z / size;
+        float2 slopeSum = origin.gb;
+        float slopeWeight = origin.a;
+        for (int k = -6; k <= 6; ++k) {
+            if (k == 0) continue;
+            const float2 at = uv + float(k) * stepUV;
+            if (any(at < 0.0) || any(at > 1.0)) continue;
+            const float4 tap = float4(map.sample(s,at));
+            if (tap.a <= 0.001) continue;
+            const float difference = abs(tap.r / tap.a - z0);
+            // A sample on the lip of a ledge can have nearly the same Z as
+            // this side but a steep derivative. Don't spread that lip either.
+            const float bend = length(tap.gb / tap.a - slope0);
+            const float w = exp(-0.08 * float(k*k)) * (1.0 - smoothstep(0.075,0.15,difference))
+                          * (1.0 - smoothstep(1.5,2.75,bend));
+            slopeSum += tap.gb * w;
+            slopeWeight += tap.a * w;
+        }
+        dst.write(half4(half(origin.r),half2(slopeSum * (origin.a / slopeWeight)),half(origin.a)),gid);
+        return;
+    }
     const float alpha = cleaned ? origin.a : float(guide.sample(s, p.a.xy + uv * p.a.zw).a);
     if (alpha <= 0.001) { dst.write(half4(0), gid); return; }
     const float center = cleaned ? origin.g / max(origin.a,0.001) : origin.r;

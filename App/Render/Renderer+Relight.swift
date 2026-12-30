@@ -103,6 +103,17 @@ extension Renderer {
         p.b = SIMD4(Float(min(1, amount)), Float(min(1, max(0, softness))), 0, 0)
         p.i.x = cleaned ? 1 : 0
         fx.run("fxFitRelief", cb, textures: [depth, result, source], params: p, grid: result)
+        // Size the slope support in UV space so a 2x cleanup texture does
+        // not halve the smoothing radius. At low Fit, skip the extra work.
+        let stride = min(4.0, Double(min(w,h)) * (0.018 + 0.014 * Double(p.b.y)) * min(1,amount))
+        guard stride > 0.25 else { return result }
+        let scratch = pool.acquire(width: w,height: h)
+        guard scratch.width == w, scratch.height == h else { return result }
+        p.b.z = Float(stride)
+        p.i.y = 1
+        fx.run("fxFitRelief", cb, textures: [result, scratch, source], params: p, grid: scratch)
+        p.i.y = 2
+        fx.run("fxFitRelief", cb, textures: [scratch, result, source], params: p, grid: result)
         return result
     }
 
