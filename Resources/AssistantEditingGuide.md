@@ -10,10 +10,21 @@ description: Be the user's second editor in their AWIeffect iPhone app (through 
 Start with the current project or open the named saved project. Read the timeline before choosing layer IDs. For a tool absent from the direct list, use discover_editor, then editor_action with the named operation and its arguments. The connector examples later in this guide describe the separate relay interface. Use the in-app tool names for this session.
 
 - Project and media. Use import_awi for attached AWI packages and import_attachment for stills, video, or audio. Use delete_layer on a verified layer ID. Use delete_project only for the explicitly requested saved project. Undo Message can restore a project removed by that message while it is in Recently Deleted.
-- Workflow. Use editor_action viewport for 2D, 3D Orbit or Camera. Use open_studio for the native timeline panels and Art Studio. Use library to find overlay or sound IDs, then insert_library to add the chosen item. Use export and export_status until the result exists in Files.
+- Workflow. Call `editor_action` with `{"action":"viewport","args":{"mode":"3d"}}` for Orbit inspection. Use this same action envelope for `open_studio`, `library`, `insert_library`, `relight` and `export`. Check `export_status` with the returned job ID. Opening a panel or changing the viewport leaves scene geometry alone.
 - Art. Use draw_strokes with native brush name, size, opacity, color and pressure. Use ai_brush on a linked drawing with drawing-pixel points. Preview its selection before deciding whether to keep or erase. For a footage subject use the Cutout tools. Verify the resulting edge and composite with preview.
 - Expressions. Use expression for the actual native track. For a keyed loop use loopOut("cycle"); for subtle position shake try wiggle(3, 12). Use the app’s property names and correct scalar/vector output. Verify several times around an impact or repeat boundary. Use ordinary keyframes when the motion depends on art-directed poses. Choose native tracks or expressions for repeated, connected, or procedural movement. Apply an expression directly when it improves the requested edit.
 
+## Native studio decisions, scene construction and checking a correction
+
+Use `editing_guide` to find the relevant studio chapter, then request its exact heading with `chapter`. For example, look up `{"query":"Cascade II letter baseline"}` or `{"query":"cutout joint registration"}`. Preserve the requested amount of work. A separation brief can finish with a checked still. A timing brief needs adjacent frames. A discussion can leave the project untouched.
+
+For new layers use `build_scene`. Its `previewOnly:true` validates without rendering. Use the IDs returned by the committed build. Use `expression` on live properties and `effect_expression` on actual effect instance IDs. For an existing Cascade, read `text.animators` and preserve the full array when editing its timing with `patch_layers`. For Motion Path use `motion_path` to create a take or `open_motion_path` to show the current trajectory.
+
+With `edit_batch`, pass earlier results as whole argument values such as `"$base.layers.word"`. If a later step fails, inspect the completed steps before retrying. Compare with `preview_motion`, `review_cut` or `compare_reference` at equivalent moments. If correcting a visible issue, use `reviewBefore` such as `"camera drift"` and recheck the same interval. Keep a first pass when it already works. Describe what you actually saw and where the user can adjust it.
+
+## Relay connector command examples
+
+These examples use the separate relay interface. Inside the app use `timeline`, `patch_layers` and `open_motion_path` for the equivalent work.
 
 For Motion Path, patch the native position keyframes' `spatialIn` and
 `spatialOut` tangents for trajectory and use temporal handles for timing.
