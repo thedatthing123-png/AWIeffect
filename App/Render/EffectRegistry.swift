@@ -263,7 +263,7 @@ final class EffectGPU {
                                                           valueOptions: .strongMemory)
 
     static let kernels: Set<String> = [
-        "fxAMBoxPairs", "fxCopy", "fxClear", "fxLandmarkMorph", "fxMorphSeeds", "fxMorphJump", "fxGaussian", "fxDirectional", "fxRadial",
+        "fxStudioPlate", "fxAMBoxPairs", "fxCopy", "fxClear", "fxLandmarkMorph", "fxMorphSeeds", "fxMorphJump", "fxGaussian", "fxDirectional", "fxRadial",
         "fxColor", "fxGlowThreshold", "fxGlowCombine", "fxFractalNoise", "fxChromaKey", "fxRGBSplit",
         "fxAdjustMix", "fxBackdropMix", "fxBackdropMask", "fxBackdropTransform", "fxWarp", "fxStylize",
         "fxGlitch", "fxColor2", "fxSaberCore", "fxShine", "fxParticles", "fxPixelSort",
@@ -503,7 +503,7 @@ enum EffectRegistry {
             batch13, batch14, batch15, batch16, batch17, batch18,
             batch19, batch20, batch21, batch22, batch23, batchR4,
             batchAM35, referenceTransitions, reviewedReferenceEffects, ghostEffects, motionFinishEffects, remadeEffects,
-            elementalEffects, [deskCRT], opticalProcesses, revealProcesses, [contourRedraw], nativeAdditions,
+            elementalEffects, [deskCRT], opticalProcesses, revealProcesses, [contourRedraw], nativeAdditions, studioProcesses,
         ]
         return families.flatMap { $0 }
     }()

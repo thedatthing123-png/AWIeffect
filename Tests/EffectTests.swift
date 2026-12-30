@@ -264,6 +264,34 @@ final class EffectTests: XCTestCase {
         }
     }
 
+    func testStudioPlateBypassAndContinuousTravel() throws {
+        let r = try renderer()
+        let file = PreviewImage.url()
+        let out = URL(fileURLWithPath: "/tmp/awi-authoring/studio-plates", isDirectory:true)
+        try FileManager.default.createDirectory(at:out,withIntermediateDirectories:true)
+        for def in EffectRegistry.studioProcesses {
+            XCTAssertTrue(EffectsPresentation.canBrowse(def))
+            XCTAssertEqual(EffectRegistry.all.filter { $0.id == def.id }.count,1)
+            func plate(_ amount: Double, _ time: Double) throws -> Data {
+                var fx = def.makeInstance()
+                fx.params["amount"] = .number(Animated(amount))
+                let p = EffectThumbnails.previewProject(effect:fx)
+                let image = try XCTUnwrap(r.renderImage(project:p,time:time,maxDimension:360,mediaURL:{ _ in file }))
+                return try XCTUnwrap(image.pngData())
+            }
+            let base = try plate(0,0.20)
+            let on = try plate(100,0.20)
+            XCTAssertNotEqual(base,on,def.id)
+            try base.write(to:out.appendingPathComponent(def.id+"-source.png"))
+            try on.write(to:out.appendingPathComponent(def.id+"-on.png"))
+            if def.params.contains(where: { $0.id == "speed" }) {
+                let next = try plate(100,0.35)
+                XCTAssertNotEqual(next,on,def.id)
+                try next.write(to:out.appendingPathComponent(def.id+"-next.png"))
+            }
+        }
+    }
+
     func testMotionReviewFrames() throws {
         let renderer = try renderer()
         let url = PreviewImage.url()
