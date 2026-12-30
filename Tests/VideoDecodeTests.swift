@@ -76,6 +76,18 @@ final class VideoDecodeTests: XCTestCase {
         return rotated ? color(px, tex, 0.5, 0.05).1 : color(px, tex, 0.05, 0.5).1
     }
 
+    func testScanReadsActualPresentationFramesAndKeepsExplicitStep() async throws {
+        let url = try makeVideo(rotated: true)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let events = try await ReferenceScan.analyze(url, window: nil)
+        XCTAssertEqual(events.scanned, 40)
+        let sampled = try await AssistantReferenceVideo.read(url, start: 0, end: 1.1, step: 0.25, adaptive: true)
+        XCTAssertEqual(sampled.frames.count, 5)
+        XCTAssertTrue(sampled.scanSummary.isEmpty)
+        let auto = try await AssistantReferenceVideo.read(url, adaptive: true)
+        XCTAssertTrue(auto.scanSummary.contains("40 frames"))
+    }
+
     func testAssistantReferenceIncludesDistinctMiddleFramesAndCanInspectARange() async throws {
         let url = try makeVideo(rotated: true)
         defer { try? FileManager.default.removeItem(at: url) }

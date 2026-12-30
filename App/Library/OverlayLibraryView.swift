@@ -16,6 +16,7 @@ struct MyLibrarySection: View {
     @State private var confirmDiscard = false
     @State private var importing = false
     @State private var adding = false
+    @State private var tray: [UserLibrary.Item] = []
     @State private var conversion: Task<Void, Never>?
     @State private var convertingName: String?
     @State private var error: String?
@@ -64,6 +65,17 @@ struct MyLibrarySection: View {
                         .frame(minWidth: 44, minHeight: 44)
                 }
                 .onAppear { searchFocused = true }
+            }
+            if !sounds && !tray.isEmpty {
+                HStack(spacing: 12) {
+                    Text("\(tray.count) queued").font(.caption).monospacedDigit()
+                    Spacer()
+                    Button("Stack") { place(tray, asOverlay: false, sequence: false, fromTray: true) }
+                    Button("Sequence") { place(tray, asOverlay: false, sequence: true, fromTray: true) }
+                    Button { tray.removeAll() } label: {
+                        Image(systemName: "xmark.circle").frame(width: 44, height: 44)
+                    }.accessibilityLabel("Clear queued media")
+                }.font(.subheadline.weight(.medium)).disabled(adding)
             }
             if let convertingName {
                 HStack(spacing: 10) {
@@ -312,7 +324,7 @@ struct MyLibrarySection: View {
                 Button("Move to Folder", systemImage: "folder") { audition.stop(); moving = item }
                 Button(role: .destructive) {
                     audition.stop()
-                    perform { try UserLibrary.remove(item) }
+                    perform { try UserLibrary.remove(item); tray.removeAll { $0.id == item.id } }
                 } label: { Label("Remove from Library", systemImage: "trash") }
             } label: {
                 Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
@@ -356,9 +368,17 @@ struct MyLibrarySection: View {
     }
 
     private func tile(_ item: UserLibrary.Item) -> some View {
-        Button { add(item, asOverlay: false) } label: {
+        Button {
+            if tray.isEmpty { add(item, asOverlay: false) } else { toggleQueued(item) }
+        } label: {
             VStack(alignment: .leading, spacing: 4) {
                 LibraryThumbnail(url: item.url)
+                    .overlay(alignment: .topTrailing) {
+                        if let i = tray.firstIndex(where: { $0.id == item.id }) {
+                            Text(String(i + 1)).font(.caption.bold()).foregroundStyle(.white)
+                                .frame(width: 26, height: 26).background(Theme.accent, in: Circle()).padding(4)
+                        }
+                    }
                 Text(item.name).font(.caption.weight(.medium)).lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -368,11 +388,16 @@ struct MyLibrarySection: View {
         .accessibilityLabel("Add \(item.name)")
         .contextMenu {
             Button("Add", systemImage: "square.on.square") { add(item, asOverlay: false) }
+            Button(tray.contains(where: { $0.id == item.id }) ? "Remove from queue" : "Select multiple",
+                   systemImage: "square.stack") { toggleQueued(item) }
+            Button("Add with green screen key", systemImage: "eyedropper") {
+                place([item], asOverlay: false, keyGreen: true)
+            }
             Button("Add as Full-Frame Screen Overlay", systemImage: "sun.haze") { add(item, asOverlay: true) }
             Button("Rename", systemImage: "pencil") { draft = item.name; naming = .item(item) }
             Button("Move to Folder", systemImage: "folder") { moving = item }
             Button(role: .destructive) {
-                perform { try UserLibrary.remove(item) }
+                perform { try UserLibrary.remove(item); tray.removeAll { $0.id == item.id } }
             } label: {
                 Label("Remove from Library", systemImage: "trash")
             }
@@ -406,14 +431,30 @@ struct MyLibrarySection: View {
         perform { try UserLibrary.organize(item, name: item.name, folder: folder) }
     }
 
+    private func toggleQueued(_ item: UserLibrary.Item) {
+        if let i = tray.firstIndex(where: { $0.id == item.id }) { tray.remove(at: i) }
+        else { tray.append(item) }
+    }
+
     private func add(_ item: UserLibrary.Item, asOverlay: Bool) {
-        guard !adding else { return }
+        place([item], asOverlay: asOverlay)
+    }
+
+    private func place(_ items: [UserLibrary.Item], asOverlay: Bool, sequence: Bool = false,
+                       fromTray: Bool = false, keyGreen: Bool = false) {
+        guard !adding, let first = items.first else { return }
+        let target = LibraryPlacement(state)
         adding = true
-        if UserLibrary.needsOverlayConversion(item.url) { convertingName = item.name }
+        if items.count > 1 || UserLibrary.needsOverlayConversion(first.url) {
+            convertingName = items.count == 1 ? first.name : "\(items.count) clips"
+        }
         conversion = Task {
             defer { adding = false; convertingName = nil; conversion = nil }
-            do { try await state.addLibraryMedia(item, asOverlay: asOverlay) }
-            catch is CancellationError { }
+            do {
+                try await state.placeLibraryMedia(items, target: target, asOverlay: asOverlay,
+                                                  sequence: sequence, keyGreen: keyGreen)
+                if fromTray { tray.removeAll() }
+            } catch is CancellationError { }
             catch { self.error = error.localizedDescription }
         }
     }
@@ -532,12 +573,47 @@ actor LibraryPosters {
 }
 
 extension EditorState {
-    /// File-backed copies let overlays survive library moves and removals.
     func addLibraryMedia(_ item: UserLibrary.Item, asOverlay: Bool) async throws {
+        try await placeLibraryMedia([item], target: LibraryPlacement(self), asOverlay: asOverlay)
+    }
+
+    /// Prepare independent project copies off the UI thread. Publish all in one undo step.
+    func placeLibraryMedia(_ items: [UserLibrary.Item], target: LibraryPlacement,
+                           asOverlay: Bool, sequence: Bool = false, keyGreen: Bool = false) async throws {
+        guard !items.isEmpty else { return }
+        var staged: [StagedOverlay] = []
+        var committed = false
+        defer {
+            if !committed { for file in staged { try? FileManager.default.removeItem(at: file.url) } }
+        }
+        for item in items {
+            try Task.checkCancellation()
+            guard target.matches(self) else { throw LibraryPlacement.Changed() }
+            let prepared = try await stageOverlay(item, folder: store.mediaFolder(for: target.root))
+            staged.append(prepared)
+        }
+        try Task.checkCancellation()
+        guard target.matches(self) else { throw LibraryPlacement.Changed() }
+        var last: UUID?
+        mutate(items.count == 1 ? "Add \(items[0].name)" : (sequence ? "Sequence clips" : "Stack clips")) { project in
+            var cursor = target.time
+            for file in staged {
+                let layer = file.layer(in: &project, at: cursor, screen: asOverlay, green: keyGreen, sequence: sequence)
+                if sequence { cursor = layer.outPoint }
+                project.duration = max(project.duration, layer.outPoint)
+                project.layers.insert(layer, at: 0)
+                last = layer.id
+            }
+        }
+        guard let last else { throw CancellationError() }
+        committed = true
+        selectedLayerID = last
+        panel = keyGreen ? .effects : (staged.last?.duration == nil ? .transform : .clip)
+        if staged.contains(where: { $0.duration != nil }) { AudioPreview.shared.invalidate() }
+    }
+
+    private func stageOverlay(_ item: UserLibrary.Item, folder destinationFolder: URL) async throws -> StagedOverlay {
         let source = item.url
-        let destinationFolder = store.mediaFolder(for: rootProject.id)
-        let projectID = project.id
-        let time = currentTime
         let legacy = UserLibrary.needsOverlayConversion(source)
         let name = UUID().uuidString + "." + (legacy ? "mp4" : source.pathExtension)
         let destination = destinationFolder.appendingPathComponent(name)
@@ -588,28 +664,55 @@ extension EditorState {
         let media = try await withTaskCancellationHandler {
             try await preparation.value
         } onCancel: { preparation.cancel() }
-        guard project.id == projectID, !Task.isCancelled else {
-            try? FileManager.default.removeItem(at: destination)
-            return
+        return StagedOverlay(url: destination, name: item.name, content: media.0, size: media.1, duration: media.2)
+    }
+}
+
+struct LibraryPlacement {
+    let root: UUID
+    let project: UUID
+    let path: [UUID?]
+    let time: Double
+    struct Changed: LocalizedError {
+        var errorDescription: String? { "The destination changed. Your originals are still in the library. Return to the shot and try again." }
+    }
+    @MainActor init(_ state: EditorState) {
+        root = state.compStack.first?.project.id ?? state.project.id
+        project = state.project.id
+        path = state.compStack.map(\.groupID)
+        time = state.project.insertionTime(state.currentTime)
+    }
+    @MainActor func matches(_ state: EditorState) -> Bool {
+        state.project.id == project && (state.compStack.first?.project.id ?? state.project.id) == root &&
+            path == state.compStack.map(\.groupID)
+    }
+}
+
+struct StagedOverlay {
+    let url: URL
+    let name: String
+    let content: LayerContent
+    let size: Vec2
+    let duration: Double?
+
+    func layer(in project: inout Project, at time: Double, screen: Bool, green: Bool, sequence: Bool) -> Layer {
+        var l = project.makeLayer(name: name, content: content, size: size)
+        let sx = Double(project.width) / max(1, size.x)
+        let sy = Double(project.height) / max(1, size.y)
+        let scale = screen ? max(sx, sy) : (duration != nil ? min(sx, sy) : min(sx, sy, 1))
+        l.transform.scale = Animated(Vec2(scale * 100, scale * 100))
+        l.fill = Animated(.white)
+        if green {
+            var effect = EffectRegistry.advancedChromaKey11.makeInstance()
+            effect.params["key"] = .color(Animated(RGBA(0, 1, 0)))
+            l.effects.append(effect)
+        } else if screen {
+            l.blendMode = .screen
+            l.tag = .amber
         }
-        mutate("Add \(item.name)") { project in
-            let (content, size, duration) = media
-            var layer = project.makeLayer(name: item.name, content: content, size: size)
-            let sx = Double(project.width) / size.x
-            let sy = Double(project.height) / size.y
-            let scale = asOverlay ? max(sx, sy) : (duration != nil ? min(sx, sy) : min(sx, sy, 1))
-            layer.transform.scale = Animated(Vec2(scale * 100, scale * 100))
-            layer.fill = Animated(.white)
-            if asOverlay { layer.blendMode = .screen; layer.tag = .amber }
-            if let duration {
-                layer.inPoint = time
-                layer.outPoint = time + duration
-                project.duration = max(project.duration, layer.outPoint)
-            }
-            project.layers.insert(layer, at: 0)
-            selectedLayerID = layer.id
-        }
-        panel = media.2 == nil ? .transform : .clip
-        if media.2 != nil { AudioPreview.shared.invalidate() }
+        l.inPoint = time
+        let stillEnd = sequence ? time + 2 : max(project.duration, time + project.frameDuration)
+        l.outPoint = duration.map { time + $0 } ?? stillEnd
+        return l
     }
 }

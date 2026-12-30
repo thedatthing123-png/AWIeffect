@@ -957,6 +957,7 @@ final class AssistantEditor: ObservableObject {
                                     "review_cut": "Checking the cut", "playback_report": "Checking playback", "preview_motion": "Reviewing motion", "inspect_reference": "Inspecting your reference", "enhance_video": "Enhancing video"]
     private static let tools: [[String: Any]] = (routes.map { ($0.key, $0.value.2) } + [
         ("read_layer", "Read native layer data. Args layer and field (can be a dotted path, e.g. effects.0.params). For paged arrays pass offset and limit. Use fields for patchable fields, shapeContents for editable paths, and expressionProperties for expression targets."),
+        ("build_scene", SceneRecipe.schema),
         ("audition_stack", "Read-only A/B on the current composition. Args layer UUID, time in seconds, optional bypass [existing effect UUIDs], optional add [{type: installed effect ID,params:{...}}]. Returns current on left and trial on right. Supports numeric, angle, choice, toggle, point and color parameters. Use find_effects for exact fields. Setup-dependent effects need existing layers. Apply a keeper separately."),
         ("review_cut", "Render a dense transition strip around time in composition seconds, default playhead. Shows neighboring frames and wider spacing. Read only."),
         ("playback_report", "Read actual recent preview frame rate, frame gaps and cache use if measured, plus thermal pressure. No settings changes."),
@@ -1029,7 +1030,7 @@ final class AssistantEditor: ObservableObject {
         let steps = try AssistantEditBatch.steps(args)
         // Project navigation, exports and history have their own standalone workflow.
         let separate: Set<String> = ["create_project", "open_project", "open_precomp", "close_precomp", "undo", "play", "pause", "physics_bake"]
-        let extra: Set<String> = ["audition_stack", "review_cut", "playback_report", "art_studio", "ai_brush", "cutout_studio", "add_timed_captions", "library_import", "import_attachment", "read_layer", "find_effects"]
+        let extra: Set<String> = ["build_scene", "audition_stack", "review_cut", "playback_report", "art_studio", "ai_brush", "cutout_studio", "add_timed_captions", "library_import", "import_attachment", "read_layer", "find_effects"]
         let editorActions: Set<String> = ["select_layer", "viewport", "open_studio", "create_drawing", "letter_repeat", "apply_preset",
                                          "rename_library_item", "library_folder", "insert_library", "drawing_layers", "art_workspace", "relight", "text_template",
                                          "library", "studio_status", "import_web_media"]
@@ -1089,6 +1090,15 @@ final class AssistantEditor: ObservableObject {
 
     private func execute(_ name: String, args: [String: Any], attachment: AssistantAttachment?, key: String?) async throws -> (text: String, image: Data?) {
         let link = AILink.shared
+        if name == "build_scene" {
+            guard let editor = link.editor else { throw AssistantFailure.message("Open a composition to build layers.") }
+            let original = editor.project
+            let draft = try SceneRecipe.prepare(args, in: original)
+            let check = args["previewOnly"] as? Bool == true
+            if !check { try SceneRecipe.commit(draft, original: original, editor: editor) }
+            let answer: [String: Any] = ["committed": !check, "layers": draft.ids.mapValues { $0.uuidString }, "count": draft.ids.count]
+            return (try AssistantEditBatch.json(answer), nil)
+        }
         if name == "audition_stack" {
             guard let editor = link.editor, UIApplication.shared.applicationState == .active,
                   let renderer = Renderer.shared else { throw AssistantFailure.message("Open the composition to compare effects.") }

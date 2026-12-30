@@ -32,6 +32,7 @@ struct ExpressionSheet: View {
     @State private var current: PropertyKey?
     @State private var code = ""
     @State private var liveError: String?
+    @State private var building = false
     @Environment(\.dismiss) private var dismiss
 
     private var shownKey: PropertyKey { current ?? key }
@@ -45,6 +46,7 @@ struct ExpressionSheet: View {
                         .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
+                    Button("Build") { building = true }.frame(minHeight: 44)
                     pickWhip
                 }
                 TextEditor(text: $code)
@@ -119,7 +121,11 @@ struct ExpressionSheet: View {
                 }
             }
         }
+        .awiSheet(isPresented: $building) {
+            SceneRecipeSheet(state: state).presentationDetents([.large])
+        }
         .onAppear { code = state.expression(key) ?? "" }
+        .onChange(of: state.selectedLayerID) { _,_ in dismiss() }
     }
 
     /// Pick-whip: choose another layer's property to insert a live reference to it.
