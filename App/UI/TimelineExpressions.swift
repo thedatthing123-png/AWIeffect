@@ -9,6 +9,23 @@ struct ExpressionRefProperty: Identifiable {
 }
 
 extension ExpressionResolver {
+    /// Compute layout on demand only. Sample the authored tracks, avoiding recursive
+    /// evaluation of expressions on the same layer or driver cycles.
+    static func boundsReader(_ project: Project) -> (Int, Double, Bool) -> [String:Double]? {
+        { index, time, styled in
+            guard index > 0, index <= project.layers.count, time.isFinite, abs(time) <= 1e6 else { return nil }
+            let layer = project.layers[index-1]
+            if layer.text != nil {
+                let rect = styled ? Renderer.textRenderBounds(layer,time:time) : Renderer.textBounds(layer,time:time)
+                guard let rect, !rect.isNull, !rect.isInfinite else { return nil }
+                return ["left":Double(rect.minX),"top":Double(rect.minY),
+                        "width":Double(rect.width),"height":Double(rect.height)]
+            }
+            let size = layer.size.value(at:time)
+            guard size.x.isFinite, size.y.isFinite else { return nil }
+            return ["left":-size.x/2,"top":-size.y/2,"width":size.x,"height":size.y]
+        }
+    }
     static let referenceProperties: [ExpressionRefProperty] = [
         .init(id: "position", title: "Position", path: "transform.position"),
         .init(id: "scale", title: "Scale", path: "transform.scale"),
@@ -90,7 +107,7 @@ extension EditorState {
                                     compDuration: project.duration, layerIndex: i + 1, layerName: l.name,
                                     inPoint: l.inPoint, outPoint: l.outPoint, seed: 1, layerCount: project.layers.count,
                                     layerRefs: refs.byName, layerRefsByIndex: refs.byIndex, layerRefsByID: refs.byID,
-                                    markerTimes: project.markers.filter(\.isFinite).sorted())
+                                    markerTimes: project.markers.filter(\.isFinite).sorted(), rect: ExpressionResolver.boundsReader(project))
         let engine = ExpressionEngine.shared
         let probe = "__live/\(l.id)/\(key.rawValue)"
         func run<V: ExpressionValue>(_ a: Animated<V>) -> String? {

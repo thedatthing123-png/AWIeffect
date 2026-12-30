@@ -43,7 +43,15 @@ struct SceneRecipeSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement:.primaryAction) { ShareLink(item:source) }
+                ToolbarItem(placement:.primaryAction) {
+                    Menu {
+                        ShareLink(item:source) { Label("Share recipe",systemImage:"square.and.arrow.up") }
+                        Section("Replace recipe") {
+                            Button("Title with fitted backing") { source = SceneRecipe.fitTitle }
+                            Button("Animated paths") { source = SceneRecipe.example }
+                        }
+                    } label: { Label("Recipe options",systemImage:"ellipsis.circle") }
+                }
             }
             .sheet(isPresented:$showingGuide) {
                 NavigationStack {

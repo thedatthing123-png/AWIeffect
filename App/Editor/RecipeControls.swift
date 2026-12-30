@@ -1,6 +1,18 @@
 import Foundation
 
 extension SceneRecipe {
+    static let fitTitle = """
+    {"layers":[
+      {"kind":"rectangle","id":"plate","name":"Ink · inset","corner":24,"color":"#18211B",
+       "drive":{
+         "size":"var b=@{word}.sourceRectAtTime(time,false); [b.width+68,b.height+28]",
+         "position":"var t=@{word}; var b=t.sourceRectAtTime(); [t.position[0]+b.left+b.width/2,t.position[1]+b.top+b.height/2]"
+       }},
+      {"kind":"text","id":"word","name":"Type · replace me","text":"after hours","fontSize":72,"color":"#F6F1DF",
+       "ease":[0.16,0.72,0.17,1],"keys":{"tracking":[[0,8],[0.8,0]]}}
+    ]}
+    """
+
     static func ease(_ raw: Any?, tag: String) throws -> (EaseHandle,EaseHandle)? {
         guard let raw else { return nil }
         guard let a = raw as? [Double], a.count == 4, a.allSatisfy({ $0.isFinite && abs($0) <= 100 }),
@@ -17,7 +29,7 @@ extension SceneRecipe {
             result += rest[..<start.lowerBound]
             rest = rest[start.upperBound...]
             guard let end = rest.firstIndex(of:"}"), let id = ids[String(rest[..<end])] else {
-                throw Failure("Unknown layer reference. Use @{id} with an earlier layer's alias.")
+                throw Failure("Unknown layer reference. Use @{id} with a layer alias from this build.")
             }
             result += "thisComp.layerById(\"\(id.uuidString)\")"
             rest = rest[rest.index(after:end)...]

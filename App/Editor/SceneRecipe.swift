@@ -27,13 +27,19 @@ enum SceneRecipe {
     static let schema = """
     Build editable layers atomically. args layers bottom to top [{id unique alias,kind rectangle|ellipse|polygon|star|path|text|solid|adjustment|camera|light|media,
     name?,source? existing media layer UUID for media,parent? earlier alias or existing UUID,position? [x,y],size? [w,h],scale? [x,y] percent,anchor? [x,y],rotation?,opacity?,z?,rotationX?,rotationY?,is3D?,color? #RRGGBB,corner?,start?,end?,text?,font?,fontSize?,tracking?,points? path local [[x,y] or [x,y,inX,inY,outX,outY]],closed?,stroke? px, blend? e.g. screen, lightType? point|spot|parallel|ambient, shadows?, dof?, ease? [outX,outY,inX,inY],
-    keys? {position:[[seconds,x,y],...],opacity:[[seconds,value],...]}, interpolation? bezier|linear|hold, drive? {rotation:"time*12"}, effects? [{type,params}]}]. Keys and drive accept position/scale/anchor/size/rotation/rotationX/rotationY/opacity/positionZ/cornerRadius, text tracking, shape stroke, camera zoom/focusDistance/aperture, light intensity/coneAngle/coneFeather, camera or light target [x,y] and targetZ. Extended numeric channels also take static values. Effects accept drive with parameter ID to expression mappings. Use @{earlierAlias}.position etc in drive expressions to link to an earlier layer by permanent ID. Values reflect pre-expression state. Times absolute. Optional previewOnly true for validation. Returns layers by alias. Use real media IDs and find_effects for standalone effects.
+    keys? {position:[[seconds,x,y],...],opacity:[[seconds,value],...]}, interpolation? bezier|linear|hold, drive? {rotation:"time*12"}, effects? [{type,params}]}]. Keys and drive accept position/scale/anchor/size/rotation/rotationX/rotationY/opacity/positionZ/cornerRadius, text tracking, shape stroke, camera zoom/focusDistance/aperture, light intensity/coneAngle/coneFeather, camera or light target [x,y] and targetZ. Extended numeric channels also take static values. Effects accept drive with parameter ID to expression mappings. Use @{alias}.position or @{alias}.sourceRectAtTime(time,false) in drive expressions to link by permanent ID, including forward references. Bounds give left/top/width/height of shaped text (true includes animation and style) or the local layer size. Values reflect pre-expression state. Times absolute. Optional previewOnly true for validation. Returns layers by alias. Use real media IDs and find_effects for standalone effects.
     """
 
     static func prepare(_ input: Fields, in original: Project) throws -> Draft {
         guard let rows = input["layers"] as? [Fields], !rows.isEmpty else { throw Failure("Expected a nonempty layers array.") }
         var p = original
         var ids: [String: UUID] = [:]
+        var reserved: [String:UUID] = [:]
+        for (index,row) in rows.enumerated() {
+            let key = row["id"] as? String ?? "layer\(index+1)"
+            guard reserved[key] == nil else { throw Failure("Duplicate layer ID \(key).") }
+            reserved[key] = UUID()
+        }
         var last: UUID?
         let allowed = Set("id kind name source parent position size scale anchor rotation opacity z rotationX rotationY is3D color corner start end text font fontSize tracking points closed stroke keys interpolation drive effects ease blend lightType shadows dof zoom focusDistance aperture intensity coneAngle coneFeather target targetZ".split(separator: " ").map(String.init))
         for (index, row) in rows.enumerated() {
@@ -80,6 +86,7 @@ enum SceneRecipe {
             let size = try pair("size",baseSize)
             guard min(size.x,size.y)>0, max(size.x,size.y)<=32768 else { throw error("Check dimensions.") }
             var l = p.makeLayer(name: row["name"] as? String ?? tag, content: content, size: size)
+            if let assigned = reserved[tag] { l.id = assigned }
             if let m = media { l.sourceStart = m.sourceStart; l.speed = m.speed }
             l.inPoint = try scalar("start",0,0...3600)
             l.outPoint = try scalar("end",media.map { l.inPoint + ($0.outPoint - $0.inPoint) } ?? p.duration,0...3600)
@@ -146,7 +153,7 @@ enum SceneRecipe {
                     guard let code = raw as? String, !code.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
                         throw error("Missing expression for \(name).")
                     }
-                    prop.expression = try linked(code, ids: ids)
+                    prop.expression = try linked(code, ids: reserved)
                 }
                 return prop
             }
@@ -218,7 +225,7 @@ enum SceneRecipe {
                 guard let fx = rawFX as? [Fields] else { throw error("Expected a list of effects.") }
                 if !fx.isEmpty {
                     p = try AssistantEditor.audition(p,["layer":l.id.uuidString,"add":fx])
-                    try driveEffects(fx, layer: &p.layers[0], tag: tag, ids: ids)
+                    try driveEffects(fx, layer: &p.layers[0], tag: tag, ids: reserved)
                 }
             }
             ids[tag] = l.id

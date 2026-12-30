@@ -109,3 +109,20 @@ extension SceneRecipeTests {
         XCTAssertTrue(p.layers.isEmpty)
     }
 }
+
+extension SceneRecipeTests {
+    @MainActor func testTitleBackingFollowsShapedTypeAfterReplacement() throws {
+        let p = Project.new(name:"Title",width:1280,height:720,fps:30)
+        let data = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(SceneRecipe.fitTitle.utf8)) as? SceneRecipe.Fields)
+        var draft = try SceneRecipe.prepare(data,in:p).project
+        let original = ExpressionResolver.resolve(draft,time:1).layers[1].size.staticValue
+        draft.layers[0].text?.string = "after hours on the train"
+        let result = ExpressionResolver.resolve(draft,time:1)
+        let r = try XCTUnwrap(Renderer.textBounds(draft.layers[0],time:1))
+        let newSize = result.layers[1].size.staticValue
+        XCTAssertGreaterThan(newSize.x,original.x)
+        XCTAssertEqual(newSize.x, Double(r.width)+68,accuracy:0.001)
+        XCTAssertEqual(newSize.y, Double(r.height)+28,accuracy:0.001)
+        XCTAssertEqual(result.layers[1].transform.position.staticValue.x,p.center.x+Double(r.midX),accuracy:0.001)
+    }
+}

@@ -48,6 +48,7 @@ struct ExpressionScope {
     var layerRefsByID: [String: Int] = [:]
     var markerTimes: [Double] = []
     var lookup: ((String, String) -> Any)? = nil
+    var rect: ((Int, Double, Bool) -> [String:Double]?)? = nil
 }
 
 /// AE-compatible expression evaluator on JavaScriptCore (ES2018+, like AE's modern JavaScript engine).
@@ -73,6 +74,12 @@ final class ExpressionEngine {
             return ExpressionResolver.lookup(mode, key, scope.layerRefs, scope.layerRefsByIndex, scope.layerRefsByID)
         }
         ctx.setObject(lookup, forKeyedSubscript: "__lookup" as NSString)
+        let bounds: @convention(block) (Double, Double, Bool) -> Any = { [weak self] index, time, styled in
+            guard let i = Int(exactly:index), time.isFinite,
+                  let rect = self?.activeScope?.rect?(i,time,styled) else { return NSNull() }
+            return rect
+        }
+        ctx.setObject(bounds,forKeyedSubscript:"__sourceRect" as NSString)
         ctx.evaluateScript(Self.prelude)
     }
 
@@ -195,8 +202,16 @@ final class ExpressionEngine {
     }
     function effect(name) { return __sourceEffect(__row(index), name, false); }
     function nativeEffect(name) { return __sourceEffect(__row(index), name, true); }
+    function __bounds(i) {
+        return function(t, extensions) {
+            var rect = __sourceRect(i, t === undefined ? time : t, !!extensions);
+            if (!rect) throw new Error("Layer bounds unavailable");
+            return rect;
+        };
+    }
     function __run() {
         __rows = Object.create(null);
+        thisLayer.sourceRectAtTime = __bounds(index);
         thisLayer.effect = effect;
         thisLayer.nativeEffect = nativeEffect;
         // Same frame + same property = same random numbers, like AE: restart the stream every evaluation.
@@ -204,6 +219,7 @@ final class ExpressionEngine {
         thisComp.layer = function (n) {
             var L = __row(n);
             if (!L) throw new Error("No layer " + (typeof n === "number" ? n : "named \"" + n + "\""));
+            L.sourceRectAtTime = __bounds(L.index);
             L.effect = function(name) { return __sourceEffect(L, name, false); };
             L.nativeEffect = function(name) { return __sourceEffect(L, name, true); };
             return L;
@@ -429,6 +445,7 @@ enum ExpressionResolver {
         // The built-in source wiggle path never enters JS. Build layer and
         // effect snapshots only when the first JS expression needs them.
         lazy var refs = layerReferences(project, time: time)
+        let rectReader = boundsReader(project)
         let markers = project.markers.filter(\.isFinite).sorted()
         for i in p.layers.indices {
             let l = p.layers[i]
@@ -439,7 +456,7 @@ enum ExpressionResolver {
                                 seed: stableSeed(l.id, salt), layerCount: project.layers.count,
                                 markerTimes: markers, lookup: { mode, key in
                                     lookup(mode, key, refs.byName, refs.byIndex, refs.byID)
-                                })
+                                }, rect: rectReader)
             }
             func bake<V: ExpressionValue>(_ a: inout Animated<V>, _ key: String) {
                 guard a.hasActiveExpression else { return }
