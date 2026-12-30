@@ -409,7 +409,7 @@ struct Layer: Codable, Equatable, Identifiable {
     /// Options for `.camera` layers.
     var camera: CameraOptions? = nil
     /// Options for `.model` layers.
-    var model3D: Model3DOptions? = nil
+    @StudioPayload var model3D: Model3DOptions? = nil
     /// Alight Motion-style group: this layer is a group container; its parts are the layers whose `groupID` is
     /// this layer's id. The group's transform, masks, effects, blend mode and matte apply to all parts together.
     var groupCanvasSize: Vec2? = nil

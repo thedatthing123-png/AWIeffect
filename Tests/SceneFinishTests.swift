@@ -42,6 +42,40 @@ final class SceneFinishTests: XCTestCase {
     }
 
     @MainActor
+    func testOrbitPreservesOffCentreTargetAndRollAndRejectsConflictingKeys() throws {
+        var p = Project.new(name: "Arc", width: 960, height: 540, fps: 60, duration: 4)
+        var camera = p.makeLayer(name: "Camera", content: .camera, size: Vec2(1, 1))
+        camera.camera = CameraOptions(zoom: Animated(915))
+        camera.transform.position = Animated(Vec2(512, 250))
+        camera.transform.positionZ = Animated(-985)
+        camera.transform.rotation = Animated(18)
+        camera.transform.rotationX = Animated(-8)
+        camera.transform.rotationY = Animated(4)
+        var card = p.makeLayer(name: "Target", content: .solid, size: Vec2(20, 20))
+        card.is3D = true
+        card.transform.position = Animated(Vec2(555, 290))
+        card.transform.positionZ = Animated(25)
+        p.layers = [camera, card]
+        let state = EditorState(project: p, store: ProjectStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+        XCTAssertTrue(state.keySceneOrbit(around: card.id, degrees: 150, duration: 2))
+        let result = state.project
+        let turn = try XCTUnwrap(result.layers.first)
+        XCTAssertEqual(turn.camera, camera.camera)
+        XCTAssertEqual(turn.transform.rotationY.value(at: 2), 154, accuracy: 1e-6)
+        let target = SIMD4<Double>(555, 290, 25, 1)
+        let initial = Renderer.activeCamera(p, time: 0).view * target
+        for frame in 0...120 {
+            let time = Double(frame) / 60
+            let projected = Renderer.activeCamera(result, time: time).view * target
+            XCTAssertLessThan(simd_length(projected - initial), 1.5)
+        }
+        XCTAssertFalse(state.keySceneOrbit(around: card.id, degrees: -90, duration: 1))
+        XCTAssertEqual(state.project.layers, result.layers)
+        state.undo()
+        XCTAssertEqual(state.project.layers, p.layers)
+    }
+
+    @MainActor
     func testRiggedMangaShotRendersAndExports() async throws {
         let renderer = try XCTUnwrap(Renderer.shared)
         let output = try reviewDirectory()

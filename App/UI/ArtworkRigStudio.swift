@@ -237,6 +237,10 @@ struct ArtworkRigStudio: View {
     @ViewBuilder private var dynamicsControls: some View {
         if let bone = selected {
             PhysicsSpringControls(state: state, target: .bone(bone.id))
+            if rig.bones.contains(where: { $0.parentID == bone.id }) {
+                ArtworkChainControls(state: state, layer: layer, bone: bone)
+                    .id(bone.id)
+            }
         } else {
             Text("Select a bone to tune follow-through.").font(.caption).foregroundStyle(Theme.textDim)
         }
@@ -309,6 +313,19 @@ struct ArtworkRigStudio: View {
                             }
                         } label: {
                             Label("Attach Layer", systemImage: "link.badge.plus").frame(minHeight: 44)
+                        }
+                        ForEach(state.project.layers.filter { $0.parentID == layer.id && $0.artworkRigBoneID == bone.id }) { prop in
+                            Menu {
+                                Button("Release to Artwork") { state.switchArtworkAttachment(prop.id, owner: layer.id, to: nil) }
+                                Section("Bind to Another Bone") {
+                                    ForEach(rig.bones.filter { $0.id != bone.id }) { other in
+                                        Button(other.name) { state.switchArtworkAttachment(prop.id, owner: layer.id, to: other.id) }
+                                    }
+                                }
+                            } label: {
+                                Label(prop.name, systemImage: "link").lineLimit(1).frame(minHeight: 44)
+                            }
+                            .disabled(prop.isLocked)
                         }
                     }
                     if !rig.bones.isEmpty {

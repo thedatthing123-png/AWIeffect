@@ -11,6 +11,10 @@ struct Model3DOptions: Codable, Equatable {
     /// Extruded 2D shape outline (layer-local px, y down) — "Make 3D Object" on shape layers.
     var shapePath: BezierPath? = nil
     var shapeContours: [BezierPath]? = nil
+    // The layer keeps its original shape/text tracks. Only the raster bounds
+    // and content discriminator are replaced during object conversion.
+    var source2D: LayerContent? = nil
+    var sourceSize: Animated<Vec2>? = nil
     /// Image / drawing whose alpha silhouette is extruded, with the picture on the front face.
     var imageFile: String? = nil
     var text: String = "AWI"

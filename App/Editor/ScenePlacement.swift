@@ -62,12 +62,26 @@ extension EditorState {
         let end = project.snapToFrame(start + max(project.frameDuration, duration))
         guard end > start, end <= camera.outPoint - project.frameDuration + 1e-6 else { return }
         let t = camera.transform
-        let turn = CameraState.layerRotation(t, at: start)
+        let origin = SIMD3(t.position.value(at: start).x, t.position.value(at: start).y, t.positionZ.value(at: start))
+        let aim = CameraState.aimBasis(origin, target: camera.camera?.pointOfInterest?.value(at: start),
+                                       z: camera.camera?.pointOfInterestZ?.value(at: start) ?? 0)
+        let turn = aim * CameraState.layerRotation(t, at: start)
         let zoom = camera.camera?.lensZoom(at: start) ?? CameraState.defaultZoom(project)
         let delta = turn * SIMD4(Double(project.width) * drift, -Double(project.height) * drift * 0.66, zoom * push, 0)
         let from = t.position.value(at: start)
         let fromZ = t.positionZ.value(at: start)
         let fromRoll = t.rotation.value(at: start)
+        var xy = Vec2(delta.x, delta.y)
+        if let parent = camera.parentID {
+            guard let frame = Renderer.parentAffine(parent, in: project, time: start),
+                  frame.m.determinant.isFinite, abs(frame.m.determinant) > 1e-9 else {
+                recoveryNotice = "The camera parent has a zero scale or a broken link."
+                return
+            }
+            let local = frame.m.inverse * SIMD3(delta.x, delta.y, 0)
+            xy = Vec2(local.x, local.y)
+        }
+        guard xy.x.isFinite, xy.y.isFinite, delta.z.isFinite else { return }
         mutate("Key Camera Move") { p in
             guard let index = p.layers.firstIndex(where: { $0.id == camera.id }) else { return }
             func key<V: Interpolatable>(_ track: inout Animated<V>, from a: V, to b: V) {
@@ -75,12 +89,6 @@ extension EditorState {
                     track.insertKeyframe(Keyframe(time: start, value: a, interpolation: .bezier))
                 }
                 track.insertKeyframe(Keyframe(time: end, value: b, interpolation: .bezier))
-            }
-            var xy = Vec2(delta.x, delta.y)
-            if let parent = camera.parentID, let frame = Renderer.parentAffine(parent, in: p, time: start),
-               abs(frame.m.determinant) > 1e-9 {
-                let local = frame.m.inverse * SIMD3(delta.x, delta.y, 0)
-                xy = Vec2(local.x, local.y)
             }
             var transform = p.layers[index].transform
             key(&transform.position, from: from, to: from + xy)

@@ -68,6 +68,104 @@ final class TransformAnd3DTests: XCTestCase {
         XCTAssertEqual(s.selectedLayer!.transform.rotation.value(at: 0), 90, accuracy: 0.5)
     }
 
+    func testExtrusionRoundTripRestoresEditableShape() throws {
+        let s = state(.shape(.star))
+        s.mutateLayer { layer in
+            layer.sides = Animated(7)
+            layer.size.insertKeyframe(Keyframe(time: 0, value: Vec2(148, 144)))
+            layer.size.insertKeyframe(Keyframe(time: 1, value: Vec2(50, 60)))
+        }
+        let source = try XCTUnwrap(s.selectedLayer)
+        s.makeSelected3DObject()
+        let model = try XCTUnwrap(s.selectedLayer)
+        XCTAssertEqual(model.id, source.id)
+        XCTAssertEqual(model.model3D?.shapePath?.vertices.count, 14)
+        let decoded = try JSONDecoder().decode(Layer.self, from: JSONEncoder().encode(model))
+        XCTAssertEqual(decoded.model3D?.sourceSize, source.size)
+        XCTAssertEqual(decoded.model3D?.source2D, source.content)
+        s.restoreExtrudedSource()
+        XCTAssertEqual(s.selectedLayer, source)
+        s.undo()
+        XCTAssertEqual(s.selectedLayer?.content, .model)
+    }
+
+    func testLiveGroupAndNestedPrecompAvoidFullFrameExtrusion() throws {
+        let s = state(.solid)
+        let ownerID = try XCTUnwrap(s.selectedLayer?.id)
+        let scene = Project.new(name: "Interior", width: 80, height: 80, fps: 30)
+        s.mutate("Setup") { p in
+            var child = p.makeLayer(name: "Card", content: .precomp(id: scene.id), size: Vec2(80, 80))
+            child.groupID = ownerID
+            p.layers[0].isGroup = true
+            p.layers[0].transform.rotationY = Animated(15)
+            p.layers.append(child)
+            p.precomps = [scene]
+        }
+        let before = s.project.layers
+        s.makeSelected3DObject()
+        XCTAssertTrue(s.selectedLayer?.is3D == true)
+        XCTAssertEqual(s.selectedLayer?.transform, before[0].transform)
+        XCTAssertEqual(s.selectedLayer?.extrude.value(at: 0), 0)
+        XCTAssertEqual(s.project.layers[1], before[1])
+        s.undo()
+        XCTAssertEqual(s.project.layers, before)
+        s.select(before[1].id)
+        s.makeSelected3DObject()
+        XCTAssertEqual(s.selectedLayer?.content, .precomp(id: scene.id))
+        XCTAssertTrue(s.selectedLayer?.is3D == true)
+        XCTAssertEqual(s.selectedLayer?.extrude.value(at: 0), 0)
+    }
+
+    func testUnsafeConversionLeavesSourceAlone() throws {
+        let s = state(.solid)
+        s.mutate("Setup") { p in
+            var nested = Project.new(name: "Loop", width: 100, height: 100, fps: 30)
+            let loop = nested.makeLayer(name: "Self", content: .precomp(id: nested.id), size: Vec2(100, 100))
+            nested.layers = [loop]
+            p.precomps = [nested]
+            p.layers[0].content = .precomp(id: nested.id)
+        }
+        let old = s.project.layers
+        s.makeSelected3DObject()
+        XCTAssertEqual(s.project.layers, old)
+        XCTAssertNotNil(s.recoveryNotice)
+        let shape = state(.shape(.rectangle))
+        shape.mutateLayer { $0.transform.scale = Animated(Vec2(0, 100)) }
+        shape.makeSelected3DObject()
+        XCTAssertEqual(shape.selectedLayer?.content, .shape(.rectangle))
+        XCTAssertNotNil(shape.recoveryNotice)
+        var line = BezierPath(vertices: [PathVertex(point: .zero), PathVertex(point: Vec2(2, 2)), PathVertex(point: Vec2(3, 3))])
+        XCTAssertFalse(Extrude3D.canExtrude([line]))
+        line.vertices[2].point = Vec2(5, 0)
+        XCTAssertTrue(Extrude3D.canExtrude([line]))
+        line.closed = false
+        XCTAssertFalse(Extrude3D.canExtrude([line]))
+        XCTAssertEqual(Extrude3D.wallSliceCount(span: .infinity), 3)
+        XCTAssertEqual(Extrude3D.wallSliceCount(span: .nan), 3)
+        XCTAssertEqual(Extrude3D.wallSliceCount(span: .greatestFiniteMagnitude), 700)
+    }
+
+    func testExtrusionHonorsPathOperationsAndVisibleCopies() throws {
+        let s = state()
+        s.mutateLayer { l in
+            var ops = ShapeOps()
+            var repeatShape = RepeaterOp()
+            repeatShape.copies = Animated(3)
+            repeatShape.position = Animated(Vec2(200, 0))
+            repeatShape.endOpacity = Animated(0)
+            ops.repeater = repeatShape
+            ops.offset = Animated(5)
+            l.shapeOps = ops
+        }
+        s.makeSelected3DObject()
+        let contours = try XCTUnwrap(s.selectedLayer?.model3D?.shapeContours)
+        XCTAssertEqual(contours.count, 2)
+        XCTAssertGreaterThan(contours[0].bounds.max.x, 80)
+        XCTAssertEqual(contours[1].bounds.max.x - contours[0].bounds.max.x, 200, accuracy: 0.001)
+        XCTAssertEqual(ShapeOpsMath.count(.nan, 1, 200), 1)
+        XCTAssertEqual(ShapeOpsMath.count(.greatestFiniteMagnitude, 1, 200), 200)
+    }
+
     func testStarOutlineHasAllPoints() {
         var p = Project.new(name: "t", width: 100, height: 100, fps: 30)
         var l = p.makeLayer(name: "s", content: .shape(.star), size: Vec2(80, 80))

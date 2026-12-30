@@ -256,7 +256,9 @@ struct ThreeDPanel: View {
     }
 
     static func convertTitle(_ l: Layer) -> String {
+        if l.isGroup { return "Make Live 3D Group" }
         switch l.content {
+        case .precomp: return "Make Live 3D Composition"
         case .shape: return "Make 3D Object (extrude shape)"
         case .text: return "Make 3D Text Object"
         case .image: return l.drawingID != nil ? "Make Drawing 3D (extrude)" : "Make Image 3D (cut-out extrude)"

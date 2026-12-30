@@ -8,13 +8,20 @@ struct ModelPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PanelHeader(state: state, title: state.selectedLayer?.model3D.map { $0.fileName == nil && $0.shapePath == nil && $0.imageFile == nil ? "3D Text" : "3D Model" } ?? "3D Model")
+            PanelHeader(state: state, title: state.selectedLayer?.model3D.map { $0.fileName == nil && $0.shapePath == nil && $0.shapeContours == nil && $0.imageFile == nil ? "3D Text" : "3D Model" } ?? "3D Model")
             if let o = state.selectedLayer?.model3D {
                 let t = state.currentTime
                 ScrollView {
                     VStack(spacing: 8) {
                         if o.fileName == nil {
-                            if o.shapePath == nil && o.imageFile == nil {
+                            if o.source2D != nil, o.sourceSize != nil {
+                                Button { state.restoreExtrudedSource() } label: {
+                                    Label("Restore 2D Source", systemImage: "square.stack.3d.down.right")
+                                }
+                                .disabled(state.selectedLayer?.isLocked == true)
+                                .accessibilityIdentifier("model-restore-2d")
+                            }
+                            if o.shapePath == nil && o.shapeContours == nil && o.imageFile == nil {
                                 HStack {
                                     TextField("Edit 3D text", text: $draft, axis: .vertical)
                                         .lineLimit(1...6)

@@ -141,6 +141,70 @@ final class ArtworkRigTests: XCTestCase {
         XCTAssertEqual(point.y, expected.y, accuracy: 1e-6, file: file, line: line)
     }
 
+    func testBranchDragIsSeekStableAndBakesInOnePoseSpace() throws {
+        var root = ArtworkBone(name: "Root", start: .zero, end: Vec2(0, 24))
+        var keys = Animated(0.0)
+        keys.insertKeyframe(Keyframe(time: 0, value: 0))
+        keys.insertKeyframe(Keyframe(time: 0.25, value: 45))
+        keys.insertKeyframe(Keyframe(time: 1, value: -10))
+        root.rotation = keys
+        let mid = ArtworkBone(name: "Mid", start: root.end, end: Vec2(0, 48), parentID: root.id)
+        let tip = ArtworkBone(name: "Tip", start: mid.end, end: Vec2(0, 65), parentID: mid.id)
+        let other = ArtworkBone(name: "Other", start: .zero, end: Vec2(5, 1))
+        var rig = ArtworkRig(bones: [root, mid, tip, other])
+        rig.setChainDrag(from: root.id, strength: 0.85, tipFrequency: 1.5)
+        XCTAssertEqual(rig.bones[0], root)
+        XCTAssertEqual(rig.bones[3], other)
+        let midSpring = try XCTUnwrap(rig.bones[1].follow)
+        let tipSpring = try XCTUnwrap(rig.bones[2].follow)
+        XCTAssertGreaterThan(midSpring.frequency, tipSpring.frequency)
+        XCTAssertEqual(midSpring.mix + tipSpring.mix, 0.85, accuracy: 1e-8)
+        XCTAssertLessThan(rig.authoredRotation(rig.bones[2], at: 0.2), 0)
+        let baked = try XCTUnwrap(rig.bakingBranch(root.id, from: 0, to: 1, fps: 60))
+        XCTAssertNil(baked.bones[1].follow)
+        XCTAssertEqual(baked.bones[2].rotation?.keyframes.count, 61)
+        for frame in (0...60).reversed() {
+            let time = Double(frame) / 60
+            let reference = try XCTUnwrap(rig.pose(at: time)[tip.id])
+            let actual = try XCTUnwrap(baked.pose(at: time)[tip.id])
+            assertPoint(actual.apply(tip.end), reference.apply(tip.end))
+        }
+        rig.bones[0].parentID = tip.id
+        XCTAssertTrue(rig.chainDepths(from: root.id).isEmpty)
+    }
+
+    @MainActor func testRebindAndReleasePropPreserveStaticPoseAndMotionHandles() throws {
+        var p = Project.new(name: "Attachment", width: 400, height: 400, fps: 30)
+        var owner = p.makeLayer(name: "Body", content: .solid, size: Vec2(180, 180))
+        let left = ArtworkBone(name: "Left", start: Vec2(-20, 0), end: Vec2(-40, 20), rotation: Animated(27))
+        let right = ArtworkBone(name: "Right", start: Vec2(20, 0), end: Vec2(40, 30), rotation: Animated(-41))
+        owner.artworkRig = ArtworkRig(bones: [left, right])
+        var prop = p.makeLayer(name: "Prop", content: .solid, size: Vec2(20, 25))
+        prop.transform.position.insertKeyframe(Keyframe(time: 0, value: Vec2(188, 175), spatialOut: Vec2(4, -20)))
+        prop.transform.position.insertKeyframe(Keyframe(time: 1, value: Vec2(250, 180), spatialIn: Vec2(-30, -18)))
+        p.layers = [owner, prop]
+        let state = EditorState(project: p, store: ProjectStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+        state.select(owner.id)
+        state.attachArtworkLayer(prop.id, owner: owner.id, bone: left.id)
+        XCTAssertEqual(state.project.layers[1].artworkRigBoneID, left.id)
+        let linked = state.project
+        state.switchArtworkAttachment(prop.id, owner: owner.id, to: right.id)
+        XCTAssertEqual(state.project.layers[1].artworkRigBoneID, right.id)
+        let switched = state.project
+        state.switchArtworkAttachment(prop.id, owner: owner.id, to: nil)
+        XCTAssertNil(state.project.layers[1].artworkRigBoneID)
+        XCTAssertEqual(state.project.layers[1].parentID, owner.id)
+        for sample in [linked, switched, state.project] {
+            for time in [0.0, 0.35, 0.65, 1] {
+                let posed = Renderer.resolveParenting(sample, time: time).layers[1]
+                assertPoint(posed.transform.position.value(at: time), prop.transform.position.value(at: time))
+                XCTAssertEqual(posed.transform.rotation.value(at: time), 0, accuracy: 0.001)
+            }
+        }
+        state.undo()
+        XCTAssertEqual(state.project.layers, switched.layers)
+    }
+
     func testArtworkRigRoundTripsWithoutAddingTimelineLayers() throws {
         var project = Project.new(name: "Rig", width: 200, height: 200, fps: 30, duration: 2)
         var artwork = project.makeLayer(name: "Artwork", content: .image(fileName: "arm.png", pixelWidth: 200, pixelHeight: 200), size: Vec2(200, 200))

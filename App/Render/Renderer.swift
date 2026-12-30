@@ -766,8 +766,8 @@ final class Renderer {
             case .path: base = layer.path?.value(at: time)
             case .ellipse: base = .ellipse(size: s)
             case .rectangle: base = .rectangle(size: s)
-            case .polygon: base = .polygon(size: s, sides: Int(layer.sides.value(at: time).rounded()), inner: nil)
-            case .star: base = .polygon(size: s, sides: Int(layer.sides.value(at: time).rounded()), inner: layer.innerRatio.value(at: time))
+            case .polygon: base = .polygon(size: s, sides: ShapeOpsMath.count(layer.sides.value(at: time), 3, 4096), inner: nil)
+            case .star: base = .polygon(size: s, sides: ShapeOpsMath.count(layer.sides.value(at: time), 3, 4096), inner: layer.innerRatio.value(at: time))
             }
             return base.map { ShapeOpsMath.apply(ops, to: $0, time: time) }
         }
@@ -777,8 +777,8 @@ final class Renderer {
         switch k {
         case .ellipse: return .ellipse(size: s)
         case .rectangle: return .rectangle(size: s)
-        case .polygon: return .polygon(size: s, sides: Int(layer.sides.value(at: time).rounded()), inner: nil)
-        case .star: return .polygon(size: s, sides: Int(layer.sides.value(at: time).rounded()), inner: layer.innerRatio.value(at: time))
+        case .polygon: return .polygon(size: s, sides: ShapeOpsMath.count(layer.sides.value(at: time), 3, 4096), inner: nil)
+        case .star: return .polygon(size: s, sides: ShapeOpsMath.count(layer.sides.value(at: time), 3, 4096), inner: layer.innerRatio.value(at: time))
         default: return nil
         }
     }
@@ -1479,7 +1479,7 @@ final class Renderer {
                 }
                 let span = [(-ext.x, -ext.y), (ext.x, -ext.y), (ext.x, ext.y), (-ext.x, ext.y), (0, 0)]
                     .map { c in simd_length(proj(Mback, c.0, c.1) - proj(M, c.0, c.1)) }.max() ?? 0
-                let n = max(3, min(700, Int((span / 0.6).rounded(.up))))
+                let n = Extrude3D.wallSliceCount(span: span)
                 // Which end is nearer comes from the projected depth (w) of the actual front and back faces, so the
                 // draw order stays right at any rotation (the old z-offset test broke once the layer was turned).
                 let wFront = (M * SIMD3(0, 0, 1)).z, wBack = (Mback * SIMD3(0, 0, 1)).z

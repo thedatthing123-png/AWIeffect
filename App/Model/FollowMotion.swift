@@ -164,11 +164,21 @@ struct FollowMotion: Codable, Equatable {
               (end - start) * fps <= 3600 else { return nil }
         let steps = Int(((end - start) * fps).rounded(.up))
         var result = track
-        result.keyframes.removeAll { $0.time >= start - keyframeTimeEpsilon && $0.time <= end + keyframeTimeEpsilon }
+        // Samples are monotonic. Appending avoids a quadratic search through
+        // thousands of keys for every joint in a branch.
+        result.keyframes = track.keyframes.filter { $0.time < start - keyframeTimeEpsilon }
+        if !result.keyframes.isEmpty { result.keyframes[result.keyframes.count - 1].spatialArc = nil }
+        let leading = result.keyframes.count
+        result.keyframes.reserveCapacity(track.keyframes.count + steps + 1)
         for index in 0...steps {
+            if index.isMultiple(of: 64), Task.isCancelled { return nil }
             let t = min(end, start + Double(index) / fps)
-            result.insertKeyframe(Keyframe(time: t, value: value(t)))
+            if result.keyframes.count > leading, let previous = result.keyframes.last, abs(previous.time - t) < keyframeTimeEpsilon {
+                result.keyframes.removeLast()
+            }
+            result.keyframes.append(Keyframe(time: t, value: value(t)))
         }
+        result.keyframes.append(contentsOf: track.keyframes.filter { $0.time > end + keyframeTimeEpsilon })
         return result
     }
 }

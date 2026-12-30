@@ -9,6 +9,8 @@ struct Scene3DPanel: View {
     @State private var duration = 2.5
     @State private var drift = 3.0
     @State private var turn = 2.0
+    @State private var orbitAngle = 45.0
+    @State private var orbitTarget: UUID?
     @State private var keepFraming = false
 
     private enum Tab: String, CaseIterable { case scene = "Scene", layers = "Layers", move = "Camera Move" }
@@ -223,6 +225,7 @@ struct Scene3DPanel: View {
                 }
                 .accessibilityIdentifier("scene-key-camera-move")
                 .disabled(camera.isLocked || end > camera.outPoint - state.project.frameDuration + 1e-6)
+                orbitControls(camera, end: end)
             }
             Text(state.isMultiSelecting ? "\(targetCount) selected layers" : "\(targetCount) scene layers")
                 .font(.subheadline.weight(.semibold))
@@ -246,6 +249,34 @@ struct Scene3DPanel: View {
                 state.mangaPanelPush(depth: depth, push: push / 100, duration: duration, drift: drift / 100, turn: turn)
                 tab = .scene
             }.disabled(targetCount == 0)
+        }
+    }
+
+    private func orbitControls(_ camera: Layer, end: Double) -> some View {
+        let targets = artwork.filter { $0.is3D && $0.isActive(at: state.currentTime) }
+        let selection = targets.first { $0.id == orbitTarget }
+        return VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            if camera.camera?.pointOfInterest == nil {
+                Menu {
+                    Button("Composition Center") { orbitTarget = nil }
+                    ForEach(targets) { target in
+                        Button(target.name) { orbitTarget = target.id }
+                    }
+                } label: {
+                    Label("Orbit around \(selection?.name ?? "Composition Center")", systemImage: "scope")
+                        .lineLimit(1).frame(minHeight: 44)
+                }
+            } else {
+                Label("Orbit around Point of Interest", systemImage: "scope")
+                    .font(.subheadline).foregroundStyle(Theme.textDim)
+            }
+            row("Orbit Angle", orbitAngle, -360...360, "°") { orbitAngle = $0 }
+            TSButton(title: "Key Orbit · \(String(format: "%.1f", duration)) s", icon: "rotate.3d") {
+                state.keySceneOrbit(around: selection?.id, degrees: orbitAngle, duration: duration)
+            }
+            .accessibilityIdentifier("scene-key-camera-orbit")
+            .disabled(camera.isLocked || abs(orbitAngle) < 0.01 || end > camera.outPoint - state.project.frameDuration + 1e-6)
         }
     }
 

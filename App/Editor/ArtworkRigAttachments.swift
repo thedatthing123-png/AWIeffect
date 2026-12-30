@@ -8,6 +8,34 @@ enum ArtworkRigAttachments {
         RigAffine(ArtworkRig.translation(anchor * -1) * frame.matrix * ArtworkRig.translation(anchor))
     }
 
+    /// Change bone space for the entire editable transform track, including
+    /// relative spatial handles. Editing a single key here produced a pop on
+    /// both sides of the binding frame for animated props.
+    static func transfer(_ source: LayerTransform, from old: RigAffine, to new: RigAffine) -> LayerTransform? {
+        guard old.isFinite, new.isFinite, abs(new.matrix.determinant) > 1e-9,
+              abs(old.matrix.determinant) > 1e-9 else { return nil }
+        let map = RigAffine(new.matrix.inverse * old.matrix)
+        let rotation = (atan2(old.b, old.a) - atan2(new.b, new.a)) * 180 / .pi
+        let ratio = hypot(old.a, old.b) / hypot(new.a, new.b)
+        guard map.isFinite, rotation.isFinite, ratio.isFinite else { return nil }
+        var t = source
+        t.position.staticValue = map.apply(source.position.staticValue)
+        t.position.keyframes = source.position.keyframes.map { original in
+            var key = original
+            key.value = map.apply(original.value)
+            func direction(_ p: Vec2) -> Vec2 { map.apply(p) - map.apply(.zero) }
+            key.spatialIn = original.spatialIn.map(direction)
+            key.spatialOut = original.spatialOut.map(direction)
+            key.spatialArc = nil
+            return key
+        }
+        t.rotation.staticValue += rotation
+        t.rotation.keyframes = source.rotation.keyframes.map { var key = $0; key.value += rotation; return key }
+        t.scale.staticValue = source.scale.staticValue * ratio
+        t.scale.keyframes = source.scale.keyframes.map { var key = $0; key.value = key.value * ratio; return key }
+        return t
+    }
+
     static func apply(to project: inout Project, time: Double) {
         let rigs = Dictionary(project.layers.compactMap { layer in
             layer.artworkRig.map { (layer.id, (rig: $0, anchor: layer.transform.anchor.value(at: time))) }
@@ -143,22 +171,52 @@ extension EditorState {
               let pose = artwork.artworkRig?.pose(at: currentTime)[bone] else { return }
         let time = currentTime
         let frame = ArtworkRigAttachments.inParentSpace(pose, anchor: artwork.transform.anchor.value(at: time))
+        let times = [time] + layer.transform.position.keyframeTimes
+        guard frame.isFinite, abs(frame.matrix.determinant) > 1e-9, times.allSatisfy({ sample in
+            guard let parent = Renderer.parentAffine(owner, in: project, time: sample) else { return false }
+            return parent.m.determinant.isFinite && abs(parent.m.determinant) > 1e-9
+        }) else {
+            recoveryNotice = "The bone or one of its parents has zero scale. Restore its scale before attaching."
+            return
+        }
         let keepID = selectedLayerID
         beginEdit("Attach Layer to Bone")
         selectedLayerID = child
         setParent(owner)
         mutate("Attach Layer to Bone") { p in
             guard let i = p.layers.firstIndex(where: { $0.id == child && $0.parentID == owner }) else { return }
-            var transform = p.layers[i].transform
-            let rotation = atan2(frame.b, frame.a) * 180 / .pi
-            let scale = max(1e-9, hypot(frame.a, frame.b))
-            transform.position.set(RigAffine(frame.matrix.inverse).apply(transform.position.value(at: time)), at: time)
-            transform.rotation.set(transform.rotation.value(at: time) - rotation, at: time)
-            transform.scale.set(transform.scale.value(at: time) * (1 / scale), at: time)
-            p.layers[i].transform = transform
+            guard let adjusted = ArtworkRigAttachments.transfer(p.layers[i].transform, from: .identity, to: frame) else { return }
+            p.layers[i].transform = adjusted
             p.layers[i].artworkRigBoneID = bone
         }
         selectedLayerID = keepID
         endEdit()
+    }
+
+    /// Rebind a prop or release it to its owning artwork. The current pose
+    /// stays fixed and future keys remain directly editable.
+    func switchArtworkAttachment(_ child: UUID, owner: UUID, to bone: UUID?) {
+        guard let artwork = project.layers.first(where: { $0.id == owner }),
+              let rig = artwork.artworkRig,
+              let layer = project.layers.first(where: { $0.id == child && $0.parentID == owner }),
+              !layer.isLocked, let previous = layer.artworkRigBoneID, previous != bone else { return }
+        let pose = rig.pose(at: currentTime)
+        let anchor = artwork.transform.anchor.value(at: currentTime)
+        guard let source = pose[previous] else { return }
+        var target = RigAffine.identity
+        if let bone {
+            guard let destination = pose[bone] else { return }
+            target = ArtworkRigAttachments.inParentSpace(destination, anchor: anchor)
+        }
+        let from = ArtworkRigAttachments.inParentSpace(source, anchor: anchor)
+        guard let adjusted = ArtworkRigAttachments.transfer(layer.transform, from: from, to: target) else {
+            recoveryNotice = "This bone has a zero scale. Restore the bone scale first."
+            return
+        }
+        mutate(bone == nil ? "Release to Artwork" : "Change Attachment Bone") { p in
+            guard let i = p.layers.firstIndex(where: { $0.id == child }) else { return }
+            p.layers[i].transform = adjusted
+            p.layers[i].artworkRigBoneID = bone
+        }
     }
 }
