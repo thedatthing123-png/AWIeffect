@@ -64,3 +64,22 @@ final class ProWorkspaceTests: XCTestCase {
         XCTAssertEqual(e.targets(in: 0...2, count: 3), [0,1,2])
     }
 }
+
+extension ProWorkspaceTests {
+    func testSmallGlyphMotionIsSampledWithoutTurningItIntoACut() {
+        var e = ShotEvidence()
+        for i in 0..<120 {
+            var v = [Int](repeating: 32,count:576)
+            if i >= 22 {
+                for y in 0..<3 { for x in 0..<4 { v[y*32+x] = 255 } }
+            }
+            e.append(v,at:Double(i)/30)
+        }
+        e.finish()
+        XCTAssertTrue(e.cues.isEmpty)
+        let times = e.targets(in:0...3.97,count:6)
+        XCTAssertEqual(times.last,3.97)
+        XCTAssertTrue(times.contains(22.0/30))
+        XCTAssertEqual(times.count,6)
+    }
+}

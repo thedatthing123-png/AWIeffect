@@ -14,6 +14,9 @@ struct ShotEvidence {
     }
     private var previous: (time: Double, sample: [Int])?
     private var pending: (cue: Cue, baseline: [Int])?
+    // For a small icon or a type reveal the rest of the frame may be static.
+    // Keep local peaks for sampling only, separate from editorial cut markers.
+    private var localPeaks = [Cue]()
     private var rolling = 0.035
     private(set) var cues: [Cue] = []
     private(set) var scanned = 0
@@ -35,6 +38,24 @@ struct ShotEvidence {
         defer { previous = (t, sample); scanned += 1 }
         guard let old = previous else { return }
         let d = distance(old.sample, sample)
+        if sample.count == 576, old.sample.count == 576, d < 0.14 {
+            var peak = 0
+            for y in stride(from:0,to:18,by:3) {
+                for x in stride(from:0,to:32,by:4) {
+                    var delta = 0
+                    for row in y..<(y+3) {
+                        for i in (row*32+x)..<(row*32+x+4) { delta += abs(sample[i]-old.sample[i]) }
+                    }
+                    peak = max(peak,delta)
+                }
+            }
+            if peak > 12*48 {
+                let cue = Cue(before:old.time,time:t,after:t,strength:Double(peak)/(12*255),kind:.accent)
+                if let last = localPeaks.last, t - last.time < 0.3 {
+                    if cue.strength > last.strength { localPeaks[localPeaks.count-1] = cue }
+                } else { localPeaks.append(cue) }
+            }
+        }
         let threshold = max(0.14, min(0.65, rolling * 2.6 + 0.06))
         rolling += 0.12 * (min(d, 0.45) - rolling)
         if var p = pending {
@@ -63,8 +84,9 @@ struct ShotEvidence {
     func targets(in window: ClosedRange<Double>, count: Int) -> [Double] {
         guard count >= 2, window.lowerBound < window.upperBound else { return [window.lowerBound] }
         let length = window.upperBound - window.lowerBound
-        let uniform = (0..<count).map { window.lowerBound + length * Double($0) / Double(count-1) }
-        guard count >= 6, !cues.isEmpty else { return uniform }
+        var uniform = (0..<count).map { window.lowerBound + length * Double($0) / Double(count-1) }
+        uniform[count-1] = window.upperBound
+        guard count >= 6, !cues.isEmpty || !localPeaks.isEmpty else { return uniform }
         var chosen = Set([uniform[0], uniform[count-1], uniform[count/2]])
         let bins = max(1, (count-3)/3)
         var peaks = [Int: Cue]()
@@ -73,6 +95,13 @@ struct ShotEvidence {
             if let other = peaks[i], other.strength >= c.strength { continue }
             peaks[i] = c
         }
+        var fallback = [Int:Cue]()
+        for c in localPeaks where window.contains(c.time) {
+            let i = min(bins-1, Int((c.time - window.lowerBound) / length * Double(bins)))
+            guard peaks[i] == nil, c.strength > (fallback[i]?.strength ?? 0) else { continue }
+            fallback[i] = c
+        }
+        peaks.merge(fallback) { first,_ in first }
         for i in peaks.keys.sorted() {
             guard let cue = peaks[i] else { continue }
             for t in [cue.time, cue.before, cue.after] where window.contains(t) && chosen.count < count {
