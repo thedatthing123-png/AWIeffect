@@ -9,6 +9,74 @@ final class AMImportTests: XCTestCase {
         return try AMImporter.load(data: Data(contentsOf: u), fallbackName: name)
     }
 
+    func testSceneIdentityLateRootCDATAAndFractionalClock() throws {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!-- \(String(repeating: "x", count: 950)) -->
+        <scene width="1080" height="1080" totalTime="42" fps="23.976">
+          <text orientation="vertical"><content><![CDATA[A < B & C]]></content></text>
+          <shape label="Bad" startTime="50" endTime="50"/>
+        </scene>
+        """
+        let data = Data(xml.utf8)
+        XCTAssertTrue(AMImporter.isAMProject(data))
+        XCTAssertFalse(AMImporter.isAMProject(Data("<unrelated><!-- Alight Motion --><scene/></unrelated>".utf8)))
+        let result = try AMImporter.load(data: data, fallbackName: "Short")
+        XCTAssertEqual(result.project.fps, 23.976, accuracy: 1e-6)
+        XCTAssertEqual(result.project.duration, 0.042, accuracy: 1e-8)
+        XCTAssertEqual(result.project.layers.count, 1)
+        XCTAssertEqual(result.project.layers.first?.text?.string, "A < B & C")
+        XCTAssertEqual(result.project.layers.first?.text?.vertical, true)
+        XCTAssertTrue(result.report.entries.contains { $0.item == "Layer timing" && $0.status == .missing })
+        XCTAssertThrowsError(try AMImporter.load(data: Data("<scene totalTime=\"0\"/>".utf8), fallbackName: "Bad"))
+    }
+
+    func testAMNestedScopesSameBasenameAndReverseTrim() throws {
+        let xml = """
+        <scene totalTime="3000" fps="59.94" width="1080" height="1080">
+          <media uri="outer/card.png" name="card.png"/>
+          <image src="outer/card.png" label="Outside"/>
+          <embedScene id="g" startTime="0" endTime="2000" inTime="1700" speed="-0.5">
+            <scene totalTime="2000" fps="23.976">
+              <media uri="inner/card.png" name="card.png" width="720" height="480"/>
+              <video src="inner/card.png" id="v" parent="root"/>
+              <nullobj id="root"><transform><scale value="-1,1"/></transform></nullobj>
+            </scene>
+          </embedScene>
+        </scene>
+        """
+        let p = try AMImporter.load(data: Data(xml.utf8), fallbackName: "Nested").project
+        let group = try XCTUnwrap(p.layers.first { if case .precomp = $0.content { return true }; return false })
+        XCTAssertEqual(group.sourceTime(at: 1), 1.2, accuracy: 1e-8)
+        let inner = try XCTUnwrap(p.precomps.first)
+        XCTAssertEqual(inner.fps, 23.976, accuracy: 1e-8)
+        let child = try XCTUnwrap(inner.layers.first { $0.importedFootage != nil })
+        let parent = try XCTUnwrap(inner.layers.first { $0.isNull })
+        XCTAssertEqual(child.parentID, parent.id)
+        XCTAssertEqual(parent.transform.scale.staticValue, Vec2(-100,100))
+        XCTAssertEqual(child.size.staticValue, Vec2(720,480))
+        XCTAssertEqual(p.missingFootageBatches(includeLibrary: true).count, 2)
+        let reopened = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+        XCTAssertEqual(reopened.missingFootageBatches(includeLibrary: true).count, 2)
+    }
+
+    func testImportedParentGraphDropsOnlyBrokenLinks() throws {
+        var invalid: [Int] = []
+        let graph: [Int?] = [1, 2, 0, 1, 4, nil, 42]
+        let result = ImportedParentLinks.resolved(graph) { invalid.append($0) }
+        XCTAssertEqual(result, [1, 2, nil, 1, nil, nil, nil])
+        XCTAssertEqual(invalid, [2, 4, 6])
+        let xml = """
+        <scene totalTime="2000">
+          <nullobj id="a" parent="b"/><nullobj id="b" parent="a"/>
+          <nullobj id="c" parent="a"/><nullobj id="d" parent="missing"/>
+        </scene>
+        """
+        let imported = try AMImporter.load(data: Data(xml.utf8), fallbackName: "Parents")
+        XCTAssertEqual(imported.project.layers.filter { $0.parentID != nil }.count, 2)
+        XCTAssertEqual(imported.report.entries.filter { $0.item == "Parent" }.count, 2)
+    }
+
     func testAudioPlaceholdersRelinkIndependentlyOfSharedVideoURI() throws {
         let xml = """
         <scene width="1080" height="1350" totalTime="5000" fps="60">

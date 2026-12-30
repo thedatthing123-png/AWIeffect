@@ -28,6 +28,9 @@ enum AMImporter {
         }
         func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) { _ = stack.popLast() }
         func parser(_ parser: XMLParser, foundCharacters string: String) { stack.last?.text += string }
+        func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+            stack.last?.text += String(decoding: CDATABlock, as: UTF8.self)
+        }
     }
 
     static func parse(_ data: Data) -> Node? {
@@ -40,8 +43,7 @@ enum AMImporter {
     }
 
     static func isAMProject(_ data: Data) -> Bool {
-        let head = String(decoding: data.prefix(600), as: UTF8.self)
-        return head.contains("<scene") || head.contains("Alight Motion")
+        AEPXReader.isAlight(data)
     }
 
     // MARK: Values
@@ -439,6 +441,7 @@ enum AMImporter {
         let w = Double(project.width), h = Double(project.height), fps = project.fps
         var out: [Layer] = []
         var idMap: [String: UUID] = [:]
+        var ambiguousIDs = Set<String>()
         var parentOf: [UUID: String] = [:]
         var n = 0
         for node in scene.children where ["shape", "text", "image", "video", "embedScene", "audio", "nullobj", "drawing", "camera"].contains(node.name) {
@@ -446,7 +449,8 @@ enum AMImporter {
             let start = (Double(node["startTime"] ?? "") ?? 0) / 1000
             let end = (Double(node["endTime"] ?? "") ?? project.duration * 1000) / 1000
             let label = node["label"] ?? "\(node.name.capitalized) \(n)"
-            guard start.isFinite, end.isFinite, end > start else {
+            guard start.isFinite, end.isFinite, end > start,
+                  abs(start * fps) < Double(Int.max), abs(end * fps) < Double(Int.max) else {
                 report.add(label, "Layer timing", .missing, "The layer has an invalid time range.")
                 continue
             }
@@ -463,7 +467,9 @@ enum AMImporter {
                 l.transform.positionZ = z; l.is3D = true
             }
             if let sc = animated(tr?.child("scale"), inPoint: start, length: length, { v -> Vec2? in
-                v.count >= 2 ? Vec2(v[0] * 100, v[1] * 100) : (v.first.map { Vec2($0 * 100, $0 * 100) })
+                guard let x = v.first else { return nil }
+                let scale = Vec2(x * 100, (v.count >= 2 ? v[1] : x) * 100)
+                return scale.x.isFinite && scale.y.isFinite ? scale : nil
             }) { l.transform.scale = sc }
             if let r = double(tr?.child("rotation"), start, length) { l.transform.rotation = r }
             if let o = double(tr?.child("opacity"), start, length, scale: 100) { l.transform.opacity = o }
@@ -520,6 +526,7 @@ enum AMImporter {
                 l.content = .text
                 if node.child("fillColor") == nil { l.fill = Animated(.white) }
                 var t = TextData(string: node.child("content")?.text ?? label)
+                if node["vertical"] == "true" || node["orientation"] == "vertical" { t.vertical = true }
                 // AM text "size" is in points before the layer's scale; ×10 matches its on-screen size.
                 let points = Double(node["size"] ?? "") ?? 12
                 t.fontSize = points.isFinite && points > 0 ? min(4000, points * 10) : 120
@@ -558,7 +565,7 @@ enum AMImporter {
                 var strokes: [Layer] = []
                 for (si, st) in node.all("stroke").enumerated() {
                     let pts = (st["points"] ?? "").split(separator: ";").compactMap { tri -> Vec2? in
-                        let v = tri.split(separator: ",").compactMap { Double($0) }
+                        let v = nums(String(tri))
                         return v.count >= 2 ? Vec2(v[0], v[1]) : nil
                     }
                     guard pts.count >= 2 else { continue }
@@ -570,7 +577,8 @@ enum AMImporter {
                     sl.fill = Animated(RGBA(0, 0, 0, 0))
                     sl.stroke.enabled = true
                     sl.stroke.color = Animated(color(st["color"]) ?? .white)
-                    sl.stroke.width = Animated(Double(st["width"] ?? "") ?? 8)
+                    let width = Double(st["width"] ?? "") ?? 8
+                    sl.stroke.width = Animated(width.isFinite && width > 0 ? width : 8)
                     strokes.append(sl)
                 }
                 for fx in node.all("effect") {
@@ -604,6 +612,9 @@ enum AMImporter {
                 report.add(label, "Drawing (\(strokes.count) strokes)", .native)
                 if let pid = node["parent"] { for s in strokes { parentOf[s.id] = pid } }
                 if let first = strokes.first, let nid = node["id"] { idMap[nid] = first.id }
+                if let pid = node["parent"] {
+                    for stroke in strokes { parentOf[stroke.id] = pid }
+                }
                 out += strokes
                 continue
             case "embedScene":
@@ -612,7 +623,7 @@ enum AMImporter {
                     let innerFPS = Double(inner["fps"] ?? "") ?? fps
                     let innerDuration = (Double(inner["totalTime"] ?? "") ?? length * 1000) / 1000
                     guard (1...8192).contains(iw), (1...8192).contains(ih), (1...240).contains(innerFPS),
-                          innerDuration.isFinite, innerDuration > 0 else {
+                          innerDuration.isFinite, innerDuration > 0, innerDuration * innerFPS < Double(Int.max) else {
                         report.add(label, "Group", .missing, "The nested scene has invalid settings.")
                         continue
                     }
@@ -622,7 +633,11 @@ enum AMImporter {
                     comp.importedFormat = .alightMotion
                     comp.autoLength = false
                     comp.smoothMotion = false
-                    comp.layers = layers(of: inner, project: &comp, media: media, report: &report, depth: depth + 1)
+                    var localMedia = media
+                    for entry in inner.all("media") {
+                        if let uri = entry["uri"] { localMedia[uri] = entry }
+                    }
+                    comp.layers = layers(of: inner, project: &comp, media: localMedia, report: &report, depth: depth + 1)
                     comp.markers = bookmarks(inner)
                     // Project is a value type. Detach descendants BEFORE appending the child
                     // or each ancestor serializes another copy of every nested composition.
@@ -634,6 +649,8 @@ enum AMImporter {
                     project.precomps = all
                     l.content = .precomp(id: comp.id)
                     l.size = Animated(Vec2(Double(iw), Double(ih)))
+                    if let offset = Double(node["inTime"] ?? ""), offset.isFinite { l.sourceStart = offset / 1000 }
+                    if let rate = Double(node["speed"] ?? ""), rate.isFinite { l.speed = rate }
                     report.add(label, "Group", .native, "Became a pre-comp.")
                 } else {
                     report.add(label, "Group", .missing, "The nested scene is unavailable or exceeds the playback depth.")
@@ -652,7 +669,9 @@ enum AMImporter {
                 report.add(label, "Audio", .missing, "Link a sound or movie to this timed audio layer. Gain keys are preserved.")
             default:
                 let sk = node["s"] ?? ""
-                if node["fillType"] == "media", let uri = node["fillVideo"] ?? node["fillImage"] {
+                let isMediaNode = node.name == "video" || node.name == "image"
+                if node["fillType"] == "media" || isMediaNode,
+                   let uri = node["fillVideo"] ?? node["fillImage"] ?? node["src"] {
                     let m = media[uri]
                     let mw = Double(m?["width"] ?? "").flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? w
                     let mh = Double(m?["height"] ?? "").flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? h
@@ -672,12 +691,31 @@ enum AMImporter {
             for fx in node.all("effect") {
                 applyEffect(fx, to: &l, project: &project, inPoint: start, length: length, report: &report)
             }
-            if let nid = node["id"] { idMap[nid] = l.id }
+            if let nid = node["id"], !nid.isEmpty {
+                if idMap.updateValue(l.id, forKey: nid) != nil { ambiguousIDs.insert(nid) }
+            }
             if let pid = node["parent"] { parentOf[l.id] = pid }
             out.append(l)
         }
         // Parenting (AM "parent" attribute → this app's parent links; positions are already parent-relative).
-        for i in out.indices { if let pid = parentOf[out[i].id], let p = idMap[pid] { out[i].parentID = p } }
+        let lookup = Dictionary(uniqueKeysWithValues: out.indices.map { (out[$0].id, $0) })
+        let candidates: [Int?] = out.map { layer in
+            guard let pid = parentOf[layer.id], !pid.isEmpty else { return nil }
+            guard !ambiguousIDs.contains(pid), let id = idMap[pid], let i = lookup[id] else {
+                report.add(layer.name, "Parent", .missing, "The parent reference is missing or ambiguous.")
+                return nil
+            }
+            return i
+        }
+        let parents = ImportedParentLinks.resolved(candidates) { i in
+            report.add(out[i].name, "Parent", .missing, "A cyclic parent link was detached.")
+        }
+        for i in out.indices {
+            if let index = parents[i] {
+                let parent = out[index].id
+                out[i].parentID = parent
+            }
+        }
         // AM lists bottom layer first; this app lists top first.
         return out.reversed()
     }
@@ -689,10 +727,11 @@ enum AMImporter {
         let w = Int(scene["width"] ?? "") ?? 1080, h = Int(scene["height"] ?? "") ?? 1920
         let fps = Double(scene["fps"] ?? "") ?? 30
         let seconds = (Double(scene["totalTime"] ?? "") ?? 10_000) / 1000
-        guard (1...8192).contains(w), (1...8192).contains(h), (1...240).contains(fps), seconds.isFinite, seconds > 0 else {
+        guard (1...8192).contains(w), (1...8192).contains(h), (1...240).contains(fps),
+              seconds.isFinite, seconds > 0, seconds * fps < Double(Int.max) else {
             throw NSError(domain: "AM", code: 2, userInfo: [NSLocalizedDescriptionKey: "This XML has unsupported composition dimensions, duration or frame rate."])
         }
-        let duration = max(0.1, seconds)
+        let duration = max(1 / fps, seconds)
         var project = Project.new(name: scene["title"] ?? fallbackName, width: w, height: h, fps: fps, duration: duration,
                                   background: color(scene["bgcolor"]) ?? .black)
         var report = ImportReport()

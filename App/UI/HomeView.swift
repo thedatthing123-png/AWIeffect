@@ -113,7 +113,7 @@ struct HomeView: View {
         .fullScreenCover(isPresented: $showEnhance) { VideoEnhanceStudio() }
         .sheet(item: $shareFile) { f in ActivitySheet(items: [f.url]) }
         .sheet(isPresented: Binding(get: { !shareFiles.isEmpty }, set: { if !$0 { shareFiles = [] } })) { ActivitySheet(items: shareFiles) }
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.aep, .xml, UTType(filenameExtension: "awi") ?? .data, .data]) { result in
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.aep, UTType(filenameExtension: "aepx") ?? .xml, .xml, UTType(filenameExtension: "awi") ?? .data, .data]) { result in
             guard !importing, case .success(let url) = result else { return }
             importURL = url
             runImport()
@@ -414,7 +414,7 @@ struct HomeView: View {
                         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.accent.opacity(0.7)))
                 }
                 .buttonStyle(.plain).foregroundStyle(Theme.text)
-                .accessibilityHint(".aep, .ffx, Alight Motion .xml or .awi from Files")
+                .accessibilityHint(".aep, .aepx, .ffx, Alight Motion .xml or .awi from Files")
             }
             HStack(spacing: 8) {
                 HStack(spacing: 8) {

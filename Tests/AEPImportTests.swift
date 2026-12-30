@@ -12,6 +12,79 @@ final class AEPImportTests: XCTestCase {
 
     private func load(_ name: String) throws -> AEPImportResult { try AEPImporter.load(url: fixture(name)) }
 
+    func testAEPXCompositionAgreesWithRealBinarySettings() throws {
+        let binary = try Data(contentsOf: fixture("2_gaussian"))
+        let root = try RIFXParser.parse(binary)
+        func findComp(_ node: RIFXChunk) -> RIFXChunk? {
+            if node.key == "Item", node.child("idta")?.u16(0) == 4 { return node }
+            for child in node.children {
+                if let comp = findComp(child) { return comp }
+            }
+            return nil
+        }
+        let item = try XCTUnwrap(findComp(root))
+        let idta = try XCTUnwrap(item.child("idta")).data.map { String(format: "%02x", $0) }.joined()
+        let cdta = try XCTUnwrap(item.child("cdta")).data.map { String(format: "%02x", $0) }.joined()
+        let source = Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <AfterEffectsProject xmlns="http://www.adobe.com/products/aftereffects" majorVersion="1" minorVersion="0">
+          <Fold><Item><idta bdata="\(idta)"/><string>Night &amp; Day</string><cdta bdata="\(cdta)"/></Item></Fold>
+          <ProjectXMPMetadata><![CDATA[Alight Motion <scene/>]]></ProjectXMPMetadata>
+        </AfterEffectsProject>
+        """.utf8)
+        XCTAssertFalse(AMImporter.isAMProject(source))
+        let xml = try AEPImporter.importData(source)
+        let original = try AEPImporter.importData(binary)
+        XCTAssertEqual(xml.report.compName, "Night & Day")
+        XCTAssertEqual(xml.report.selectedCompositionID, original.report.selectedCompositionID)
+        XCTAssertEqual(xml.project.width, original.project.width)
+        XCTAssertEqual(xml.project.height, original.project.height)
+        XCTAssertEqual(xml.project.fps, original.project.fps)
+        XCTAssertEqual(xml.project.duration, original.project.duration)
+        XCTAssertEqual(xml.project.background, original.project.background)
+    }
+
+    func testAEPXPayloadKindsAndMalformedInputs() throws {
+        let source = Data("""
+        <AfterEffectsProject>
+          <Pin><Als2><fileReference fullpath="/media/test/card.png"/></Als2></Pin>
+          <tdsn><string>Label</string></tdsn>
+          <numS><string>42</string></numS><ppSn><string>23.976</string></ppSn>
+          <btdk bdata="Ef 01 09 00"/><CHNK bdata="00ff"/>
+        </AfterEffectsProject>
+        """.utf8)
+        let root = try AEPXReader.read(source)
+        let ref = try XCTUnwrap(root.child("Pin ")?.child("Als2")?.child("alas"))
+        XCTAssertTrue(ref.string.contains("card.png"))
+        XCTAssertFalse(ref.string.contains("/media/"))
+        XCTAssertEqual(root.child("tdsn")?.child("Utf8")?.string, "Label")
+        XCTAssertEqual(root.child("tdsn")?.u32(4), 5)
+        XCTAssertEqual(root.child("numS")?.s32(0), 42)
+        XCTAssertEqual(root.child("ppSn")?.f64(0), 23.976)
+        XCTAssertEqual(root.child("btdk")?.data, Data([239, 1, 9, 0]))
+        XCTAssertEqual(root.child("CHNK")?.data, Data([0, 255]))
+        for raw in ["ff0", "xx", "1g"] {
+            XCTAssertThrowsError(try AEPXReader.read(Data("<AfterEffectsProject><idta bdata=\"\(raw)\"/></AfterEffectsProject>".utf8)))
+        }
+        XCTAssertThrowsError(try AEPXReader.read(Data("<scene/>".utf8)))
+        XCTAssertThrowsError(try AEPXReader.read(Data("<AfterEffectsProject><Fold>".utf8)))
+    }
+
+    func testRIFXRejectsBrokenLengthsAndRetainsUnknownData() throws {
+        var bytes = Data("RIFX".utf8)
+        bytes.append(contentsOf: [0,0,0,14])
+        bytes.append(contentsOf: "Egg!zzzz".utf8)
+        bytes.append(contentsOf: [0,0,0,1,123,0])
+        let chunk = try XCTUnwrap(RIFXParser.parse(bytes).child("zzzz"))
+        XCTAssertEqual(chunk.data, Data([123]))
+        XCTAssertEqual(chunk.u32(Int.max), 0)
+        XCTAssertEqual(chunk.u16(-1), 0)
+        XCTAssertEqual(chunk.ratio(Int.max), 0)
+        XCTAssertThrowsError(try RIFXParser.parse(Data(bytes.dropLast())))
+        bytes[19] = 9
+        XCTAssertThrowsError(try RIFXParser.parse(bytes))
+    }
+
     /// Diagnostic dump (visible in CI logs) used to verify the importer against real files.
     func testDumpAllFixtures() throws {
         let names = ["2_gaussian", "2_gaussian_20_30", "2_gaussian_animated", "2_gaussian_expr", "keyframe_LINEAR",

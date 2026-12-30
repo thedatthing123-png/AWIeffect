@@ -106,7 +106,9 @@ enum AEPImporter {
 
     static func importData(_ data: Data, compName: String? = nil, projectName: String? = nil,
                            compositionID: UInt32? = nil) throws -> AEPImportResult {
-        let root = try RIFXParser.parse(data)
+        let root: RIFXChunk
+        if data.starts(with: "RIFX".utf8) { root = try RIFXParser.parse(data) }
+        else { root = try AEPXReader.read(data) }
         var comps: [Comp] = []
         var footage: [UInt32: Footage] = [:]
         var compByID: [UInt32: Comp] = [:]
@@ -271,8 +273,11 @@ enum AEPImporter {
             }
         }
         resolveLayerControls(&layers, slots: slots)
-        for (index, sourceParent) in parentIDs.enumerated() {
-            guard let parentIndex = idMap[sourceParent], parentIndex != index else { continue }
+        let parents = ImportedParentLinks.resolved(parentIDs.map { idMap[$0] }) { i in
+            report.add(layers[i].name, "Parent", .missing, "A cyclic parent link was detached.")
+        }
+        for index in layers.indices {
+            guard let parentIndex = parents[index] else { continue }
             let parent = layers[parentIndex]
             layers[index].parentID = parent.id
             // Preserve every native child key, spatial tangent and hold. Sampling

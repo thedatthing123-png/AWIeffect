@@ -42,6 +42,8 @@ struct TimelineView: View, Equatable {
     @State private var multiOriginals: [Layer] = []
     /// Layers twirled open (one lane per animated property under the row).
     @State private var expanded: Set<UUID> = []
+    @State private var lanePins: [UUID: Set<String>] = [:]
+    @State private var pinsOnly = false
     @State private var keySel: KeySelection?
     @State private var selDragBase: KeySelection?
     @State private var selDragOriginal: Layer?
@@ -73,6 +75,10 @@ struct TimelineView: View, Equatable {
                                 Button { state.addMarker(onLayer: true) } label: { Label("Add Layer Marker", systemImage: "flag") }
                             }
                             Button { showMarkers = true } label: { Label("Markers…", systemImage: "list.bullet") }
+                            if !lanePins.isEmpty {
+                                Toggle("Pinned channels only", isOn: $pinsOnly)
+                                Button("Clear channel pins") { pinsOnly = false; lanePins.removeAll() }
+                            }
                             Toggle("Frame Numbers", isOn: $rulerFrames)
                             Toggle("Snap to Timeline Edges", isOn: $magneticEdges)
                         } label: {
@@ -199,11 +205,17 @@ struct TimelineView: View, Equatable {
 
     @ViewBuilder
     private func lanes(_ layer: Layer, offset: CGFloat, trackWidth: CGFloat) -> some View {
-        let list = state.propertyLaneCache.lanes(layer)
+        let all = state.propertyLaneCache.lanes(layer)
+        let pins = lanePins[layer.id] ?? []
+        let first = all.filter { pins.contains($0.id) }
+        let list = first.isEmpty ? all : first + (pinsOnly ? [] : all.filter { !pins.contains($0.id) })
         ForEach(Array(list.enumerated()), id: \.element.id) { index, lane in
             HStack(spacing: 0) {
                 Button { if lane.graphable { state.openInspectorGraph(.lane(GraphTarget(layerID: layer.id, laneID: lane.id))) } } label: {
                     HStack(spacing: 4) {
+                        if pins.contains(lane.id) {
+                            Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(Theme.playhead)
+                        }
                         Text(lane.title).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.text)
                             .lineLimit(2).multilineTextAlignment(.leading).minimumScaleFactor(0.8)
                         Spacer(minLength: 0)
@@ -218,6 +230,15 @@ struct TimelineView: View, Equatable {
                 .buttonStyle(.plain)
                 .background(Theme.background.opacity(0.6))
                 .accessibilityLabel(lane.graphable ? "\(lane.title) graph" : lane.title)
+                .contextMenu {
+                    Button(pins.contains(lane.id) ? "Unpin channel" : "Pin channel", systemImage: pins.contains(lane.id) ? "pin.slash" : "pin") {
+                        var next = pins
+                        if !next.insert(lane.id).inserted { next.remove(lane.id) }
+                        lanePins[layer.id] = next.isEmpty ? nil : next
+                        if lanePins.isEmpty { pinsOnly = false }
+                    }
+                    if !pins.isEmpty { Toggle("Pinned channels only", isOn: $pinsOnly) }
+                }
                 laneTrack(layer, lane, index: index, lanes: list, offset: offset)
                     .frame(width: trackWidth, height: laneHeight, alignment: .topLeading)
                     .clipped()

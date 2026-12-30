@@ -38,17 +38,18 @@ final class RIFXChunk {
         return String(decoding: trimmed, as: UTF8.self)
     }
 
-    func u8(_ o: Int) -> UInt8 { o < data.count ? data[data.startIndex + o] : 0 }
-    func u16(_ o: Int) -> UInt16 { o + 2 <= data.count ? data.withUnsafeBytes { UInt16(bigEndian: $0.loadUnaligned(fromByteOffset: o, as: UInt16.self)) } : 0 }
-    func u32(_ o: Int) -> UInt32 { o + 4 <= data.count ? data.withUnsafeBytes { UInt32(bigEndian: $0.loadUnaligned(fromByteOffset: o, as: UInt32.self)) } : 0 }
+    func u8(_ o: Int) -> UInt8 { o >= 0 && o < data.count ? data[data.startIndex + o] : 0 }
+    func u16(_ o: Int) -> UInt16 { o >= 0 && o <= data.count - 2 ? data.withUnsafeBytes { UInt16(bigEndian: $0.loadUnaligned(fromByteOffset: o, as: UInt16.self)) } : 0 }
+    func u32(_ o: Int) -> UInt32 { o >= 0 && o <= data.count - 4 ? data.withUnsafeBytes { UInt32(bigEndian: $0.loadUnaligned(fromByteOffset: o, as: UInt32.self)) } : 0 }
     func s32(_ o: Int) -> Int32 { Int32(bitPattern: u32(o)) }
     func f32(_ o: Int) -> Float { Float(bitPattern: u32(o)) }
     func f64(_ o: Int) -> Double {
-        guard o + 8 <= data.count else { return 0 }
+        guard o >= 0, o <= data.count - 8 else { return 0 }
         return data.withUnsafeBytes { Double(bitPattern: UInt64(bigEndian: $0.loadUnaligned(fromByteOffset: o, as: UInt64.self))) }
     }
     /// Rational time stored as dividend/divisor.
     func ratio(_ o: Int, signed: Bool = true) -> Double {
+        guard o >= 0, o <= data.count - 8 else { return 0 }
         let num = signed ? Double(s32(o)) : Double(u32(o))
         let den = Double(u32(o + 4))
         return den == 0 ? 0 : num / den
@@ -77,12 +78,14 @@ enum RIFXParser {
         let form = String(decoding: data[data.startIndex + 8 ..< data.startIndex + 12], as: UTF8.self)
         if let expected { guard form == expected else { throw RIFXError.notAEP } }
         let size = Int(data.withUnsafeBytes { UInt32(bigEndian: $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self)) })
-        let end = min(data.count, 8 + size)
-        let kids = parseChunks(data, from: 12, to: end, depth: 0)
+        // AE appends a separate XMP packet after the declared container. Ignore it,
+        // but never present a clipped project as if every dependency were present.
+        guard size >= 4, size <= data.count - 8 else { throw RIFXError.truncated }
+        let kids = try parseChunks(data, from: 12, to: 8 + size, depth: 0)
         return RIFXChunk(id: "RIFX", listType: form, data: Data(), children: kids)
     }
 
-    private static func parseChunks(_ data: Data, from start: Int, to end: Int, depth: Int) -> [RIFXChunk] {
+    private static func parseChunks(_ data: Data, from start: Int, to end: Int, depth: Int) throws -> [RIFXChunk] {
         var out: [RIFXChunk] = []
         var o = start
         let base = data.startIndex
@@ -90,21 +93,26 @@ enum RIFXParser {
             let id = String(decoding: data[base + o ..< base + o + 4], as: UTF8.self)
             let size = Int(data.withUnsafeBytes { UInt32(bigEndian: $0.loadUnaligned(fromByteOffset: o + 4, as: UInt32.self)) })
             let bodyStart = o + 8
-            let bodyEnd = min(end, bodyStart + size)
-            guard bodyEnd >= bodyStart else { break }
+            guard size <= end - bodyStart, id != "LIST" || size >= 4 else { throw RIFXError.truncated }
+            let bodyEnd = bodyStart + size
             if id == "LIST", bodyEnd - bodyStart >= 4 {
                 let type = String(decoding: data[base + bodyStart ..< base + bodyStart + 4], as: UTF8.self)
                 let payload = data[base + bodyStart + 4 ..< base + bodyEnd]
-                let kids = (rawLists.contains(type) || depth > 64) ? [] : parseChunks(data, from: bodyStart + 4, to: bodyEnd, depth: depth + 1)
+                var kids: [RIFXChunk] = []
+                if !rawLists.contains(type), depth <= 64 {
+                    kids = try parseChunks(data, from: bodyStart + 4, to: bodyEnd, depth: depth + 1)
+                }
                 out.append(RIFXChunk(id: id, listType: type, data: payload, children: kids))
             } else {
                 let payload = data[base + bodyStart ..< base + bodyEnd]
-                let kids = depth <= 64 && containerIDs.contains(id) ? parseChunks(data, from: bodyStart, to: bodyEnd, depth: depth + 1) : []
+                // Legacy display-name records may be raw strings rather than nested Utf8.
+                let kids = depth <= 64 && containerIDs.contains(id) ? ((try? parseChunks(data, from: bodyStart, to: bodyEnd, depth: depth + 1)) ?? []) : []
                 out.append(RIFXChunk(id: id, listType: nil, data: payload, children: kids))
             }
             // Chunks are padded to even sizes.
             o = bodyStart + size + (size & 1)
         }
+        guard o == end || o == end + 1 else { throw RIFXError.truncated }
         return out
     }
 }
