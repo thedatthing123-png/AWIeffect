@@ -26,8 +26,8 @@ enum SceneRecipe {
     """
     static let schema = """
     Build editable layers atomically. args layers bottom to top [{id unique alias,kind rectangle|ellipse|polygon|star|path|text|solid|adjustment|camera|light|media,
-    name?,source? existing media layer UUID for media,parent? earlier alias or existing UUID,position? [x,y],size? [w,h],scale? [x,y] percent,anchor? [x,y],rotation?,opacity?,z?,rotationX?,rotationY?,is3D?,color? #RRGGBB,corner?,start?,end?,text?,font?,fontSize?,tracking?,points? path local [[x,y] or [x,y,inX,inY,outX,outY]],closed?,stroke? px,
-    keys? {position:[[seconds,x,y],...],opacity:[[seconds,value],...]}, interpolation? bezier|linear|hold, drive? {rotation:"time*12"}, effects? [{type,params}]}]. Keys and drive accept position/scale/anchor/size/rotation/rotationX/rotationY/opacity/positionZ/cornerRadius. Times absolute. Optional previewOnly true for validation. Returns layers by alias. Use real media IDs and find_effects for standalone effects.
+    name?,source? existing media layer UUID for media,parent? earlier alias or existing UUID,position? [x,y],size? [w,h],scale? [x,y] percent,anchor? [x,y],rotation?,opacity?,z?,rotationX?,rotationY?,is3D?,color? #RRGGBB,corner?,start?,end?,text?,font?,fontSize?,tracking?,points? path local [[x,y] or [x,y,inX,inY,outX,outY]],closed?,stroke? px, blend? e.g. screen, lightType? point|spot|parallel|ambient, shadows?, dof?, ease? [outX,outY,inX,inY],
+    keys? {position:[[seconds,x,y],...],opacity:[[seconds,value],...]}, interpolation? bezier|linear|hold, drive? {rotation:"time*12"}, effects? [{type,params}]}]. Keys and drive accept position/scale/anchor/size/rotation/rotationX/rotationY/opacity/positionZ/cornerRadius, text tracking, shape stroke, camera zoom/focusDistance/aperture, light intensity/coneAngle/coneFeather, camera or light target [x,y] and targetZ. Extended numeric channels also take static values. Effects accept drive with parameter ID to expression mappings. Times absolute. Optional previewOnly true for validation. Returns layers by alias. Use real media IDs and find_effects for standalone effects.
     """
 
     static func prepare(_ input: Fields, in original: Project) throws -> Draft {
@@ -35,7 +35,7 @@ enum SceneRecipe {
         var p = original
         var ids: [String: UUID] = [:]
         var last: UUID?
-        let allowed = Set("id kind name source parent position size scale anchor rotation opacity z rotationX rotationY is3D color corner start end text font fontSize tracking points closed stroke keys interpolation drive effects".split(separator: " ").map(String.init))
+        let allowed = Set("id kind name source parent position size scale anchor rotation opacity z rotationX rotationY is3D color corner start end text font fontSize tracking points closed stroke keys interpolation drive effects ease blend lightType shadows dof zoom focusDistance aperture intensity coneAngle coneFeather target targetZ".split(separator: " ").map(String.init))
         for (index, row) in rows.enumerated() {
             let tag = row["id"] as? String ?? "layer\(index + 1)"
             guard !tag.isEmpty, ids[tag] == nil, UUID(uuidString: tag) == nil,
@@ -127,6 +127,7 @@ enum SceneRecipe {
             let spatial = spatialKeys.contains { row[$0] != nil || keys[$0] != nil || drivers[$0] != nil }
             l.is3D = row["is3D"] as? Bool ?? (spatial || kind == "light")
             guard let interpolation = Interpolation(rawValue: row["interpolation"] as? String ?? "bezier") else { throw error("Check interpolation.") }
+            let handles = try ease(row["ease"], tag: tag)
             func channel<V: Interpolatable>(_ name: String, _ start: V, _ width: Int, _ convert: ([Double])->V) throws -> Animated<V> {
                 var prop = Animated(start)
                 if let raw = keys[name] {
@@ -136,7 +137,9 @@ enum SceneRecipe {
                         guard item.count == width+1, item.allSatisfy({ $0.isFinite && abs($0) <= 1e6 }),
                               item[0] >= 0, item[0] <= 3600, item[0] > prior else { throw error("Use increasing times and numeric values for \(name).") }
                         prior = item[0]
-                        prop.keyframes.append(Keyframe(time: prior, value: convert(Array(item.dropFirst())), interpolation: interpolation))
+                        var key = Keyframe(time: prior, value: convert(Array(item.dropFirst())), interpolation: interpolation)
+                        if let handles { key.easeOut = handles.0; key.easeIn = handles.1 }
+                        prop.keyframes.append(key)
                     }
                 }
                 if let raw = drivers[name] {
@@ -164,10 +167,59 @@ enum SceneRecipe {
             l.cornerRadius = try number("cornerRadius",0,from:"corner")
             l.size = try vector("size",size)
             guard l.size.keyframes.allSatisfy({ min($0.value.x,$0.value.y) > 0 && max($0.value.x,$0.value.y) <= 32768 }) else { throw error("Invalid size key.") }
+            let fields = Set(row.keys).union(keys.keys).union(drivers.keys)
+            func requireKind(_ only: Set<String>, _ valid: Bool) throws {
+                if !valid, let extra = fields.intersection(only).sorted().first { throw error("\(extra) is unavailable for \(kind).") }
+            }
+            try requireKind(["tracking","fontSize","font","text"],kind == "text")
+            try requireKind(["zoom","dof","focusDistance","aperture"],kind == "camera")
+            try requireKind(["lightType","intensity","coneAngle","coneFeather","shadows"],kind == "light")
+            try requireKind(["target","targetZ"],kind == "camera" || kind == "light")
+            try requireKind(["stroke"],ShapeKind(rawValue:kind) != nil)
+            if fields.contains("blend") {
+                guard let value = row["blend"] as? String, let mode = BlendMode(rawValue:value) else { throw error("Unknown blend mode.") }
+                l.blendMode = mode
+            }
+            if fields.contains("stroke") {
+                l.stroke.width = try number("stroke",4)
+                l.stroke.enabled = l.stroke.width.staticValue > 0 || !l.stroke.width.keyframes.isEmpty || l.stroke.width.hasActiveExpression
+            }
+            if var text = l.text {
+                text.tracking = try number("tracking",text.tracking.staticValue)
+                l.text = text
+            }
+            if var camera = l.camera {
+                camera.zoom = try number("zoom",zoom)
+                camera.depthOfField = row["dof"] as? Bool ?? false
+                camera.focusDistance = try number("focusDistance",zoom)
+                camera.aperture = try number("aperture",25)
+                if fields.contains("target") || fields.contains("targetZ") {
+                    camera.pointOfInterest = try vector("target",p.center)
+                    camera.pointOfInterestZ = try number("targetZ",0)
+                }
+                l.camera = camera
+            }
+            if var light = l.light {
+                guard let type = LightType(rawValue:row["lightType"] as? String ?? "spot") else { throw error("Unknown light type.") }
+                light.type = type
+                light.intensity = try number("intensity",100)
+                light.coneAngle = try number("coneAngle",70)
+                light.coneFeather = try number("coneFeather",50)
+                light.castsShadows = row["shadows"] as? Bool ?? false
+                if fields.contains("target") || fields.contains("targetZ") {
+                    light.pointOfInterest = try vector("target",p.center)
+                    light.pointOfInterestZ = try number("targetZ",0)
+                }
+                l.light = light
+            }
             p.duration = max(p.duration,l.outPoint)
             p.layers.insert(l,at:0)
-            if let fx = row["effects"] {
-                p = try AssistantEditor.audition(p,["layer":l.id.uuidString,"add":fx])
+            if let rawFX = row["effects"] {
+                guard let fx = rawFX as? [Fields] else { throw error("Expected a list of effects.") }
+                if !fx.isEmpty {
+                    p = try AssistantEditor.audition(p,["layer":l.id.uuidString,"add":fx])
+                    try driveEffects(fx, layer: &p.layers[0], tag: tag)
+                }
             }
             ids[tag] = l.id
             last = l.id
@@ -177,7 +229,7 @@ enum SceneRecipe {
 
     static func channels(_ value: Any?, tag: String) throws -> Fields {
         guard let value else { return [:] }
-        let allowed = Set(["position","scale","anchor","size","rotation","rotationX","rotationY","opacity","positionZ","cornerRadius"])
+        let allowed = Set(["position","scale","anchor","size","rotation","rotationX","rotationY","opacity","positionZ","cornerRadius","tracking","stroke","zoom","focusDistance","aperture","intensity","coneAngle","coneFeather","target","targetZ"])
         guard let fields = value as? Fields, Set(fields.keys).isSubset(of:allowed) else { throw Failure("Check channels for \(tag).") }
         return fields
     }

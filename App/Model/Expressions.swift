@@ -392,6 +392,13 @@ enum ExpressionResolver {
                 || t.opacity.hasActiveExpression || t.anchor.hasActiveExpression || t.positionZ.hasActiveExpression
                 || t.rotationX.hasActiveExpression || t.rotationY.hasActiveExpression || l.size.hasActiveExpression
                 || l.fill.hasActiveExpression || l.cornerRadius.hasActiveExpression { return true }
+            if l.stroke.width.hasActiveExpression || l.text?.tracking.hasActiveExpression == true { return true }
+            if let c = l.camera, c.zoom.hasActiveExpression || c.focusDistance.hasActiveExpression ||
+                c.aperture.hasActiveExpression || c.pointOfInterest?.hasActiveExpression == true ||
+                c.pointOfInterestZ?.hasActiveExpression == true { return true }
+            if let s = l.light, s.intensity.hasActiveExpression || s.coneAngle.hasActiveExpression ||
+                s.coneFeather.hasActiveExpression || s.pointOfInterest?.hasActiveExpression == true ||
+                s.pointOfInterestZ?.hasActiveExpression == true { return true }
             return l.effects.contains { e in e.params.values.contains { v in
                 switch v {
                 case .number(let a): return a.hasActiveExpression
@@ -441,6 +448,27 @@ enum ExpressionResolver {
             bake(&p.layers[i].size, "size")
             bake(&p.layers[i].fill, "fill")
             bake(&p.layers[i].cornerRadius, "cornerRadius")
+            bake(&p.layers[i].stroke.width, "stroke")
+            if var t = l.text, t.tracking.hasActiveExpression {
+                bake(&t.tracking, "tracking")
+                p.layers[i].text = t
+            }
+            if var c = l.camera {
+                bake(&c.zoom, "zoom")
+                bake(&c.focusDistance, "focusDistance")
+                bake(&c.aperture, "aperture")
+                if var v = c.pointOfInterest { bake(&v,"target"); c.pointOfInterest = v }
+                if var v = c.pointOfInterestZ { bake(&v,"targetZ"); c.pointOfInterestZ = v }
+                p.layers[i].camera = c
+            }
+            if var s = l.light {
+                bake(&s.intensity,"intensity")
+                bake(&s.coneAngle,"coneAngle")
+                bake(&s.coneFeather,"coneFeather")
+                if var v = s.pointOfInterest { bake(&v,"target"); s.pointOfInterest = v }
+                if var v = s.pointOfInterestZ { bake(&v,"targetZ"); s.pointOfInterestZ = v }
+                p.layers[i].light = s
+            }
             for ei in p.layers[i].effects.indices {
                 let eid = p.layers[i].effects[ei].id
                 for (k, v) in p.layers[i].effects[ei].params {

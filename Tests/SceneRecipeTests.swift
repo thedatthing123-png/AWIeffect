@@ -61,3 +61,29 @@ final class SceneRecipeTests: XCTestCase {
         XCTAssertTrue(spark.effects.isEmpty)
     }
 }
+
+extension SceneRecipeTests {
+    @MainActor func testDrivenLightLensAndTypeAreEditableAndReproducible() throws {
+        let input = #"""
+        {"layers":[
+          {"kind":"text","text":"Ink","drive":{"tracking":"8*time"},"blend":"screen"},
+          {"kind":"light","lightType":"point","shadows":true,"drive":{"intensity":"120 - 10*time"}},
+          {"kind":"camera","dof":true,"drive":{"focusDistance":"800+time*50","target":"[time*40,120]"},"ease":[0.14,0.42,0.36,1],"keys":{"zoom":[[0,800],[2,900]]}}
+        ]}
+        """#
+        let p = Project.new(name:"Trial",width:640,height:360,fps:30)
+        let data = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(input.utf8)) as? SceneRecipe.Fields)
+        let trial = try SceneRecipe.prepare(data, in:p).project
+        let saved = try JSONDecoder().decode(Project.self, from:JSONEncoder().encode(trial))
+        let frame = ExpressionResolver.resolve(saved,time:1)
+        XCTAssertEqual(frame.layers[0].camera?.pointOfInterest?.staticValue, Vec2(40,120))
+        XCTAssertEqual(frame.layers[0].camera?.focusDistance.staticValue,850)
+        XCTAssertEqual(frame.layers[0].camera?.zoom.keyframes.first?.easeOut.x,0.14)
+        XCTAssertEqual(frame.layers[1].light?.intensity.staticValue,110)
+        XCTAssertEqual(frame.layers[1].light?.castsShadows,true)
+        XCTAssertEqual(frame.layers[2].text?.tracking.staticValue,8)
+        XCTAssertEqual(frame.layers[2].blendMode,.screen)
+        XCTAssertEqual(saved.layers[2].text?.tracking.expression,"8*time")
+        XCTAssertThrowsError(try SceneRecipe.prepare(["layers":[["kind":"ellipse","drive":["zoom":"time"]]]],in:p))
+    }
+}
