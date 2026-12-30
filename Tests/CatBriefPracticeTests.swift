@@ -677,14 +677,20 @@ import AVFoundation
         do {
             let writer = try AVAudioFile(forWriting: url, settings: format.settings)
             try writer.write(from: buffer)
+            // Seal the packet table before taking a byte snapshot, regardless of ARC lifetime.
+            writer.close()
         }
-        let file = try b.store.importMedia(data: Data(contentsOf: url), ext: "caf", into: p.id)
-        let reader = try AVAudioFile(forReading: b.store.mediaURL(file, projectID: p.id))
+        let original = try Data(contentsOf: url)
+        let file = try b.store.importMedia(data: original, ext: "caf", into: p.id)
+        let imported = b.store.mediaURL(file, projectID: p.id)
+        XCTAssertEqual(try Data(contentsOf: imported), original)
+        let reader = try AVAudioFile(forReading: imported)
+        XCTAssertEqual(reader.length, 16_000, "Unexpected frame count in finalized calibration file")
         try reader.read(into: buffer)
         let decoded = try XCTUnwrap(buffer.floatChannelData?[0])
         let read = Array(UnsafeBufferPointer(start: decoded, count: Int(buffer.frameLength)))
         guard read.count == 16_000 else {
-            XCTFail("The imported calibration clip changed duration")
+            XCTFail("Expected 16000 decoded samples, got \(read.count)")
             throw CocoaError(.fileReadCorruptFile)
         }
         let filtered = try XCTUnwrap(AssistantResearch.speechBand(read))
