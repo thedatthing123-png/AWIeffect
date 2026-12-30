@@ -37,18 +37,67 @@ enum AssistantEditingKnowledge {
             Bundle.main.url(forResource: "AssistantCraftPlaybook", withExtension: "md"),
             Bundle.main.url(forResource: "AssistantEditingGuide", withExtension: "md")
         ].compactMap { $0 } + (Bundle.main.urls(forResourcesWithExtension: "md", subdirectory: "references") ?? [])
+        var seen = Set<String>()
         return urls.sorted { $0.lastPathComponent < $1.lastPathComponent }.flatMap { url -> [Note] in
             guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
             return text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n## ").map { section in
                 let lines = section.split(separator: "\n", maxSplits: 1)
-                let heading = lines.first.map(String.init) ?? url.deletingPathExtension().lastPathComponent
-                let body = lines.count > 1 ? String(lines[1]).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                let source = url.deletingPathExtension().lastPathComponent
+                var heading = lines.first.map(String.init) ?? source
+                var body = lines.count > 1 ? String(lines[1]).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                if heading == "---", let end = body.range(of: "\n---\n") {
+                    heading = source + " introduction"
+                    body = String(body[end.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                if heading.hasPrefix("# ") { heading = String(heading.dropFirst(2)) }
+                if !body.isEmpty, !seen.insert(heading.lowercased()).inserted {
+                    let base = heading + " · " + source
+                    heading = base
+                    var n = 2
+                    while !seen.insert(heading.lowercased()).inserted { heading = base + " " + String(n); n += 1 }
+                }
                 return Note(heading: heading, body: body, titleWords: words(heading), keywords: words(heading + " " + body))
             }.filter { !$0.body.isEmpty }
         }
     }()
 
-    static func prepareIndex() { _ = notes.count }
+    // Distinctive craft terms should outweigh common words in large chapters.
+    private static let frequency: [String:Int] = {
+        var counts = [String:Int]()
+        for note in notes { for word in note.keywords { counts[word,default:0] += 1 } }
+        return counts
+    }()
+
+    static func prepareIndex() { _ = frequency.count }
+    static var titles: [String] { notes.map(\.heading).sorted() }
+
+    // The prompt supplies the intent. Source evidence only adds a few discriminating terms.
+    static func forShot(_ brief: String, project: Project?, media: Set<CatObservation.Media>) -> String {
+        var hints = [String]()
+        let terms = words(brief)
+        if media.contains(.video) {
+            if !terms.isDisjoint(with: ["matte", "hair", "cutout", "background", "mask", "separate"]) {
+                hints.append("rotoscope video tracking")
+            } else if !terms.isDisjoint(with: ["study","watch","analyze","reference","reconstruct","timing"]) {
+                hints.append("video sampling")
+            }
+        }
+        if media.contains(.audio) && !terms.isDisjoint(with: ["word","lyric","caption","vocal","transcript","transcribe","singer","speech","dialogue"]) {
+            hints.append("transcribe audio")
+        }
+        if media.contains(.image) && !terms.isDisjoint(with: ["ink","hair","matte","manga","redraw","outline"]) {
+            hints.append("artwork edge")
+        }
+        if terms.count < 5, media.contains(.typography) { hints.append("typography") }
+        if terms.count < 5, media.contains(.geometry) { hints.append("3d") }
+        var scene = ""
+        if let p = project {
+            scene = "Current canvas \(p.width)×\(p.height), \(p.fps) fps. "
+        }
+        let sources = media.map(\.rawValue).sorted()
+        if !sources.isEmpty { scene += "New attachments or current selection: " + sources.joined(separator: ", ") + ". " }
+        return scene + lookup(([brief] + hints).joined(separator: " "), maxCharacters: max(300,4200-scene.count))
+    }
 
     // Supply continuity for terse follow-ups without replaying old instructions or attachment names.
     static func studyQuery(_ brief: String, previous: String?) -> String {
@@ -66,7 +115,7 @@ enum AssistantEditingKnowledge {
 
     static func lookup(_ query: String, maxCharacters: Int, offset: Int = 0) -> String {
         if ["topics", "index", "contents"].contains(query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) {
-            let titles = Set(notes.map { $0.heading }).filter { !$0.hasPrefix("---") && !$0.hasPrefix("#") }.sorted()
+            let titles = Self.titles
             let start = min(titles.count, max(0, offset))
             var result = "Bundled editing topics:"
             var next = start
@@ -80,19 +129,41 @@ enum AssistantEditingKnowledge {
         }
         var search = words(query)
         if search.contains("around") && search.contains("circle") { search.insert("orbit") }
+        let literal = search
+        // Editorial vocabulary expands search only. No keyword applies a tool, pose, style or preset.
+        var related = Set<String>()
+        for family in vocabulary where !literal.isDisjoint(with: family.0) { related.formUnion(family.1) }
+        if literal.contains("ae"), !literal.isDisjoint(with: ["stack","transfer","import","layer","project"]) {
+            related.formUnion(["aep","interchange"])
+        }
+        if literal.contains("key"), !literal.isDisjoint(with: ["fill","cool","warm","dim"]) {
+            related.formUnion(["lighting","relight"])
+        }
+        search.formUnion(related)
         let ranked = notes.enumerated().compactMap { index, note -> (Int, Int, Note)? in
             let heading = note.titleWords
-            let headingMatches = heading.intersection(search).count
-            let exactHeading = heading == search && !search.isEmpty
-            let overlap = note.keywords.intersection(search).count
-            let score = (exactHeading ? 30 : 0) + headingMatches * 7 + min(6, overlap)
+            let exactHeading = heading == literal && !literal.isEmpty
+            let overlap = note.keywords.intersection(search)
+            guard !overlap.isEmpty else { return nil }
+            var score = exactHeading ? 100_000 : 0
+            for term in overlap {
+                let weight = min(10, 1 + notes.count / (frequency[term,default:0] + 12))
+                let title = heading.contains(term)
+                if literal.contains(term) {
+                    score += weight * (title ? 6 : 2)
+                } else if title {
+                    score += weight * 3
+                }
+            }
+            if !heading.isDisjoint(with: related), !overlap.isDisjoint(with: literal) { score += 14 }
             return score > 0 ? (score, index, note) : nil
         }.sorted { lhs, rhs in lhs.0 == rhs.0 ? lhs.1 < rhs.1 : lhs.0 > rhs.0 }
         let matches = ranked.isEmpty ? notes.filter { $0.heading.contains("Craft from the brief") } : ranked.map { $0.2 }
         var result = ""
         // Avoid spending the entire automatic excerpt on near-identical topics when a brief spans crafts.
         var uncovered = search
-        var candidates = Array(matches.prefix(24))
+        let skip = min(matches.count,max(0,offset))
+        var candidates = Array(matches.dropFirst(skip).prefix(24))
         for rank in 0..<6 {
             guard !candidates.isEmpty else { break }
             let selected = rank == 0 || uncovered.isEmpty ? 0 : candidates.indices.max { a, b in
@@ -106,11 +177,17 @@ enum AssistantEditingKnowledge {
             guard remaining > 200 else { break }
             let limit = min(2_000, remaining - 4)
             let entry = note.heading + "\n" + note.body
-            var excerpt = entry.prefix(limit)
+            let reserve = entry.count > limit ? 70 : 0
+            guard limit - reserve > note.heading.count + 1 else { continue }
+            var excerpt = entry.prefix(limit - reserve)
             if excerpt.endIndex < entry.endIndex, let end = excerpt.lastIndex(of: "."), excerpt[..<end].count > limit / 2 {
                 excerpt = excerpt[...end]
             }
             result += (result.isEmpty ? "" : "\n\n") + String(excerpt)
+            if excerpt.count < entry.count {
+                let next = excerpt.count - note.heading.count - 1
+                result += "\n[editing_guide · use the heading as chapter, offset \(next)]"
+            }
         }
         return result.isEmpty ? "Use discover_editor for native actions. Search the guide by technique, such as matte, pacing, drawing, typography, sound or expression." : result
     }
@@ -126,9 +203,26 @@ enum AssistantEditingKnowledge {
         return note.heading + "\n" + page + nextPage
     }
 
+    private static let vocabulary: [(Set<String>,Set<String>)] = [
+        (["poster","print","stamp","emblem","lockup","flyer","bleed","inset","margin","masthead","negative"],["poster","layout"]),
+        (["button","toggle","tap","press","tile","interface","chat","swipe","pill","discord","spotify","carousel","app","rail","views","drawer","navigation"],["product","interaction","ui"]),
+        (["headline","font","type","letter","kerning","baseline","glyph","cascade","title","subtitle","typography"],["typography","letter"]),
+        (["brow","contour","inking","trace","smudge","hatching","sketch","pencil","ink","brushwork","crest","endpoints","reshape"],["drawing","art"]),
+        (["cutout","fringe","matte","erase","seam","rotoscope","isolate"],["cutout","edge"]),
+        (["elbow","wrist","shoulder","limb","hinge","foot","knee","knuckle","unparent","ik","pin","deform","joint"],["rig","puppet"]),
+        (["panel","speed","retime","retiming","ramp","remap","cadence","mmv","amv"],["remap","timing"]),
+        (["dolly","truck","lens","parallax","orbit","rack","focus","aperture","planes","focal"],["camera","3d"]),
+        (["keylight","spot","shadow","light","relight","ambient","specular","normals","diffuse","rim"],["lighting","relight"]),
+        (["twitch","kick","recoil","jitter","shake","tremor","vibration","impact"],["shake","timing"]),
+        (["transcribe","transcription","dialogue","speech","subtitles","singer","vocal","lyric","caption","silent"],["audio","transcript"]),
+        (["xml","aep","aepx","export","deliver","delivery","codec","hevc","bitrate","interchange","h264"],["export","interchange"])
+    ]
+
     private static func words(_ value: String) -> Set<String> {
         let common: Set<String> = ["that", "with", "from", "this", "just", "make", "want", "will", "like", "good", "what", "have", "your", "into",
-                                   "some", "then", "there", "when", "whole", "can", "use", "edit", "does", "thing", "stuff", "know", "show", "more"]
+                                   "some", "then", "there", "when", "whole", "can", "use", "edit", "does", "thing", "stuff", "know", "show", "more",
+            "the","but","and","for","then","after","without","only","before","under","other","one","keep","you","was",
+            "are","get","put","its","out","let","don","them","there","not","now","two","first","second","same","need","using","over","than"]
         let shortTerms: Set<String> = ["2d", "3d", "ae", "cc", "fx", "ik", "ui", "bg", "dm"]
         let aliases = ["beams":"beam", "fog":"volumetric", "circling":"orbit", "hits":"hit",
                        "wisps":"hair", "fur":"hair", "roto":"rotoscope", "footage":"video",
@@ -147,6 +241,8 @@ enum AssistantEditingKnowledge {
                        "lyrics": "lyric", "vocals": "vocal", "cameras": "camera", "cuts": "cut",
                        "shakes": "shake", "puppets": "puppet", "graphs": "graph", "drawings": "drawing",
                        "amvs": "amv", "mmvs": "mmv", "transitions": "transition", "posters": "poster",
+                       "captions":"caption","transcribing":"transcribe","lenses":"lens","titles":"title","panels":"panel",
+                       "brows":"brow","pins":"pin","emblems":"emblem","stamps":"stamp",
                        "cutouts": "cutout", "mattes": "matte", "outlines": "outline", "rotoscoping": "rotoscope",
                        "letters": "letter", "typo": "typography", "rigged": "rig", "glitches": "glitch",
                        "expressions": "expression", "bones": "bone", "sfx": "sound", "colors": "color",

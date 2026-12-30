@@ -8,23 +8,24 @@ struct CatPractice: Codable {
         var tool: String
         var result: String
         var count = 1
+        var observation: CatObservation?
     }
     var recent = [Attempt]()
     var ratings = [UUID: Bool]()
-    mutating func record(_ request: UUID, _ tool: String, _ result: String) {
+    mutating func record(_ request: UUID, _ tool: String, _ result: String, observation: CatObservation? = nil) {
         guard !tool.isEmpty, tool.count <= 64,
               tool.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) else { return }
         if let i = recent.indices.last, recent[i].request == request,
-           recent[i].tool == tool, recent[i].result == result {
+           recent[i].tool == tool, recent[i].result == result, recent[i].observation == observation {
             recent[i].count += 1
         } else {
-            recent.append(Attempt(request: request, tool: tool, result: result))
+            recent.append(Attempt(request: request, tool: tool, result: result, observation: observation))
         }
         if recent.count > 160 { recent.removeFirst(recent.count - 160) }
         let retained = Set(recent.map(\.request))
         ratings = ratings.filter { retained.contains($0.key) }
     }
-    func advice(for brief: String) -> String {
+    func advice(for brief: String, project: Project? = nil, media: Set<CatObservation.Media> = []) -> String {
         let terms = Set(brief.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
         let families: [(Set<String>, Set<String>)] = [
             (["cutout","cut","redraw","art","draw","separate","hair","manga","eyes","mmv"],["art_studio","ai_brush","cutout_studio","partition","repair","path","refine"]),
@@ -34,15 +35,34 @@ struct CatPractice: Codable {
         let relevant = families.filter { !$0.0.isDisjoint(with: terms) }.reduce(into: Set<String>()) { $0.formUnion($1.1) }
         let items = recent.filter { relevant.contains($0.tool) }.suffix(12)
         var seen = Set<String>()
-        let diagnoses = recent.reversed().compactMap { item -> String? in
+        var reviewed = Set<UUID>()
+        let diagnoses = recent.reversed().compactMap { item -> (Int,String)? in
             guard item.tool == "visual_review", ratings[item.request] != false else { return nil }
             let tags = item.result.split(separator: "/").map(String.init)
             guard tags.count == 4, let subject = CatReview.Subject(rawValue: tags[0]),
                   !subject.terms.isDisjoint(with: terms), let issue = CatReview.Finding(rawValue: tags[1]),
-                  ["keep","revise","uncertain"].contains(tags[2]) else { return nil }
-            return "Previous self-review of " + subject.rawValue + " (" + tags[2] + "): " + issue.rawValue
-                + ". Check this independently on the current material. This is not owner approval."
-        }.prefix(2)
+                  ["keep","revise","uncertain"].contains(tags[2]),
+                  ["single","rechecked"].contains(tags[3]), reviewed.insert(item.request).inserted else { return nil }
+            var rank = 0
+            let approved = ratings[item.request] == true && tags[2] == "keep"
+            var note = (approved ? "Owner accepted a reviewed pass of " : "Previous self-review of ")
+                + subject.rawValue + " (" + tags[2] + "): " + issue.rawValue
+            if let proof = item.observation {
+                if !media.isEmpty && !proof.media.isEmpty && media.isDisjoint(with: proof.media) { return nil }
+                if !media.isDisjoint(with: proof.media) { rank += 4 }
+                if project != nil && proof.format == CatObservation.format(project) { rank += 2 }
+                note += ". " + proof.format.rawValue + ", " + tags[3]
+                if !proof.frames.isEmpty { note += ", sampled at " + proof.frames.map { String(format: "%.3f", $0) }.joined(separator: ", ") + "s" }
+                if !proof.failed.isEmpty { note += ". Previously failed: " + proof.failed.joined(separator: ", ") }
+                if approved {
+                    let usable = proof.actions.filter { !proof.failed.contains($0) }
+                    if !usable.isEmpty { note += ". Tools used: " + usable.joined(separator: ", ") }
+                }
+            }
+            return (rank + (approved ? 3 : 0),note + ". Recheck on this material. Never reuse old times or approvals.")
+        }.enumerated().sorted { lhs, rhs in
+            lhs.element.0 == rhs.element.0 ? lhs.offset < rhs.offset : lhs.element.0 > rhs.element.0
+        }.prefix(2).map { $0.element.1 }
         let advice: [String] = items.reversed().compactMap { item -> String? in
             guard seen.insert(item.tool).inserted else { return nil }
             if item.result == "failed" { return item.tool + " failed previously. Inspect inputs and state before another attempt." }
@@ -108,6 +128,9 @@ struct CatReview {
     private(set) var observed = false
     private(set) var revisited = false
     private var changedSinceObservation = false
+    private(set) var proofTimes = [Double]()
+    private var timeDriven = false
+    mutating func requireMotion() { timeDriven = true }
 
     mutating func invalidate() {
         if observed { changedSinceObservation = true }
@@ -121,7 +144,7 @@ struct CatReview {
     }
     var needsSequence: Bool {
         guard let pending, pending.upperBound > pending.lowerBound else { return false }
-        return accents.contains { $0 > pending.lowerBound && $0 < pending.upperBound }
+        return timeDriven || accents.contains { $0 > pending.lowerBound && $0 < pending.upperBound }
     }
     private var accents = Set<Double>()
     private var fadeOut = Set<Double>()
@@ -136,7 +159,9 @@ struct CatReview {
     mutating func mark(_ times: [Double]) {
         for time in times where time.isFinite && accents.count < 512 { accents.insert(time) }
     }
-    mutating func inspect() {
+    mutating func inspect(times: [Double] = []) {
+        proofTimes = times
+        timeDriven = false
         accents.removeAll(keepingCapacity: true)
         fadeIn.removeAll(keepingCapacity: true)
         fadeOut.removeAll(keepingCapacity: true)
@@ -149,7 +174,7 @@ struct CatReview {
         previousTimes = times
         samples += 1
         last = range
-        inspect()
+        inspect(times: times)
     }
     func times(in range: ClosedRange<Double>, fps: Double) -> [Double] {
         let rate = max(1, fps)

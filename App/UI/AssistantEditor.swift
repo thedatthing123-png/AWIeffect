@@ -333,10 +333,15 @@ final class AssistantEditor: ObservableObject {
         save()
     }
 
-    private func recordAttempt(_ request: UUID, tool: String, result: String) {
+    private func recordAttempt(_ request: UUID, tool: String, result: String,
+                               review: CatReview? = nil, media: Set<CatObservation.Media> = []) {
         guard let i = threads.firstIndex(where: { $0.messages.contains(where: { $0.id == request }) }) else { return }
         var practice = threads[i].practice ?? CatPractice()
-        practice.record(request, tool, result)
+        let observation = review.map { review in
+            CatObservation(project: AILink.shared.editor?.project, media: media, times: review.proofTimes,
+                           attempts: practice.recent.filter { $0.request == request })
+        }
+        practice.record(request, tool, result, observation: observation)
         threads[i].practice = practice
     }
 
@@ -379,7 +384,15 @@ final class AssistantEditor: ObservableObject {
     func send(_ prompt: String, attachments: [AssistantAttachment]) {
         guard !busy, enabled, !prompt.isEmpty, let chat = thread else { return }
         let key = provider == .nvidia ? AssistantKey.read() : nil
-        var messages = context(chat, brief: prompt)
+        var media = Set(attachments.map { file -> CatObservation.Media in
+            if file.isProjectPackage { return .project }
+            if file.isVideo { return .video }
+            if UTType(filenameExtension: file.ext)?.conforms(to: .audio) == true { return .audio }
+            return file.isDocument ? .document : .image
+        })
+        if media.isEmpty, let selected = CatObservation.kind(AILink.shared.editor?.selectedLayer) { media.insert(selected) }
+        let sourceKinds = media
+        var messages = context(chat, brief: prompt, media: sourceKinds)
         var content: [[String: Any]] = [["type": "text", "text": prompt]]
         let names = attachments.map(\.name).joined(separator: ", ")
         let userMessage = AssistantMessage(role: "user", text: prompt + (names.isEmpty ? "" : "\nAttachments: " + names))
@@ -486,7 +499,7 @@ final class AssistantEditor: ObservableObject {
                     try Task.checkCancellation()
                     let final = review.finish(response["content"] as? String ?? "The request finished.")
                     if let evidence = final.evidence, expected == AILink.shared.editor?.project {
-                        recordAttempt(userMessage.id, tool: "visual_review", result: evidence)
+                        recordAttempt(userMessage.id, tool: "visual_review", result: evidence, review: review, media: sourceKinds)
                     }
                     if !postedFile {
                         append(.init(role: "assistant", text: final.text), to: chat.id)
@@ -522,16 +535,20 @@ final class AssistantEditor: ObservableObject {
                     }
                     status = Self.toolNames[name] ?? "Checking the project"
                     let reply: (text: String, images: [Data])
+                    var frameTimes = [Double]()
                     do {
                         let raw = Data((function["arguments"] as? String ?? "").utf8)
                         guard let args = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] else {
                             throw AssistantFailure.message("Send valid JSON arguments before retrying the action.")
                         }
+                        if let editor = AILink.shared.editor {
+                            frameTimes = CatPreview.times(name, args, project: editor.project, playhead: editor.currentTime)
+                        }
                         let reference = try Self.attachment(for: name, args: args, from: references)
                         if name == "edit_batch" {
                             if let note = args["reviewBefore"] as? String,
                                let record = review.finish("[[take " + note + " revise]]").evidence {
-                                recordAttempt(userMessage.id, tool: "visual_review", result: record)
+                                recordAttempt(userMessage.id, tool: "visual_review", result: record, review: review, media: sourceKinds)
                             }
                             if let steps = args["steps"] as? [[String:Any]], steps.contains(where: { $0["tool"] as? String == "art_studio" }) { review.invalidate() }
                             reply = try await AssistantEditOrigin.$messageID.withValue(userMessage.id) {
@@ -612,21 +629,29 @@ final class AssistantEditor: ObservableObject {
                     } else if let after, let before = expected, before != after,
                               let range = Self.changedVisualRange(before: before, after: after) {
                         review.change(range)
+                        if ExpressionResolver.hasExpressions(after) { review.requireMotion() }
                         let existing = Dictionary(before.layers.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
                         for layer in after.layers where layer.isVisible && !layer.isAudioOnly && existing[layer.id] != layer {
                             review.mark([layer.inPoint, layer.outPoint])
-                            review.mark(layer.keyframeTimes)
+                            let keys = layer.keyframeTimes
+                            if keys.count > 1 { review.requireMotion() }
+                            switch layer.content {
+                            case .video, .precomp: review.requireMotion()
+                            default: break
+                            }
+                            review.mark(keys)
                             review.markOpacity(layer.transform.opacity.keyframes.map { ($0.time, $0.value) })
                         }
                     }
                     if !failure && !staleBatch && !reply.images.isEmpty {
-                        if ["preview_motion", "review_cut"].contains(name) ||
-                           (["preview", "compare_reference"].contains(name) && !review.needsSequence) {
-                            review.inspect()
-                        } else if name == "edit_batch",
-                                  let report = try? JSONSerialization.jsonObject(with: Data(reply.text.utf8)) as? [String: Any],
-                                  report["reviewedFinalFrame"] as? Bool == true,
-                                  !review.needsSequence || report["reviewedMotion"] as? Bool == true {
+                        if name == "edit_batch",
+                           let report = try? JSONSerialization.jsonObject(with: Data(reply.text.utf8)) as? [String: Any],
+                           report["reviewedFinalFrame"] as? Bool == true {
+                            frameTimes = report["reviewedTimes"] as? [Double] ?? []
+                        }
+                        if let after, review.covers(frameTimes, fps: after.fps) {
+                            review.inspect(times: frameTimes)
+                        } else if name == "compare_reference", !review.needsSequence, review.pending == nil {
                             review.inspect()
                         } else if name == "art_studio", review.pending == nil {
                             review.inspect()
@@ -731,7 +756,7 @@ final class AssistantEditor: ObservableObject {
         ].contains(request.trimmingCharacters(in: CharacterSet(charactersIn: ".!?")))
     }
 
-    private func context(_ chat: AssistantThread, brief: String? = nil) -> [[String: Any]] {
+    private func context(_ chat: AssistantThread, brief: String? = nil, media: Set<CatObservation.Media> = []) -> [[String: Any]] {
         let guide = """
         You are AWIeffect's cat editor, a practical artist, animator and editor working alongside the owner. Talk like a collaborator at the timeline. Keep chatter short and playful when it fits. Let the result carry the personality. Use the native tools when asked to edit.
         Think in editable components: identify the visual or editorial goal, break it into sources, timing, geometry, mattes, color and sound, then choose the simplest native stack that reproduces the behavior. A missing effect name is a reason to design a combination, not to stop the edit. Use presets only when they actually solve the brief.
@@ -771,8 +796,9 @@ final class AssistantEditor: ObservableObject {
         }
         let prior = chat.contextMessages.last(where: { $0.role == "user" })?.text
         let query = brief.map { AssistantEditingKnowledge.studyQuery($0, previous: prior) }
-        let practice = chat.practice?.advice(for: query ?? "") ?? ""
-        let craft = practice + "\n" + (query.map { AssistantEditingKnowledge.lookup($0, maxCharacters: 4_200) } ?? "")
+        let project = AILink.shared.editor?.project
+        let practice = chat.practice?.advice(for: query ?? "", project: project, media: media) ?? ""
+        let craft = practice + "\n" + (query.map { AssistantEditingKnowledge.forShot($0, project: project, media: media) } ?? "")
         return [["role": "system", "content": guide + "\nEditing defaults:\n" + AssistantEditingKnowledge.editingDefaults + "\nRelevant bundled editing notes:\n" + craft + "\nProject handoff: " + chat.handoff]] + previous
     }
 
@@ -1039,7 +1065,7 @@ final class AssistantEditor: ObservableObject {
         var completed: [[String: Any]] = []
         var previews: [Data] = []
         var reviewed = false
-        var reviewedMotion = false
+        var reviewedTimes = [Double]()
         for step in steps {
             try Task.checkCancellation()
             do {
@@ -1069,7 +1095,9 @@ final class AssistantEditor: ObservableObject {
                 }
                 values[step.id] = payload
                 completed.append(["id": step.id, "tool": step.tool, "result": AssistantEditBatch.summary(payload)])
-                reviewedMotion = ["preview_motion", "review_cut"].contains(step.tool)
+                reviewedTimes = AILink.shared.editor.map {
+                    CatPreview.times(step.tool, adapted, project: $0.project, playhead: $0.currentTime)
+                } ?? []
                 reviewed = result.image != nil && ["preview", "preview_motion", "review_cut"].contains(step.tool)
                 if let image = result.image {
                     // Retain the before/after pair without re-encoding the original preview.
@@ -1085,7 +1113,7 @@ final class AssistantEditor: ObservableObject {
                 return (message, previews)
             }
         }
-        return (try AssistantEditBatch.json(["completed": completed, "reviewedFinalFrame": reviewed, "reviewedMotion": reviewedMotion]), previews)
+        return (try AssistantEditBatch.json(["completed": completed, "reviewedFinalFrame": reviewed, "reviewedMotion": reviewed && reviewedTimes.count > 1, "reviewedTimes": reviewedTimes]), previews)
     }
 
     private func execute(_ name: String, args: [String: Any], attachment: AssistantAttachment?, key: String?) async throws -> (text: String, image: Data?) {
@@ -1363,23 +1391,15 @@ final class AssistantEditor: ObservableObject {
         if name == "list_projects", let phrase = args["query"] as? String { query["query"] = phrase }
         if name == "preview" || name == "preview_motion" {
             guard let editor = link.editor else { throw AssistantFailure.message("Open a composition to review it.") }
-            let lastFrame = max(0, editor.project.duration - 1.0 / Double(max(1, editor.project.fps)))
-            let playhead = min(lastFrame, max(0, editor.currentTime))
-            let single = name == "preview"
-            if !single, args["times"] != nil {
-                guard let times = args["times"] as? [Double], (1...8).contains(times.count),
-                      times.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= editor.project.duration }) else {
-                    throw AssistantFailure.message("Choose 1–8 timestamps inside the current composition.")
-                }
-                fields["times"] = Array(Set(times.map { min($0, lastFrame) })).sorted()
-            } else {
+            let samples = CatPreview.times(name, args, project: editor.project, playhead: editor.currentTime)
+            guard let start = samples.first else {
+                throw AssistantFailure.message("Choose a valid preview interval or 1–8 timestamps in the current composition.")
+            }
+            if name == "preview" {
                 fields.removeValue(forKey: "times")
-                let start = single ? (args["time"] as? Double ?? playhead) : (args["start"] as? Double ?? playhead - 0.6)
-                let end = single ? start : (args["end"] as? Double ?? playhead + 0.6)
-                guard start.isFinite, end.isFinite, end >= start else { throw AssistantFailure.message("Choose a valid preview range.") }
-                let samples = single ? 1 : min(8, max(2, args["samples"] as? Int ?? 4))
-                query = ["count": String(samples), "size": single ? "640" : "320",
-                         "start": String(min(lastFrame, max(0, start))), "end": String(min(lastFrame, max(0, end)))]
+                query = ["count": "1", "size": "640", "start": String(start), "end": String(start)]
+            } else {
+                fields["times"] = samples
             }
         }
         let body = try JSONSerialization.data(withJSONObject: fields)

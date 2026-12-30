@@ -775,7 +775,9 @@ extension AILink {
         let frames: [(Double, UIImage)] = times.compactMap { t in
             r.renderImage(project: e.project, time: t, maxDimension: size, mediaURL: { store.mediaURL($0, projectID: pid) }).map { (t, $0) }
         }
-        guard let first = frames.first?.1 else { return .json(["error": "render failed"], status: 500) }
+        guard frames.count == times.count, let first = frames.first?.1 else {
+            return .json(["error": "A requested frame failed to render. Inspect a shorter range before assessing motion."], status: 500)
+        }
         let cols = min(count, count > 16 ? 6 : 4), rows = (frames.count + cols - 1) / cols
         let cw = first.size.width, ch = first.size.height
         let format = UIGraphicsImageRendererFormat()
