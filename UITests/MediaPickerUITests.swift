@@ -23,6 +23,10 @@ final class MediaPickerUITests: XCTestCase {
         XCTAssertTrue(close.isHittable)
         XCTAssertGreaterThanOrEqual(close.frame.height, 44)
         XCTAssertTrue(app.buttons["Open in Safari"].firstMatch.exists)
+        let signIn = app.buttons["pin-google-login"].firstMatch
+        XCTAssertTrue(signIn.isHittable)
+        XCTAssertGreaterThanOrEqual(signIn.frame.height, 44)
+        XCTAssertFalse(app.buttons["pin-add-current"].firstMatch.exists)
         close.tap()
         XCTAssertTrue(search.waitForNonExistence(timeout: 8))
         for _ in 0..<5 where !app.buttons["At playhead"].firstMatch.isHittable { scroll.swipeDown() }

@@ -2,8 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
-/// The hosted site owns search, account and download permissions. No DOM, token,
-/// password, link-preview or cookie extraction. A page URL is never a media file.
+/// Pinterest owns account and permission decisions. The app requests the
+/// selected Pin's media only when the editor chooses Add to timeline.
 enum PinDestination {
     static let home = URL(string: "https://www.pinterest.com/")!
 
@@ -71,6 +71,10 @@ private final class PinSession: NSObject, ObservableObject, WKNavigationDelegate
     @Published var back = false
     @Published var forward = false
     @Published var host = "www.pinterest.com"
+    @Published var accountOpen = false
+    @Published private(set) var openPin: String?
+    private var pageObservation: NSKeyValueObservation?
+    private var selection: Task<Void, Never>?
     let page: WKWebView
     private var download: WKDownload?
     private var partial: URL?
@@ -86,6 +90,86 @@ private final class PinSession: NSObject, ObservableObject, WKNavigationDelegate
         super.init()
         page.navigationDelegate = self
         page.allowsBackForwardNavigationGestures = true
+        // Pinterest uses pushState for normal Pin taps, so didFinish alone
+        // misses transitions between search results and the Pin detail view.
+        pageObservation = page.observe(\.url, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.active else { return }
+                self.openPin = PinDestination.pinID(self.page.url)
+                self.back = self.page.canGoBack
+                self.forward = self.page.canGoForward
+            }
+        }
+    }
+
+    func showAccount() {
+        guard active, !working, !waiting, ready == nil, !accountOpen else { return }
+        accountOpen = true
+        message = "Safari keeps its own sign-in. Use Share → Add to timeline on a public Pin there."
+    }
+
+    func addCurrentPin(_ shared: URL? = nil, then insert: @escaping @MainActor (URL) -> Void) {
+        guard active, !working, !waiting, ready == nil,
+              let id = PinDestination.pinID(shared ?? page.url) else { return }
+        let request = UUID()
+        ticket = request
+        waiting = true
+        message = ""
+        selection = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.ticket == request {
+                    self.waiting = false
+                    self.selection = nil
+                }
+            }
+            do {
+                let asset = try await self.resolve(id, reload: shared != nil)
+                try Task.checkCancellation()
+                let local = try await PinFileTransfer.fetch(asset)
+                guard self.active, self.ticket == request, !Task.isCancelled,
+                      PinDestination.pinID(self.page.url) == id else {
+                    try? FileManager.default.removeItem(at: local)
+                    if self.ticket == request { self.message = PinDestination.DetailError.changed.localizedDescription }
+                    return
+                }
+                self.ready = local
+                insert(local)
+            } catch {
+                guard self.active, self.ticket == request, !Task.isCancelled else { return }
+                self.message = error.localizedDescription
+            }
+        }
+    }
+
+    private func resolve(_ id: String, reload: Bool) async throws -> URL {
+        // The Safari share action passes only the public Pin ID. On a stale
+        // single-page navigation, retry once against that Pin's canonical URL.
+        for pass in (reload ? 1 : 0)...1 {
+            try Task.checkCancellation()
+            if pass == 1 {
+                let link = PinDestination.home.appendingPathComponent("pin").appendingPathComponent(id, isDirectory: true)
+                go(link)
+            }
+            for _ in 0..<150 {
+                if !page.isLoading && PinDestination.pinID(page.url) == id { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            try Task.checkCancellation()
+            guard !page.isLoading, PinDestination.pinID(page.url) == id else {
+                throw PinDestination.DetailError.unavailable
+            }
+            let result = try await page.callAsyncJavaScript(PinDestination.detailScript, arguments: [:],
+                                                            in: nil, contentWorld: .defaultClient)
+            try Task.checkCancellation()
+            guard PinDestination.pinID(page.url) == id, let fields = result as? [String: String] else {
+                throw PinDestination.DetailError.changed
+            }
+            do { return try PinDestination.selectedMedia(fields, pin: id) }
+            catch PinDestination.DetailError.video { throw PinDestination.DetailError.video }
+            catch { if pass == 1 { throw error } }
+        }
+        throw PinDestination.DetailError.unavailable
     }
 
     func go(_ url: URL) {
@@ -95,9 +179,20 @@ private final class PinSession: NSObject, ObservableObject, WKNavigationDelegate
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        let signInPopup = action.targetFrame == nil && action.request.url?.absoluteString == "about:blank"
+            && (page.url?.path.hasPrefix("/login") == true || action.sourceFrame.request.url?.host == "accounts.google.com")
+        if PinDestination.googleLogin(action.request.url) || signInPopup {
+            decisionHandler(.cancel)
+            // Start at Pinterest in a system browser so the whole OAuth flow,
+            // including the callback, belongs to that same browser session.
+            if action.targetFrame?.isMainFrame != false || action.navigationType == .linkActivated {
+                showAccount()
+            }
+            return
+        }
         if action.targetFrame?.isMainFrame == false { decisionHandler(.allow); return }
         guard let url = action.request.url, PinDestination.site(url) || url.scheme == "blob" else {
-            message = "For another website or a different sign-in method, open in Safari and copy an image back."
+            message = "Use Google sign-in above to browse Pinterest in Safari."
             decisionHandler(.cancel)
             return
         }
@@ -176,6 +271,8 @@ private final class PinSession: NSObject, ObservableObject, WKNavigationDelegate
     }
     func stop() {
         ticket = UUID()
+        selection?.cancel()
+        selection = nil
         let abandoned = download
         let discard = partial
         partial = nil
@@ -245,6 +342,7 @@ private final class PinSession: NSObject, ObservableObject, WKNavigationDelegate
     }
     func close() {
         active = false
+        pageObservation = nil
         page.stopLoading()
         page.navigationDelegate = nil
         stop()
@@ -280,6 +378,7 @@ struct PinBrowser: View {
     @StateObject private var session = PinSession()
     @State private var query = ""
     @State private var targeted = false
+    @State private var sharedPin: URL?
     @State private var task: Task<Void,Never>?
     @FocusState private var editing: Bool
 
@@ -291,7 +390,12 @@ struct PinBrowser: View {
                 }
                     .disabled(session.working).accessibilityIdentifier("close-pin-browser")
                 Spacer()
-                Label(session.host,systemImage:"lock.fill").font(.caption.weight(.medium)).lineLimit(1)
+                Button { editing = false; session.showAccount() } label: {
+                    Label("Google sign-in", systemImage: "person.crop.circle").font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("pin-google-login")
+                .disabled(session.working || session.waiting || session.ready != nil)
                 Spacer()
                 Button { openURL(currentPage) } label: { Image(systemName:"safari").frame(width:44,height:44) }
                     .accessibilityLabel("Open in Safari")
@@ -305,7 +409,9 @@ struct PinBrowser: View {
                 Button { search() } label: { Image(systemName:"arrow.right.circle.fill").font(.title2).frame(width:44,height:44) }
                     .accessibilityLabel("Search")
             }.padding(.leading,12).background(.quaternary,in:Capsule()).padding(.horizontal).padding(.bottom,8)
+                .disabled(session.working || session.waiting || session.ready != nil)
             PinPage(session:session)
+                .allowsHitTesting(!session.working && !session.waiting && session.ready == nil)
                 .overlay(alignment:.top) { if session.loading { ProgressView().padding(8).background(.regularMaterial,in:Circle()) } }
             HStack(spacing:0) {
                 Button { session.page.goBack() } label: { Image(systemName:"chevron.left").frame(width:44,height:44) }
@@ -317,6 +423,7 @@ struct PinBrowser: View {
                 Spacer()
                 Text(formatTimecode(time,fps:state.project.fps)).font(.caption.monospacedDigit())
             }.padding(.horizontal,8)
+                .disabled(session.working || session.waiting || session.ready != nil)
             if !session.message.isEmpty {
                 Text(session.message).font(.footnote).foregroundStyle(.secondary)
                     .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal).padding(.bottom,6)
@@ -327,6 +434,20 @@ struct PinBrowser: View {
         .background(Theme.background)
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled(session.working)
+        .sheet(isPresented: $session.accountOpen, onDismiss: {
+            if let pin = sharedPin {
+                sharedPin = nil
+                session.addCurrentPin(pin, then: insert)
+            }
+        }) {
+            PinAccountBrowser { pin in
+                sharedPin = pin
+                session.accountOpen = false
+            } close: {
+                session.accountOpen = false
+            }
+            .ignoresSafeArea()
+        }
         .onDisappear { task?.cancel(); session.close() }
     }
 
@@ -346,20 +467,34 @@ struct PinBrowser: View {
                 }.buttonStyle(.borderedProminent)
             }.frame(minHeight:54)
         } else {
-            HStack {
-                VStack(alignment:.leading,spacing:3) {
-                    Text(targeted ? "Release to add" : "Drop media onto timeline").font(.subheadline.weight(.semibold))
-                    Text("Drop or paste an image, GIF or video. You can also use Download when a Pin offers it.")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            HStack(spacing: 10) {
+                if session.openPin != nil {
+                    Button {
+                        editing = false
+                        session.addCurrentPin(then: insert)
+                    } label: {
+                        Label("Add to timeline", systemImage: "plus")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("pin-add-current")
+                    .disabled(session.loading)
+                } else {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(targeted ? "Release to add" : "Open a Pin to add it").font(.subheadline.weight(.semibold))
+                        Text("In Safari, use Share → Add to timeline.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
                 }
-                Spacer()
                 PasteButton(supportedContentTypes:[.gif,.movie,.image]) { items in
                     session.take(items,then:insert)
                 }.labelStyle(.titleAndIcon)
             }
-            .padding(12)
+            .padding(8)
             .background(Theme.accent.opacity(targeted ? 0.28 : 0.1),in:RoundedRectangle(cornerRadius:16))
-            .overlay { RoundedRectangle(cornerRadius:16).stroke(Theme.accent.opacity(targeted ? 1 : 0.4),style:StrokeStyle(lineWidth:1,dash:[5,4])).allowsHitTesting(false) }
+            .overlay { RoundedRectangle(cornerRadius:16).stroke(Theme.accent.opacity(targeted ? 1 : 0.25)).allowsHitTesting(false) }
             .onDrop(of:[UTType.gif, UTType.movie, UTType.image, UTType.url], isTargeted:$targeted) { items in
                 session.take(items,then:insert)
                 return true

@@ -1,8 +1,76 @@
 import XCTest
+import WebKit
 import UniformTypeIdentifiers
 @testable import AWIeffect
 
 final class PinBrowserTests: XCTestCase {
+    func testPinDetailRecognitionAndSecureGoogleHandoff() {
+        XCTAssertEqual(PinDestination.pinID(URL(string: "https://www.pinterest.com/pin/321/?x=9")), "321")
+        XCTAssertEqual(PinDestination.pinID(URL(string: "https://uk.pinterest.com/pin/water-colour--1234567/")), "1234567")
+        for text in ["https://pinterest.com/pin/1/edit", "https://pin.it/abc", "https://pinterest.com/search/pins/?q=sunset",
+                     "https://badpinterest.com/pin/55", "https://i.pinimg.com/pin/55", "https://www.pinterest.com/pin/no-id/"] {
+            XCTAssertNil(PinDestination.pinID(URL(string: text)))
+        }
+        XCTAssertTrue(PinDestination.googleLogin(URL(string: "https://accounts.google.com/o/oauth2/v2/auth?test=1")))
+        for text in ["https://accounts.google.com.example.org", "http://accounts.google.com", "https://accounts.google.com:8443",
+                     "https://accounts.google.com/gsi/button", "https://accounts.google.com@another.example"] {
+            XCTAssertFalse(PinDestination.googleLogin(URL(string: text)))
+        }
+    }
+
+    func testOpenPinRejectsStaleMetadataAndUnrelatedImages() throws {
+        let link = "https://www.pinterest.com/pin/67/"
+        let still = "https://i.pinimg.com/736x/abc.jpg"
+        var fields = ["page": link, "shared": link, "cover": still]
+        XCTAssertEqual(try PinDestination.selectedMedia(fields, pin: "67").absoluteString, still)
+        fields["primary"] = "https://i.pinimg.com/originals/abc.gif"
+        XCTAssertEqual(try PinDestination.selectedMedia(fields, pin: "67").pathExtension, "gif")
+        XCTAssertThrowsError(try PinDestination.selectedMedia(fields, pin: "87"))
+        fields["canonical"] = "https://www.pinterest.com/pin/87/"
+        XCTAssertThrowsError(try PinDestination.selectedMedia(fields, pin: "67"))
+        XCTAssertThrowsError(try PinDestination.selectedMedia(["page": link, "cover": still], pin: "67"))
+        for bad in ["https://i.pinimg.com.evil.test/pin.jpg", "https://i.pinimg.com/playlist.m3u8",
+                    "https://somewhere.example/test.jpg", "file:///tmp/file.png", "https://www.pinterest.com/pin/67/"] {
+            XCTAssertFalse(PinDestination.asset(URL(string: bad)))
+        }
+    }
+
+    func testVideoCannotSilentlyBecomeAPoster() throws {
+        let link = "https://www.pinterest.com/pin/67/"
+        var f = ["page": link, "shared": link, "video": "yes", "cover": "https://i.pinimg.com/736x/cover.jpg"]
+        XCTAssertThrowsError(try PinDestination.selectedMedia(f, pin: "67"))
+        f["file"] = "https://v.pinimg.com/file/ok.mp4"
+        XCTAssertEqual(try PinDestination.selectedMedia(f, pin: "67").pathExtension, "mp4")
+    }
+
+    @MainActor func testWebKitReadsOnlySelectedPinAndIgnoresRecommendations() async throws {
+        let page = WKWebView(frame: CGRect(x: 0, y: 0, width: 375, height: 600))
+        let link = "https://www.pinterest.com/pin/67/"
+        let selected = "https://i.pinimg.com/736x/photo.jpg"
+        let html = """
+        <meta property="og:url" content="\(link)"><meta property="og:image" content="\(selected)">
+        <main><a download href="https://i.pinimg.com/blocked/recommendation.jpg">Another Pin</a></main>
+        """
+        page.loadHTMLString(html, baseURL: URL(string: link))
+        for _ in 0..<150 {
+            if !page.isLoading && page.url != nil { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let raw = try await page.callAsyncJavaScript(PinDestination.detailScript, arguments: [:], in: nil, contentWorld: .defaultClient)
+        let fields = try XCTUnwrap(raw as? [String: String])
+        XCTAssertEqual(try PinDestination.selectedMedia(fields, pin: "67").absoluteString, selected)
+        XCTAssertEqual(fields["file"], "")
+    }
+
+    @MainActor func testAccountShareActionOnlyForPinPages() throws {
+        let pin = try XCTUnwrap(URL(string: "https://www.pinterest.com/pin/431/"))
+        let action = PinTimelineActivity(url: pin) { _ in }
+        XCTAssertEqual(action.activityTitle, "Add to timeline")
+        XCTAssertTrue(action.canPerform(withActivityItems: [pin]))
+        let login = PinTimelineActivity(url: PinDestination.login) { _ in XCTFail("Login URL must never enter the timeline") }
+        XCTAssertFalse(login.canPerform(withActivityItems: []))
+    }
+
     func testSearchKeepsTextInsideOneParameter() throws {
         XCTAssertEqual(PinDestination.search("   "),PinDestination.home)
         for prompt in ["ink + gold", "A&B / + | #light", "雨 • animation", "a?next=https://other.example"] {
