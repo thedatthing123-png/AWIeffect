@@ -129,6 +129,11 @@ struct DrawingDoc: Codable, Equatable {
     var layers: [LayerInfo]
     var placementSource: UUID? = nil
     var sourceInfo: DrawSourceInfo? = nil
+    var selection: DrawSelectionArchive? = nil
+    var activeLayerID: UUID? = nil
+    var referenceLayerID: UUID? = nil
+    var animating: Bool? = nil
+    var fps: Double? = nil
 }
 
 /// Original dimensions survive a draft reopen. A reduced working copy must
@@ -202,6 +207,7 @@ final class DrawEngine: ObservableObject {
         /// The layer stack before a delete or merge (textures are kept alive, so nothing is copied).
         var structure: [DrawLayer]?
         var activeIndex = 0
+        var reference: UUID?
         var cost: Int { bytes.count + (selection?.count ?? 0) }
     }
     private var undoStack: [UndoState] = []
@@ -223,7 +229,8 @@ final class DrawEngine: ObservableObject {
     static let maxUndo = 30
 
     init?(width: Int, height: Int) {
-        guard let r = Renderer.shared, let lib = r.device.makeDefaultLibrary() else { return nil }
+        guard DrawSelectionArchive.validCanvas(width: width, height: height),
+              let r = Renderer.shared, let lib = r.device.makeDefaultLibrary() else { return nil }
         device = r.device
         queue = r.queue
         self.width = width; self.height = height
@@ -246,7 +253,7 @@ final class DrawEngine: ObservableObject {
         canvas = cv
         selection = sel
         clearSelection()
-        addLayer(name: "Layer 1")
+        guard addLayer(name: "Layer 1") != nil else { return nil }
     }
 
     static func makeTexture(_ d: MTLDevice, _ w: Int, _ h: Int, _ f: MTLPixelFormat) -> MTLTexture? {
@@ -261,7 +268,9 @@ final class DrawEngine: ObservableObject {
     // MARK: Layers
 
     @discardableResult
-    func addLayer(name: String? = nil, bytes: [UInt8]? = nil, at index: Int? = nil) -> DrawLayer? {
+    func addLayer(name: String? = nil, bytes: [UInt8]? = nil, at index: Int? = nil,
+                  id: UUID = UUID(), recordHistory: Bool = false) -> DrawLayer? {
+        guard !layers.contains(where: { $0.id == id }) else { return nil }
         guard let t = Self.makeTexture(device, width, height, .rgba8Unorm) else { return nil }
         if let bytes {
             guard bytes.count == width * height * 4 else { return nil }
@@ -269,7 +278,8 @@ final class DrawEngine: ObservableObject {
         } else {
             clearNewTexture(t)
         }
-        return insertLayer(t, name: name, at: index)
+        if recordHistory && !layers.isEmpty { recordStructure() }
+        return insertLayer(t, name: name, at: index, id: id)
     }
 
     private func clearNewTexture(_ t: MTLTexture) {
@@ -283,11 +293,11 @@ final class DrawEngine: ObservableObject {
     }
 
     @discardableResult
-    private func insertLayer(_ t: MTLTexture, name: String?, at index: Int?) -> DrawLayer {
-        let l = DrawLayer(name: name ?? "Layer \(layers.count + 1)", texture: t)
-        let i = index ?? (layers.isEmpty ? 0 : activeIndex + 1)
-        layers.insert(l, at: min(i, layers.count))
-        activeIndex = min(i, layers.count - 1)
+    private func insertLayer(_ t: MTLTexture, name: String?, at index: Int?, id: UUID = UUID()) -> DrawLayer {
+        let l = DrawLayer(id: id, name: name ?? "Layer \(layers.count + 1)", texture: t)
+        let i = max(0, min(index ?? (layers.isEmpty ? 0 : activeIndex + 1), layers.count))
+        layers.insert(l, at: i)
+        activeIndex = i
         revision += 1
         return l
     }
@@ -295,14 +305,15 @@ final class DrawEngine: ObservableObject {
     func deleteActiveLayer() {
         guard layers.count > 1, layers.indices.contains(activeIndex) else { return }
         recordStructure()
-        layers.remove(at: activeIndex)
+        if layers.remove(at: activeIndex).id == referenceLayerID { referenceLayerID = nil }
+        trimHistory()
         activeIndex = max(0, activeIndex - 1)
         revision += 1
     }
 
     @MainActor
     func partitionActive(_ regions: [ArtPartition.Region], remainder: String) async throws -> [[String: Any]] {
-        guard let layer = activeLayer, layer.visible, !layer.clipping, layer.blend == .normal,
+        guard let layer = activeLayer, layer.id != referenceLayerID, layer.visible, !layer.clipping, layer.blend == .normal,
               !hasActiveStroke, !isSelectingSubject, !isFloating, !hasSelection else {
             throw AssistantFailure.message("Choose a visible normal layer and clear selections or transforms before separating it.")
         }
@@ -335,6 +346,7 @@ final class DrawEngine: ObservableObject {
         recordStructure()
         let index = activeIndex
         layers.replaceSubrange(index...index, with: stack)
+        trimHistory()
         activeIndex = index + stack.count - 1
         revision += 1
         return report
@@ -342,8 +354,9 @@ final class DrawEngine: ObservableObject {
 
     func duplicateActiveLayer() {
         guard let l = activeLayer else { return }
-        let copy = addLayer(name: l.name + " copy", bytes: bytes(of: l))
+        let copy = addLayer(name: l.name + " copy", bytes: bytes(of: l), recordHistory: true)
         copy?.opacity = l.opacity; copy?.blend = l.blend
+        copy?.alphaLock = l.alphaLock; copy?.clipping = l.clipping; copy?.visible = l.visible
     }
 
     private func recordStructure(changing layer: DrawLayer? = nil) {
@@ -369,6 +382,8 @@ final class DrawEngine: ObservableObject {
         recordStructure()
         let active = activeLayer?.id
         layers = remaining
+        trimHistory()
+        if let ref = referenceLayerID, ids.contains(ref) { referenceLayerID = nil }
         activeIndex = layers.firstIndex { $0.id == active } ?? layers.count - 1
         revision += 1
     }
@@ -376,32 +391,33 @@ final class DrawEngine: ObservableObject {
     /// Merges several layers into the lowest one, in stack order, as one undo step.
     func mergeLayers(_ ids: Set<UUID>) {
         let picked = layers.filter { ids.contains($0.id) }
-        guard picked.count > 1, let bottom = picked.first, let cb = queue.makeCommandBuffer() else { return }
+        guard picked.count > 1, !picked.contains(where: { $0.id == referenceLayerID }),
+              let bottom = picked.first, let cb = queue.makeCommandBuffer() else { return }
         recordStructure(changing: bottom)
         for l in picked.dropFirst() where l.visible { composite(l, onto: bottom.texture, clipBase: bottom.texture, cb: cb) }
         cb.commit(); cb.waitUntilCompleted()
         layers = layers.filter { $0.id == bottom.id || !ids.contains($0.id) }
+        trimHistory()
         activeIndex = layers.firstIndex { $0.id == bottom.id } ?? 0
         revision += 1
     }
 
     func moveActiveLayer(up: Bool) {
         let j = up ? activeIndex + 1 : activeIndex - 1
-        guard layers.indices.contains(j) else { return }
-        layers.swapAt(activeIndex, j)
-        activeIndex = j
-        revision += 1
+        moveLayer(from: activeIndex, to: j)
     }
 
     /// Merges the active layer into the one below it.
     func mergeDown() {
         guard activeIndex > 0, let top = activeLayer else { return }
         let below = layers[activeIndex - 1]
+        guard top.id != referenceLayerID, below.id != referenceLayerID,
+              let cb = queue.makeCommandBuffer() else { return }
         recordStructure(changing: below)
-        guard let cb = queue.makeCommandBuffer() else { return }
         composite(top, onto: below.texture, clipBase: below.texture, cb: cb)
         cb.commit(); cb.waitUntilCompleted()
         layers.remove(at: activeIndex)
+        trimHistory()
         activeIndex -= 1
         revision += 1
     }
@@ -423,6 +439,7 @@ final class DrawEngine: ObservableObject {
     }
 
     func setBytes(_ b: [UInt8], of l: DrawLayer) {
+        guard b.count == width * height * 4, l.texture.width == width, l.texture.height == height else { return }
         finishQueuedPainting()
         l.texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: b, bytesPerRow: width * 4)
     }
@@ -437,11 +454,44 @@ final class DrawEngine: ObservableObject {
 
     private func record(_ state: UndoState) {
         cancelSubjectSelection()
-        undoStack.append(state)
-        // Keep at least the most recent operation even for a large canvas.
-        while undoStack.count > 1 && (undoStack.count > Self.maxUndo || undoStack.reduce(0, { $0 + $1.cost }) > Self.historyBudget) { undoStack.removeFirst() }
-        redoStack.removeAll(); canUndo = true; canRedo = false
+        var entry = state
+        if entry.structure != nil { entry.reference = referenceLayerID }
+        undoStack.append(entry)
+        redoStack.removeAll()
+        trimHistory()
     }
+
+    /// Deleted/merged layers can hold full-size Metal textures alive through a
+    /// structural undo. Count them once, excluding live layers, on both stacks.
+    private func trimHistory(prioritizeRedo: Bool = false) {
+        func exceedsBudget() -> Bool {
+            let count = undoStack.count + redoStack.count
+            guard count > 1 else { return false }
+            if count > Self.maxUndo { return true }
+            var retained = Set(layers.map(\.id))
+            var cost = 0
+            for stack in [undoStack, redoStack] {
+                for state in stack {
+                    cost += state.cost
+                    if let saved = state.structure {
+                        for layer in saved where retained.insert(layer.id).inserted {
+                            cost += width * height * 4
+                        }
+                    }
+                    if cost > Self.historyBudget { return true }
+                }
+            }
+            return false
+        }
+        // Keep at least the most recent operation even on a large canvas.
+        while exceedsBudget() {
+            if !undoStack.isEmpty && (prioritizeRedo || redoStack.isEmpty) { undoStack.removeFirst() }
+            else { redoStack.removeFirst() }
+        }
+        canUndo = !undoStack.isEmpty
+        canRedo = !redoStack.isEmpty
+    }
+
     func recordTransform(_ lift: FloatingPixels) {
         record(UndoState(layer: lift.layer.id, bytes: lift.original, selection: lift.mask))
     }
@@ -454,6 +504,7 @@ final class DrawEngine: ObservableObject {
     }
     func restoreSelection(_ mask: [UInt8]?) {
         guard let mask else { clearSelection(); return }
+        guard mask.count == width * height else { return }
         // Strokes still on the GPU read the selection, so they must finish before it changes.
         finishQueuedPainting()
         selection.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: mask, bytesPerRow: width)
@@ -463,12 +514,14 @@ final class DrawEngine: ObservableObject {
     private func exchange(_ state: UndoState) -> UndoState? {
         let currentMask = hasSelection ? selectionBytes() : nil
         if let stack = state.structure {
-            var inverse = UndoState(layer: nil, selection: currentMask, structure: layers, activeIndex: activeIndex)
+            var inverse = UndoState(layer: nil, selection: currentMask, structure: layers,
+                                    activeIndex: activeIndex, reference: referenceLayerID)
             if let id = state.layer, let l = stack.first(where: { $0.id == id }) {
                 inverse.layer = id; inverse.bytes = bytes(of: l)
                 setBytes(state.bytes, of: l)
             }
             layers = stack; activeIndex = min(state.activeIndex, stack.count - 1)
+            referenceLayerID = state.reference
             restoreSelection(state.selection); revision += 1
             return inverse
         }
@@ -482,19 +535,20 @@ final class DrawEngine: ObservableObject {
         return UndoState(layer: nil, selection: currentMask)
     }
     func undo() {
+        guard !isFiltering, !hasActiveStroke else { return }
         if isFloating { cancelFloating(); return }
         while let state = undoStack.popLast() {
             if let inverse = exchange(state) { redoStack.append(inverse); break }
         }
-        canUndo = !undoStack.isEmpty; canRedo = !redoStack.isEmpty
+        trimHistory(prioritizeRedo: true)
     }
     func dropLastUndo() { _ = undoStack.popLast(); canUndo = !undoStack.isEmpty }
     func redo() {
-        guard !isFloating else { return }
+        guard !isFloating, !isFiltering, !hasActiveStroke else { return }
         while let state = redoStack.popLast() {
             if let inverse = exchange(state) { undoStack.append(inverse); break }
         }
-        canUndo = !undoStack.isEmpty; canRedo = !redoStack.isEmpty
+        trimHistory()
     }
 
     // MARK: Strokes
@@ -1284,7 +1338,7 @@ final class DrawEngine: ObservableObject {
     /// Pastes the clipboard as a new layer, in place.
     func paste() {
         guard let c = clipboard else { return }
-        addLayer(name: "Pasted", bytes: c)
+        guard addLayer(name: "Pasted", bytes: c, recordHistory: true) != nil else { return }
         clearSelection()
     }
 
@@ -1455,14 +1509,14 @@ final class DrawEngine: ObservableObject {
     private var filterBusy = false
     private var displayedFilter: (session: UUID, settings: DrawFilter, revision: Int)?
     var isFiltering: Bool { filterBase != nil }
+    var canCheckpoint: Bool { !isFiltering && !isFloating && !hasActiveStroke && !isSelectingSubject }
     var isFilterUpdating:Bool { filterBusy || filterPending != nil }
 
     /// Starts a live filter on the active layer: the canvas updates while the sliders move.
     func beginFilter() {
-        guard filterBase == nil, let l = activeLayer else { return }
+        guard canCheckpoint, let l = activeLayer else { return }
         let b = bytes(of: l)
         guard let cg = cgImage(b) else { return }
-        pushUndo(l)
         filterBase = (UUID(), l, b, hasSelection ? selectionBytes() : nil, cg)
     }
 
@@ -1497,6 +1551,7 @@ final class DrawEngine: ObservableObject {
         // When the requested revision is already on the layer there is no
         // reason to synchronously render a second full canvas on the UI thread.
         // Invalidate the session before any stale callback can publish.
+        record(UndoState(layer: base.layer.id, bytes: base.bytes, selection: base.mask))
         let preview = displayedFilter
         displayedFilter = nil
         filterBase = nil
@@ -1513,7 +1568,6 @@ final class DrawEngine: ObservableObject {
         displayedFilter = nil
         filterBase = nil
         setBytes(base.bytes, of: base.layer)
-        dropLastUndo()
         revision += 1
     }
 
@@ -1643,7 +1697,7 @@ final class DrawEngine: ObservableObject {
     /// Adds a new empty frame after the current one (optionally a copy of it, to trace small changes).
     func addFrame(copyCurrent: Bool) {
         let src = copyCurrent ? activeLayer.map(bytes) : nil
-        addLayer(name: "Frame \(frameLayers.count + 1)", bytes: src)
+        addLayer(name: "Frame \(frameLayers.count + 1)", bytes: src, recordHistory: true)
     }
 
     func stepFrame(_ d: Int) {
@@ -2173,7 +2227,7 @@ final class DrawEngine: ObservableObject {
     }
 
     /// Imports an image as a new layer, fitted to the canvas.
-    func importImage(_ image: UIImage) {
+    func importImage(_ image: UIImage, recordHistory: Bool = false) {
         // UIImage.draw applies all EXIF rotations and reflections. Normalise
         // directly into the bounded document rather than allocating a second
         // full-resolution photograph first.
@@ -2191,7 +2245,7 @@ final class DrawEngine: ObservableObject {
                                       width: size.width, height: size.height))
             }
             guard normal.cgImage != nil, normal.imageOrientation == .up else { return }
-            importImage(normal)
+            importImage(normal, recordHistory: recordHistory)
             return
         }
         var out = [UInt8](repeating: 0, count: width * height * 4)
@@ -2204,11 +2258,12 @@ final class DrawEngine: ObservableObject {
             ctx.interpolationQuality = .high
             ctx.draw(cg, in: CGRect(x: (Double(width) - w) / 2, y: (Double(height) - h) / 2, width: w, height: h))
         }
-        addLayer(name: "Image", bytes: out)
+        addLayer(name: "Image", bytes: out, recordHistory: recordHistory)
     }
 
     /// Saves the layered document next to the project media (for live re-editing).
     func save(doc id: UUID, folder: URL) throws -> DrawingDoc {
+        guard canCheckpoint, !layers.isEmpty else { throw CocoaError(.fileWriteUnknown) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var infos: [DrawingDoc.LayerInfo] = []
         for l in layers {
@@ -2220,7 +2275,11 @@ final class DrawEngine: ObservableObject {
             infos.append(.init(id: l.id, name: l.name, opacity: l.opacity, blend: l.blend, visible: l.visible,
                                clipping: l.clipping, alphaLock: l.alphaLock, file: file))
         }
-        let doc = DrawingDoc(id: id, width: width, height: height, layers: infos, placementSource: placementSource, sourceInfo: sourceInfo)
+        let doc = DrawingDoc(id: id, width: width, height: height, layers: infos,
+                             placementSource: placementSource, sourceInfo: sourceInfo,
+                             selection: hasSelection ? DrawSelectionArchive(selectionBytes()) : nil,
+                             activeLayerID: activeLayer?.id, referenceLayerID: referenceLayerID,
+                             animating: animating, fps: fps)
         try JSONEncoder().encode(doc).write(to: folder.appendingPathComponent("draw-\(id.uuidString).json"), options: .atomic)
         return doc
     }
@@ -2228,25 +2287,41 @@ final class DrawEngine: ObservableObject {
     static func load(doc id: UUID, folder: URL, requireComplete: Bool = false) -> DrawEngine? {
         guard let data = try? Data(contentsOf: folder.appendingPathComponent("draw-\(id.uuidString).json")),
               let doc = try? JSONDecoder().decode(DrawingDoc.self, from: data),
+              doc.id == id, !doc.layers.isEmpty, Set(doc.layers.map(\.id)).count == doc.layers.count,
               let e = DrawEngine(width: doc.width, height: doc.height) else { return nil }
         e.placementSource = doc.placementSource
         e.sourceInfo = doc.sourceInfo
         e.layers.removeAll()
         for info in doc.layers {
+            guard !info.file.isEmpty, info.file == (info.file as NSString).lastPathComponent,
+                  info.file != "..", info.file != "." else { return nil }
             var bytes = [UInt8](repeating: 0, count: doc.width * doc.height * 4)
             if let img = UIImage(contentsOfFile: folder.appendingPathComponent(info.file).path)?.cgImage {
-                bytes.withUnsafeMutableBytes { buf in
-                    let ctx = CGContext(data: buf.baseAddress, width: doc.width, height: doc.height, bitsPerComponent: 8, bytesPerRow: doc.width * 4,
-                                        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-                    ctx?.draw(img, in: CGRect(x: 0, y: 0, width: doc.width, height: doc.height))
+                if requireComplete && (img.width != doc.width || img.height != doc.height) { return nil }
+                let decoded = bytes.withUnsafeMutableBytes { buf -> Bool in
+                    guard let ctx = CGContext(data: buf.baseAddress, width: doc.width, height: doc.height,
+                                              bitsPerComponent: 8, bytesPerRow: doc.width * 4,
+                                              space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                    ctx.draw(img, in: CGRect(x: 0, y: 0, width: doc.width, height: doc.height))
+                    return true
                 }
+                if !decoded { return nil }
             } else if requireComplete { return nil }
-            if let l = e.addLayer(name: info.name, bytes: bytes, at: e.layers.count) {
+            if let l = e.addLayer(name: info.name, bytes: bytes, at: e.layers.count, id: info.id) {
                 l.opacity = info.opacity; l.blend = info.blend; l.visible = info.visible
                 l.clipping = info.clipping; l.alphaLock = info.alphaLock
             } else if requireComplete { return nil }
         }
-        e.activeIndex = max(0, e.layers.count - 1)
+        guard !e.layers.isEmpty else { return nil }
+        e.activeIndex = e.layers.firstIndex { $0.id == doc.activeLayerID } ?? (e.layers.count - 1)
+        e.referenceLayerID = e.layers.first { $0.id == doc.referenceLayerID }?.id
+        e.animating = doc.animating ?? false
+        if let fps = doc.fps, fps.isFinite, fps > 0 { e.fps = fps }
+        if let archived = doc.selection {
+            if let mask = archived.decode(width: doc.width, height: doc.height) { e.restoreSelection(mask) }
+            else { e.selectionMessage = "Saved selection is damaged. Artwork layers are intact." }
+        }
         return e
     }
 }

@@ -1494,7 +1494,14 @@ extension EditorState {
             engine.setBytes(pixels, of: art)
             return engine
         }
-        if let id = layer?.drawingID, let e = DrawEngine.load(doc: id, folder: store.mediaFolder(for: rootProject.id)) { return e }
+        if let id = layer?.drawingID {
+            guard let e = DrawEngine.load(doc: id, folder: store.mediaFolder(for: rootProject.id),
+                                          requireComplete: true) else {
+                recoveryNotice = "This drawing is incomplete. Recover the draft from Art Studio Files or open a copy of the flattened source."
+                return nil
+            }
+            return e
+        }
         guard let e = DrawEngine(width: project.width, height: project.height) else { return nil }
         // Redraw on a photo / video frame: bring the layer in exactly where it sits in the scene.
         if let layer, layer.mediaFile != nil, let r = Renderer.shared {
@@ -1681,9 +1688,9 @@ extension EditorState {
             try finishDrawingParts([part], canvas: canvas, placement: placement); return
         case .flattened: break
         }
-        // Keep the prior editable drawing document available for message-local undo.
-        let previousDoc = existing.flatMap { id in project.layers.first { $0.id == id }?.drawingID }
-        let docID = AssistantEditOrigin.messageID == nil ? previousDoc ?? UUID() : UUID()
+        // Each edit gets a new document. Reusing the ID would change both
+        // sides of a timeline undo and overwrite layers shared by duplicates.
+        let docID = UUID()
         let folder = store.mediaFolder(for: rootProject.id)
         guard let png = engine.flattenedPNG() else { throw DrawingOutputError.empty }
         try engine.save(doc: docID, folder: folder)

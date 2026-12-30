@@ -366,6 +366,9 @@ final class DrawCanvasView: MTKView, MTKViewDelegate {
     }
 
     private func startContact(_ t: UITouch) {
+        // Keep pinch and rotate available for inspection, never paint into
+        // a live filter preview that Cancel would silently overwrite.
+        guard !session.engine.isFiltering else { return }
         resetPicker()
         fitIfNeeded()
         drawingTouch = t
@@ -960,7 +963,7 @@ struct DrawStudioView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            topBar
+            topBar.disabled(filtering)
             ZStack(alignment: .leading) {
                 DrawCanvas(session: session)
                 if session.tool.usesBrush { sideSliders.padding(.leading, 8) }
@@ -978,9 +981,9 @@ struct DrawStudioView: View {
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.stroke).allowsHitTesting(false))
             .padding(.horizontal, 8)
-            if engine.animating { animationBar }
+            if engine.animating { animationBar.disabled(filtering) }
             contextPanel
-            dock
+            dock.disabled(filtering)
         }
         .background(Theme.shell.ignoresSafeArea())
         .onAppear {
@@ -1015,7 +1018,7 @@ struct DrawStudioView: View {
             guard let item else { return }
             Task {
                 if let d = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: d) {
-                    await MainActor.run { engine.importImage(img) }
+                    await MainActor.run { engine.importImage(img, recordHistory: true) }
                 }
                 photo = nil
             }
@@ -1167,6 +1170,11 @@ struct DrawStudioView: View {
     private func startFilter() {
         engine.commitFloating()
         engine.beginFilter()
+        guard engine.isFiltering else {
+            outputError = "Finish the current brush or selection before adjusting a layer."
+            return
+        }
+        showLayers = false
         filter = DrawFilter(); filterControl = 0; filtering = true
     }
 
@@ -1718,7 +1726,7 @@ struct LayersPanel: View {
             Text("Layers").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text)
             Spacer()
             Button { picking.toggle(); picked = [] } label: { Text(picking ? "Done" : "Select").font(.system(size: 13, weight: .semibold)) }
-            Button { engine.addLayer() } label: { Image(systemName: "plus") }.accessibilityLabel("Add Layer")
+            Button { engine.addLayer(recordHistory: true) } label: { Image(systemName: "plus") }.accessibilityLabel("Add Layer")
             Button { engine.duplicateActiveLayer() } label: { Image(systemName: "plus.square.on.square") }.accessibilityLabel("Duplicate Layer")
         }
         .foregroundStyle(Theme.accentGlow)
@@ -1786,6 +1794,8 @@ struct LayersPanel: View {
             Button("Rename") { renaming = l.name; engine.activeIndex = i; showRename = true }
             Button("Duplicate") { engine.activeIndex = i; engine.duplicateActiveLayer() }
             Button("Merge Down") { engine.activeIndex = i; engine.mergeDown() }
+                .disabled(i == 0 || l.id == engine.referenceLayerID ||
+                          (i > 0 && engine.layers.indices.contains(i - 1) && engine.layers[i - 1].id == engine.referenceLayerID))
             Button("Clear") { engine.activeIndex = i; engine.clearActiveLayer() }
             Button("Delete", role: .destructive) { engine.activeIndex = i; engine.deleteActiveLayer() }
         }
@@ -1793,7 +1803,8 @@ struct LayersPanel: View {
 
     private var pickActions: some View {
         HStack {
-            Button("Merge") { engine.mergeLayers(picked); picked = []; picking = false }.disabled(picked.count < 2)
+            Button("Merge") { engine.mergeLayers(picked); picked = []; picking = false }
+                .disabled(picked.count < 2 || engine.referenceLayerID.map { picked.contains($0) } == true)
             Spacer()
             Button("Hide") { for l in engine.layers where picked.contains(l.id) { l.visible = false }; engine.touch() }.disabled(picked.isEmpty)
             Spacer()

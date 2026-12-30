@@ -33,12 +33,30 @@ final class AssistantArtWorkspace {
 
 /// Drafts live with their project and are independent of the drawing already sent to the timeline.
 struct DrawingFiles {
+    /// A layer UUID survives media replacement and timeline undo. Resume only
+    /// the draft of the actual source that is still on that layer.
+    struct Source: Codable, Equatable {
+        let file: String
+        let document: UUID?
+        let frameTime: Double?
+        let matte: String?
+
+        init?(_ layer: Layer, frameTime: Double?) {
+            guard let file = layer.mediaFile else { return nil }
+            self.file = file
+            document = layer.drawingID
+            if case .video = layer.content { self.frameTime = frameTime } else { self.frameTime = nil }
+            matte = layer.cutout?.bakeID
+        }
+    }
+
     struct Draft: Codable, Identifiable {
         var id = UUID()
         var name: String
         var modified = Date()
         let composition: UUID
         fileprivate(set) var layer: UUID?
+        fileprivate(set) var source: Source?
         fileprivate var generation = UUID()
         fileprivate var active = 0
         fileprivate var reference: Int?
@@ -46,10 +64,16 @@ struct DrawingFiles {
         fileprivate var fps = 12.0
         fileprivate var previewFile: String?
 
-        init(name: String, composition: UUID, layer: UUID?) {
+        init(name: String, composition: UUID, layer: UUID?, source: Source? = nil) {
             self.name = name
             self.composition = composition
             self.layer = layer
+            self.source = source
+        }
+
+        func matches(_ layer: Layer, frameTime: Double?) -> Bool {
+            guard let source else { return false }
+            return self.layer == layer.id && source == Source(layer, frameTime: frameTime)
         }
     }
 
@@ -116,6 +140,14 @@ struct DrawingFiles {
         return next
     }
 
+    func relink(_ draft: Draft, to layer: Layer) throws -> Draft {
+        var next = draft
+        next.layer = layer.id
+        next.source = Source(layer, frameTime: nil)
+        try write(next)
+        return next
+    }
+
     func duplicate(_ draft: Draft) throws -> Draft {
         var next = draft
         next.id = UUID()
@@ -126,6 +158,7 @@ struct DrawingFiles {
         let destination = directory(next.id)
         let generation = destination.appendingPathComponent(next.generation.uuidString, isDirectory: true)
         next.layer = nil
+        next.source = nil
         do {
             try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
             try FileManager.default.copyItem(at: source, to: generation)
@@ -253,16 +286,22 @@ struct ArtStudioWorkspace: View {
         let folder = editor.store.folder(for: editor.rootProject.id).appendingPathComponent("Drawings", isDirectory: true)
         let files = DrawingFiles(folder: folder)
         self.files = files
-        let name = editor.project.layers.first { $0.id == initial.layerID }?.name ?? initial.sourceName ?? "Drawing"
-        // A draft linked to an existing source resumes independently from the timeline version.
-        let previous = initial.layerID.flatMap { layer in files.list(in: editor.project.id).first { $0.layer == layer } }
+        let layer = editor.project.layers.first { $0.id == initial.layerID }
+        let name = layer?.name ?? initial.sourceName ?? "Drawing"
+        let frameTime = initial.engine.sourceInfo?.frameTime
+        let source = layer.flatMap { DrawingFiles.Source($0, frameTime: frameTime) }
+        // Older drafts with no source identity remain available through Files.
+        let previous = layer.flatMap { candidate in
+            files.list(in: editor.project.id).first { $0.matches(candidate, frameTime: frameTime) }
+        }
         if let previous, let reopened = files.open(previous) {
             _draft = State(initialValue: previous)
             _engine = State(initialValue: reopened)
             _initialRevision = State(initialValue: reopened.revision)
             _savedRevision = State(initialValue: reopened.revision)
         } else {
-            _draft = State(initialValue: .init(name: name, composition: editor.project.id, layer: initial.layerID))
+            _draft = State(initialValue: .init(name: name, composition: editor.project.id,
+                                               layer: layer?.id, source: source))
             _engine = State(initialValue: initial.engine)
             _initialRevision = State(initialValue: initial.engine.revision)
         }
@@ -274,7 +313,7 @@ struct ArtStudioWorkspace: View {
         }, onFiles: {
             engine.commitFloating()
             if save() { reload(); showFiles = true }
-        }, onCheckpoint: { _ = save() }, onToolsReady: { assistantWorkspace.tools = $0 })
+        }, onCheckpoint: { if engine.canCheckpoint { _ = save() } }, onToolsReady: { assistantWorkspace.tools = $0 })
         .id(draft.id)
         .awiSheet(isPresented: $showFiles) {
             DrawingFilesPanel(files: files, drafts: drafts, active: draft.id, open: { _ = open($0) }, create: { _ = create() },
@@ -286,6 +325,7 @@ struct ArtStudioWorkspace: View {
         .onAppear {
             assistantWorkspace.canvas = { (engine, draft.layer, draft.composition) }
             assistantWorkspace.save = { name in
+                engine.commitFloating()
                 guard save(force: true) else { return nil }
                 if let name, name != draft.name {
                     do { draft = try files.rename(draft, to: name) }
@@ -311,6 +351,10 @@ struct ArtStudioWorkspace: View {
 
     @discardableResult
     private func save(force: Bool = false) -> Bool {
+        guard engine.canCheckpoint else {
+            error = "Finish the current stroke, selection or adjustment before saving."
+            return false
+        }
         let revision = engine.revision
         if !force && savedRevision == nil && initialRevision == revision && !engine.animating { return true }
         do {
@@ -332,7 +376,16 @@ struct ArtStudioWorkspace: View {
         engine.commitFloating()
         guard save() else { return false }
         do {
-            try editor.finishDrawing(engine, editing: draft.layer, output: output)
+            let target = editor.project.layers.first { draft.matches($0, frameTime: engine.sourceInfo?.frameTime) }
+            try editor.finishDrawing(engine, editing: target?.id, output: output)
+            // Retire the old link on Send. Undoing on the timeline must reopen
+            // the earlier layers and selection, even after a draft autosave.
+            if case .flattened = output, savedRevision != nil, let target,
+               let updated = editor.project.layers.first(where: { $0.id == target.id }),
+               updated.drawingID != target.drawingID {
+                do { draft = try files.relink(draft, to: updated) }
+                catch { editor.recoveryNotice = "Drawing sent. Its draft couldn't be relinked. Recover it from Art Studio Files." }
+            }
             close()
             return true
         } catch {
@@ -349,6 +402,11 @@ struct ArtStudioWorkspace: View {
         engine = next
         assistantWorkspace.tools = nil
         draft = record
+        if record.layer != nil && !editor.project.layers.contains(where: { record.matches($0, frameTime: next.sourceInfo?.frameTime) }) {
+            draft.layer = nil
+            draft.source = nil
+            error = "The original layer changed. This draft will send as a separate drawing."
+        }
         initialRevision = next.revision
         savedRevision = next.revision
         showFiles = false
@@ -389,7 +447,7 @@ struct ArtStudioWorkspace: View {
                 }) else { error = "Couldn't reset the drawing."; showFiles = false; return }
                 try files.delete(record)
                 engine = next
-                draft = .init(name: draft.name, composition: draft.composition, layer: draft.layer)
+                draft = .init(name: draft.name, composition: draft.composition, layer: draft.layer, source: draft.source)
                 initialRevision = next.revision
                 savedRevision = nil
                 showFiles = false
