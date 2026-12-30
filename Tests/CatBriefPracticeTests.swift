@@ -686,13 +686,21 @@ import AVFoundation
         XCTAssertEqual(try Data(contentsOf: imported), original)
         let reader = try AVAudioFile(forReading: imported)
         XCTAssertEqual(reader.length, 16_000, "Unexpected frame count in finalized calibration file")
-        try reader.read(into: buffer)
-        let decoded = try XCTUnwrap(buffer.floatChannelData?[0])
-        let read = Array(UnsafeBufferPointer(start: decoded, count: Int(buffer.frameLength)))
+        // AVAudioFile may return a short read even when more samples remain.
+        var read = [Float]()
+        let page = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: reader.processingFormat, frameCapacity: 1024))
+        while read.count < 16_000 {
+            try reader.read(into: page, frameCount: min(page.frameCapacity, AVAudioFrameCount(16_000 - read.count)))
+            guard page.frameLength > 0 else { break }
+            let decoded = try XCTUnwrap(page.floatChannelData?[0])
+            read.append(contentsOf: UnsafeBufferPointer(start: decoded, count: Int(page.frameLength)))
+        }
         guard read.count == 16_000 else {
             XCTFail("Expected 16000 decoded samples, got \(read.count)")
             throw CocoaError(.fileReadCorruptFile)
         }
+        XCTAssertEqual(read[15_999], 0)
+        XCTAssertEqual(read[8000], 0.1, accuracy: 0.00001)
         let filtered = try XCTUnwrap(AssistantResearch.speechBand(read))
         XCTAssertTrue(filtered.prefix(8000).allSatisfy { $0 == 0 })
         XCTAssertGreaterThan(filtered[8000], 0.1)
