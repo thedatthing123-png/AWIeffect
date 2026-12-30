@@ -39,6 +39,51 @@ final class DistortTransitionRemakeTests: XCTestCase {
         return s / Double(max(1, a.count))
     }
 
+    func testLatticeClocksInterpolateStopAndSeekBackAcrossSamplingModes() throws {
+        let r = try renderer()
+        for (id, rate) in [("awi14.meshJitter","rate"), ("awi14.earthquake","frequency"), ("awi18.scanTear","speed")] {
+            for aa in (rate == "speed" ? [0] : [0,1]) {
+                var e = try instance(id)
+                XCTAssertEqual(e.choice("timing"), 1)
+                if rate != "speed" { e.params["aa"] = .choice(aa) }
+                var speed = Animated(2.0)
+                speed.keyframes = [Keyframe(time: 0, value: 2, interpolation: .hold),
+                                   Keyframe(time: 0.6, value: 0)]
+                e.params[rate] = .number(speed)
+                let plate = scene(e)
+                let start = try render(r, plate, t: 0.03)
+                XCTAssertGreaterThan(diff(start,try render(r,plate,t: 0.24)),0.05,id)
+                let stopped = try render(r,plate,t: 0.75)
+                XCTAssertEqual(try render(r,plate,t: 1.42),stopped,id)
+                XCTAssertEqual(try render(r,plate,t: 0.03),start,id)
+                if rate != "speed" {
+                    e.params["timing"] = .choice(2)
+                    let held = scene(e)
+                    XCTAssertEqual(try render(r,held,t: 0.03),try render(r,held,t: 0.24),id)
+                }
+            }
+        }
+    }
+
+    func testElasticRecoveryHasFiniteSupportAndASelectableAxis() throws {
+        let r = try renderer()
+        var e = try instance("awi14.elasticBounce")
+        num(&e,"hit",0.4)
+        num(&e,"release",0.65)
+        num(&e,"attack",150)
+        let base = try render(r,scene(nil))
+        for aa in [0,1] {
+            e.params["aa"] = .choice(aa)
+            num(&e,"axis",0)
+            let plate = scene(e)
+            XCTAssertEqual(try render(r,plate,t: 0.18),base)
+            XCTAssertEqual(try render(r,plate,t: 1.10),base)
+            let hit = try render(r,plate,t: 0.4)
+            num(&e,"axis",90)
+            XCTAssertGreaterThan(diff(hit,try render(r,scene(e),t: 0.4)),1.0)
+        }
+    }
+
     @MainActor func testElementalTransitionsReachCleanEndpointsAndAnimateDifferently() throws {
         let renderer = try renderer()
         var plate = scene(nil)

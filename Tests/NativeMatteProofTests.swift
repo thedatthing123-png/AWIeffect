@@ -28,6 +28,19 @@ final class NativeMatteProofTests: XCTestCase {
         Int(data[(y * 128 + x) * 4 + channel])
     }
 
+    func testSmearIntegratesCoverageOnEachChannel() throws {
+        var e = try XCTUnwrap(EffectRegistry.definition("awi18.channelSmear")).makeInstance()
+        e.params["spread"] = .number(Animated(100))
+        for method in [1,2] {
+            e.params["shutter"] = .choice(method)
+            let out = try render(plate(e, color: RGBA(0,0,1), width: 4))
+            XCTAssertGreaterThan(pixel(out),246)
+            XCTAssertGreaterThan(pixel(out, channel: 2),246)
+            XCTAssertGreaterThan(pixel(out,x: 78),0)
+            XCTAssertEqual(pixel(out,x: 78,channel: 2),0)
+        }
+    }
+
     func testNewAndLegacyMethodsRemainDistinctWhenSaved() throws {
         for (name, method) in [("advancedChromaKey", "screenModel"), ("matteChoker", "footprint"),
                                ("edgeRefine", "edgeModel"), ("spillCleaner", "scope")] {

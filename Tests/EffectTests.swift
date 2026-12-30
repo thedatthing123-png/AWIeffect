@@ -770,7 +770,7 @@ final class EffectTests: XCTestCase {
 
     func testRegistryIsConsistent() {
         var ids = Set<String>()
-        for d in EffectRegistry.all where !EffectRegistry.layerRefIDs.contains(d.id) && d.id != "awi20.softBody" {
+        for d in EffectRegistry.all {
             XCTAssertTrue(ids.insert(d.id).inserted, "duplicate id \(d.id)")
             XCTAssertFalse(d.params.isEmpty, "\(d.name) has no controls")
             let inst = d.makeInstance()
@@ -778,6 +778,71 @@ final class EffectTests: XCTestCase {
             XCTAssertNotNil(EffectRegistry.definition(d.id))
             for m in d.aeMatchNames { XCTAssertEqual(EffectRegistry.definition(aeMatchName: m)?.id, d.id) }
         }
+    }
+
+    private func catalogAnimation(_ d: EffectDefinition, oneTrack: Bool) -> EffectInstance {
+        func sweep<T: Interpolatable>(_ start: T, _ end: T) -> Animated<T> {
+            var a = Animated(start)
+            a.keyframes = [Keyframe(time: 0, value: start), Keyframe(time: 1, value: end)]
+            return a
+        }
+        var e = d.makeInstance()
+        // Keep GPU sweeps near the initial settings. Linked, resource and
+        // transform effects can have intentionally neutral defaults.
+        for p in d.params {
+            switch (p.kind, e.params[p.id]) {
+            case (.number(let lo,let hi,_,_), .number(let a)?):
+                let first = a.staticValue
+                let direction = first < hi ? 1.0 : -1.0
+                let step = min(12, max(0.001, (hi-lo) * 0.13))
+                let target = min(hi,max(lo,first+direction*step))
+                guard target != first else { continue }
+                e.params[p.id] = .number(sweep(first,target))
+            case (.angle,.number(let a)?):
+                e.params[p.id] = .number(sweep(a.staticValue,a.staticValue+28))
+            case (.color,.color(let a)?):
+                let target = RGBA(0.7,0.35,0.26)
+                e.params[p.id] = .color(sweep(a.staticValue,a.staticValue == target ? .white : target))
+            case (.point,.point(let a)?):
+                e.params[p.id] = .point(sweep(a.staticValue,a.staticValue+Vec2(0.03,0.08)))
+            default: continue
+            }
+            if oneTrack { break }
+        }
+        return e
+    }
+
+    func testWholeCatalogDefaultsAndKeyedTracksSurviveSaveAndReverseSeek() throws {
+        let encoder = JSONEncoder(), decoder = JSONDecoder()
+        var count = 0
+        func check<T: Interpolatable>(_ a: Animated<T>, _ name: String) {
+            XCTAssertEqual(a.keyframeTimes,[0,1],name)
+            let first = a.value(at: 0)
+            let middle = a.value(at: 0.5)
+            let last = a.value(at: 1)
+            XCTAssertNotEqual(first,last,name)
+            XCTAssertEqual(middle,T.lerp(first,last,0.5),name)
+            XCTAssertEqual(a.value(at: 0.5),middle,name)
+            XCTAssertEqual(a.value(at: 0),first,name)
+            count += 1
+        }
+        for d in EffectRegistry.all {
+            let defaults = d.makeInstance()
+            XCTAssertEqual(try decoder.decode(EffectInstance.self,from: encoder.encode(defaults)),defaults,d.id)
+            let keyed = catalogAnimation(d,oneTrack: false)
+            let restored = try decoder.decode(EffectInstance.self,from: encoder.encode(keyed))
+            XCTAssertEqual(restored,keyed,d.id)
+            for (name, param) in restored.params where !param.keyframeTimes.isEmpty {
+                switch param {
+                case .number(let a): check(a,d.id+"/"+name)
+                case .color(let a): check(a,d.id+"/"+name)
+                case .point(let a): check(a,d.id+"/"+name)
+                default: XCTFail(d.id+"/"+name+" unexpectedly animated a discrete value")
+                }
+            }
+        }
+        XCTAssertGreaterThan(count,EffectRegistry.all.count)
+        print("Catalog: \(EffectRegistry.all.count) saved defaults, \(count) linear track reverse seeks")
     }
 
     func testEffectFamiliesRespectThePrimaryJob() {
@@ -1029,7 +1094,7 @@ final class EffectTests: XCTestCase {
     func testDisabledEffectIsIdentity() throws {
         let r = try renderer()
         let base = try render(r, scene(effect: nil))
-        for d in EffectRegistry.all where !EffectRegistry.layerRefIDs.contains(d.id) && d.id != "awi20.softBody" {
+        for d in EffectRegistry.all {
             var e = visible(d)
             e.isEnabled = false
             let expected = try specialPlate(d.id, effect: nil).map { try render(r, $0) } ?? base
@@ -1050,6 +1115,28 @@ final class EffectTests: XCTestCase {
     func testNumericControlsPart7()throws { try verifyNumericControls(shard:7) }
     private func verifyNumericControls(shard:Int)throws {
         let r = try renderer()
+        // Exercise both the actual defaults and an in-between frame. Render
+        // success is the contract here. A specific visible result belongs in
+        // the job-specific fixtures below (e.g. an empty LUT has no look).
+        for (index,d) in EffectRegistry.all.enumerated() where index % 8 == shard {
+            try autoreleasepool {
+                for (e,time) in [(d.makeInstance(),0.2),(catalogAnimation(d,oneTrack: true),0.65)] {
+                    var p = scene(effect: e)
+                    if EffectRegistry.layerRefIDs.contains(d.id),
+                       let target = p.layers.firstIndex(where: { $0.effects.contains(where: { $0.id == e.id }) }),
+                       let slot = p.layers[target].effects.firstIndex(where: { $0.id == e.id }) {
+                        var guide = p.makeLayer(name: "Guide", content: .shape(.star), size: Vec2(90,88))
+                        guide.isVisible = false
+                        p.layers[target].effects[slot].text = ["layer":guide.id.uuidString]
+                        p.layers.append(guide)
+                    }
+                    let scale = min(0.375,64.0 / Double(max(1,max(p.width,p.height))))
+                    let shot = try XCTUnwrap(r.renderPixels(project: p, time: time, renderScale: scale,
+                        preserveAlpha: true,mediaURL: { URL(fileURLWithPath: $0) }),"\(d.id) at \(time)")
+                    XCTAssertEqual(shot.rgba.count,shot.width * shot.height * 4,d.id)
+                }
+            }
+        }
         // Params that only matter in a mode not active in this test (documented, not silent).
         let modal: Set<String> = ["ae.hueSaturation/colorizeSat", "awi18.negativeFlash/threshold", "awi18.grade/lutStrength", "awi18.transform/x", "awi18.transform/y",
                                    // Whole-number phases line up (loops), and the tile output only shows past the layer bounds.
@@ -1149,6 +1236,18 @@ final class EffectTests: XCTestCase {
                 }
                 func compare(_ low: Double, _ high: Double) {
                     a.params[pd.id] = .number(Animated(low)); b.params[pd.id] = .number(Animated(high))
+                }
+                switch (d.id,pd.id) {
+                case ("awi14.elasticBounce","attack"): both("hit",0.46)
+                case ("awi14.elasticBounce","hit"): compare(0.4,1.0)
+                case ("awi14.elasticBounce","release"): compare(0.13,1.3)
+                case ("awi14.meshJitter","travel"): both("rate",8.5)
+                case ("awi14.earthquake","travel"): both("frequency",8.5)
+                case ("awi11.advancedChromaKey","recovery"): both("spill",0)
+                case ("awi11.advancedChromaKey","spill"): both("recovery",0)
+                case ("awi11.edgeRefine","decontaminate"): both("smooth",16); both("contrast",0)
+                case ("awi11.edgeRefine","detail"): both("smooth",12)
+                default: break
                 }
                 if d.id == "awi.shadowPlane", pd.id == "ground" {
                     // Below 60% an opaque stand hides its own floor shadow.
@@ -1255,6 +1354,32 @@ final class EffectTests: XCTestCase {
                 // The CRT explicitly filters scanlines out below 350 pixels.
                 func controlPlate(_ effect: EffectInstance) -> Project {
                     switch (d.id, pd.id) {
+                    case ("awi11.advancedChromaKey",_):
+                        // A dim backing and the middle of the matte ramp
+                        // exercise shadow adaptation and inverse compositing.
+                        var p = scene(effect: nil)
+                        var swatch = p.makeLayer(name: "Screen",content: .solid,size: Vec2(144,144))
+                        swatch.fill = Animated(pd.id == "shadows" ? RGBA(0.025,0.225,0.05) : RGBA(0.486,0.751,0.520))
+                        swatch.effects = [effect]
+                        p.layers = [swatch]
+                        return p
+                    case ("awi11.edgeRefine","detail"),("awi11.edgeRefine","decontaminate"):
+                        // Fine, opaque marks beside tinted semi-transparent
+                        // ink expose both coverage loss and color contamination.
+                        var art = Project.new(name: "Fringe",width: 160,height: 160,fps: 30,duration: 2,background: RGBA(0,0,0,0))
+                        let fine = pd.id == "detail"
+                        for i in 0..<8 {
+                            var ink = art.makeLayer(name: "Ink",content: .solid,size: Vec2(fine ? 2 : 10,136))
+                            ink.fill = Animated(fine || i % 2 == 0 ? RGBA(1,0,0) : RGBA(0,0,1,0.2))
+                            ink.transform.position = Animated(Vec2(45+Double(i)*10,80))
+                            art.layers.append(ink)
+                        }
+                        var p = scene(effect: nil)
+                        p.precomps = [art]
+                        var wrapper = p.makeLayer(name: "Paper",content: .precomp(id: art.id),size: Vec2(160,160))
+                        wrapper.effects = [effect]
+                        p.layers = [wrapper]
+                        return p
                     case ("awi.shadowPlane", "ground"):
                         // A downcast shadow needs visible floor beyond the foot.
                         // Keep the entire projection on a uniform light receiver.

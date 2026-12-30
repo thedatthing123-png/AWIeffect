@@ -78,6 +78,18 @@ kernel void fx18(texture2d<half, access::sample> src [[texture(0)]],
         float4 cg = float4(src.sample(sm18, c + g));
         float4 cb = float4(src.sample(sm18, c + g * (1.0 - p.a.y)));
         o = float4(cr.r, cg.g, cb.b, max(cg.a, max(cr.a, cb.a)));
+    } else if (p.i.x == 3 && p.i.y != 0u) {
+        // Measure rows and phase in layer space. Changing the horizontal
+        // displacement margin should not move the vertical pattern.
+        float height = max(1.0, p.c.w);
+        float y = c.y - p.c.y;
+        float distanceToBand = abs(fract(y / height - p.b.x + 0.5) - 0.5) * height;
+        float halfBand = max(1.0, p.a.y * height * 0.5);
+        float gain = 1.0 - smoothstep(halfBand * 0.8, halfBand, distanceToBand);
+        float row = floor(y / max(1.0, p.a.w)) + p.b.w * 11.0;
+        float from = h182(float2(row,p.b.y)), to = h182(float2(row,p.b.y + 1.0));
+        float shear = (2.0 * mix(from,to,p.b.z) - 1.0) * p.a.x * gain;
+        o = float4(src.sample(sm18,c+float2(shear,0)));
     } else if (p.i.x == 3) {
         // Scanline Tear: a = (amount px, band height 0-1, speed, jagged px)
         float center = fract(t * p.a.z * 0.3 + 0.37) * size.y;
@@ -104,6 +116,25 @@ kernel void fx18(texture2d<half, access::sample> src [[texture(0)]],
             q = other * bs + fmod(c, bs);
         }
         o = float4(src.sample(sm18, q));
+    } else if (p.i.x == 6 && p.i.y != 0u) {
+        // Each color has a different shutter length. Integrate its matching
+        // coverage, otherwise an unmoved blue stroke inherits the red trail's alpha.
+        if (p.a.x <= 0.0001) { dst.write(src.read(gid),gid); return; }
+        float2 dir = float2(cos(p.a.y),sin(p.a.y)) * p.a.x;
+        int count = p.i.y == 1u ? clamp(int(ceil(p.a.x*0.45))+1,8,24) : clamp(int(ceil(p.a.x))+1,12,48);
+        float3 rgb = float3(0), alpha = float3(0);
+        float total = 0;
+        for (int k = 0; k < count; ++k) {
+            float f = float(k)/float(count-1);
+            float w = (1.0 - p.a.w * smoothstep(0.0,1.0,f)) * ((k == 0 || k == count-1) ? 0.5 : 1.0);
+            float4 r = float4(src.sample(sm18,c-dir*f));
+            float4 g = float4(src.sample(sm18,c-dir*f*(1.0-p.a.z*0.5)));
+            float4 b = float4(src.sample(sm18,c-dir*f*(1.0-p.a.z)));
+            rgb += float3(r.r,g.g,b.b) * w;
+            alpha += float3(r.a,g.a,b.a) * w;
+            total += w;
+        }
+        o = float4(rgb,max(alpha.x,max(alpha.y,alpha.z))) / total;
     } else if (p.i.x == 6) {
         // Channel Smear: a = (length px, angle rad, spread 0-1, -)
         float2 dir = float2(cos(p.a.y), sin(p.a.y));

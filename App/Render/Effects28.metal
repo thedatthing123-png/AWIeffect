@@ -582,7 +582,7 @@ static float4 warp14at28(texture2d<half, access::sample> src, float2 c, float2 s
         }
         case 11: { // mesh jitter: a = (cell frac, amount 0-1, rate /s, seed)
             float cs = max(p.a.x * hmin14, 2.0);
-            float fr = floor(t * p.a.z);
+            float fr = p.i.w != 0u ? p.c.x : floor(t * p.a.z);
             float2 g = c / cs;
             float2 i = floor(g), f = fract(g);
             float2 u = f * f * (3.0 - 2.0 * f);
@@ -590,6 +590,12 @@ static float4 warp14at28(texture2d<half, access::sample> src, float2 c, float2 s
             float2 o00 = hash2x28(i, sd) - 0.5, o10 = hash2x28(i + float2(1, 0), sd) - 0.5;
             float2 o01 = hash2x28(i + float2(0, 1), sd) - 0.5, o11 = hash2x28(i + float2(1, 1), sd) - 0.5;
             float2 off = mix(mix(o00, o10, u.x), mix(o01, o11, u.x), u.y);
+            if (p.i.w == 1u && p.c.y > 0.0) {
+                float nextSeed = p.a.w * 1.73 + (fr + 1.0) * 7.31;
+                float2 a = mix(hash2x28(i, nextSeed), hash2x28(i + float2(1,0), nextSeed), u.x);
+                float2 b = mix(hash2x28(i + float2(0,1), nextSeed), hash2x28(i + float2(1,1), nextSeed), u.x);
+                off = mix(off, mix(a,b,u.y) - 0.5, p.c.y);
+            }
             o = tapE28(src, em, 1u, c + off * 2.0 * p.a.y * cs);
             break;
         }
@@ -597,6 +603,16 @@ static float4 warp14at28(texture2d<half, access::sample> src, float2 c, float2 s
             float2 d = c - p.b.xy;
             float R = max(p.a.w * hmin14, 1.0);
             float fall = 1.0 - smoothstep(0.0, 1.0, length(d) / R);
+            if (p.i.w != 0u) {
+                // Reciprocal scales keep the central patch's area constant
+                // through compression, launch and both sides of a rebound.
+                float width = exp2(p.a.x * p.c.x * fall);
+                float2 local = rot14x28(d, -p.b.z);
+                local.x /= width;
+                local.y *= mix(1.0, width, p.b.w);
+                o = tapE28(src, em, 1u, p.b.xy + rot14x28(local, p.b.z));
+                break;
+            }
             float env = exp(-p.a.z * t) * sin(twoPi * p.a.y * t + 0.6);
             float A = p.a.x * env * fall;
             float2 sc = float2(1.0 + A, 1.0 - A * 0.8);
@@ -745,8 +761,8 @@ static float4 warp14at28(texture2d<half, access::sample> src, float2 c, float2 s
         }
         case 23: { // earthquake chunks: a = (intensity frac, block frac, frequency /s, seed), b.x = cracks 0-1
             float bs = max(p.a.y * hmin14, 3.0);
-            float fr = floor(t * p.a.z);
-            float2 shift = (hash2x28(float2(fr, 3.0), p.a.w) - 0.5) * 0.4;
+            float fr = p.i.w != 0u ? p.c.x : floor(t * p.a.z);
+            float2 shift = (hash2x28(float2(p.i.w != 0u ? 0.0 : fr, 3.0), p.a.w) - 0.5) * 0.4;
             float2 g = c / bs + shift;
             float row = floor(g.y);
             g.x += hash14x28(float2(row, p.a.w + 11.0)) * 0.9;
@@ -754,11 +770,17 @@ static float4 warp14at28(texture2d<half, access::sample> src, float2 c, float2 s
             float2 lq = fract(g);
             float2 v = (hash2x28(cell, p.a.w + fr * 3.17) - 0.5) * 2.0 * p.a.x * hmin14;
             float2 glob = (hash2x28(float2(fr, 1.0), p.a.w * 2.0) - 0.5) * p.a.x * hmin14 * 0.5;
+            if (p.i.w == 1u) {
+                float2 nextV = (hash2x28(cell, p.a.w + (fr + 1.0) * 3.17) - 0.5) * 2.0 * p.a.x * hmin14;
+                float2 nextGlobal = (hash2x28(float2(fr + 1.0, 1.0), p.a.w * 2.0) - 0.5) * p.a.x * hmin14 * 0.5;
+                v = mix(v, nextV, p.c.y);
+                glob = mix(glob, nextGlobal, p.c.y);
+            }
             o = tapE28(src, em, 1u, c + v + glob);
             float ed = min(min(lq.x, 1.0 - lq.x), min(lq.y, 1.0 - lq.y)) * bs;
             float crack = (1.0 - smoothstep(0.0, 1.5, ed)) * p.b.x;
             o.rgb *= 1.0 - crack * 0.8;
-            o.a = max(o.a, crack * 0.8);
+            if (p.i.w == 0u) o.a = max(o.a, crack * 0.8);
             break;
         }
         case 24: { // zoom rings: a = (ring width frac, zoom, speed, twist rad), b.xy = center

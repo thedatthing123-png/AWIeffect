@@ -133,23 +133,75 @@ extension EffectRegistry {
         stage: .pixels { ctx in d14(ctx, 10) { p in
             p.a = SIMD4(pc14(ctx, "length"), rad14(ctx, "angle"), n14(ctx, "falloff"), pc14(ctx, "bias")) } })
 
+    private static let motionQuality14: [ParamDef] = [
+        .choice("aa", "Antialiasing", aaOptions28, 0),
+        .choice("edge", "Edge Behavior", ["Default", "Transparent", "Repeat Edge Pixels", "Tile", "Mirror"], 0)
+    ]
+
+    /// Keep the same lattice centers and cadence when changing sample quality.
+    /// The travel fraction controls the motion between two seeded poses.
+    private static func latticeClock14(_ ctx: EffectContext, _ key: String, _ p: inout EffectParams) {
+        let mode = ctx.effect.choice("timing")
+        guard mode > 0 else { return }
+        let phase = EffectRate.phase(ctx.effect, key: key, time: ctx.time, range: 0...30)
+        let frame = floor(phase)
+        let travel = max(0.001, ctx.num("travel") * 0.01)
+        p.i.w = UInt32(clamping: mode)
+        p.c.x = Float(frame)
+        p.c.y = mode == 2 ? 0 : Float(MotionResponse.ease((phase - frame) / travel))
+    }
+
     static let meshJitter14 = EffectDefinition(
         id: "awi14.meshJitter", name: "Mesh Jitter", category: .distort, aeMatchNames: [],
-        summary: "Randomly nudges the points of a warp mesh, re-rolled over time.",
+        summary: "Move a seeded warp lattice through smooth poses, or deliberately hold the distorted frames.",
         params: [.number("cell", "Mesh Size", 20, 3, 100, unit: "%"), .number("amount", "Amount", 35, 0, 100, unit: "%"),
-                 .number("rate", "Rate", 8, 0, 30, step: 0.1, unit: "/s"), .number("seed", "Random Seed", 1, 0, 100, step: 1)],
-        stage: .pixels { ctx in d14(ctx, 11) { p in
-            p.a = SIMD4(pc14(ctx, "cell"), pc14(ctx, "amount"), n14(ctx, "rate"), n14(ctx, "seed")) } })
+                 .number("rate", "Rate", 8, 0, 30, step: 0.1, unit: "/s"), .number("seed", "Random Seed", 1, 0, 100, step: 1),
+                 .choice("timing", "Timing", ["Legacy", "Flow", "Hold"], 1),
+                 .number("travel", "Travel", 100, 1, 100, unit: "%")] + motionQuality14,
+        stage: .pixels { ctx in
+            guard ctx.num("amount") > 0 else { return ctx.input }
+            return d14(ctx, 11) { p in
+                p.a = SIMD4(pc14(ctx, "cell"), pc14(ctx, "amount"), n14(ctx, "rate"), n14(ctx, "seed"))
+                latticeClock14(ctx, "rate", &p)
+            }
+        })
 
     static let elasticBounce14 = EffectDefinition(
         id: "awi14.elasticBounce", name: "Elastic Bounce Warp", category: .distort, aeMatchNames: [],
         summary: "Jelly-like squash and stretch jiggle that settles over time.",
         params: [.number("amount", "Amount", 40, 0, 100, unit: "%"), .number("frequency", "Frequency", 2, 0.1, 10, step: 0.05, unit: "Hz"),
                  .number("damping", "Damping", 1.5, 0, 10, step: 0.05), .number("radius", "Radius", 100, 10, 200, unit: "%"),
-                 .point("center", "Center", Vec2(0.5, 0.5))],
-        stage: .pixels { ctx in d14(ctx, 12) { p in
-            let c = pt14(ctx, "center")
-            p.a = SIMD4(pc14(ctx, "amount"), n14(ctx, "frequency"), n14(ctx, "damping"), pc14(ctx, "radius")); p.b = SIMD4(c.x, c.y, 0, 0) } })
+                 .point("center", "Center", Vec2(0.5, 0.5)),
+                 .choice("response", "Response", ["Legacy", "Impact"], 1),
+                 .number("hit", "Hit Time", 0.12, 0, 600, step: 0.01, unit: " s"),
+                 .number("attack", "Attack", 120, 0, 1000, step: 1, unit: " ms"),
+                 .number("release", "Settle", 1.5, 0.1, 8, step: 0.01, unit: " s"),
+                 .angle("axis", "Stretch Axis", 0),
+                 .number("volume", "Preserve Area", 100, 0, 100, unit: "%")] + motionQuality14,
+        stage: .pixels { ctx in
+            let response = ctx.effect.choice("response")
+            var envelope = 1.0
+            if response != 0 {
+                let origin = ctx.num("hit")
+                let elapsed = ctx.time - origin
+                let attack = max(0, ctx.num("attack") * 0.001)
+                let release = max(0.001, ctx.num("release"))
+                guard elapsed >= -attack, elapsed < release else { return ctx.input }
+                let phase = EffectRate.phase(ctx.effect, key: "frequency", time: ctx.time, range: 0.1...10, origin: origin)
+                let damping = EffectRate.phase(ctx.effect, key: "damping", time: ctx.time, range: 0...10, origin: origin)
+                let decay = max(0, damping)
+                envelope = elapsed < 0 ? MotionResponse.ease(1 + elapsed / max(0.001, attack))
+                    : cos(phase * 2 * .pi) * (1 + decay) * exp(-decay) * (1 - MotionResponse.ease((elapsed / release - 0.6) / 0.4))
+            }
+            guard ctx.num("amount") > 0, abs(envelope) > 0.00001 else { return ctx.input }
+            return d14(ctx, 12) { p in
+                let c = pt14(ctx, "center")
+                p.a = SIMD4(pc14(ctx, "amount"), n14(ctx, "frequency"), n14(ctx, "damping"), pc14(ctx, "radius"))
+                p.b = SIMD4(c.x, c.y, rad14(ctx, "axis"), pc14(ctx, "volume"))
+                p.c.x = Float(envelope)
+                p.i.w = UInt32(clamping: response)
+            }
+        })
 
     static let magnifier14 = EffectDefinition(
         id: "awi14.magnifier", name: "Magnifier Lens", category: .distort, aeMatchNames: [],
@@ -252,10 +304,17 @@ extension EffectRegistry {
         summary: "Breaks the image into cracked chunks that shake independently.",
         params: [.number("intensity", "Intensity", 8, 0, 50, unit: "%"), .number("block", "Chunk Size", 20, 3, 80, unit: "%"),
                  .number("frequency", "Frequency", 12, 0, 30, step: 0.1, unit: "/s"), .number("seed", "Random Seed", 1, 0, 100, step: 1),
-                 .number("cracks", "Cracks", 50, 0, 100, unit: "%")],
-        stage: .pixels { ctx in d14(ctx, 23) { p in
-            p.a = SIMD4(pc14(ctx, "intensity"), pc14(ctx, "block"), n14(ctx, "frequency"), n14(ctx, "seed"))
-            p.b = SIMD4(pc14(ctx, "cracks"), 0, 0, 0) } })
+                 .number("cracks", "Cracks", 50, 0, 100, unit: "%"),
+                 .choice("timing", "Timing", ["Legacy", "Flow", "Hold"], 1),
+                 .number("travel", "Travel", 100, 1, 100, unit: "%")] + motionQuality14,
+        stage: .pixels { ctx in
+            if ctx.effect.choice("timing") > 0 && ctx.num("intensity") <= 0 { return ctx.input }
+            return d14(ctx, 23) { p in
+                p.a = SIMD4(pc14(ctx, "intensity"), pc14(ctx, "block"), n14(ctx, "frequency"), n14(ctx, "seed"))
+                p.b = SIMD4(pc14(ctx, "cracks"), 0, 0, 0)
+                latticeClock14(ctx, "frequency", &p)
+            }
+        })
 
     static let zoomRings14 = EffectDefinition(
         id: "awi14.zoomRings", name: "Zoom Rings", category: .distort, aeMatchNames: [],

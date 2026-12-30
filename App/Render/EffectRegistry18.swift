@@ -179,10 +179,22 @@ extension EffectRegistry {
             .number("band", "Band Height", 30, 1, 100, unit: "%"),
             .number("speed", "Roll Speed", 1, 0, 10, step: 0.05),
             .number("jagged", "Line Size", 4, 1, 40, step: 1, unit: "px"),
+            .choice("timing", "Timing", ["Legacy", "Flow", "Hold Rows"], 1),
+            .number("evolution", "Row Changes per Cycle", 6, 0, 30, step: 0.1),
+            .number("seed", "Random Seed", 1, 0, 100, step: 1),
         ],
         margin: { e, t in e.number("amount", t) },
         stage: .pixels { ctx in run18(ctx, 3) { p in
             p.a = SIMD4(Float(ctx.num("amount") * ctx.unit), Float(ctx.num("band") / 100), Float(ctx.num("speed")), Float(ctx.num("jagged") * ctx.unit))
+            p.i.y = UInt32(clamping: ctx.effect.choice("timing"))
+            if p.i.y > 0 {
+                let phase = EffectRate.phase(ctx.effect, key: "speed", time: ctx.time, range: 0...10)
+                let rows = phase * ctx.num("evolution")
+                let roll = phase * 0.3 + 0.37
+                let progress = p.i.y == 1 ? MotionResponse.ease(rows - floor(rows)) : 0
+                p.b = SIMD4(Float(roll - floor(roll)), Float(floor(rows)), Float(progress), Float(ctx.num("seed")))
+                p.c = layerRect(ctx)
+            }
         } })
 
     static let waveGlitch18 = EffectDefinition(
@@ -232,10 +244,13 @@ extension EffectRegistry {
             .number("length", "Smear Length", 40, 0, 300, unit: "px"),
             .angle("angle", "Direction", 0),
             .number("spread", "Color Split", 60, 0, 100, unit: "%"),
+            .choice("shutter", "Sampling", ["Legacy", "Weighted", "Fine"], 1),
+            .number("taper", "Tail Fade", 70, 0, 100, unit: "%"),
         ],
         margin: { e, t in e.number("length", t) },
         stage: .pixels { ctx in run18(ctx, 6) { p in
-            p.a = SIMD4(Float(ctx.num("length") * ctx.unit), Float(ctx.num("angle") * .pi / 180), Float(ctx.num("spread") / 100), 0)
+            p.a = SIMD4(Float(ctx.num("length") * ctx.unit), Float(ctx.num("angle") * .pi / 180), Float(ctx.num("spread") / 100), Float(ctx.num("taper") / 100))
+            p.i.y = UInt32(clamping: ctx.effect.choice("shutter"))
         } })
 
     enum PuppetPinKind: Int, CaseIterable {
