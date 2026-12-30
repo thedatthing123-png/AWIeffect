@@ -401,7 +401,9 @@ final class Exporter {
         // the same Metal queue. Only the BGRA destinations must stay distinct.
         // Bound the pipeline to one extra frame; avoid extra pressure at 4K.
         let depth = w * h <= 2_100_000 && ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue ? 2 : 1
-        typealias PendingFrame = (pixel: CVPixelBuffer, buffer: MTLCommandBuffer, done: DispatchSemaphore)
+        let measurement = UserDefaults.standard.bool(forKey: PlaybackMeasurement.key) ? MovieMeasurement.shared.start() : nil
+        var encoderWait = 0.0
+        typealias PendingFrame = (pixel: CVPixelBuffer, buffer: MTLCommandBuffer, done: DispatchSemaphore, cpu: Double)
         var pending: [PendingFrame] = []
         defer {
             for frame in pending { _ = frame.done.wait(timeout: .now() + 20) }
@@ -429,12 +431,15 @@ final class Exporter {
                 if CFAbsoluteTimeGetCurrent() - stalledSince > 30 {
                     throw ExportError.writer("Movie encoder stopped responding at frame \(i).")
                 }
-                // Cancellation wakes the sleep. Use the same orderly exit as a tap on Stop.
+                // Count only writer backpressure. Audio interleaving has its own cost.
+                let waiting = measurement == nil ? 0 : ProcessInfo.processInfo.systemUptime
                 try? await Task.sleep(nanoseconds: 2_000_000)
+                if measurement != nil { encoderWait += ProcessInfo.processInfo.systemUptime - waiting }
                 continue
             }
             while pending.count < depth && i + pending.count < frames && !cancelled && !Task.isCancelled {
                 let frameNumber = i + pending.count
+                let started = measurement == nil ? 0 : ProcessInfo.processInfo.systemUptime
                 let submitted: PendingFrame = try autoreleasepool {
                     guard let pool = adaptor.pixelBufferPool else { throw ExportError.writer("no pixel buffer pool") }
                     var pbOut: CVPixelBuffer?
@@ -463,13 +468,13 @@ final class Exporter {
                         withExtendedLifetime((cvTex, pb)) { _ = gpuDone.signal() }
                     }
                     cb.commit()
-                    return (pb, cb, gpuDone)
+                    return (pb, cb, gpuDone, measurement == nil ? 0 : ProcessInfo.processInfo.systemUptime - started)
                 }
                 pending.append(submitted)
             }
             if cancelled || Task.isCancelled { break }
             try autoreleasepool {
-                let (pb, cb, gpuDone) = pending.removeFirst()
+                let (pb, cb, gpuDone, cpu) = pending.removeFirst()
                 if gpuDone.wait(timeout: .now() + 20) == .timedOut {
                     writer.cancelWriting()
                     throw ExportError.writer("frame \(i) took too long to render (try a lower resolution)")
@@ -479,6 +484,11 @@ final class Exporter {
                 let pts = CMTime(value: CMTimeValue((Double(i) / fps * Double(timescale)).rounded()), timescale: timescale)
                 if !adaptor.append(pb, withPresentationTime: pts) {
                     throw ExportError.writer(writer.error?.localizedDescription ?? "append failed")
+                }
+                if let measurement {
+                    MovieMeasurement.shared.record(measurement, frame: i, preparation: cpu,
+                        gpuTime: cb.gpuEndTime - cb.gpuStartTime, waiting: encoderWait)
+                    encoderWait = 0
                 }
             }
             if cancelled || Task.isCancelled { break }

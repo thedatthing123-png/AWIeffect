@@ -757,6 +757,7 @@ struct MetalPreview: UIViewRepresentable {
             guard let texture = shown else { sem.signal(); return }
             #if !targetEnvironment(simulator)
             let playbackToken = playing ? measureID : nil
+            let queuedAt = playbackToken == nil ? 0 : ProcessInfo.processInfo.systemUptime
             #endif
             let lifetime = liveLifetime
             if let openingID { CrashReporter.editorStage("Queued first preview presentation", projectID: openingID) }
@@ -798,6 +799,12 @@ struct MetalPreview: UIViewRepresentable {
                     sem.signal()
                     let completed = buffer.status == .completed && encodingFailure == nil
                     let gpu = buffer.gpuEndTime - buffer.gpuStartTime
+                    #if !targetEnvironment(simulator)
+                    if completed, rendered, let playbackToken {
+                        PlaybackMeasurement.shared.recordWork(playbackToken, frame: frameIdx,
+                            preparation: cpuTime, gpuTime: gpu, waiting: cpuStarted - queuedAt)
+                    }
+                    #endif
                     let frameCost=max(gpu,cpuTime)
                     DispatchQueue.main.async {
                         guard let self, !self.suspended else { return }

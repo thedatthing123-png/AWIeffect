@@ -149,3 +149,32 @@ extension ResponsivePreviewTests {
         XCTAssertNil(meter.snapshot())
     }
 }
+
+extension ResponsivePreviewTests {
+    func testProfilingIgnoresStaleCompletionsAndTracksSlowFrames() throws {
+        let movie = MovieMeasurement()
+        let old = movie.start(), token = movie.start()
+        movie.record(old, frame: 500, preparation: 8, gpuTime: 9, waiting: 7)
+        for i in 0..<20 {
+            movie.record(token, frame: i, preparation: i == 8 ? 0.7 : 0.005,
+                         gpuTime: i == 9 ? 0.2 : 0, waiting: i == 10 ? 0.9 : 0)
+        }
+        let report = try XCTUnwrap(movie.snapshot())
+        XCTAssertEqual(report.cpu.count, 20)
+        XCTAssertEqual(report.cpu.p95, 5)
+        XCTAssertEqual(report.cpu.slowestFrame, 8)
+        XCTAssertEqual(report.gpu.count, 1)
+        XCTAssertEqual(report.gpu.slowestFrame, 9)
+        XCTAssertEqual(report.queue.slowestFrame, 10)
+        movie.clear()
+        movie.record(token, frame: 10, preparation: 1, gpuTime: 1, waiting: 1)
+        XCTAssertNil(movie.snapshot())
+        let player = PlaybackMeasurement()
+        let previous = player.start(fps: 60), current = player.start(fps: 24)
+        player.recordWork(previous, frame: 20, preparation: 5, gpuTime: 6, waiting: 7)
+        player.recordWork(current, frame: 0, preparation: 0.1, gpuTime: .nan, waiting: .infinity)
+        XCTAssertEqual(player.snapshot()?.work.cpu.count, 1)
+        XCTAssertNil(player.snapshot()?.work.gpu.p95)
+        XCTAssertNil(player.snapshot()?.work.queue.p95)
+    }
+}

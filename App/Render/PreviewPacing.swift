@@ -5,6 +5,7 @@ import Foundation
 /// buffer completion, which can both advance without showing the user a new frame.
 struct PreviewPacing {
     let target: Double
+    var work = FrameTiming()
     private(set) var count = 0
     private(set) var cached = 0
     private(set) var worstGap = 0.0
@@ -62,6 +63,13 @@ final class PlaybackMeasurement: @unchecked Sendable {
         defer { lock.unlock() }
         guard token == session else { return }
         sample?.record(frame:frame,presented:time,fromCache:fromCache)
+    }
+
+    func recordWork(_ token: UInt64, frame: Int, preparation: Double, gpuTime: Double, waiting: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard token == session else { return }
+        sample?.work.record(frame: frame, preparation: preparation, gpuTime: gpuTime, waiting: waiting)
     }
 
     func snapshot() -> PreviewPacing? {
