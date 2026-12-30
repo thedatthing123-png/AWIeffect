@@ -8,6 +8,9 @@ struct HomeView: View {
     @State private var openingID: UUID?
     @State private var projects: [ProjectSummary] = []
     @State private var showCreate = false
+    @State private var reportProject: ProjectSummary?
+    @AppStorage("awi.home.pinnedIDs") private var pinnedIDs = ""
+    private var pins: Set<String> { Set(pinnedIDs.split(separator:",").map(String.init)) }
     @State private var showEnhance = false
     @State private var pendingDelete: ProjectSummary?
     @State private var renameTarget: ProjectSummary?
@@ -37,7 +40,10 @@ struct HomeView: View {
     @State private var versionsRefresh = 0
 
     private var shown: [ProjectSummary] {
-        ProjectSort.apply(ProjectSort(rawValue: sortRaw) ?? .modified, to: projects, search: search, source: source)
+        let sorted = ProjectSort.apply(ProjectSort(rawValue: sortRaw) ?? .modified, to: projects, search: search, source: source)
+        let pinned = pins
+        guard !pinned.isEmpty else { return sorted }
+        return sorted.filter { pinned.contains($0.id.uuidString) } + sorted.filter { !pinned.contains($0.id.uuidString) }
     }
 
     var body: some View {
@@ -111,6 +117,7 @@ struct HomeView: View {
         } message: { Text("They move to Recently Deleted for 30 days, where you can restore them.") }
 
         .fullScreenCover(isPresented: $showEnhance) { VideoEnhanceStudio() }
+        .sheet(item: $reportProject) { ProjectMediaSheet(item:$0) }
         .sheet(item: $shareFile) { f in ActivitySheet(items: [f.url]) }
         .sheet(isPresented: Binding(get: { !shareFiles.isEmpty }, set: { if !$0 { shareFiles = [] } })) { ActivitySheet(items: shareFiles) }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.aep, UTType(filenameExtension: "aepx") ?? .xml, .xml, UTType(filenameExtension: "awi") ?? .data, .data]) { result in
@@ -350,6 +357,12 @@ struct HomeView: View {
                     .frame(width: 156, height: 88)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.stroke))
+                    .overlay(alignment: .topLeading) {
+                        if pins.contains(p.id.uuidString) {
+                            Image(systemName:"pin.fill").font(.caption).padding(6)
+                                .background(.black.opacity(0.74),in:Circle()).foregroundStyle(.white).padding(4)
+                        }
+                    }
                     .overlay(alignment: .bottomTrailing) {
                         Text(String(format: "%02d:%02d", Int(p.duration) / 60, Int(p.duration) % 60))
                             .font(.system(size: 11, weight: .semibold).monospacedDigit())
@@ -390,6 +403,13 @@ struct HomeView: View {
     }
 
     @ViewBuilder private func cardActions(_ p: ProjectSummary) -> some View {
+            let pinned = pins.contains(p.id.uuidString)
+            Button(pinned ? "Unpin" : "Pin to top", systemImage:pinned ? "pin.slash" : "pin") {
+                var next = pins
+                if pinned { next.remove(p.id.uuidString) } else { next.insert(p.id.uuidString) }
+                pinnedIDs = next.sorted().joined(separator:",")
+            }
+            Button("Check media",systemImage:"doc.text.magnifyingglass") { reportProject = p }
             Button { renameText = p.name; renameTarget = p } label: { Label("Rename", systemImage: "character.cursor.ibeam") }
             Button { _ = try? ProjectStore.shared.duplicate(p.id); reload() } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
             Button { versionsTarget = p } label: { Label("Restore Version", systemImage: "clock.arrow.circlepath") }
