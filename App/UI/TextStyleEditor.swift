@@ -176,6 +176,7 @@ struct TextStyleTab: View {
         let first = styles.first ?? TextCharStyle()
         let selected = Set(ids)
         let characterIDs = text.resolvedCharIDs
+        let selectionLetters = LetterBaselineSlot.selection(in: text, selected: selected)
         let time = state.currentTime
         let layerColor = text.fill.value(at: time)
         let colors = characterIDs.indices.compactMap { index -> RGBA? in
@@ -199,6 +200,11 @@ struct TextStyleTab: View {
             letterScrub(ids, Set(styles.map { $0.baselineShift ?? 0 }).count > 1 ? "Raise · Mixed" : "Raise",
                         first.baselineShift ?? 0, -300...300, unit: "px") { style, value in
                 style.baselineShift = abs(value) < 0.01 ? nil : value
+            }
+            if let layer = state.selectedLayerID, selectionLetters.count > 1 {
+                LetterBaselineRibbon(state: state, layerID: layer, letters: selectionLetters,
+                                     fontSize: text.fontSize)
+                    .id(layer)
             }
             TSColorRow(title: Set(styles.map { $0.strokeColor ?? .black }).count > 1 ? "Stroke Color · Mixed" : "Stroke Color",
                        color: first.strokeColor ?? .black) { color in
