@@ -162,6 +162,7 @@ extension Layer {
             add("mask.\(mid)", mask.name.isEmpty ? "Mask" : mask.name, "Masks") { l, v in
                 guard let j = l.masks.firstIndex(where: { $0.id == mid }) else { return }
                 v.apply(&l.masks[j].path); v.apply(&l.masks[j].feather)
+                if l.masks[j].outsideFeatherStore != nil { v.apply(&l.masks[j].outsideFeatherStore!) }
                 v.apply(&l.masks[j].opacity); v.apply(&l.masks[j].expansion)
             }
         }

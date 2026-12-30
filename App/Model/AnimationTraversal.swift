@@ -100,6 +100,7 @@ extension Layer {
         for i in masks.indices {
             visit.apply(&masks[i].path)
             visit.apply(&masks[i].feather)
+            if masks[i].outsideFeatherStore != nil { visit.apply(&masks[i].outsideFeatherStore!) }
             visit.apply(&masks[i].opacity)
             visit.apply(&masks[i].expansion)
         }

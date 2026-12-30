@@ -7,7 +7,7 @@ struct ShapePathOverlay: View {
     let fit: CGRect
     @State private var original: ShapeComponent?
     var body: some View {
-        if let l = state.selectedLayer, let item = state.selectedShapeContent, item.visible,
+        if let l = state.selectedLayer, !l.isLocked, let item = state.selectedShapeContent, item.visible,
            let c = item.component, let placement = state.displayPlacement(of: l.id),
            abs(c.matrix(at: state.currentTime).determinant) > 1e-10 {
             let t = state.currentTime

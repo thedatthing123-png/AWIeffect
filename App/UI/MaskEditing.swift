@@ -30,6 +30,9 @@ struct MaskDragSession {
     var hit: MaskCanvasHit?
     var base: BezierPath?
     var startComp: Vec2
+    var layerID: UUID?
+    var maskID: UUID?
+    var time: Double?
 }
 
 /// How a mask point's curve handles behave.
@@ -184,25 +187,42 @@ extension BezierPath {
 
     /// Closest point of the outline to `q` measured after `map` (local -> comp): (segment, t, distance).
     func nearestSegment(to q: Vec2, map: (Vec2) -> Vec2?, steps: Int = 24) -> (Int, Double, Double)? {
+        let count = min(256,max(2,steps))
         var best: (Int, Double, Double)?
+        func consider(_ i: Int, _ t: Double, _ point: Vec2) {
+            let d = hypot(point.x-q.x,point.y-q.y)
+            if d < (best?.2 ?? .infinity) { best = (i,t,d) }
+        }
         for i in 0..<segmentCount {
-            for k in 0...steps {
-                let t = Double(k) / Double(steps)
-                guard let p = point(onSegment: i, t: t), let m = map(p) else { continue }
-                let d = hypot(m.x - q.x, m.y - q.y)
-                if d < (best?.2 ?? .infinity) { best = (i, t, d) }
+            var previous: Vec2?
+            for k in 0...count {
+                let t = Double(k)/Double(count)
+                guard let p = point(onSegment: i, t: t), let m = map(p) else { previous = nil; continue }
+                consider(i,t,m)
+                if let previous {
+                    // A long straight edge can be many screen widths between
+                    // samples. Compare against its interior before choosing a
+                    // segment, so a nearby unrelated vertex cannot win.
+                    let delta = m - previous, hit = q - previous
+                    let length = delta.x*delta.x + delta.y*delta.y
+                    let dot = delta.x*hit.x + delta.y*hit.y
+                    if dot > 0, dot < length {
+                        let u = (Double(k-1)+dot/length)/Double(count)
+                        if let p = point(onSegment: i, t: u), let actual = map(p) { consider(i,u,actual) }
+                    }
+                }
+                previous = m
             }
         }
-        // Refine around the best sample so the inserted point lands under the finger.
-        if var b = best {
-            let h = 1.0 / Double(steps)
-            for k in 0...10 {
-                let t = max(0, min(1, b.1 - h + 2 * h * Double(k) / 10))
-                guard let p = point(onSegment: b.0, t: t), let m = map(p) else { continue }
-                let d = hypot(m.x - q.x, m.y - q.y)
-                if d < b.2 { b = (b.0, t, d) }
+        if let sample = best {
+            var step = 1.0 / Double(count)
+            for _ in 0..<16 {
+                step *= 0.5
+                let center = best?.1 ?? sample.1
+                for t in [center-step,center+step] where t > 0 && t < 1 {
+                    if let p = point(onSegment: sample.0, t: t), let m = map(p) { consider(sample.0,t,m) }
+                }
             }
-            best = b
         }
         return best
     }
@@ -219,6 +239,7 @@ extension EditorState {
 
     /// Writes a mask's path at the playhead (a keyframe when the path is animated). Use inside an edit group.
     func setMaskPath(mask mi: Int, _ path: BezierPath) {
+        guard selectedLayer?.isLocked == false else { return }
         let t = currentTime
         mutateLayer { l in
             guard l.masks.indices.contains(mi) else { return }
@@ -237,6 +258,7 @@ extension EditorState {
     /// Adding or removing points changes the vertex count: every key of an animated mask gets the same edit,
     /// so the path keeps animating (keyframes with different counts would jump).
     func editMaskTopology(mask mi: Int, _ label: String, _ change: (inout BezierPath) -> Void) {
+        guard selectedLayer?.isLocked == false else { return }
         beginEdit(label)
         mutateLayer { l in
             guard l.masks.indices.contains(mi) else { return }
@@ -251,12 +273,17 @@ extension EditorState {
         endEdit()
     }
 
-    private func maskComp(_ v: Vec2) -> Vec2? { compPoint(fromLocal: v) }
-
     /// What is under the finger: the selected point's handles first, then points, then the outline.
     func maskCanvasHit(atComp c: Vec2, reach: Double) -> MaskCanvasHit? {
-        guard let l = selectedLayer else { return nil }
+        guard let l = selectedLayer, !l.isLocked, let m = displayPlacement(of: l.id) else { return nil }
         let t = currentTime
+        // Parenting and camera placement are constant over this hit test.
+        // Re-evaluating the entire scene at every curve sample was expensive.
+        func maskComp(_ v: Vec2) -> Vec2? {
+            let h = m * SIMD3(v.x, v.y, 1)
+            guard h.z.isFinite, abs(h.z) > 1e-9 else { return nil }
+            return Vec2(h.x/h.z,h.y/h.z)
+        }
         if let s = maskSelection, let mi = l.masks.firstIndex(where: { $0.id == s.maskID }) {
             let path = l.masks[mi].path.value(at: t)
             if path.vertices.indices.contains(s.vertex) {
@@ -270,11 +297,19 @@ extension EditorState {
                 if let b = best { return .handle(mask: mi, vertex: s.vertex, side: b.0) }
             }
         }
-        if let (mi, vi) = maskPoint(nearComp: c, reach: reach) { return .point(mask: mi, vertex: vi) }
+        let paths = l.masks.map { $0.path.value(at: t) }
+        var point: (Int,Int,Double)?
+        for (mi,path) in paths.enumerated() {
+            for (vi,v) in path.vertices.enumerated() {
+                guard let p = maskComp(v.point) else { continue }
+                let d = hypot(p.x-c.x,p.y-c.y)
+                if d < reach && d < (point?.2 ?? .infinity) { point = (mi,vi,d) }
+            }
+        }
+        if let (mi,vi,_) = point { return .point(mask: mi, vertex: vi) }
         var best: (Int, Int, Double, Double)?
-        for (mi, m) in l.masks.enumerated() {
-            let path = m.path.value(at: t)
-            if let (seg, st, d) = path.nearestSegment(to: c, map: { self.maskComp($0) }), d < reach * 0.6, d < (best?.3 ?? .infinity) {
+        for (mi, path) in paths.enumerated() {
+            if let (seg, st, d) = path.nearestSegment(to: c, map: maskComp), d < reach * 0.6, d < (best?.3 ?? .infinity) {
                 best = (mi, seg, st, d)
             }
         }
@@ -284,7 +319,7 @@ extension EditorState {
     /// Starts a canvas drag on a mask (selects the point it grabbed). Opens one undo step when something was hit.
     func beginMaskDrag(atComp c: Vec2, reach: Double) -> MaskDragSession {
         let hit = maskCanvasHit(atComp: c, reach: reach)
-        var base: BezierPath?
+        var base: BezierPath?, target: UUID?
         if let hit, let l = selectedLayer {
             let mi: Int
             switch hit {
@@ -299,23 +334,31 @@ extension EditorState {
                 mi = m; beginEdit("Move Mask")
             }
             base = l.masks[mi].path.value(at: currentTime)
+            target = l.masks[mi].id
         }
-        return MaskDragSession(hit: hit, base: base, startComp: c)
+        return MaskDragSession(hit: hit, base: base, startComp: c, layerID: selectedLayerID,
+                               maskID: target, time: currentTime)
     }
 
     func updateMaskDrag(_ s: MaskDragSession, toComp c: Vec2) {
-        guard let hit = s.hit, let base = s.base, let local = layerLocal(fromComp: c) else { return }
+        guard let hit = s.hit, let base = s.base, let layer = selectedLayer, !layer.isLocked,
+              layer.id == s.layerID, s.time == currentTime,
+              let mi = layer.masks.firstIndex(where: { $0.id == s.maskID }),
+              let local = layerLocal(fromComp: c), let start = layerLocal(fromComp: s.startComp) else { return }
+        let delta = local - start
+        var path = base
         switch hit {
-        case .point(let mi, let vi):
-            moveMaskPoint(mask: mi, vertex: vi, toComp: c)
-        case .handle(let mi, let vi, let side):
-            var p = base
-            p.moveHandle(vi, side: side, toLocal: local, broken: maskSelection?.broken ?? false)
-            setMaskPath(mask: mi, p)
-        case .segment(let mi, _, _):
-            guard let start = layerLocal(fromComp: s.startComp) else { return }
-            setMaskPath(mask: mi, base.transformed(translate: local - start, about: base.vertexCentroid))
+        case .point(_,let vi):
+            guard base.vertices.indices.contains(vi) else { return }
+            path.vertices[vi].point = base.vertices[vi].point + delta
+        case .handle(_,let vi,let side):
+            guard base.vertices.indices.contains(vi) else { return }
+            let v = base.vertices[vi], endpoint = v.point + (side == .inTangent ? v.inTangent : v.outTangent)
+            path.moveHandle(vi, side: side, toLocal: endpoint + delta, broken: maskSelection?.broken ?? false)
+        case .segment:
+            path = base.transformed(translate: delta, about: base.vertexCentroid)
         }
+        setMaskPath(mask: mi, path)
     }
 
     func endMaskDrag(_ s: MaskDragSession) {

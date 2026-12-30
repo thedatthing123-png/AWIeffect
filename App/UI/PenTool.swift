@@ -35,12 +35,12 @@ extension EditorState {
 
     /// Adds a mask (comp-space path) to the layer with `id`, converting into that layer's local space.
     func addMask(_ compPath: BezierPath, to id: UUID) {
-        guard let i = project.layers.firstIndex(where: { $0.id == id }) else { return }
+        guard let i = project.layers.firstIndex(where: { $0.id == id }), !project.layers[i].isLocked else { return }
         // Where the layer is drawn (parenting, 3D, camera of the current view), like puppet pins: the mask lands
         // exactly where it was drawn on the canvas.
-        let M = displayPlacement(of: id)
-            ?? Renderer.layerMatrix(project.layers[i], time: currentTime, renderScale: 1, includeEffects: false)
-        var local = Self.maskLocal(compPath, placement: M)
+        guard let transform = displayPlacement(of: id), transform.determinant.isFinite,
+              abs(transform.determinant) > 1e-12,
+              var local = MaskExchange.project(compPath, using: transform.inverse) else { return }
         local.closed = true
         mutate("Add Mask") { p in
             p.layers[i].masks.append(LayerMask(name: "Mask \(p.layers[i].masks.count + 1)", path: Animated(local)))
@@ -97,7 +97,7 @@ extension EditorState {
     }
 
     func addPrimitiveMask(ellipse: Bool) {
-        guard let l = selectedLayer else { return }
+        guard let l = selectedLayer, !l.isLocked else { return }
         let hs = Renderer.layerHalfSize(l, time: currentTime)
         let size = Vec2(hs.x * 1.2, hs.y * 1.2)
         let path: BezierPath = ellipse ? .ellipse(size: size) : .rectangle(size: size)
@@ -109,12 +109,14 @@ extension EditorState {
     }
 
     func editMask(_ id: UUID, _ label: String, continuous: Bool = false, _ change: (inout LayerMask) -> Void) {
-        guard let i = selectedIndex, let j = project.layers[i].masks.firstIndex(where: { $0.id == id }) else { return }
+        guard let i = selectedIndex, !project.layers[i].isLocked,
+              let j = project.layers[i].masks.firstIndex(where: { $0.id == id }) else { return }
         if continuous {
             beginEdit(label)
-            var p = project
-            change(&p.layers[i].masks[j])
-            project = p
+            mutateLayer { layer in
+                guard let index = layer.masks.firstIndex(where: { $0.id == id }) else { return }
+                change(&layer.masks[index])
+            }
         } else {
             mutate(label) { change(&$0.layers[i].masks[j]) }
         }
@@ -500,6 +502,7 @@ struct MasksPanel: View {
                     }
                     ForEach(state.selectedLayer?.masks ?? []) { m in maskCard(m) }
                 }
+                .disabled(state.selectedLayer?.isLocked == true)
                 .padding(.horizontal, 12).padding(.bottom, 14)
             }
         }
@@ -513,11 +516,16 @@ struct MasksPanel: View {
                 Spacer()
                 Toggle("Invert", isOn: Binding(get: { m.inverted }, set: { b in state.editMask(m.id, "Invert Mask") { $0.inverted = b } }))
                     .toggleStyle(.button).tint(Theme.accent).font(.system(size: 12))
-                Button(role: .destructive) {
-                    state.mutate("Delete Mask") { p in
-                        if let i = state.selectedIndex { p.layers[i].masks.removeAll { $0.id == m.id } }
-                    }
-                } label: { Image(systemName: "trash") }
+                Menu {
+                    Button("Duplicate with keyframes") { state.duplicateMask(m.id) }
+                    Button("Make editable shape") { state.promoteMask(m.id) }
+                    Button("Move up") { state.shiftMask(m.id, by: -1) }
+                        .disabled(state.selectedLayer?.masks.first?.id == m.id)
+                    Button("Move down") { state.shiftMask(m.id, by: 1) }
+                        .disabled(state.selectedLayer?.masks.last?.id == m.id)
+                    Button("Delete mask", role: .destructive) { state.removeMaskSafely(m.id) }
+                } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
+                .accessibilityLabel("Options for " + m.name)
             }
             // Alight Motion's three modes up front, After Effects' extras one tap away.
             HStack(spacing: 6) {
@@ -554,7 +562,22 @@ struct MasksPanel: View {
             }))
             .tint(Theme.accent).foregroundStyle(Theme.text).font(.system(size: 13))
             // Every mask value is animatable: the diamond keys it at the playhead.
-            maskSlider("Feather", m, 0...400, \.feather, t)
+            Toggle("Separate inside and outside", isOn: Binding(
+                get: { m.outsideFeatherStore != nil },
+                set: { split in
+                    state.editMask(m.id, split ? "Split Feather" : "Link Feather to Inside") { mask in
+                        mask.outsideFeatherStore = split ? mask.feather : nil
+                    }
+                }
+            )).font(.system(size: 13)).tint(Theme.accent)
+            if m.outsideFeatherStore == nil {
+                maskSlider("Feather", m, 0...400, \.feather, t)
+            } else {
+                maskSlider("Inside", m, 0...400, \.feather, t, displayScale: 0.5)
+                maskSlider("Outside", m, 0...400, \.outsideFeather, t, displayScale: 0.5)
+                Text("Distances from the contour in pixels. Linking again keeps the inside keys.")
+                    .font(.caption).foregroundStyle(Theme.textDim)
+            }
             maskSlider("Opacity", m, 0...100, \.opacity, t)
             maskSlider("Expansion", m, -300...300, \.expansion, t)
             HStack(spacing: 8) {
@@ -570,7 +593,7 @@ struct MasksPanel: View {
     }
 
     private func maskSlider(_ title: String, _ m: LayerMask, _ r: ClosedRange<Double>,
-                            _ key: WritableKeyPath<LayerMask, Animated<Double>>, _ t: Double) -> some View {
+                            _ key: WritableKeyPath<LayerMask, Animated<Double>>, _ t: Double, displayScale: Double = 1) -> some View {
         let a = m[keyPath: key]
         let id: UUID? = m.id
         return HStack(spacing: 8) {
@@ -578,8 +601,8 @@ struct MasksPanel: View {
                 if let id { state.editMask(id, "\(title) Keyframe") { $0[keyPath: key].toggleKeyframe(at: t) } }
             }
             Text(title).font(.system(size: 12)).foregroundStyle(Theme.text).frame(width: 74, alignment: .leading)
-            ValueScrubber(value: a.value(at: t), range: r, step: 1,
-                          onChange: { v in if let id { state.editMask(id, title, continuous: true) { $0[keyPath: key].set(v, at: t) } } },
+            ValueScrubber(value: a.value(at: t) * displayScale, range: r, step: displayScale,
+                          onChange: { v in if let id { state.editMask(id, title, continuous: true) { $0[keyPath: key].set(v/displayScale, at: t) } } },
                           onEnd: { state.endEdit() })
         }
     }

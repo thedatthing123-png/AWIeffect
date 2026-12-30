@@ -161,7 +161,25 @@ struct LayerMask: Codable, Equatable, Identifiable {
     var path: Animated<BezierPath>
     var mode: MaskMode = .add
     var inverted = false
-    var feather = Animated(0.0)       // px
+    var feather = Animated(0.0)       // full symmetric width, retained for older projects
+    /// Optional second full width. When split, half the first width fades
+    /// toward the path interior, half the second toward its exterior.
+    var outsideFeatherStore: Animated<Double>? = nil
+    var outsideFeather: Animated<Double> {
+        get { outsideFeatherStore ?? feather }
+        set { outsideFeatherStore = newValue }
+    }
+    func coverageBand(at time: Double) -> (width: Double, shift: Double) {
+        let raw = feather.value(at: time), grow = expansion.value(at: time)
+        let a = raw.isFinite ? max(0,raw) : 0
+        let e = grow.isFinite ? grow : 0
+        guard let outsideFeatherStore else { return (a,e) }
+        let outside = outsideFeatherStore.value(at: time)
+        let b = outside.isFinite ? max(0,outside) : a
+        // The shader uses a symmetric ramp. Re-centering the same ramp
+        // gives exact independent reaches without an extra texture/pass.
+        return (a*0.5 + b*0.5, e + (b-a)*0.25)
+    }
     var opacity = Animated(100.0)     // %
     var expansion = Animated(0.0)     // px
     /// AE effect-mask style: the mask doesn't cut the layer; it limits the layer's effects to its area.

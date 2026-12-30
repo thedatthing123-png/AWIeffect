@@ -53,6 +53,12 @@ struct ShapeContentsSection: View {
                             if item.component != nil {
                                 Button("Edit Points") { state.selectedShapeContentID = item.id; startPen(.shapePath(l.id, item.id), .points) }
                             }
+                            Button(item.outlineGroup == nil ? "Duplicate" : "Duplicate glyph") {
+                                state.duplicateShapeContent(item.id)
+                            }
+                            if item.visible {
+                                MaskDestinationMenu(state: state, content: item.id, source: l.id)
+                            }
                             Button("Move Up") { move(item.id, in: l.editableShapeContents, by: -1) }
                             Button("Move Down") { move(item.id, in: l.editableShapeContents, by: 1) }
                             Button("Delete", role: .destructive) { state.removeShapeContent(item.id) }
@@ -64,7 +70,7 @@ struct ShapeContentsSection: View {
                     .draggable(item.id.uuidString)
                     .dropDestination(for: String.self) { values, _ in
                         guard let value = values.first, let id = UUID(uuidString: value) else { return false }
-                        state.moveShapeContent(id, before: item.id); return true
+                        return state.dropShapeContent(id, onto: item.id)
                     }
                 }
                 Text("Drag rows to reorder. Merge Paths uses the paths above it; Subtract cuts them out of the bottom path.")
@@ -106,6 +112,7 @@ struct ShapeContentsSection: View {
                     }
                 }
             }
+            .disabled(l.isLocked)
             .alert("Rename Path", isPresented: $rename) {
                 TextField("Name", text: $name)
                 Button("Cancel", role: .cancel) { }
@@ -119,6 +126,24 @@ struct ShapeContentsSection: View {
         state.beginEdit("Reorder Shape Contents")
         state.mutateLayer { l in var all = l.editableShapeContents; all.swapAt(i, i + delta); l.shapeContents = all }
         state.endEdit()
+    }
+}
+
+private struct MaskDestinationMenu: View {
+    @ObservedObject var state: EditorState
+    let content: UUID
+    let source: UUID
+
+    var body: some View {
+        Menu("Copy as mask at playhead") {
+            ForEach(state.project.layers.filter { MaskExchange.accepts($0) }) { layer in
+                Button {
+                    state.copyShapeAsMask(content, to: layer.id)
+                } label: {
+                    Label(layer.id == source ? "This layer" : layer.name, systemImage: layer.content.symbol)
+                }
+            }
+        }
     }
 }
 

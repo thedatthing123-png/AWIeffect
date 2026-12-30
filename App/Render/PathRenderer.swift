@@ -178,8 +178,9 @@ final class PathGPU {
             let segs = m.path.value(at: time).segments()
             // AE: a first Subtract/Intersect mask starts from a fully visible layer.
             let initial: Float = i == 0 ? ((m.mode == .subtract || m.mode == .intersect || m.mode == .darken) ? 1 : 0) : -1
-            p.geom = SIMD4(0, 1, Float(aa), Float(m.feather.value(at: time)))
-            p.geom2 = SIMD4(Float(m.expansion.value(at: time)), Float(m.opacity.value(at: time) / 100), initial, 0)
+            let band = m.coverageBand(at: time)
+            p.geom = SIMD4(0, 1, Float(aa), Float(band.width))
+            p.geom2 = SIMD4(Float(band.shift), Float(m.opacity.value(at: time) / 100), initial, 0)
             p.info = SIMD4(UInt32(segs.count), 0, 0, m.mode.shaderIndex)
             p.info2 = SIMD4(m.inverted ? 1 : 0, 0, 0, 0)
             enc.setComputePipelineState(accPSO)

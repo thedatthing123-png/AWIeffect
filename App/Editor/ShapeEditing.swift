@@ -26,7 +26,7 @@ extension EditorState {
     }
 
     func addShapeContent(_ kind: ShapeKind) {
-        guard let l = selectedLayer, case .shape = l.content else { return }
+        guard let l = selectedLayer, !l.isLocked, case .shape = l.content else { return }
         var c = ShapeComponent(); c.kind = kind
         c.size = Animated(Vec2(180, 180))
         if kind == .path { c.path = Animated(BezierPath(vertices: [], closed: false)) }
@@ -37,7 +37,37 @@ extension EditorState {
         endEdit(); selectedShapeContentID = item.id
     }
 
+    func duplicateShapeContent(_ id: UUID) {
+        guard let layer = selectedLayer, !layer.isLocked,
+              let i = layer.editableShapeContents.firstIndex(where: { $0.id == id }) else { return }
+        var items = layer.editableShapeContents
+        var copy = items[i]
+        copy.id = UUID()
+        copy.name += " copy"
+        // Splitting the contours of a text glyph breaks its holes.
+        if let group = copy.outlineGroup {
+            let members = items.indices.filter { items[$0].outlineGroup == group }
+            guard let last = members.last else { return }
+            let newGroup = UUID()
+            let copies = members.map { index -> ShapeContent in
+                var value = items[index]
+                value.id = index == i ? copy.id : UUID()
+                value.name += " copy"
+                value.outlineGroup = newGroup
+                return value
+            }
+            items.insert(contentsOf: copies, at: last+1)
+        } else {
+            items.insert(copy, at: i+1)
+        }
+        beginEdit("Duplicate Shape Content")
+        mutateLayer { $0.shapeContents = items }
+        endEdit()
+        selectedShapeContentID = copy.id
+    }
+
     func addMergePaths(_ mode: MergePathsMode) {
+        guard let layer = selectedLayer, case .shape = layer.content, !layer.isLocked else { return }
         let item = ShapeContent(name: "Merge Paths", merge: mode)
         beginEdit("Add Merge Paths")
         mutateLayer { $0.shapeContents = $0.editableShapeContents + [item] }
@@ -45,17 +75,35 @@ extension EditorState {
     }
 
     func moveShapeContent(_ id: UUID, before target: UUID) {
-        guard id != target else { return }
+        guard id != target, let layer = selectedLayer, !layer.isLocked else { return }
+        var items = layer.editableShapeContents
+        guard let i = items.firstIndex(where: { $0.id == id }), let j = items.firstIndex(where: { $0.id == target }) else { return }
+        let item = items.remove(at: i)
+        items.insert(item, at: i < j ? j - 1 : j)
+        guard items != layer.editableShapeContents else { return }
         beginEdit("Reorder Shape Contents")
-        mutateLayer { l in
-            var items = l.editableShapeContents
-            guard let i = items.firstIndex(where: { $0.id == id }), let j = items.firstIndex(where: { $0.id == target }) else { return }
-            let item = items.remove(at: i); items.insert(item, at: i < j ? j - 1 : j); l.shapeContents = items
-        }
+        mutateLayer { $0.shapeContents = items }
         endEdit()
     }
 
+    func dropShapeContent(_ id: UUID, onto target: UUID) -> Bool {
+        guard id != target, let layer = selectedLayer, !layer.isLocked else { return false }
+        var items = layer.editableShapeContents
+        guard let i = items.firstIndex(where: { $0.id == id }),
+              let j = items.firstIndex(where: { $0.id == target }) else { return false }
+        let item = items.remove(at: i)
+        // Landing on a row means its final index, including the last row.
+        // Inserting before the target made a one-row downward move a no-op.
+        items.insert(item, at: j)
+        beginEdit("Reorder Shape Contents")
+        mutateLayer { $0.shapeContents = items }
+        endEdit()
+        selectedShapeContentID = id
+        return true
+    }
+
     func removeShapeContent(_ id: UUID) {
+        guard let layer = selectedLayer, !layer.isLocked, layer.editableShapeContents.contains(where: { $0.id == id }) else { return }
         beginEdit("Remove Shape Content")
         mutateLayer { l in l.shapeContents = l.editableShapeContents.filter { $0.id != id } }
         endEdit(); selectedShapeContentID = nil
