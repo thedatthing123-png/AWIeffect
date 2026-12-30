@@ -98,14 +98,15 @@ struct GradeScopes {
 
     /// Waveform density: `columns` x `rows` counts of a per-pixel value (0...255) by image column, bottom = 0.
     static func waveDensity(_ rgba: [UInt8], width: Int, height: Int, columns: Int, value: (Int) -> Int) -> [Float] {
+        guard columns > 0, columns <= 16384 else { return [] }
         var d = [Float](repeating: 0, count: columns * rows)
-        guard width > 0, height > 0, rgba.count >= width * height * 4 else { return d }
+        guard width > 0, height > 0, width <= rgba.count / 4 / height else { return d }
         for y in 0..<height {
             for x in 0..<width {
                 let i = (y * width + x) * 4
                 guard rgba[i + 3] > 0 else { continue }
                 let col = min(columns - 1, x * columns / width)
-                let row = min(rows - 1, value(i) * rows / 256)
+                let row = min(255, max(0, value(i))) * rows / 256
                 d[(rows - 1 - row) * columns + col] += 1
             }
         }
@@ -114,6 +115,7 @@ struct GradeScopes {
 
     /// Vectorscope density (size x size): Rec. 709 Cb across, Cr up; the center is neutral.
     static func vectorDensity(_ rgba: [UInt8], size: Int) -> [Float] {
+        guard size > 0, size <= 4096 else { return [] }
         var d = [Float](repeating: 0, count: size * size)
         var i = 0
         while i + 3 < rgba.count {
@@ -154,9 +156,13 @@ struct GradeScopes {
 
     /// Straight-alpha inspection pixels. Exclude transparent margins from every
     /// scope. Convert only the two CG display images back to premultiplied RGBA.
-    static func analyze(width: Int, height: Int, rgba: [UInt8]) -> GradeScopes {
+    static func analyze(width: Int, height: Int, rgba pixels: [UInt8]) -> GradeScopes {
         var s = GradeScopes()
-        guard width > 0, height > 0, width <= rgba.count / 4 / height else { return s }
+        guard width > 0, height > 0, width <= pixels.count / 4 / height else { return s }
+        // Render scratch buffers can have a retained tail from a larger frame.
+        // Use the same visible extent for histogram, vector density and proof.
+        let count = width * height * 4
+        let rgba = pixels.count == count ? pixels : Array(pixels.prefix(count))
         s.width = width; s.height = height; s.rgba = rgba
         s.histogram = histogram(rgba)
         let cols = min(160, max(1, width))

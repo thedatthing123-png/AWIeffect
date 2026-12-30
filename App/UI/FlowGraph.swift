@@ -24,6 +24,9 @@ struct SavedEase: Codable, Equatable, Identifiable {
 
     func velocity(at x: Double, valueDelta: Double, duration: Double) -> Double {
         guard duration > 1e-9, interpolation != .hold, curve?.kind != .steps else { return 0 }
+        if interpolation == .bezier, let slope = curve?.cyclicSlope(at: x, reversed: reversedSegment == true) {
+            return slope * valueDelta / duration
+        }
         let a = max(0, x - 0.0001), b = min(1, x + 0.0001)
         guard b > a else { return 0 }
         return (progress(b) - progress(a)) / (b - a) * valueDelta / duration

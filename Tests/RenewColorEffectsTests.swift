@@ -78,6 +78,18 @@ final class RenewColorEffectsTests: XCTestCase {
         XCTAssertEqual(GradeScopes.vectorDensity(px, size: 8).reduce(0, +), 4)
     }
 
+    func testProofIgnoresScratchTailAndInvalidBufferShapes() throws {
+        let px: [UInt8] = [32, 64, 96, 255, 255, 255, 255, 255]
+        let s = GradeScopes.analyze(width: 1, height: 1, rgba: px)
+        XCTAssertEqual(s.histogram[0].reduce(0, +), 1)
+        XCTAssertEqual(s.rgba.count, 4)
+        XCTAssertEqual(s.highlightPercent, 0)
+        XCTAssertNil(GradeScopes.analyze(width: .max, height: 2, rgba: px).frame)
+        XCTAssertTrue(GradeScopes.waveDensity(px, width: 2, height: 1, columns: 0) { _ in 255 }.isEmpty)
+        XCTAssertTrue(GradeScopes.vectorDensity(px, size: 0).isEmpty)
+        XCTAssertNil(GradeScopes.analyze(width: 1, height: 1, rgba: [10,20,30,0]).sample(atX: 0.5, y: 0.5))
+    }
+
     func testProofExcludesTransparentEdgesAndReadsStraightColor() throws {
         let px: [UInt8] = [255,255,255,0, 255,54,3,255, 0,0,0,255, 88,62,19,128]
         let s = GradeScopes.analyze(width: 4, height: 1, rgba: px)

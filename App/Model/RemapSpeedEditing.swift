@@ -1,5 +1,31 @@
 import Foundation
 
+extension EaseCurve {
+    /// A repeat discontinuity is a cut in source time. Differencing across the cut
+    /// makes an ordinary forward loop look like a very fast reverse ramp.
+    func cyclicSlope(at x: Double, reversed: Bool) -> Double? {
+        guard kind == .cycleRepeat || kind == .cyclePingPong, x.isFinite else { return nil }
+        var u = reversed ? 1 - x : x
+        var scale = 1.0
+        if let window {
+            var base = self; base.window = nil
+            guard window.start.isFinite, window.end.isFinite else { return nil }
+            let width = window.end - window.start
+            let span = base.progress(window.end) - base.progress(window.start)
+            if abs(span) <= 1e-9 { return 1 }
+            scale = width / span
+            u = window.start + width * u
+        }
+        guard (0...1).contains(u), scale.isFinite else { return 0 }
+        let cycles = min(1000, max(1, a.isFinite ? a : 3)).rounded()
+        let legs = kind == .cycleRepeat ? cycles : 2 * cycles - 1
+        let phase = u * legs, leg = min(legs - 1, floor(phase))
+        let blend = min(1, max(0, b.isFinite ? b : 1))
+        let direction = kind == .cyclePingPong && Int(leg) % 2 != 0 ? -1.0 : 1.0
+        return direction * scale * legs * (1 - blend + blend * .pi / 2 * sin(.pi * (phase - leg)))
+    }
+}
+
 /// A speed handle changes the source curve's slope on both sides of the same key, not a second speed track.
 enum RemapSpeedEditing {
     enum Side: String, CaseIterable { case incoming = "In", both = "Linked", outgoing = "Out" }
@@ -19,6 +45,12 @@ enum RemapSpeedEditing {
         guard time > keys[a].time, time < keys[b].time,
               keys[a].interpolation != .hold,
               !(keys[a].interpolation == .bezier && keys[a].curve?.kind == .steps) else { return 0 }
+        let duration = keys[b].time - keys[a].time
+        if keys[a].interpolation == .bezier,
+           let slope = keys[a].curve?.cyclicSlope(at: (time - keys[a].time) / duration,
+                                                  reversed: keys[a].reversedSegment == true) {
+            return slope * (keys[b].value - keys[a].value) / duration
+        }
         let left = max(keys[a].time, time - 1.0 / 600)
         let right = min(keys[b].time, time + 1.0 / 600)
         let slope = (source.value(at: right) - source.value(at: left)) / (right - left)
@@ -40,6 +72,10 @@ enum RemapSpeedEditing {
         let duration = right.time - left.time
         guard duration > 1e-8 else { return nil }
         if left.interpolation == .hold || (left.interpolation == .bezier && left.curve?.kind == .steps) { return 0 }
+        if left.interpolation == .bezier,
+           let slope = left.curve?.cyclicSlope(at: side == .incoming ? 1 : 0, reversed: left.reversedSegment == true) {
+            return slope * (right.value - left.value) / duration
+        }
         let dt = min(1.0 / 600, duration * 0.0005)
         let t = keys[k].time
         let slope = side == .incoming ? (keys[k].value - source.value(at: t - dt)) / dt

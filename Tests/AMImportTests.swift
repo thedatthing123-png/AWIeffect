@@ -77,6 +77,24 @@ final class AMImportTests: XCTestCase {
         XCTAssertEqual(imported.report.entries.filter { $0.item == "Parent" }.count, 2)
     }
 
+    func testAmbiguousDrawingCannotAdoptUnrelatedChildren() throws {
+        let xml = """
+        <scene totalTime="2000">
+            <nullobj id="origin"/><nullobj id="duplicate"/>
+            <drawing id="duplicate" parent="origin" label="Pen">
+                <stroke points="2,3;4,5;6,7"/><stroke points="3,4;5,6;7,8"/>
+            </drawing>
+            <nullobj label="Orphan" id="orphan" parent="duplicate"/>
+        </scene>
+        """
+        let imported = try AMImporter.load(data: Data(xml.utf8), fallbackName: "Collision")
+        let layers = imported.project.layers
+        XCTAssertEqual(layers.filter { $0.name.hasPrefix("Pen stroke") && $0.parentID != nil }.count, 2)
+        let orphan = try XCTUnwrap(layers.first { $0.name == "Orphan" })
+        XCTAssertNil(orphan.parentID)
+        XCTAssertEqual(imported.report.entries.filter { $0.item == "Parent" }.count, 1)
+    }
+
     func testAudioPlaceholdersRelinkIndependentlyOfSharedVideoURI() throws {
         let xml = """
         <scene width="1080" height="1350" totalTime="5000" fps="60">

@@ -144,6 +144,28 @@ import XCTest
         XCTAssertEqual(edit.keyframes.map(\.time), a.keyframes.map(\.time))
     }
 
+    func testRepeatContactShowsForwardSpeedWithoutFalseReverseSpike() throws {
+        var curve = EaseCurve(.cycleRepeat)
+        curve.a = 4; curve.b = 0
+        var a = Animated(0.0)
+        a.insertKeyframe(Keyframe(time: 0, value: 0, interpolation: .bezier))
+        a.insertKeyframe(Keyframe(time: 2, value: 3))
+        a.keyframes[0].curve = curve
+        for t in [0.0, 0.49999, 0.5, 0.50001, 1, 1.5, 2] {
+            XCTAssertEqual(RemapSpeedEditing.rate(atTime: t, in: a, side: .both), 6, accuracy: 1e-7)
+        }
+        var ease = SavedEase(name: "Loop", interpolation: .bezier, out: .linearOut, into: .linearIn, curve: curve)
+        XCTAssertEqual(ease.velocity(at: 0.5, valueDelta: 3, duration: 2), 6, accuracy: 1e-7)
+        curve.b = 1
+        ease.curve = curve
+        XCTAssertEqual(ease.mirroredTiming().velocity(at: 0.5, valueDelta: 3, duration: 2), 0, accuracy: 1e-7)
+        curve.window = EaseCurve.Window(start: 0, end: 0.125)
+        XCTAssertEqual(try XCTUnwrap(curve.cyclicSlope(at: 1, reversed: false)), .pi / 2, accuracy: 1e-7)
+        var ping = EaseCurve(.cyclePingPong)
+        ping.a = 3; ping.b = 0
+        XCTAssertEqual(try XCTUnwrap(ping.cyclicSlope(at: 0.3, reversed: false)), -5, accuracy: 1e-7)
+    }
+
     func testPropertyEasingIsEditable() throws {
         let (s, id) = editor()
         XCTAssertEqual(s.textEaseSegments(id, .property(.position)).count, 1)
