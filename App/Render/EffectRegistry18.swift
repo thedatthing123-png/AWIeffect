@@ -5,7 +5,7 @@ import simd
 /// Batch 18: edit essentials for AMV / manga edits — an AE-grade Shake Pro, Zoom Punch for beat hits,
 /// Twitch-style glitch bursts and a manga negative / mono flash.
 extension EffectRegistry {
-    static let batch18: [EffectDefinition] = [shakePro18, zoomPunch18, twitch18, negativeFlash18,
+    static let batch18: [EffectDefinition] = [shakePro18, recoilRig, zoomPunch18, twitch18, negativeFlash18,
                                               warpChroma18, scanTear18, waveGlitch18, blockShuffle18, channelSmear18, puppet18, grade, transformFX18, displacementMap18, setMatte18, particles18, LandmarkMorph.definition]
 
     /// Quantizes time to "hold" frames (choppy anime shake: the shake jumps every few frames).
@@ -20,12 +20,36 @@ extension EffectRegistry {
         return (v - floor(v)) * 2 - 1
     }
 
+    static let recoilRig = EffectDefinition(
+        id: "awi.recoilRig", name: "Directional Recoil", category: .motion, aeMatchNames: [],
+        summary: "Place a single camera hit at a precise time. A weighted push, roll and lens kick ring out to a motionless landing.",
+        params: [
+            .number("hit", "Peak Time", 0.34, 0, 3600, step: 0.001, unit: "s", scrubTravel: 1),
+            .angle("direction", "Push Direction", -28),
+            .number("amount", "Travel", 42, 0, 800, unit: "px"),
+            .number("rotation", "Roll", 3, -90, 90, unit: "°"),
+            .number("zoom", "Lens Kick", 6, -75, 120, unit: "%"),
+            .number("attack", "Attack", 0.065, 0.001, 1, step: 0.001, unit: "s"),
+            .number("release", "Settle", 0.58, 0.02, 5, step: 0.01, unit: "s"),
+            .number("frequency", "Rebound", 5.8, 0, 24, step: 0.1, unit: " Hz"),
+            .number("damping", "Damping", 7, 0, 20, step: 0.1)
+        ],
+        stage: .transform { e, t in
+            let age = t - e.number("hit", t)
+            let response = MotionResponse.recoil(seconds: age, attack: e.number("attack", t),
+                release: e.number("release", t), frequency: e.number("frequency", t), damping: e.number("damping", t))
+            let direction = e.number("direction", t) * Double.pi / 180
+            let d = e.number("amount", t) * response
+            return (cos(direction) * d, sin(direction) * d, e.number("rotation", t) * response,
+                    max(0.05, 1 + e.number("zoom", t) / 100 * response))
+        })
+
     static let shakePro18 = EffectDefinition(
         id: "awi18.shakePro", name: "Shake Pro", category: .motion,
         aeMatchNames: [],
         summary: "Smooth wiggle, snap-and-hold Twitch, handheld drift, heavy rumble, impact, and vibration. Hold Frames, fade, and direction are independently adjustable.",
         params: [
-            .choice("mode", "Shake Type", ["Smooth (Wiggle)", "Twitch (Jumps)", "Handheld Camera", "Earthquake", "Impact Hits", "Vibrate"], 0),
+            .choice("mode", "Shake Type", ["Smooth (Wiggle)", "Twitch (Jumps)", "Handheld Camera", "Earthquake", "Impact Hits", "Vibrate", "Flow Twitch", "Shoulder Drift"], 0),
             .number("amount", "Position Amount", 40, 0, 600, unit: "px"),
             .number("rotation", "Rotation Amount", 4, 0, 90, unit: "°"),
             .number("zoom", "Zoom Amount", 0, 0, 60, unit: "%"),
@@ -88,7 +112,7 @@ extension EffectRegistry {
     static let twitch18 = EffectDefinition(
         id: "awi18.twitch", name: "Twitch Glitch", category: .stylize,
         aeMatchNames: [],
-        summary: "Random glitch bursts like the Twitch plugin: RGB split, sliced offsets, flashes and jitter blur that hit and vanish. Pair with Shake Pro (Twitch) for the full look.",
+        summary: "Eased bursts with a shared attack, delayed color separation and motion smear. Choose Hard Cuts for the original stepped rhythm.",
         params: [
             .number("intensity", "Intensity", 80, 0, 100, unit: "%"),
             .number("rate", "Bursts Per Second", 3.25, 0.2, 20, step: 0.05),
@@ -98,10 +122,23 @@ extension EffectRegistry {
             .number("flash", "Flash", 25, 0, 100, unit: "%"),
             .number("blur", "Jitter Blur", 10, 0, 80, unit: "px"),
             .number("seed", "Random Seed", 3, 0, 1000, step: 1),
+            .choice("response", "Pulse", ["Hard Cuts", "Continuous"], 1),
+            .number("attack", "Attack Share", 28, 5, 95, unit: "%"),
+            .number("lag", "Color & Blur Delay", 10, 0, 90, unit: "%"),
         ],
-        margin: { e, t in e.number("slice", t) + e.number("rgb", t) },
+        margin: { e, t in e.number("slice", t) + e.number("rgb", t) + (e.choice("response") == 1 ? e.number("blur", t) : 0) },
         stage: .pixels { ctx in run18(ctx, 0) { p in
             p.a = SIMD4(Float(ctx.num("intensity") / 100), Float(ctx.num("rate")), Float(ctx.num("length") / 100), Float(ctx.num("seed")))
+            if ctx.effect.choice("response") == 1 {
+                let phase = EffectRate.phase(ctx.effect, key: "rate", time: ctx.time, range: 0.2...20)
+                let width = ctx.num("length") / 100
+                let lag = ctx.num("lag") / 100 * width
+                func pulse(_ at: Double) -> Float {
+                    Float(MotionResponse.pulse(phase: at - floor(at), width: width, attackShare: ctx.num("attack") / 100))
+                }
+                p.i.y = 1
+                p.c = SIMD4(Float(floor(phase)), pulse(phase), pulse(phase - lag), Float(floor(phase - lag)))
+            }
             p.b = SIMD4(Float(ctx.num("rgb") * ctx.unit), Float(ctx.num("slice") * ctx.unit), Float(ctx.num("flash") / 100), Float(ctx.num("blur") * ctx.unit))
         } })
 
@@ -371,7 +408,7 @@ extension EffectRegistry {
 
     /// Effects that read another layer (chosen in the effect card; stored as text["layer"]).
     static let guideEffectIDs = compLabReferenceIDs.union(spatialBenchReferenceIDs).union(mapBenchReferenceIDs)
-        .union(matteBenchReferenceIDs).union(lightBenchReferenceIDs)
+        .union(matteBenchReferenceIDs).union(lightBenchReferenceIDs).union(["awi10.volumetricBeam"])
     static let layerRefIDs: Set<String> = Set([LandmarkMorph.id, "awi.cleanPlateKey", "awi.shadowExtract", "awi.projectedLight", "awi.fogBank", "awi18.displacementMap", "awi18.setMatte"] + ReferenceFragmentCatalog.promoted.filter { $0.referenceBinding != nil }.map(\.id)).union(guideEffectIDs)
     /// Effects that can use another layer's picture as their sprite (the layer itself, uncropped by position).
     static let spriteRefIDs: Set<String> = ["awi18.particles"]

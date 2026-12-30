@@ -38,7 +38,7 @@ struct RelightMedia: Codable, Equatable {
 }
 
 enum RelightPreview: UInt32, Codable, Equatable {
-    case depth = 1, normals, matte, split, baseColor
+    case depth = 1, normals, matte, split, baseColor, rawDepth, diffuse, specular
 }
 
 struct GeneratedRelief: Codable, Equatable {
@@ -102,6 +102,8 @@ struct RelightSurface: Codable, Equatable {
     var edgeRefinement: Double? = nil
     var reliefSoftness: Double? = nil
     var depthCleanup: Double? = nil
+    /// Missing in saved projects, which retain their original gradient estimator.
+    var formSmoothing: Double? = 0.72
 
     var usesSceneLights: Bool { sceneLights ?? (localLights == nil) }
 

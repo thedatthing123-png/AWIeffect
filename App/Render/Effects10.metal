@@ -31,6 +31,41 @@ static inline float3 ldir10(float ang, float elev) {
     return normalize(float3(cos(ang) * cos(elev), -sin(ang) * cos(elev), sin(elev)));
 }
 
+// Accumulate optical thickness in screen space. Dividing by the sample count keeps
+// the energy comparable when switching quality. The blocker is in target-layer space.
+kernel void fxShaftVisibility(texture2d<half, access::sample> guide [[texture(0)]],
+                              texture2d<half, access::write> dst [[texture(1)]],
+                              constant EffectParams& p [[buffer(0)]],
+                              uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    const float2 uv = (float2(gid) + 0.5) / float2(dst.get_width(), dst.get_height());
+    const float2 ray = uv * p.a.zw - p.a.xy;
+    const float reach = length(ray) / max(1.0, p.b.x);
+    const float2 axis = float2(cos(p.b.z), sin(p.b.z));
+    if (reach >= 1.0 || dot(ray, axis) < cos(p.b.w) * length(ray) - 2.0) {
+        dst.write(half4(1.0h), gid);
+        return;
+    }
+    constexpr sampler tap(coord::normalized, address::clamp_to_zero, filter::linear);
+    float optical = 0;
+    float cap = 0;
+    const uint count = p.i.y;
+    const float invCount = 1.0 / float(count);
+    for (uint i = 0; i < count; ++i) {
+        const float u = (float(i) + 0.5) * invCount;
+        float4 plate = float4(guide.sample(tap, (p.a.xy + ray * u) / p.a.zw));
+        float density = plate.a;
+        if (p.i.x == 1u) density -= l10(plate.rgb);
+        if (p.i.x == 2u) density = l10(plate.rgb);
+        density = saturate(density);
+        optical += density;
+        cap = max(cap, density);
+    }
+    // Keep a thin opaque slat visible even when the rest of the ray is clear.
+    float transmission = exp(-p.b.y * (optical * invCount * reach * 22.0 + cap * 3.8));
+    dst.write(half4(half(transmission),0,0,0), gid);
+}
+
 kernel void fxLight10(texture2d<half, access::sample> src [[texture(0)]],
                       texture2d<half, access::write> dst [[texture(1)]],
                       texture2d<half, access::sample> aux [[texture(2)]],
@@ -258,7 +293,24 @@ kernel void fxLight10(texture2d<half, access::sample> src [[texture(0)]],
             float fall = exp(-travel * (0.35 + 2*p.d.z)) * (1-smoothstep(0.45,1.0,travel));
             float scatter = 1 - exp(-3*p.d.z);
             float transmittance = 1;
-            if (p.d.w > 0) {
+            if (p.i.y != 0u) {
+                // Finite cone, homogeneous air, independent artist-authored falloff.
+                // The field is a visibility factor, so hide/move the guide without changing exposure.
+                float tau = 3.0 * p.d.z;
+                scatter = 1.0 - exp(-tau);
+                fall = exp(-travel * tau) * (1.0 - smoothstep(0.55, 1.0, travel));
+                if (p.i.z == 1u) {
+                    constexpr sampler visibilitySampler(coord::normalized, address::clamp_to_edge, filter::linear);
+                    float2 stepUV = 0.55 / float2(aux.get_width(),aux.get_height());
+                    float2 q = c / size;
+                    float2 skew = stepUV * float2(1.0, -1.0);
+                    transmittance = float(aux.sample(visibilitySampler,q).r) * 0.4;
+                    transmittance += 0.15 * (float(aux.sample(visibilitySampler,q+stepUV).r)
+                                          + float(aux.sample(visibilitySampler,q-stepUV).r)
+                                          + float(aux.sample(visibilitySampler,q+skew).r)
+                                          + float(aux.sample(visibilitySampler,q-skew).r));
+                }
+            } else if (p.d.w > 0) {
                 for (int i=0; i<16; ++i) {
                     float2 at = c - v * ((float(i) + 0.5) / 16.0);
                     transmittance *= 1 - float(src.sample(s10Zero,at).a) * p.d.w * 0.3;
@@ -273,6 +325,10 @@ kernel void fxLight10(texture2d<half, access::sample> src [[texture(0)]],
                 dust = mix(1.0,0.35 + 0.65*cloud + 0.7*rays + 0.55*fine,p.c.z);
             }
             float3 beam = p.b.rgb * (cone * fall * scatter * dust * p.c.y * transmittance);
+            if (p.i.y != 0u) {
+                float peak = max(beam.r,max(beam.g,beam.b));
+                beam *= (1.0 - exp(-peak)) / max(peak, 1e-6);
+            }
             float alpha = saturate(max(beam.r,max(beam.g,beam.b)));
             o = float4(s.rgb + beam, s.a + (1-s.a)*alpha);
             break;

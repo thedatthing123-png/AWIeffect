@@ -84,6 +84,28 @@ extension Renderer {
         return cleaned
     }
 
+    /// Fit a slope once per map sample. Both normals view and final shading sample
+    /// the same coverage-weighted field, including at supersampled edge pixels.
+    func fitRelief(_ depth: MTLTexture, source: MTLTexture, bounds: Vec2, halfSize: Vec2,
+                   density: Double, amount: Double, softness: Double, cleaned: Bool,
+                   cb: MTLCommandBuffer) -> MTLTexture? {
+        guard let pool = currentPool, amount.isFinite, amount > 0 else { return nil }
+        let scale = min(1, 640 / Double(max(1, max(depth.width, depth.height))))
+        let w = max(1, Int((Double(depth.width) * scale).rounded()))
+        let h = max(1, Int((Double(depth.height) * scale).rounded()))
+        let result = pool.acquire(width: w, height: h)
+        guard result.width == w, result.height == h else { return nil }
+        var p = EffectParams()
+        p.a = SIMD4(Float((bounds.x - halfSize.x) * density / Double(source.width)),
+                    Float((bounds.y - halfSize.y) * density / Double(source.height)),
+                    Float(halfSize.x * 2 * density / Double(source.width)),
+                    Float(halfSize.y * 2 * density / Double(source.height)))
+        p.b = SIMD4(Float(min(1, amount)), Float(min(1, max(0, softness))), 0, 0)
+        p.i.x = cleaned ? 1 : 0
+        fx.run("fxFitRelief", cb, textures: [depth, result, source], params: p, grid: result)
+        return result
+    }
+
     /// One bounded height buffer from the same masked frame that will be shaded.
     func generateRelief(_ options: GeneratedRelief, source: MTLTexture, bounds: Vec2, halfSize: Vec2,
                         density: Double, cb: MTLCommandBuffer) -> MTLTexture? {

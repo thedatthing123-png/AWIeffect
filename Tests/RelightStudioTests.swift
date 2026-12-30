@@ -145,6 +145,33 @@ final class RelightStudioTests: XCTestCase {
         }
     }
 
+    @MainActor func testSurfaceFitInspectionAndLegacyDecoding() throws {
+        let legacy = RelightSurface(formSmoothing: nil)
+        let decoded = try JSONDecoder().decode(RelightSurface.self, from: JSONEncoder().encode(legacy))
+        XCTAssertNil(decoded.formSmoothing)
+        guard let renderer = Renderer.shared else { throw XCTSkip("Metal unavailable") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var scene = try fixture(in: root)
+        scene.layers[2].relight?.maps[.normal] = nil
+        scene.layers[2].relight?.maps[.depth] = RelightMedia(file: "stepped.png", name: "Estimated Depth", isVideo: false)
+        func inspect(_ view: RelightPreview, _ amount: Double) throws -> [UInt8] {
+            scene.layers[2].relight?.preview = view
+            scene.layers[2].relight?.formSmoothing = amount
+            return try XCTUnwrap(renderer.renderPixels(project: scene, time: 0, preserveAlpha: true,
+                                                        mediaURL: { root.appendingPathComponent($0) })).rgba
+        }
+        XCTAssertEqual(try inspect(.rawDepth, 0), try inspect(.rawDepth, 1))
+        let before = try inspect(.normals, 0)
+        let after = try inspect(.normals, 1)
+        XCTAssertFalse(before == after)
+        XCTAssertTrue(stride(from: 3, to: after.count, by: 4).allSatisfy { before[$0] == after[$0] })
+        let diffuse = try inspect(.diffuse, 1)
+        let specular = try inspect(.specular, 1)
+        XCTAssertFalse(diffuse == specular)
+        XCTAssertTrue(stride(from: 3, to: after.count, by: 4).allSatisfy { diffuse[$0] == specular[$0] })
+    }
+
     @MainActor func testRelightComparisonLeavesAuthoredProjectIntact() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

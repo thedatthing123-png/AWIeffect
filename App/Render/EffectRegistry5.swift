@@ -214,11 +214,16 @@ extension EffectRegistry {
 
     static let jitter = EffectDefinition(
         id: "awi.jitter", name: "Random Jitter", category: .motion, aeMatchNames: [],
-        summary: "Stepped random jumps (stop-motion / hand-made feel).",
+        summary: "Seeded movement with adjustable travel between poses. Lower Travel to hold each drawing longer, or set it to zero for hard jumps.",
         params: [.number("amount", "Position", 6, 0, 200, unit: "px"), .number("rotation", "Rotation", 2, 0, 45, unit: "°"),
-                 .number("rate", "Steps per Second", 8, 1, 60, step: 1), .number("seed", "Random Seed", 1, 0, 100, step: 1)],
+                 .number("rate", "Steps per Second", 8, 1, 60, step: 1), .number("seed", "Random Seed", 1, 0, 100, step: 1),
+                 .number("travel", "Travel Between Poses", 100, 0, 100, unit: "%")],
         stage: .transform { e, t in
-            let step = (t * e.number("rate", t)).rounded(.down), s = e.number("seed", t)
-            func r(_ k: Double) -> Double { let x = sin(step * 12.9898 + s * 78.233 + k * 37.719) * 43758.5453; return (x - x.rounded(.down)) * 2 - 1 }
+            let travel = min(1, max(0, e.number("travel", t) / 100))
+            let phase = e.value("travel") == nil ? t * e.number("rate", t)
+                : EffectRate.phase(e, key: "rate", time: t, range: 1...60)
+            func r(_ k: Double) -> Double {
+                MotionResponse.jitter(phase: phase, seed: e.number("seed", t), channel: k, travel: travel)
+            }
             return (r(1) * e.number("amount", t), r(2) * e.number("amount", t), r(3) * e.number("rotation", t), 1) })
 }

@@ -338,16 +338,45 @@ extension EffectRegistry {
 
     static let beam10 = EffectDefinition(
         id: "awi10.volumetricBeam", name: "Volumetric Light Beam", category: .generate, aeMatchNames: [],
-        summary: "A shaft of light from a point, with drifting dust in the beam.",
+        summary: "Shape a cone of haze through a moving blocker. Assign a layer for shafts through cutouts or dark blinds. Dust is optional.",
         params: [.point("source", "Source", Vec2(0.5, 0.0)), .angle("direction", "Direction", 90),
                  .number("spread", "Spread", 25, 2, 90, unit: "°"), .number("length", "Length", 720, 20, 6000, unit: "px"),
-                 .number("intensity", "Intensity", 0.8, 0, 3, step: 0.01), .number("dust", "Dust", 0.5, 0, 1, step: 0.01),
+                 .number("intensity", "Intensity", 0.8, 0, 3, step: 0.01), .number("dust", "Dust", 0, 0, 1, step: 0.01),
                  .number("dustScale", "Dust Scale", 14, 2, 100, unit: "px"),
                  .number("softness", "Edge Softness", 0.62, 0, 1, step: 0.01),
                  .number("density", "Air Density", 0.45, 0, 1, step: 0.01),
-                 .number("occlusion", "Alpha Occlusion", 0, 0, 1, step: 0.01), .color("color", "Color", RGBA(1, 0.92, 0.75))],
-        stage: .pixels { ctx in r10(ctx, 21) { p in
-            let s = pt10(ctx, "source")
+                 .number("occlusion", "Blocking Strength", 0.94, 0, 1, step: 0.01), .color("color", "Color", RGBA(1, 0.92, 0.75)),
+                 .choice("integrator", "Shaft Quality", ["Legacy", "Balanced", "Fine"], 1),
+                 .choice("blocker", "Block With", ["Linked Alpha", "Linked Dark Areas", "Linked Light Areas", "Artwork Alpha"], 0)],
+        stage: .pixels { ctx in
+            let mode = ctx.effect.choice("integrator")
+            let source = ctx.effect.point("source", ctx.time)
+            let rect = layerRect(ctx)
+            let position = mode == 0 ? pt10(ctx, "source")
+                : SIMD2(rect.x + rect.z * Float(source.x), rect.y + rect.w * Float(source.y))
+            let blocking = ctx.effect.choice("blocker")
+            var field: MTLTexture?
+            if mode > 0, ctx.num("occlusion") > 0, ctx.num("intensity") > 0, ctx.num("density") > 0,
+               let guide = blocking == 3 ? ctx.input : ctx.reference {
+                let cap = mode == 2 ? 1024.0 : 640.0
+                let scale = min(1, cap / Double(max(ctx.width, ctx.height)))
+                let width = max(1, Int(ceil(Double(ctx.width) * scale)))
+                let height = max(1, Int(ceil(Double(ctx.height) * scale)))
+                let visibility = ctx.pool.acquire(width: width, height: height, format: .r16Float)
+                if visibility.width == width && visibility.height == height {
+                    var setup = EffectParams()
+                    setup.a = SIMD4(position.x, position.y, Float(ctx.width), Float(ctx.height))
+                    setup.b = SIMD4(Float(ctx.num("length") * ctx.unit), Float(ctx.num("occlusion")),
+                                    rad10(ctx.num("direction")), rad10(ctx.num("spread")))
+                    setup.i.x = UInt32(clamping: blocking)
+                    setup.i.y = mode == 2 ? 64 : 32
+                    ctx.gpu.run("fxShaftVisibility", ctx.cb, textures: [guide, visibility], params: setup, grid: visibility)
+                    field = visibility
+                }
+            }
+            return r10(ctx, 21, aux: field, sub: UInt32(clamping: mode)) { p in
+            let s = position
+            p.i.z = field == nil ? 0 : 1
             p.a = SIMD4(s.x, s.y, rad10(ctx.num("direction")), rad10(ctx.num("spread")))
             p.b = col10(ctx, "color")
             p.d.y = ctx.effect.params["softness"] == nil ? 0.62 : Float(ctx.num("softness"))

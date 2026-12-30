@@ -21,7 +21,27 @@ kernel void fx18(texture2d<half, access::sample> src [[texture(0)]],
     float2 c = float2(gid) + 0.5;
     float t = p.d.x;
     float4 o;
-    if (p.i.x == 0) {
+    if (p.i.x == 0 && p.i.y == 1) {
+        // The CPU integrates the event rate, so edits to speed cannot rewind the pulse.
+        // A band keeps its direction for the entire pulse. Only the envelope changes.
+        float strength = p.a.x * p.c.y * (0.58 + 0.42 * h18(p.c.x + p.a.w));
+        float trailing = p.a.x * p.c.z * (0.58 + 0.42 * h18(p.c.w + p.a.w));
+        if (max(strength, trailing) < 0.00001) { dst.write(src.read(gid),gid); return; }
+        float band = floor(c.y / max(size.y / 18.0, 2.0));
+        float n = h182(float2(band + p.a.w, p.c.x + 3.0));
+        float offset = (n * 2.0 - 1.0) * smoothstep(0.18, 0.58, abs(n - 0.5)*2.0);
+        float2 q = c + float2(offset * p.b.y * strength, 0);
+        float2 delta = float2(p.b.x * trailing, 0);
+        float2 smear = float2(p.b.w * trailing * 0.5, 0);
+        float4 blur = float4(src.sample(sm18,q)) * 0.375;
+        blur += (float4(src.sample(sm18,q + smear)) + float4(src.sample(sm18,q - smear))) * 0.25;
+        blur += (float4(src.sample(sm18,q + 2.0*smear)) + float4(src.sample(sm18,q - 2.0*smear))) * 0.0625;
+        float4 red = float4(src.sample(sm18,q + delta));
+        float4 blue = float4(src.sample(sm18,q - delta));
+        float4 split = float4(red.r, blur.g, blue.b, max(blur.a,max(red.a,blue.a)));
+        o = mix(blur, split, min(1.0, abs(delta.x)));
+        o.rgb = min(o.rgb + p.b.z * strength * o.a, float3(o.a));
+    } else if (p.i.x == 0) {
         // Twitch: a = (intensity 0-1, bursts per second, burst length 0-1, seed)
         //         b = (rgb split px, slice px, flash 0-1, blur px)
         float slot = floor(t * max(p.a.y, 0.01));

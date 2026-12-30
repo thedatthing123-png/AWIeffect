@@ -29,7 +29,7 @@ enum AssistantNativeTools {
         return """
         editor_action accepts action and args. Common native tools such as draw_strokes, draw_operation, cutout_subject, motion_path and expression also have dedicated calls.
         open_studio {studio,layer?}. Studio = \(ToolPanel.allCases.map(\.rawValue).joined(separator: ", ")), or artStudio. Optional layer ID selects a target.
-        relight {layer,operation:inspect/generate/tune/addLight/removeLight/preview, reliefSoftness?,depthCleanup?,edgeRefinement?,depthRange?,normalStrength?,depth?, type?, light?, pass?, split?}. Works on image, video, group or precomp. For native material, maps and local light settings, inspect then patch relight fields.
+        relight {layer,operation:inspect/generate/tune/addLight/removeLight/preview, reliefSoftness?,depthCleanup?,formSmoothing?,edgeRefinement?,depthRange?,normalStrength?,depth?, type?, light?, pass?, split?}. Works on image, video, group or precomp. For native material, maps and local light settings, inspect then patch relight fields.
         viewport {mode: 2d, 3d or camera}. Omit mode to inspect. Viewport controls do not convert layer geometry.
         library {query?, sounds?, folder?, offset?}. Overlay and Sound Library return IDs and folder names.
         insert_library {item}. Insert an existing library item at the playhead.
@@ -456,7 +456,7 @@ enum AssistantNativeTools {
         switch operation {
         case "tune":
             let controls: [(String, ClosedRange<Double>, WritableKeyPath<RelightSurface, Double?>)] = [
-                ("reliefSoftness",0...1, \.reliefSoftness), ("depthCleanup",0...1, \.depthCleanup),
+                ("reliefSoftness",0...1, \.reliefSoftness), ("depthCleanup",0...1, \.depthCleanup), ("formSmoothing",0...1, \.formSmoothing),
                 ("edgeRefinement",0...1, \.edgeRefinement), ("depthRange",0.1...2, \.depthRange)]
             var changed = false
             for (key, bounds, path) in controls where args[key] != nil {
@@ -466,7 +466,8 @@ enum AssistantNativeTools {
                 surface[keyPath: path] = value
                 changed = true
             }
-            if let strength = args["normalStrength"] as? Double, (0...200).contains(strength) {
+            let maxNormal = surface.maps[.depth]?.usesEstimatedDepth == true && surface.maps[.normal] == nil ? 400.0 : 200.0
+            if let strength = args["normalStrength"] as? Double, (0...maxNormal).contains(strength) {
                 surface.normalStrength = strength
                 changed = true
             }
@@ -499,10 +500,10 @@ enum AssistantNativeTools {
             }
             surface.localLights?.removeAll { $0.id == lightID }
         case "preview":
-            let values: [String: RelightPreview] = ["split": .split, "depth": .depth, "normals": .normals, "matte": .matte, "baseColor": .baseColor]
+            let values: [String: RelightPreview] = ["split": .split, "depth": .depth, "normals": .normals, "matte": .matte, "baseColor": .baseColor, "rawDepth": .rawDepth, "diffuse": .diffuse, "specular": .specular]
             let name = args["pass"] as? String ?? "composite"
             guard name == "composite" || values[name] != nil else {
-                throw AssistantFailure.message("Choose composite, split, depth, normals, matte or baseColor.")
+                throw AssistantFailure.message("Choose composite, split, rawDepth, depth, normals, matte, baseColor, diffuse or specular.")
             }
             editor.select(id)
             editor.panel = .relight

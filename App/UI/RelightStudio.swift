@@ -193,6 +193,11 @@ struct RelightStudio: View {
                 }
                 control("Relief Height", material, \.depth, 0...500, " px")
                 shapeControl("Depth Range", material, \.depthRange, fallback: 1, range: 10...200)
+                if material.maps[.normal] == nil {
+                    shapeControl("Surface Fit", material, \.formSmoothing, fallback: 0)
+                    Text("Smooth depth terraces while preserving matte boundaries. Set to zero for the original slope.")
+                        .font(.caption).foregroundStyle(Theme.textDim)
+                }
                 shapeControl("Relief Smoothness", material, \.reliefSoftness, fallback: 0.24)
                 shapeControl("Edge Refinement", material, \.edgeRefinement, fallback: 0)
                 Toggle("Invert Depth", isOn: toggle("Invert Depth", \.invertDepth)).frame(minHeight: 44)
@@ -381,6 +386,8 @@ struct RelightStudio: View {
                         selection: state.relightPreview, label: "Relight Preview") { state.relightPreview = $0 }
             TSSegmented(options: [(.normals, "Normals"), (.matte, "Matte"), (.baseColor, "Base")],
                         selection: state.relightPreview, label: "Relight Pass") { state.relightPreview = $0 }
+            TSSegmented(options: [(.rawDepth, "Raw Z"), (.diffuse, "Diffuse"), (.specular, "Specular")],
+                        selection: state.relightPreview, label: "Inspect Lighting") { state.relightPreview = $0 }
             if state.relightPreview == .split {
                 HStack {
                     Text("Original light")

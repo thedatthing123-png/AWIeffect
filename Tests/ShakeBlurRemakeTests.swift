@@ -78,6 +78,32 @@ final class ShakeBlurRemakeTests: XCTestCase {
         XCTAssertGreaterThan(sy, sx, "earthquake rumble should favour vertical motion")
     }
 
+    func testJitterHasContinuousAndLegacyTrajectories() {
+        var effect = EffectRegistry.jitter.makeInstance()
+        guard case .transform(let evaluate) = EffectRegistry.jitter.stage else { return XCTFail("Expected transform") }
+        let trace = (0..<240).map { evaluate(effect, Double($0) / 240).0 }
+        for n in (1..<trace.count).reversed() {
+            XCTAssertEqual(trace[n], evaluate(effect, Double(n) / 240).0)
+            XCTAssertNotEqual(trace[n-1], trace[n])
+        }
+        effect.params["travel"] = nil
+        XCTAssertEqual(evaluate(effect, 0.02).0, evaluate(effect, 0.09).0)
+        XCTAssertNotEqual(evaluate(effect, 0.02).0, evaluate(effect, 0.14).0)
+    }
+
+    func testDirectionalRecoilHasOnePeakAndFiniteRecovery() {
+        let e = EffectRegistry.recoilRig.makeInstance()
+        guard case .transform(let f) = EffectRegistry.recoilRig.stage else { return XCTFail("Expected transform") }
+        let peak = f(e, 0.34)
+        XCTAssertEqual(hypot(peak.0, peak.1), 42, accuracy: 0.0001)
+        XCTAssertEqual(f(e, 0).0, 0)
+        XCTAssertEqual(f(e, 1).0, 0)
+        XCTAssertEqual(f(e, 1).3, 1)
+        XCTAssertLessThan(f(e, 0.43).0, 0)
+        XCTAssertEqual(MotionResponse.pulse(phase: 0.125, width: 0.5, attackShare: 0.25), 1)
+        XCTAssertEqual(MotionResponse.pulse(phase: 0.5, width: 0.5, attackShare: 0.25), 0)
+    }
+
     // MARK: GPU
 
     private func dotScene(_ effect: EffectInstance?, size: Double = 9, color: RGBA = .white) -> Project {

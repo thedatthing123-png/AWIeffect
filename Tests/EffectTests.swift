@@ -1093,6 +1093,15 @@ final class EffectTests: XCTestCase {
                     a.params[pd.id] = .number(Animated(-6))
                     b.params[pd.id] = .number(Animated(12))
                 }
+                // Sample a one-shot during attack or recovery, before it settles.
+                if d.id == "awi.recoilRig" && pd.id == "attack" {
+                    a.params["hit"] = .number(Animated(0.46))
+                    b.params["hit"] = .number(Animated(0.46))
+                }
+                if d.id == "awi.recoilRig" && pd.id == "hit" {
+                    a.params["hit"] = .number(Animated(0.4))
+                    b.params["hit"] = .number(Animated(1.0))
+                }
                 if d.id == "awi.deepGlow" && pd.id == "softness" {
                     a.params["threshold"] = .number(Animated(50)); b.params["threshold"] = .number(Animated(50))
                 }

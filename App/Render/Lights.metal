@@ -167,6 +167,61 @@ kernel void fxCleanEstimatedRelief(texture2d<half, access::sample> map [[texture
     output.write(half4(tap.x, tap.x * tap.y, tap.x, tap.y), gid);
 }
 
+// Local weighted least squares with an intercept. Centering both spatial moments
+// handles missing neighbors at a cutout's edge without tilting a flat plane.
+// Encode (depth, dz/du, dz/dv) * coverage in a half-float field, preventing
+// bilinear taps from mixing a background slope into a fine foreground hair.
+kernel void fxFitRelief(texture2d<half, access::sample> map [[texture(0)]],
+                        texture2d<half, access::write> dst [[texture(1)]],
+                        texture2d<half, access::sample> guide [[texture(2)]],
+                        constant RelightSourceParams& p [[buffer(0)]],
+                        uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
+    const float2 size = float2(dst.get_width(), dst.get_height());
+    const float2 uv = (float2(gid) + 0.5) / size;
+    const bool cleaned = p.i.x == 1u;
+    const float4 origin = float4(map.sample(s, uv));
+    const float alpha = cleaned ? origin.a : float(guide.sample(s, p.a.xy + uv * p.a.zw).a);
+    if (alpha <= 0.001) { dst.write(half4(0), gid); return; }
+    const float center = cleaned ? origin.g / max(origin.a,0.001) : origin.r;
+    const float stride = 0.8 + p.b.y * 1.2 + p.b.x * max(0.8, min(size.x,size.y) * 0.006);
+    const float2 spacing = stride / size;
+    const float2 inset = 0.5 / size;
+    float total = 1.0;
+    float2 spatial = float2(0);
+    float3 second = float3(0);
+    float depthSum = 0.0;
+    float2 crossSum = float2(0);
+    for (int y = -2; y <= 2; y++) {
+        for (int x = -2; x <= 2; x++) {
+            if (x == 0 && y == 0) continue;
+            float2 at = clamp(uv + float2(x,y) * spacing, inset, 1.0-inset);
+            float4 tap = float4(map.sample(s, at));
+            float a = cleaned ? tap.a : float(guide.sample(s,p.a.xy + at * p.a.zw).a);
+            if (a <= 0.001) continue;
+            float z = cleaned ? tap.g / max(a,0.001) : tap.r;
+            float delta = z - center;
+            float w = saturate(a / alpha) * exp(-0.34 * float(x*x+y*y) - 54.0 * delta * delta);
+            float2 d = (at - uv) / spacing;
+            total += w;
+            spatial += w * d;
+            second += w * float3(d.x*d.x, d.x*d.y, d.y*d.y);
+            depthSum += w * delta;
+            crossSum += (w * delta) * d;
+        }
+    }
+    float2 mean = spatial / total;
+    float3 cov = second - float3(spatial.x*mean.x, spatial.x*mean.y, spatial.y*mean.y);
+    cov.xz += float2(0.001 * total);
+    float2 rhs = crossSum - mean * depthSum;
+    float det = max(cov.x * cov.z - cov.y * cov.y, 1e-7);
+    float2 grad = float2(cov.z*rhs.x - cov.y*rhs.y, cov.x*rhs.y - cov.y*rhs.x) / det;
+    float depth = saturate(center + p.b.x * (depthSum / total - dot(grad,mean)));
+    float2 slope = clamp(grad / spacing, -4096.0, 4096.0);
+    dst.write(half4(float4(depth * alpha, slope * alpha, alpha)), gid);
+}
+
 float reliefValue(float d, uint flags, float range) {
     return saturate(((flags & 1u) != 0 ? 1 - d : d) * range + (1 - range) * 0.5);
 }
@@ -176,6 +231,10 @@ float reliefValue(float d, uint flags, float range) {
 float2 reliefTap(texture2d<half, access::sample> map, float2 uv, uint flags, float range) {
     constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
     const float4 tap = float4(map.sample(s, uv));
+    if ((flags & 16u) != 0) {
+        float d = tap.a > 0.001 ? tap.r / tap.a : 0.5;
+        return float2(reliefValue(saturate(d), flags, range), saturate(tap.a));
+    }
     const float coverage = (flags & 8u) != 0 ? saturate(tap.a) : 1.0;
     const float depth = coverage < 1.0 && coverage > 0.001 ? tap.g / coverage : tap.r;
     return float2(reliefValue(saturate(depth), flags, range), coverage);
@@ -219,6 +278,18 @@ float3 filteredRelightNormal(texture2d<half, access::sample> map, float2 uv, flo
 // against the layer size while keeping the actual surface displacement in authored pixels.
 float2 reliefSlope(texture2d<half, access::sample> map, float2 uv, uint flags, float2 layerSize,
                    float height, float4 shape, float2 center) {
+    if ((flags & 16u) != 0) {
+        constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
+        const float4 field = float4(map.sample(s,uv));
+        if (field.a <= 0.001) return float2(0);
+        const float signZ = (flags & 1u) != 0 ? -1.0 : 1.0;
+        float2 gradient = field.gb * (signZ * shape.x / field.a);
+        if ((flags & 8u) != 0) {
+            gradient *= height / 120.0;
+            return gradient * min(1.0,2.5 / max(length(gradient),0.001));
+        }
+        return gradient * height / max(layerSize, float2(1));
+    }
     const float2 texel = 1.0 / float2(map.get_width(), map.get_height());
     const float2 step = ((flags & 8u) != 0 ? max(texel * 3.0, float2(0.008)) : texel) * (1.0 + shape.z * 4.0);
     const float dx = reliefDifference(reliefTap(map, uv - float2(step.x, 0), flags, shape.x), center,
@@ -287,7 +358,7 @@ kernel void applyLights(texture2d<half, access::sample> src [[texture(0)]],
                                        float(src.sample(sampleCoverage, center - float2(0, step.y)).a)));
         edge = mix(1.0, smoothstep(0.05, 0.95, coverage), lp.reliefShape.y);
     }
-    if (preview != 0 && preview != 4) {
+    if (preview != 0 && preview != 4 && preview != 7 && preview != 8) {
         float3 appearance = s.rgb / max(s.a, 1e-5);
         if (preview == 1) appearance = float3(hasDepthMap ? reliefDepth(depthMap, uv, flags, lp.reliefShape.x) : 0.0);
         if (preview == 2) {
@@ -304,10 +375,11 @@ kernel void applyLights(texture2d<half, access::sample> src [[texture(0)]],
             }
         }
         if (preview == 3) appearance = float3(s.a);
+        if (preview == 6) appearance = float3(hasDepthMap ? float(depthMap.sample(sampleMap, uv).r) : 0.0);
         dst.write(half4(half3(appearance * s.a), half(s.a)), gid);
         return;
     }
-    if ((preview == 4 && uv.x < lp.finish.w) || lp.count.x == 0u) {
+    if ((preview == 4 && uv.x < lp.finish.w) || (lp.count.x == 0u && preview != 7 && preview != 8)) {
         dst.write(half4(s), gid);
         return;
     }
@@ -332,7 +404,7 @@ kernel void applyLights(texture2d<half, access::sample> src [[texture(0)]],
     for (uint i = 0; i < min(lp.count.x, 8u); i++) {
         LightGPU L = lights[i];
         uint type = uint(L.posType.w + 0.5);
-        if (type == 3u) { light += L.color.rgb; continue; }
+        if (type == 3u) { if (preview != 8u) light += L.color.rgb; continue; }
         float3 Ld;
         float atten = 1.0;
         if (type == 2u) {
@@ -424,7 +496,11 @@ kernel void applyLights(texture2d<half, access::sample> src [[texture(0)]],
         const float spec = material
             ? pow(saturate(dot(N, H)), mix(128.0, 4.0, lp.surface.z)) * lp.surface.w * ndl
             : pow(max(abs(dot(N, H)), 0.0), 40.0) * 0.25;
-        light += L.color.rgb * atten * (ndl + spec);
+        light += L.color.rgb * atten * (preview == 7u ? ndl : (preview == 8u ? spec : ndl + spec));
+    }
+    if (preview == 7u || preview == 8u) {
+        dst.write(half4(half3(light * s.a), half(s.a)),gid);
+        return;
     }
     float3 rgb = s.rgb * light;
     if (lp.finish.y > 0) {

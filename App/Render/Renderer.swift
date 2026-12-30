@@ -540,12 +540,22 @@ final class Renderer {
             let t = layer.sourceTime(at: time)
             normal = relightTexture(material.maps[.normal], sourceTime: t, layerID: layer.id, pass: .normal, mediaURL: mediaURL)
             depth = relightTexture(material.maps[.depth], sourceTime: t, layerID: layer.id, pass: .depth, mediaURL: mediaURL)
-            if let estimated = depth, material.maps[.depth]?.usesEstimatedDepth == true {
+            let inspectRaw = material.preview == .rawDepth
+            var cleaned = false
+            if let estimated = depth, material.maps[.depth]?.usesEstimatedDepth == true, !inspectRaw {
                 depth = cleanEstimatedRelief(estimated, source: src, bounds: ext, halfSize: halfSize, density: density,
                                              strength: material.depthCleanup ?? 0.72, cb: cb)
+                cleaned = (material.depthCleanup ?? 0.72) > 0 && currentPool != nil
             }
             if depth == nil, let generated = material.generated {
                 depth = generateRelief(generated, source: src, bounds: ext, halfSize: halfSize, density: density, cb: cb)
+            }
+            var fitted = false
+            if let input = depth, normal == nil, !inspectRaw, let form = material.formSmoothing,
+               let field = fitRelief(input, source: src, bounds: ext, halfSize: halfSize, density: density,
+                                     amount: form, softness: material.reliefSoftness ?? 0.24, cleaned: cleaned, cb: cb) {
+                depth = field
+                fitted = true
             }
             pass.finish = SIMD4(Float(min(100, max(0, material.lightWrap ?? 0)) / 100),
                                 Float(min(100, max(0, material.inkProtection ?? 0)) / 100),
@@ -558,9 +568,12 @@ final class Renderer {
             let maxNormalStrength = estimatedDepth ? 4.0 : 2.0
             pass.surface = SIMD4(Float(min(500, max(0, material.depth))), Float(min(maxNormalStrength, max(0, material.normalStrength / 100))),
                                  Float(min(1, max(0.04, material.roughness / 100))), Float(min(1, max(0, material.specular / 100))))
-            pass.surfaceFlags = SIMD4(normal == nil ? 0 : 1, depth == nil ? 0 : 1,
-                                      (material.invertDepth ? 1 : 0) | (material.flipNormalY ? 2 : 0) | (material.reliefShadows ? 4 : 0)
-                                          | (estimatedDepth ? 8 : 0),
+            var flags: UInt32 = material.invertDepth ? 1 : 0
+            if material.flipNormalY { flags |= 2 }
+            if material.reliefShadows { flags |= 4 }
+            if estimatedDepth { flags |= 8 }
+            if fitted { flags |= 16 }
+            pass.surfaceFlags = SIMD4(normal == nil ? 0 : 1, depth == nil ? 0 : 1, flags,
                                       1 | ((material.preview?.rawValue ?? 0) << 1))
             pass.count.w = Float(max(0.5, halfSize.y)).bitPattern
         }

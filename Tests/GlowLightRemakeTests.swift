@@ -35,6 +35,44 @@ final class GlowLightRemakeTests: XCTestCase {
 
     private func num(_ e: inout EffectInstance, _ k: String, _ v: Double) { e.params[k] = .number(Animated(v)) }
 
+    func testFilteredGlowKeepsBlackInkDarkUnlessAlphaIsChosen() throws {
+        let r = try renderer()
+        func sample(_ emitter: Int, mix: Double = 100) throws -> [UInt8] {
+            let p = try scene("awi.deepGlow", color: .black) { e in
+                e.params["emitter"] = .choice(emitter)
+                num(&e, "radius", 24)
+                num(&e, "mix", mix)
+                e.params["glowOnly"] = .toggle(true)
+            }
+            return try pixels(r, p)
+        }
+        let off = try sample(0)
+        let silhouette = try sample(2)
+        XCTAssertLessThan(px(off, 64, 64).r, 2)
+        XCTAssertGreaterThan(px(silhouette, 64, 64).r, 60)
+        XCTAssertGreaterThan(px(silhouette, 84, 64).r, px(silhouette, 112, 64).r)
+        XCTAssertEqual(try sample(2, mix: 0), off)
+    }
+
+    func testBeamBlockerAttenuatesWithStableQuality() throws {
+        let r = try renderer()
+        func sample(_ mode: Int, strength: Double) throws -> Double {
+            let p = try scene("awi10.volumetricBeam", color: .black, square: 128) { e in
+                e.params["integrator"] = .choice(mode)
+                e.params["blocker"] = .choice(3)
+                num(&e, "occlusion", strength)
+                num(&e, "dust", 0)
+                num(&e, "length", 180)
+            }
+            return px(try pixels(r, p), 64, 65).r
+        }
+        let clear = try sample(1, strength: 0)
+        let fast = try sample(1, strength: 1)
+        let fine = try sample(2, strength: 1)
+        XCTAssertGreaterThan(clear, fast + 10)
+        XCTAssertEqual(fast, fine, accuracy: 2)
+    }
+
     func testGlowKeepsHueAndFallsOff() throws {
         let r = try renderer()
         let p = try scene("ae.glow", color: RGBA(1, 0.1, 0.05)) { e in

@@ -7,6 +7,7 @@ enum EffectPlates {
         switch id {
         case LandmarkMorph.id: return "Destination"
         case "awi.projectedLight": return "Light Mask"
+        case "awi10.volumetricBeam": return "Shaft Blocker"
         case "awi.fogBank", "awi.depthHoldout", "awi.depthDefocus", "awi.reliefParallax": return "Depth Map"
         case "awi.normalSelector": return "Normal Map"
         case "awi.velocityBlur": return "Velocity Map"

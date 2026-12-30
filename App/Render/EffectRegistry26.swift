@@ -85,6 +85,20 @@ extension EffectRegistry {
         case 5:
             let x = sin(t * f * 6 * .pi + seed), y = sin(t * f * 6.6 * .pi + seed * 2)
             return (x, y, sin(t * f * 5 * .pi + seed * 3) * 0.3, sin(t * f * 4 * .pi) * 0.3)
+        case 6:
+            // Cross the entire interval to each seeded pose, including shutter subsamples.
+            func axis(_ channel: Double) -> Double {
+                MotionResponse.jitter(phase: t * f, seed: seed, channel: channel, travel: 1)
+            }
+            return (axis(1), axis(2), axis(3), abs(axis(4)) * 0.45)
+        case 7:
+            // An operator's weight shift leads counter-roll. The lens breathes on a slower clock.
+            let u = t * f * 0.12
+            let x = MotionResponse.jitter(phase: u, seed: seed, channel: 1, travel: 1)
+            let y = MotionResponse.jitter(phase: u * 0.78, seed: seed, channel: 2, travel: 1)
+            let roll = MotionResponse.jitter(phase: u - 0.12, seed: seed, channel: 1, travel: 1)
+            let breath = sin(u * 2.2 + seed)
+            return (x, y * 0.75 + 0.15 * breath, -0.65 * roll, 0.5 + 0.5 * breath)
         default:
             // Smooth wiggle (tension): independent fractal noise per axis.
             return (Wiggle.value(t: t, freq: f, octaves: 2, ampMult: fineMotion, seed: seed * 13 + 1),

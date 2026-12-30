@@ -309,14 +309,21 @@ extension EffectRegistry {
 
     static let deepGlow = EffectDefinition(
         id: "awi.deepGlow", name: "Deep Glow", category: .color, aeMatchNames: ["PEDeepGlow", "PEDG2"],
-        summary: "Long-tailed multiscale light falloff with soft thresholding, gamma correction and bounded-resolution processing. No random flicker or noise.",
+        summary: "Isolate highlights, alpha or a color channel. A filtered pyramid spreads a tight core into a broad halo. Use Glow Only for a separate light pass.",
         params: [.number("radius", "Radius", 120, 0.1, 8000, step: 0.1, unit: "px", scrubTravel: 180), .number("exposure", "Exposure", 0, -10, 10, step: 0.01),
                  .number("threshold", "Threshold", 0, 0, 100, unit: "%"), .number("softness", "Threshold Softness", 8, 0.1, 100, unit: "%"),
                  .color("tint", "Tint", .white), .number("aberration", "Chromatic Aberration", 0, 0, 200, unit: "px"),
                  .number("saturation", "Glow Saturation", 30, 0, 300, unit: "%"), .number("falloff", "Falloff", 1, 0.3, 3, step: 0.01),
                  .toggle("gamma", "Gamma Correction", true), .toggle("glowOnly", "Glow Only", false),
-                 .choice("quality", "Glow Resolution", ["Fast · 256", "Balanced · 512", "High · 1024"], 1), .number("mix", "Mix", 100, 0, 100, unit: "%")],
-        margin: { e, t in min(e.number("radius", t) * 1.5, 900) },
+                 .choice("quality", "Glow Resolution", ["Fast · 256", "Balanced · 512", "High · 1024"], 1), .number("mix", "Mix", 100, 0, 100, unit: "%"),
+                 .choice("optics", "Optics", ["Legacy", "Filtered"], 1),
+                 .choice("emitter", "Emission Source", ["Luminance", "Brightest Channel", "Alpha", "Red", "Green", "Blue"], 0),
+                 .number("shoulder", "Highlight Compression", 55, 0, 100, unit: "%")],
+        margin: { e, t in
+            let radius = min(e.number("radius", t) * 1.5, 900)
+            if e.choice("optics") != 1 { return radius }
+            return e.number("mix", t) > 0 ? radius + max(0, e.number("aberration", t)) : 0
+        },
         stage: .pixels { DeepGlow.render($0) })
 
     static let saber = EffectDefinition(
