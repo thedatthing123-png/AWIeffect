@@ -153,6 +153,7 @@ struct AddPanel: View {
 
     @State private var atPlayhead = false
     @State private var showingBuilder = false
+    @State private var pinInsertion: PinInsertion?
 
     private var start: Double {
         atPlayhead ? state.project.insertionTime(state.currentTime) : 0
@@ -208,6 +209,13 @@ struct AddPanel: View {
                     .accessibilityLabel("Layer start")
                     layerGrid
                     if state.panel != .addShapes {
+                        Button {
+                            state.pause()
+                            pinInsertion = PinInsertion(composition:state.project.id,project:state.rootProject.id,time:start)
+                        } label: {
+                            Label("Pinterest",systemImage:"pin.fill")
+                                .font(.subheadline.weight(.medium)).frame(maxWidth:.infinity,minHeight:44)
+                        }.buttonStyle(.bordered).accessibilityIdentifier("add-panel-pinterest")
                         Button { showingBuilder = true } label: {
                             Label("Build from recipe",systemImage:"curlybraces")
                                 .font(.subheadline.weight(.medium)).frame(maxWidth:.infinity,minHeight:44)
@@ -217,6 +225,7 @@ struct AddPanel: View {
             }
             .accessibilityIdentifier("add-panel-scroll")
         }
+        .fullScreenCover(item:$pinInsertion) { target in PinBrowser(state:state,destination:target) }
         .awiSheet(isPresented: $showingBuilder) { SceneRecipeSheet(state: state).presentationDetents([.large]) }
     }
 
