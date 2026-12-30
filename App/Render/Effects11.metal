@@ -176,6 +176,36 @@ kernel void fxRepeat11(texture2d<half, access::sample> src [[texture(0)]],
         case 12: { // advanced chroma key: b = key, a = (tolerance, softness, spill, 0)
             float3 un = u11(s);
             float3 kc = ycc11(p.b.rgb), pc = ycc11(un);
+            // Match the chroma direction across a shaded backing. A dim green
+            // plate follows the key's exposure ray. A gray or white foreground
+            // stays distinct because its normalized chroma is still neutral.
+            if (p.i.y != 0u) {
+                float chroma = length(kc.yz);
+                float exposure = clamp(pc.x / max(kc.x, 0.04), 0.16, 1.12);
+                float adaptive = p.c.x * smoothstep(0.025, 0.15, chroma);
+                float gain = mix(1.0, exposure, adaptive);
+                float2 target = kc.yz * gain;
+                float dist = length(pc.yz - target) / max(gain, 0.25);
+                float matte = smoothstep(p.a.x, p.a.x + max(p.a.y, 0.001), dist);
+                float alpha = matte * s.a;
+                // Use a bounded inverse composite only in the transition.
+                // Avoid amplifying very faint noisy pixels.
+                float3 plate = saturate(p.b.rgb * gain);
+                float3 fg = saturate((un - plate * (1.0 - matte)) / max(matte, 0.08));
+                float3 recovered = mix(un, fg, p.c.y * smoothstep(0.02, 0.18, matte));
+                float3 corrected = ycc11(recovered);
+                float2 axis = kc.yz / max(0.001, chroma);
+                float excess = max(0.0, dot(corrected.yz, axis));
+                float alignment = excess / max(length(corrected.yz), 0.001);
+                float edge = 1.0 - smoothstep(p.a.x + p.a.y, p.a.x + p.a.y + 0.24, dist);
+                float pull = smoothstep(0.52, 0.97, alignment) * p.a.z * edge;
+                corrected.yz -= axis * (excess * pull);
+                float3 clean = saturate(rgb11(corrected));
+                o = float4(clean * alpha, alpha);
+                if (p.i.z == 1u) o = float4(float3(alpha), 1.0);
+                if (p.i.z == 2u) o = float4(abs(clean - un) * alpha, alpha);
+                break;
+            }
             float d = length(pc.yz - kc.yz);
             float m = smoothstep(p.a.x, p.a.x + max(p.a.y, 1e-3), d);
             float kl = length(kc.yz);
@@ -195,7 +225,13 @@ kernel void fxRepeat11(texture2d<half, access::sample> src [[texture(0)]],
             float kl = length(kc.yz);
             if (kl > 1e-4) {
                 float2 kd = kc.yz / kl;
-                float amt = max(dot(pc.yz, kd), 0.0) * p.a.x;
+                float projection = max(dot(pc.yz, kd), 0.0);
+                float amt = projection * p.a.x;
+                if (p.i.y != 0u) {
+                    amt *= smoothstep(0.45, 0.95, projection / max(1e-5, length(pc.yz)));
+                    if (p.i.y == 2u) amt *= 1.0 - smoothstep(0.25, 1.0, s.a);
+                    if (amt <= 1e-6) break;
+                }
                 pc.yz -= kd * amt;
                 pc.x += amt * p.a.y * 0.5;
             }
@@ -256,6 +292,24 @@ kernel void fxRepeat11(texture2d<half, access::sample> src [[texture(0)]],
         }
         case 19: { // edge refine combine: aux = blurred, a = (contrast, shift, 0, 0)
             float4 bl = float4(aux.sample(s11Zero, c));
+            if (p.i.y != 0u) {
+                // Shape the log-odds of coverage. Transparent surroundings and
+                // opaque interiors remain endpoints even at extreme edge shifts.
+                float coverage = saturate(bl.a);
+                float power = 1.0 + 3.0 * p.a.x;
+                float inside = pow(coverage, power);
+                float outside = pow(1.0 - coverage, power) * exp2(5.0 * p.a.y);
+                float alpha = inside / max(inside + outside, 1e-6);
+                // An isolated stroke is locally opaque in a mostly empty area.
+                // The inverse protects small counters in otherwise solid ink.
+                float rare = s.a > coverage ? 1.0 - coverage : coverage;
+                float rescue = smoothstep(0.55, 0.90, rare) * p.a.z;
+                alpha = mix(alpha, s.a, rescue);
+                float3 edge = bl.a > 1e-5 ? u11(bl) : u11(s);
+                float replace = s.a < 1e-5 ? 1.0 : p.a.w * saturate(bl.a - s.a) * (1.0 - rescue);
+                o = float4(mix(u11(s), edge, replace) * alpha, alpha);
+                break;
+            }
             float3 col = s.a > 1e-3 ? u11(s) : u11(bl);
             float na = clamp((bl.a - 0.5 - p.a.y * 0.5) * (1.0 + p.a.x * 8.0) + 0.5, 0.0, 1.0);
             o = float4(col * na, na);
@@ -286,6 +340,28 @@ kernel void fxRepeat11(texture2d<half, access::sample> src [[texture(0)]],
             float fr = floor(t * max(p.a.x, 0.0));
             float r = h11(float2(fr * 1.13 + 0.7, p.a.z * 3.7 + 1.9));
             o = s * clamp(1.0 - p.a.y * (0.3 + 0.7 * r), 0.0, 1.0);
+            break;
+        }
+        case 23: { // 1D coverage min/max along one axis, including the fractional endpoint
+            const float radius = min(96.0, abs(p.a.z));
+            const bool grow = p.a.z < 0.0;
+            float4 chosen = s;
+            int steps = int(ceil(radius));
+            for (int k = 1; k <= steps; ++k) {
+                const float2 delta = p.a.xy * min(float(k), radius);
+                const float4 lo = float4(src.sample(s11Zero, c - delta));
+                const float4 hi = float4(src.sample(s11Zero, c + delta));
+                if (grow ? lo.a > chosen.a : lo.a < chosen.a) chosen = lo;
+                if (grow ? hi.a > chosen.a : hi.a < chosen.a) chosen = hi;
+                if (grow ? chosen.a >= 1.0 : chosen.a <= 0.0) break;
+            }
+            float3 rgb = u11(s);
+            if (grow && chosen.a > s.a) {
+                // Carry nearest foreground color into new coverage, retaining
+                // the original color of the fraction already covered.
+                rgb = mix(u11(chosen), rgb, saturate(s.a / max(1e-5, chosen.a)));
+            }
+            o = float4(rgb * chosen.a, chosen.a);
             break;
         }
         default: break;

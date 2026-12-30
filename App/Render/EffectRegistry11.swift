@@ -171,29 +171,61 @@ extension EffectRegistry {
 
     static let advancedChromaKey11 = EffectDefinition(
         id: "awi11.advancedChromaKey", name: "Advanced Chroma Key", category: .keying, aeMatchNames: [],
-        summary: "Chroma-distance key with tolerance, edge softness and built-in spill suppression.",
+        summary: "Match shadows in a colored screen, recover fine translucent edges and inspect coverage before compositing.",
         params: [.color("key", "Key Color", RGBA(0.1, 0.9, 0.2)), .number("tolerance", "Tolerance", 25, 0, 100, unit: "%"),
-                 .number("softness", "Softness", 10, 0, 100, unit: "%"), .number("spill", "Spill Suppression", 50, 0, 100, unit: "%")],
+                 .number("softness", "Softness", 10, 0, 100, unit: "%"), .number("spill", "Spill Suppression", 50, 0, 100, unit: "%"),
+                 .choice("screenModel", "Screen", ["Legacy", "Adaptive"], 1),
+                 .number("shadows", "Shadow Match", 85, 0, 100, unit: "%"),
+                 .number("recovery", "Recover Edges", 75, 0, 100, unit: "%"),
+                 .choice("view", "View", ["Result", "Matte", "Spill Removed"], 0)],
         stage: .pixels { ctx in r11(ctx, 12) { p in
             p.b = ctx.effect.color("key", ctx.time).simd
+            p.i.y = UInt32(clamping: ctx.effect.choice("screenModel"))
+            p.i.z = UInt32(clamping: ctx.effect.choice("view"))
+            p.c = SIMD4(Float(ctx.num("shadows") / 100), Float(ctx.num("recovery") / 100), 0, 0)
             p.a = SIMD4(Float(ctx.num("tolerance") / 100), Float(ctx.num("softness") / 100), Float(ctx.num("spill") / 100), 0) } })
 
     static let spillCleaner11 = EffectDefinition(
         id: "awi11.spillCleaner", name: "Key Spill Cleaner", category: .keying, aeMatchNames: [],
         summary: "Removes the key color's tint from edges and reflections, with optional luma compensation.",
         params: [.color("key", "Key Color", RGBA(0.1, 0.9, 0.2)), .number("amount", "Amount", 80, 0, 100, unit: "%"),
-                 .number("luma", "Luma Compensation", 0, 0, 100, unit: "%")],
-        stage: .pixels { ctx in r11(ctx, 13) { p in
-            p.b = ctx.effect.color("key", ctx.time).simd
-            p.a = SIMD4(Float(ctx.num("amount") / 100), Float(ctx.num("luma") / 100), 0, 0) } })
+                 .number("luma", "Luma Compensation", 0, 0, 100, unit: "%"),
+                 .choice("scope", "Area", ["All", "Screen Hue", "Thin Edges"], 1)],
+        stage: .pixels { ctx in
+            guard ctx.num("amount") > 0 else { return ctx.input }
+            return r11(ctx, 13) { p in
+                p.b = ctx.effect.color("key", ctx.time).simd
+                p.i.y = UInt32(clamping: ctx.effect.choice("scope"))
+                p.a = SIMD4(Float(ctx.num("amount") / 100), Float(ctx.num("luma") / 100), 0, 0)
+            }
+        })
 
     static let matteChoker11 = EffectDefinition(
         id: "awi11.matteChoker", name: "Matte Choker", category: .keying, aeMatchNames: [],
         summary: "Shrinks (positive) or grows (negative) the alpha matte, then softens it.",
-        params: [.number("choke", "Choke", 3, -20, 20, step: 0.1, unit: "px"), .number("softness", "Softness", 1, 0, 20, step: 0.1, unit: "px")],
+        params: [.number("choke", "Choke", 3, -20, 20, step: 0.1, unit: "px"), .number("softness", "Softness", 1, 0, 20, step: 0.1, unit: "px"),
+                 .choice("footprint", "Shape", ["Legacy", "Round", "Square"], 1)],
         margin: { e, t in max(0, -e.number("choke", t)) + max(0, e.number("softness", t)) * 2 },
         stage: .pixels { ctx in
-            let m = r11(ctx, 14) { p in p.a.x = Float(ctx.num("choke") * ctx.unit) }
+            let radius = ctx.num("choke") * ctx.unit
+            let shape = ctx.effect.choice("footprint")
+            var m = ctx.input
+            if abs(radius) > 0.001, shape > 0 {
+                // Compose four 1D sweeps into an octagon. Touch every intervening
+                // pixel, even for a one-pixel isolated hair on a large dilation.
+                let r = shape == 1 ? radius / (1 + sqrt(2.0)) : radius
+                func sweep(_ x: Float, _ y: Float, _ distance: Double) {
+                    m = r11(ctx, 23, src: m) { p in p.a = SIMD4(x, y, Float(distance), 0) }
+                }
+                sweep(1, 0, r)
+                sweep(0, 1, r)
+                if shape == 1 {
+                    sweep(1, 1, r / sqrt(2.0))
+                    sweep(-1, 1, r / sqrt(2.0))
+                }
+            } else if abs(radius) > 0.001 {
+                m = r11(ctx, 14) { p in p.a.x = Float(radius) }
+            }
             let s = ctx.num("softness") * ctx.unit / 2
             return s > 0.05 ? ctx.gpu.gaussian(ctx, input: m, sigma: s) : m
         })
@@ -242,12 +274,21 @@ extension EffectRegistry {
         id: "awi11.edgeRefine", name: "Edge Refine", category: .keying, aeMatchNames: [],
         summary: "Smooths jagged matte edges, then re-sharpens and shifts them.",
         params: [.number("smooth", "Smooth", 5, 0, 20, step: 0.1, unit: "px"), .number("contrast", "Contrast", 50, 0, 100, unit: "%"),
-                 .number("shift", "Shift Edge", 0, -100, 100, unit: "%")],
+                 .number("shift", "Shift Edge", 0, -100, 100, unit: "%"),
+                 .choice("edgeModel", "Method", ["Legacy", "Detail Preserve"], 1),
+                 .number("detail", "Fine Ink", 75, 0, 100, unit: "%"),
+                 .number("decontaminate", "Replace Fringe Color", 65, 0, 100, unit: "%")],
         margin: { e, t in max(0, e.number("smooth", t)) * 1.5 },
         stage: .pixels { ctx in
-            let blur = ctx.gpu.gaussian(ctx, input: ctx.input, sigma: max(0.5, ctx.num("smooth") * ctx.unit / 2))
+            let method = ctx.effect.choice("edgeModel")
+            let sigma = max(method == 0 ? 0.5 : 0, ctx.num("smooth") * ctx.unit / 2)
+            if method != 0 && sigma <= 0.05 && ctx.num("contrast") == 0 && ctx.num("shift") == 0 { return ctx.input }
+            let blur = sigma <= 0.05 ? ctx.input : ctx.gpu.gaussian(ctx, input: ctx.input, sigma: sigma)
             return r11(ctx, 19, aux: blur) { p in
-                p.a = SIMD4(Float(ctx.num("contrast") / 100), Float(ctx.num("shift") / 100), 0, 0) }
+                p.i.y = UInt32(clamping: method)
+                p.a = SIMD4(Float(ctx.num("contrast") / 100), Float(ctx.num("shift") / 100),
+                            Float(ctx.num("detail") / 100), Float(ctx.num("decontaminate") / 100))
+            }
         })
 
     static let removeColorMatting11 = EffectDefinition(

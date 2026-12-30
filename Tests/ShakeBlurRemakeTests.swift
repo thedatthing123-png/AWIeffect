@@ -3,6 +3,31 @@ import XCTest
 
 /// Batch 26: remade shakes (Shake Pro engine) and blurs (fxBlur26).
 final class ShakeBlurRemakeTests: XCTestCase {
+    func testIntegratedSteppedAndRepeatedSpeedsAtFractionalShutterTimes() {
+        var e = EffectRegistry.shake.makeInstance()
+        var a = Animated(0.0)
+        var shape = EaseCurve(.steps)
+        shape.a = 4; shape.b = 0
+        a.keyframes = [Keyframe(time: 0, value: 0, interpolation: .bezier, curve: shape), Keyframe(time: 1, value: 4)]
+        func phase(_ t: Double, origin: Double = 0) -> Double {
+            e.params["frequency"] = .number(a)
+            return EffectRate.phase(e, key: "frequency", time: t, range: 0...60, origin: origin)
+        }
+        XCTAssertEqual(phase(0.625), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(phase(1), 1.5, accuracy: 1e-9)
+        a.keyframes[0].reversedSegment = true
+        XCTAssertEqual(phase(1), 2.5, accuracy: 1e-9)
+        a.keyframes[0].reversedSegment = nil
+        shape.kind = .cycleRepeat; shape.a = 7
+        a.keyframes[0].curve = shape
+        XCTAssertEqual(phase(0.5), 6.5 / 7, accuracy: 1e-9)
+        XCTAssertEqual(phase(0, origin: 0.5), -6.5 / 7, accuracy: 1e-9)
+        shape.kind = .cyclePingPong; shape.a = 4
+        a.keyframes[0].curve = shape
+        XCTAssertEqual(phase(0.5), 7.5 / 7, accuracy: 1e-9)
+        XCTAssertEqual(phase(1), 2, accuracy: 1e-9)
+    }
+
     func testIntegratedFrequencyRampsAndHoldsWithoutPhaseJumps() {
         var effect = EffectRegistry.shake.makeInstance()
         var frequency = Animated(4.0)

@@ -10,10 +10,27 @@ extension EditorState {
         guard let camera = activeCameraLayer, Self.cameraIs3D(camera), !camera.isLocked,
               degrees.isFinite, (0.01...360).contains(abs(degrees)), duration.isFinite, duration > 0 else { return false }
         let start = currentTime
-        let end = project.snapToFrame(start + duration)
         let step = project.frameDuration
+        guard step.isFinite, step > 0, start.isFinite else { return false }
+        let frames = (duration / step).rounded()
+        // Keep every key on the same frame lattice, including playback
+        // requests that arrive between frames. Do not silently truncate at
+        // the composition out-point or alias a full revolution to a still.
+        let end = start + frames * step
+        guard frames.isFinite, frames >= max(1, ceil(abs(degrees) / 90)) else {
+            recoveryNotice = "Give the orbit more frames or reduce the turn angle."
+            return false
+        }
         guard end > start, step.isFinite, step > 0, end <= camera.outPoint - step + 1e-6 else {
             recoveryNotice = "Shorten the orbit so it fits the active camera."
+            return false
+        }
+        guard let cameraIndex = project.layers.firstIndex(where: { $0.id == camera.id }),
+              end <= project.duration - step + 1e-6,
+              !project.layers[..<cameraIndex].contains(where: {
+                  $0.content == .camera && $0.isVisible && $0.inPoint <= end && $0.outPoint > start
+              }) else {
+            recoveryNotice = "The orbit crosses a camera cut or the end of the composition. Shorten the move."
             return false
         }
         let t = camera.transform
@@ -64,8 +81,6 @@ extension EditorState {
         }
         // About 2.5 degrees per chord at peak velocity. Use frame-aligned
         // keys on short shots and no more than one key per display frame.
-        let frames = ((end - start) / step).rounded()
-        guard frames.isFinite, frames >= 1 else { return false }
         let count = Int(min(frames, max(4, ceil(abs(degrees) * 0.6))))
         var tracks = t
         func put<V: Interpolatable>(_ track: inout Animated<V>, _ value: V, at time: Double) {

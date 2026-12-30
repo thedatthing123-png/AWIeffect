@@ -75,5 +75,5 @@ kernel void fxStudioPlate(texture2d<half,access::sample> src [[texture(0)]],
         dst.write(half4(mix(base,float4(max(color,0.f)*a.a,a.a),strength*band)),gid);
         return;
     }
-    dst.write(half4(mix(rgb,result,strength)*base.a,base.a),gid);
+    dst.write(half4(float4(mix(rgb,result,strength)*base.a,base.a)),gid);
 }

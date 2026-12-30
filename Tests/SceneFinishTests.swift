@@ -5,6 +5,25 @@ import simd
 
 final class SceneFinishTests: XCTestCase {
     @MainActor
+    func testOrbitWillNotCrossAnotherCameraOrAliasTurn() {
+        var p = Project.new(name: "Two shots", width: 720, height: 720, fps: 30, duration: 5)
+        var main = p.makeLayer(name: "A", content: .camera, size: Vec2(1, 1))
+        main.camera = CameraOptions(zoom: Animated(720))
+        main.transform.positionZ = Animated(-720)
+        var cut = p.makeLayer(name: "B", content: .camera, size: Vec2(1, 1))
+        cut.inPoint = 1
+        cut.camera = CameraOptions(zoom: Animated(820))
+        p.layers = [cut, main]
+        let state = EditorState(project: p, store: ProjectStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+        XCTAssertFalse(state.keySceneOrbit(around: nil, degrees: 180, duration: 2))
+        XCTAssertFalse(state.keySceneOrbit(around: nil, degrees: 360, duration: p.frameDuration))
+        XCTAssertEqual(state.project.layers, p.layers)
+        XCTAssertTrue(state.keySceneOrbit(around: nil, degrees: 45, duration: 0.5))
+        XCTAssertEqual(state.project.layers[0], cut)
+        XCTAssertEqual(state.project.layers[1].transform.rotationY.value(at: 0.5), 45, accuracy: 1e-7)
+    }
+
+    @MainActor
     func testFramingHoldsOnTiltedCardAndCameraMoveReusesLens() throws {
         var project = Project.new(name: "Framing", width: 480, height: 320, fps: 30, duration: 4)
         var camera = project.makeLayer(name: "Shot Camera", content: .camera, size: Vec2(1, 1))
