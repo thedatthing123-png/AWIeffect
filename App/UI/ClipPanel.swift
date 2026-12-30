@@ -108,6 +108,7 @@ extension EditorState {
             var freeze = p.layers[i]
             freeze.id = UUID()
             freeze.name = l.name + " Freeze"
+            if l.isGIFImage && l.timeRemap == nil { freeze.sourceStart = l.sourceTime(at: t) }
             freeze.inPoint = t
             freeze.outPoint = t + hold
             var fx = freeze.timeFX ?? LayerTimeFX()
@@ -188,8 +189,11 @@ struct ClipPanel: View {
             if let l = state.selectedLayer {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
+                        if l.isGIFImage && l.timeRemap == nil {
+                            gifTiming(l).disabled(l.isLocked)
+                        }
                         if l.supportsSourceTiming { TimeRemapEditor(state: state) }
-                        timing(l)
+                        if !l.isGIFImage { timing(l) }
                         if l.supportsSourceTiming && !l.isGroup { freeze(l) }
                         if case .video = l.content {
                             ReferenceMarkers(state: state, layer: l).id(l.id)
@@ -224,6 +228,43 @@ struct ClipPanel: View {
     }
 
     // MARK: Sections
+
+    private func gifTiming(_ layer: Layer) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle(layer.speed < 0 ? "GIF · LOOPING BACKWARD" : "GIF · LOOPING")
+            HStack(spacing: 8) {
+                Text("Speed").font(.system(size: 13)).foregroundStyle(Theme.text)
+                ValueScrubber(value: abs(layer.speed), range: 0.1...4, step: 0.01, unit: "×",
+                              onBegin: { state.beginEdit("GIF Speed") }, onChange: { state.setLayerSpeed($0) },
+                              onEnd: { state.endEdit() }, controlHeight: 44)
+                    .accessibilityLabel("GIF speed")
+                Button { state.setLayerSpeed(1) } label: {
+                    Image(systemName: "arrow.counterclockwise").frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Reset GIF speed to 1×").disabled(abs(layer.speed) == 1)
+            }
+            HStack(spacing: 8) {
+                NumberField(value: layer.outPoint - layer.inPoint, label: "Length (s)",
+                            step: state.project.frameDuration, precision: 3, controlHeight: 44,
+                            onDragBegin: { state.beginEdit("GIF Duration") },
+                            onDragEnd: { state.endEdit() }) { state.setGIFDuration($0) }
+                    .accessibilityLabel("GIF length in seconds")
+                Button { state.setGIFDuration(state.project.duration - layer.inPoint) } label: {
+                    Text("Loop to End").font(.system(size: 13, weight: .semibold))
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .disabled(layer.outPoint >= state.project.duration - 1e-8)
+                Button { state.reversePlayback() } label: {
+                    Image(systemName: layer.speed < 0 ? "forward.fill" : "backward.fill")
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(layer.speed < 0 ? "Play GIF forward" : "Reverse GIF")
+            }
+            Text("Drag either clip edge to repeat the GIF. Speed leaves the clip length and animation keys in place.")
+                .font(.caption).foregroundStyle(Theme.textDim)
+        }
+        .tint(Theme.accentGlow)
+    }
 
     @ViewBuilder private func timing(_ l: Layer) -> some View {
         sectionTitle("TIMING")
@@ -369,8 +410,10 @@ struct ClipPanel: View {
     @ViewBuilder private func tools(_ l: Layer) -> some View {
         sectionTitle("TOOLS")
         HStack(spacing: 8) {
-            ToolTile(icon: "backward.end.alt", title: "Reverse Clip") { state.reversePlayback() }
-                .disabled(!l.supportsSourceTiming)
+            if !l.isGIFImage || l.timeRemap != nil {
+                ToolTile(icon: "backward.end.alt", title: "Reverse Clip") { state.reversePlayback() }
+                    .disabled(!l.supportsSourceTiming)
+            }
             ToolTile(icon: "arrow.left.arrow.right", title: "Reverse Keys") {
                 state.mutate("Reverse Animation") { p in
                     guard let i = state.selectedIndex else { return }

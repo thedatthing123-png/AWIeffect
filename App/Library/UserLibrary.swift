@@ -206,14 +206,15 @@ enum UserLibrary {
     }
 
     static func save(data: Data, ext: String, name: String, to target: UUID?, in root: URL = folder) throws {
-        try store(ext: ext, name: name, target: target, root: root) { try data.write(to: $0, options: .atomic) }
+        let suffix = GIFMediaType.looksLikeGIF(data) && GIFMediaType.dimensions(data) != nil ? "gif" : ext
+        try store(ext: suffix, name: name, target: target, root: root) { try data.write(to: $0, options: .atomic) }
     }
 
     @discardableResult
     static func save(file: URL, name: String? = nil, to target: UUID?, in root: URL = folder) throws -> Item {
         let granted = file.startAccessingSecurityScopedResource()
         defer { if granted { file.stopAccessingSecurityScopedResource() } }
-        let ext = file.pathExtension.isEmpty ? "mov" : file.pathExtension
+        let ext = GIFMediaType.originalExtension(file, fallback: file.pathExtension.isEmpty ? "mov" : file.pathExtension)
         return try store(ext: ext, name: name ?? file.deletingPathExtension().lastPathComponent, target: target, root: root) {
             try fm.copyItem(at: file, to: $0)
         }

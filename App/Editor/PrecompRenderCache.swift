@@ -24,7 +24,12 @@ enum PrecompRenderCache {
         if let cached = signatures[comp.id], cached.0 == value { return cached.1 }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(value) else { return "invalid" }
-        let signature = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        // Pre-GIF proxies baked frame zero for the entire duration. Include
+        // nested comps so an old proxy cannot hide movement in a child.
+        let animated = comp.layers.contains(where: \.isGIFImage)
+            || library.contains { $0.layers.contains(where: \.isGIFImage) }
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let signature = animated ? "gif1-" + hash : hash
         if signatures.count > 16 { signatures.removeAll() }
         signatures[comp.id] = (value, signature)
         return signature

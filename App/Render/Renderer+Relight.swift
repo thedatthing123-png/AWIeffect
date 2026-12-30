@@ -63,7 +63,7 @@ extension Renderer {
             channel.combine(pass)
             return VideoSources.shared.texture(url: url, time: media.time(for: sourceTime), device: device, channel: channel.finalize())
         }
-        return imageTexture(url: url)
+        return imageTexture(url: url, sourceTime: sourceTime)
     }
 
     /// Refine estimated maps at a bounded resolution before taking depth derivatives.

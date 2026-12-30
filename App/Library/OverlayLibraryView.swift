@@ -608,7 +608,8 @@ extension EditorState {
         guard let last else { throw CancellationError() }
         committed = true
         selectedLayerID = last
-        panel = keyGreen ? .effects : (staged.last?.duration == nil ? .transform : .clip)
+        let opensClip = staged.last?.duration != nil || selectedLayer?.isGIFImage == true
+        panel = keyGreen ? .effects : (opensClip ? .clip : .transform)
         if staged.contains(where: { $0.duration != nil }) { AudioPreview.shared.invalidate() }
     }
 

@@ -3,6 +3,45 @@ import AVFoundation
 import ImageIO
 import UniformTypeIdentifiers
 
+/// Preserve the original bytes, including the logical canvas and per-frame
+/// delays. A file picker, pasteboard or Photos asset may supply a proxy suffix.
+enum GIFMediaType {
+    static func isGIF(_ source: CGImageSource) -> Bool {
+        guard let type = CGImageSourceGetType(source) else { return false }
+        return (type as String) == UTType.gif.identifier
+    }
+
+    static func looksLikeGIF(_ data: Data) -> Bool {
+        data.starts(with: "GIF87a".utf8) || data.starts(with: "GIF89a".utf8)
+    }
+
+    static func dimensions(_ data: Data) -> (Int, Int)? {
+        guard looksLikeGIF(data),
+              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache:false] as CFDictionary),
+              isGIF(source), CGImageSourceGetCount(source) > 0,
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int,
+              let h = props[kCGImagePropertyPixelHeight] as? Int, w > 0, h > 0,
+              CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 64
+              ] as CFDictionary) != nil else { return nil }
+        return (w, h)
+    }
+
+    static func originalExtension(_ file: URL, fallback: String) -> String {
+        // Only ask ImageIO to identify a possible GIF, never load a full movie.
+        guard let reader = try? FileHandle(forReadingFrom: file) else { return fallback }
+        defer { try? reader.close() }
+        guard let bytes = try? reader.read(upToCount: 6),
+              looksLikeGIF(bytes) || fallback.lowercased() == "gif",
+              let source = CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache:false] as CFDictionary),
+              let identifier = CGImageSourceGetType(source),
+              let type = UTType(identifier as String), type.conforms(to: .image) else { return fallback }
+        return type.preferredFilenameExtension ?? fallback
+    }
+}
+
 /// The composition ID makes a target unambiguous even for copied layers.
 struct FootageTarget: Hashable {
     var comp: UUID
@@ -139,7 +178,7 @@ struct RelinkCopy {
     static func prepare(_ url: URL, store: ProjectStore, projectID: UUID) async throws -> Self {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
-        let ext = url.pathExtension
+        let ext = GIFMediaType.originalExtension(url, fallback: url.pathExtension)
         let size: (Int, Int)
         let audio: Bool?
         if UTType(filenameExtension: ext)?.conforms(to: .movie) == true {

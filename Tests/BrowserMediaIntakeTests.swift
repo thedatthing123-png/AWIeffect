@@ -1,4 +1,6 @@
 import AVFoundation
+import ImageIO
+import UniformTypeIdentifiers
 import UIKit
 import XCTest
 @testable import AWIeffect
@@ -19,6 +21,95 @@ final class BrowserMediaIntakeTests: XCTestCase {
             UIColor.cyan.setFill()
             ctx.fill(CGRect(x: 0, y: 0, width: 200, height: 80))
         }
+    }
+
+    @MainActor private func movingGIF() throws -> Data {
+        let bytes = try XCTUnwrap(CFDataCreateMutable(nil, 0))
+        let writer = try XCTUnwrap(CGImageDestinationCreateWithData(bytes, UTType.gif.identifier as CFString, 2, nil))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let canvas = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64), format: format)
+        for color in [UIColor.red, UIColor.blue] {
+            let image = canvas.image { context in
+                color.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+            }
+            let metadata = [kCGImagePropertyGIFDictionary as String: [kCGImagePropertyGIFDelayTime as String: 0.2]]
+            CGImageDestinationAddImage(writer, try XCTUnwrap(image.cgImage), metadata as CFDictionary)
+        }
+        XCTAssertTrue(CGImageDestinationFinalize(writer))
+        return bytes as Data
+    }
+
+    @MainActor func testGIFBytesSurviveBrowserPhotosFilesAndLibraryWithProxyNames() async throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: dir) }
+        let state = try editor(in: dir)
+        let root = state.project.id
+        let bytes = try movingGIF()
+        let source = dir.appendingPathComponent("awi-pin-proxy.mov")
+        try bytes.write(to: source)
+        let before = state.project
+        state.currentTime = 4
+        try await state.insertBrowserMedia(file: source, at: 1.26, projectID: root, rootID: root)
+        XCTAssertEqual(state.selectedLayer?.name, "Pinterest GIF")
+        XCTAssertEqual(state.selectedLayer?.inPoint, 1.25)
+        XCTAssertEqual(state.panel, .clip)
+        state.undo()
+        XCTAssertEqual(state.project, before)
+        state.redo()
+        XCTAssertTrue(state.addImage(data: bytes, ext: "jpg", startingAt: 0.5))
+        XCTAssertEqual(state.selectedLayer?.inPoint, 0.5)
+        try await state.addPickedFile(source, startingAt: 2)
+        XCTAssertEqual(state.selectedLayer?.inPoint, 2)
+        let library = dir.appendingPathComponent("Library")
+        let item = try UserLibrary.save(file: source, to: nil, in: library)
+        XCTAssertEqual(item.url.pathExtension, "gif")
+        try await state.addLibraryMedia(item, asOverlay: false)
+        XCTAssertEqual(state.panel, .clip)
+        try fm.removeItem(at: source)
+        try state.store.save(state.project)
+        let reopened = try state.store.load(root)
+        XCTAssertEqual(reopened.layers.count, 4)
+        for layer in reopened.layers {
+            guard case .image(let name, 64, 64) = layer.content else { return XCTFail("Expected GIF canvas") }
+            XCTAssertTrue(layer.isGIFImage)
+            XCTAssertEqual(layer.outPoint, 5)
+            let stored = state.mediaURL(name)
+            XCTAssertEqual(try Data(contentsOf: stored), bytes)
+            let image = try XCTUnwrap(CGImageSourceCreateWithURL(stored as CFURL, nil))
+            XCTAssertEqual(CGImageSourceGetCount(image), 2)
+        }
+    }
+
+    @MainActor func testGIFArtHandoffUsesCurrentFrameAndSendsSeparateDrawing() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let state = try editor(in: dir)
+        let bytes = try movingGIF()
+        XCTAssertTrue(state.addImage(data: bytes, ext: "gif"))
+        let source = try XCTUnwrap(state.selectedLayer)
+        state.currentTime = 0.25
+        let engine = try XCTUnwrap(state.makeDrawEngine(editing: source))
+        XCTAssertEqual(engine.sourceInfo?.frameTime, 0.25)
+        XCTAssertNotEqual(DrawingFiles.Source(source, frameTime: 0), DrawingFiles.Source(source, frameTime: 0.25))
+        let reference = try XCTUnwrap(engine.layers.first { $0.id == engine.referenceLayerID })
+        let frame = engine.bytes(of: reference)
+        let middle = (32 * 64 + 32) * 4
+        XCTAssertLessThan(frame[middle], 25)
+        XCTAssertGreaterThan(frame[middle + 2], 230)
+        let paint = try XCTUnwrap(engine.activeLayer)
+        XCTAssertNotEqual(paint.id, reference.id)
+        engine.setBytes([UInt8](repeating: 255, count: 64 * 64 * 4), of: paint)
+        try state.finishDrawing(engine, editing: source.id, output: .flattened)
+        XCTAssertEqual(state.project.layers.count, 2)
+        XCTAssertEqual(state.project.layers.last, source)
+        XCTAssertNotNil(state.selectedLayer?.drawingID)
+        state.undo()
+        XCTAssertEqual(state.project.layers, [source])
+        XCTAssertEqual(try Data(contentsOf: state.mediaURL(try XCTUnwrap(source.mediaFile))), bytes)
     }
 
     @MainActor func testPastePreservesOriginalAtCapturedFrameAndSupportsUndo() async throws {

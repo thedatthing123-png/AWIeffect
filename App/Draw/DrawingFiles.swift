@@ -45,7 +45,8 @@ struct DrawingFiles {
             guard let file = layer.mediaFile else { return nil }
             self.file = file
             document = layer.drawingID
-            if case .video = layer.content { self.frameTime = frameTime } else { self.frameTime = nil }
+            if case .video = layer.content { self.frameTime = frameTime }
+            else { self.frameTime = layer.isGIFImage ? frameTime : nil }
             matte = layer.cutout?.bakeID
         }
     }

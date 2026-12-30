@@ -263,7 +263,8 @@ struct TimeRemapEditor: View {
                                             a = RemapSpeedEditing.settingRate(rate, at: k, in: a, side: side)
                                         }
                                     } else {
-                                        a.keyframes[k].value = max(0, base.value - Double(drag.translation.height / box.height) * (upper - lower))
+                                        let seconds = base.value - Double(drag.translation.height / box.height) * (upper - lower)
+                                        a.keyframes[k].value = layer.isGIFImage ? seconds : max(0, seconds)
                                     }
                                     state.mutateLayer { $0.timeRemap = a }
                                 }.onEnded { _ in

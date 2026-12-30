@@ -684,10 +684,23 @@ final class EditorState: ObservableObject {
 
     @discardableResult
     func addImage(data: Data, ext: String, startingAt: Double = 0) -> Bool {
-        guard let ui = UIImage(data: data), let cg = ui.cgImage else { return false }
-        guard let name = try? store.importMedia(data: data, ext: ext, into: rootProject.id) else { return false }
-        return insertImportedMedia(.image(fileName: name, pixelWidth: cg.width, pixelHeight: cg.height),
-                                   startingAt: startingAt)
+        let size: (Int, Int)
+        let suffix: String
+        if GIFMediaType.looksLikeGIF(data) {
+            guard let dimensions = GIFMediaType.dimensions(data) else { return false }
+            size = dimensions
+            suffix = "gif"
+        } else {
+            guard let cg = UIImage(data: data)?.cgImage else { return false }
+            size = (cg.width, cg.height)
+            suffix = ext.lowercased() == "gif" ? "png" : ext
+        }
+        let root = rootProject.id
+        guard let name = try? store.importMedia(data: data, ext: suffix, into: root) else { return false }
+        let inserted = insertImportedMedia(.image(fileName: name, pixelWidth: size.0, pixelHeight: size.1),
+                                           startingAt: startingAt)
+        if !inserted { try? FileManager.default.removeItem(at: store.mediaURL(name, projectID: root)) }
+        return inserted
     }
 
     func deleteSelected() {
@@ -1447,11 +1460,11 @@ extension EditorState {
             let source = Self.artworkSourceProject(project, layer: layer)
             let folder = store.mediaFolder(for: rootProject.id)
             let image: CGImage?
-            if case .image(let file, _, _) = layer.content, layer.cutout == nil,
+            if !layer.isGIFImage, case .image(let file, _, _) = layer.content, layer.cutout == nil,
                let raw = UIImage(contentsOfFile: folder.appendingPathComponent(file).path),
                raw.imageOrientation == .up, let cg = raw.cgImage, cg.width == native.0, cg.height == native.1 {
                 image = cg
-            } else if case .image(let file, _, _) = layer.content, layer.cutout == nil,
+            } else if !layer.isGIFImage, case .image(let file, _, _) = layer.content, layer.cutout == nil,
                       let sourceFile = CGImageSourceCreateWithURL(folder.appendingPathComponent(file) as CFURL, nil),
                       let oriented = CGImageSourceCreateThumbnailAtIndex(sourceFile, 0, [
                         kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -1473,6 +1486,7 @@ extension EditorState {
             engine.setBytes(bytes, of: art)
             if !independentSource {
                 if case .video = layer.content { engine.referenceLayerID = art.id }
+                if layer.isGIFImage { engine.referenceLayerID = art.id }
                 engine.addLayer(name: "Paint")
             }
             return engine
@@ -1516,6 +1530,7 @@ extension EditorState {
                     // Video frames are a tracing guide only: paint on the layer above.
                     e.referenceLayerID = e.layers.last?.id
                 }
+                if layer.isGIFImage { e.referenceLayerID = e.layers.last?.id }
                 e.addLayer(name: "Paint")
             }
         }
@@ -1525,7 +1540,7 @@ extension EditorState {
     nonisolated static func artworkSourceInfo(_ layer: Layer, project: Project? = nil, frameTime: Double? = nil) -> DrawSourceInfo? {
         switch layer.content {
         case .image(_, let w, let h):
-            return DrawSourceInfo(width: w, height: h, frameTime: nil)
+            return DrawSourceInfo(width: w, height: h, frameTime: layer.isGIFImage ? frameTime : nil)
         case .video(_, let w, let h, _):
             return DrawSourceInfo(width: w, height: h, frameTime: frameTime)
         case .precomp(let id):
@@ -1678,7 +1693,9 @@ extension EditorState {
     func finishDrawing(_ engine: DrawEngine, editing target: UUID?, output: DrawingOutput) throws {
         let canvas = CGSize(width: engine.width, height: engine.height)
         let linked = target.flatMap { id in project.layers.first { $0.id == id && $0.drawingID != nil } }
-        let existing = engine.reducedArtwork && linked == nil ? nil : target
+        // A time-specific paint pass must never flatten the original looping file.
+        let isGIF = target.map { id in project.layers.contains { $0.id == id && $0.isGIFImage } } ?? false
+        let existing = isGIF || (engine.reducedArtwork && linked == nil) ? nil : target
         let placement = linked ?? engine.placementSource.flatMap { id in project.layers.first { $0.id == id } }
         switch output {
         case .frames: try finishDrawingFrames(engine, placement: placement); return

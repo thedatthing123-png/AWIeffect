@@ -1,4 +1,5 @@
 import XCTest
+import Combine
 import UIKit
 @testable import AWIeffect
 
@@ -157,7 +158,11 @@ import UIKit
         editor.select(source.id)
         let studio = CutoutStudioModel(state: editor, layer: source, url: editor.mediaURL(file))
         defer { studio.finish() }
-        for _ in 0..<400 where studio.frameLoading { try await Task.sleep(nanoseconds: 10_000_000) }
+        let ready = expectation(description: "Saved source and matte loaded")
+        let subscription = studio.$frameLoading.filter { !$0 }.first().sink { _ in ready.fulfill() }
+        await fulfillment(of: [ready], timeout: 15)
+        withExtendedLifetime(subscription) {}
+        XCTAssertFalse(studio.frameLoading)
         XCTAssertTrue(studio.canCopyArtwork)
         let result = await studio.artworkCopy()
         let session = try XCTUnwrap(result)

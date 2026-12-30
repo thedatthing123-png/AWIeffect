@@ -75,22 +75,27 @@ extension EditorState {
     func insertImportedMedia(_ content: LayerContent, title: String? = nil, duration: Double? = nil,
                              startingAt: Double?) -> Bool {
         let w: Int, h: Int
+        let isGIF: Bool
         switch content {
-        case let .image(_, width, height):
+        case let .image(file, width, height):
+            isGIF = (file as NSString).pathExtension.lowercased() == "gif"
             guard duration == nil else { return false }
             (w, h) = (width, height)
         case let .video(_, width, height, _):
+            isGIF = false
             guard let duration, duration.isFinite, duration > 0 else { return false }
             (w, h) = (width, height)
         default: return false
         }
         guard w > 0, h > 0 else { return false }
         // Preserve the direct Media shortcut's defaults when Add supplied no offset.
-        let start = startingAt.map { project.insertionTime($0) } ?? (duration == nil ? 0 : currentTime)
+        let start = startingAt.map { project.insertionTime($0) }
+            ?? (isGIF ? project.insertionTime(currentTime) : (duration == nil ? 0 : currentTime))
         let fit = min(Double(project.width) / Double(w), Double(project.height) / Double(h),
                       duration == nil ? 1 : .infinity)
-        mutate(duration == nil ? "Add Image" : "Add Video") { p in
-            var l = p.makeLayer(name: title ?? "Image \(p.layers.count + 1)", content: content,
+        mutate(isGIF ? "Add GIF" : (duration == nil ? "Add Image" : "Add Video")) { p in
+            let imageName = isGIF ? "GIF" : "Image"
+            var l = p.makeLayer(name: title ?? "\(imageName) \(p.layers.count + 1)", content: content,
                                 size: Vec2(Double(w), Double(h)))
             l.transform.scale = Animated(Vec2(fit * 100, fit * 100))
             l.inPoint = start
@@ -102,7 +107,7 @@ extension EditorState {
             p.layers.insert(l, at: 0)
             selectedLayerID = l.id
         }
-        panel = duration == nil ? .transform : .clip
+        panel = duration != nil || isGIF ? .clip : .transform
         if duration != nil { AudioPreview.shared.invalidate() }
         return true
     }

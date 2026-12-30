@@ -696,7 +696,9 @@ extension AILink {
                 case "name": if let s = v as? String { l.name = s }
                 case "inPoint": if let d = v as? Double { l.inPoint = max(0, d) }
                 case "outPoint": if let d = v as? Double { l.outPoint = max(l.inPoint + 0.01, d) }
-                case "speed": if let d = v as? Double { l.speed = max(0.05, d) }
+                case "speed":
+                    // Apply GIF timing after layer bounds, independent of JSON field order.
+                    if !l.isGIFImage, let d = v as? Double { l.speed = max(0.05, d) }
                 case "blend": if let s = v as? String, let b = BlendMode(rawValue: s) { l.blendMode = b }
                 case "is3D": if let b = v as? Bool { l.is3D = b }
                 case "visible": if let b = v as? Bool { l.isVisible = b }
@@ -724,6 +726,14 @@ extension AILink {
                 case "parent", "id", "time", "keyframe", "set", "type", "shape", "light", "file": break
                 default: unknown.append(k)
                 }
+            }
+            if l.isGIFImage, let d = set["speed"] as? Double {
+                if !l.isLocked, l.timeRemap == nil, d.isFinite, abs(d) >= 0.05, abs(d) <= 16 {
+                    if (l.speed < 0) != (d < 0) {
+                        l.sourceStart = l.sourceTime(at: max(l.inPoint, l.outPoint - proj.frameDuration))
+                    }
+                    l.speed = d
+                } else { unknown.append("speed") }
             }
             proj.layers[i] = l
         }

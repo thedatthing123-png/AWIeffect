@@ -2,7 +2,7 @@ import Foundation
 
 extension Layer {
     var supportsSourceTiming: Bool {
-        if isMedia { return true }
+        if isMedia || isGIFImage { return true }
         if case .precomp = content { return true }
         return false
     }
@@ -17,12 +17,29 @@ extension Layer {
 }
 
 extension EditorState {
-    /// Uniform speed changes stretch the complete animation inventory around the clip start.
+    /// The clip length controls the number of GIF repeats, not its source speed.
+    func setGIFDuration(_ seconds: Double) {
+        let snapshot = live.project ?? project
+        guard seconds.isFinite, seconds > 0, let i = selectedIndex, snapshot.layers.indices.contains(i) else { return }
+        let layer = snapshot.layers[i]
+        guard layer.isGIFImage, !layer.isLocked, layer.timeRemap == nil else { return }
+        let end = max(layer.inPoint + snapshot.frameDuration, snapshot.snapToFrame(layer.inPoint + seconds))
+        guard end.isFinite, abs(end - layer.outPoint) > 1e-8 else { return }
+        mutate("GIF Duration") { $0.layers[i].outPoint = end }
+    }
+
+    /// GIF speed leaves the visible span and transform keys alone. Other
+    /// layers stretch their complete animation inventory around the clip start.
     func setLayerSpeed(_ magnitude: Double) {
         let snapshot = live.project ?? project
         guard magnitude.isFinite, magnitude >= 0.05, magnitude <= 16,
               let i = selectedIndex, snapshot.layers.indices.contains(i), snapshot.layers[i].timeRemap == nil else { return }
         let layer = snapshot.layers[i]
+        if layer.isGIFImage {
+            guard !layer.isLocked, magnitude != abs(layer.speed) else { return }
+            mutate("GIF Speed") { $0.layers[i].speed = layer.speed < 0 ? -magnitude : magnitude }
+            return
+        }
         let factor = (abs(layer.speed) > 1e-8 ? abs(layer.speed) : 1) / magnitude
         let members = layer.isGroup ? Self.descendantIDs(of: layer.id, in: snapshot) : []
         mutate("Change Speed") { p in
@@ -41,12 +58,15 @@ extension EditorState {
     }
 
     func reversePlayback() {
-        guard let i = selectedIndex, project.layers[i].supportsSourceTiming else { return }
+        guard let i = selectedIndex, project.layers[i].supportsSourceTiming, !project.layers[i].isLocked else { return }
         mutate("Reverse Playback") { p in
             let layer = p.layers[i]
             if layer.timeRemap != nil { p.layers[i].timeRemap?.reverseKeys(around: layer.inPoint + layer.outPoint) }
             else {
-                p.layers[i].sourceStart = layer.sourceTime(at: layer.outPoint)
+                // The out point is exclusive. At an exact GIF loop boundary
+                // sampling there would repeat frame zero before going backward.
+                let last = layer.isGIFImage ? max(layer.inPoint, layer.outPoint - p.frameDuration) : layer.outPoint
+                p.layers[i].sourceStart = layer.sourceTime(at: last)
                 p.layers[i].speed = -layer.speed
             }
         }
@@ -70,7 +90,8 @@ extension EditorState {
         let time = currentTime
         coalescedEdit("Source Time") {
             $0.timeRemap?.insertSampledKey(at: time)
-            $0.timeRemap?.set(max(0, value), at: time)
+            let seconds = $0.isGIFImage ? value : max(0, value)
+            $0.timeRemap?.set(seconds, at: time)
         }
         AudioPreview.shared.invalidate()
     }

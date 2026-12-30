@@ -12,7 +12,7 @@ struct TrimStrip: View {
             let t = clock.time
             let inside = t >= l.inPoint - 1e-4 && t < l.outPoint - 1e-4
             HStack(spacing: 6) {
-                if l.isMedia {
+                if l.isMedia || l.isGIFImage {
                     button("speedometer", "Speed") { state.panel = .clip }
                 }
                 if inside {

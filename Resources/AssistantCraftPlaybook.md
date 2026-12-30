@@ -22,6 +22,12 @@ Design one clear visual idea per beat and connect beats through an anchor the vi
 
 Check a short sequence in context at least once before treating a preview as a final edit. Render the last clear outgoing frame, the instant of contact or change, the first readable incoming frame, and the settle. Inspect tighter windows for abrupt easing, unreadable type, drifting outlines, accidental black frames or unplanned idle time. Verify the final intended export frame separately from any extra space on the project timeline. Apply one focused revision when the evidence shows a problem, then recheck the changed beat and its neighbors. Keep a quick utility edit brief, and stop once the user's brief reads cleanly.
 
+## Looping GIFs and Pinterest media
+
+Import the original file. In Add → Pinterest, drop or paste a shared image, animated GIF or movie, or use an offered download and Add to timeline. A Pin page address, preview still or stream player cannot stand in for a media file. Keep the source credit and respect the creator's sharing permissions. If the actual file is missing, explain exactly which item is missing.
+
+A GIF is an image layer with its own repeating frame delays. Extend outPoint on one layer to fill the intended window. Speed changes playback independently of size and clip length. Set speed to 0.5 for half speed or −1 for reverse at normal speed. Preserve explicit time remaps unless the brief asks to replace them. Inspect the loop boundary, the last visible frame before a cut, and one mid-cycle pose. A still hold can be intentional. If the downloaded file contains only one frame, report that limitation. An Art Studio frame copy is a separate drawing.
+
 ## Cut, pacing, footage, documentary and continuity
 
 Map story beats and audio phrases before decorating. Pick the strongest gesture, expression, or readable shot for each beat. Compare cutting just before, on, and after the transient; the frame with the cleanest action or emotion can win over the nearest beat marker. For dialogue, let the next speaker or ambience enter ahead of the picture when it helps continuity. Preserve eyelines, screen direction, and room tone. Use a reaction or cutaway when a jump in action needs a bridge. Build the rough sequence first, then trim at the frame level, then add selective retiming. Check the edit muted for visual clarity and listen without watching to catch abrupt gaps. For interviews or captions, keep source meaning intact and verify words against the audio.

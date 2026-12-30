@@ -40,6 +40,7 @@ final class Renderer {
     private var imageCache: [String: MTLTexture] = [:]
     private var imageOrder: [String] = []
     private var imageCacheBytes = 0
+    private var gifSources: [(path: String, source: GIFPlaybackSource)] = []
     private static let imageCacheBudget = 128 * 1024 * 1024
     private let cacheLock = NSLock()
     private let encodeLock = NSRecursiveLock()
@@ -648,21 +649,49 @@ final class Renderer {
         return device.makeTexture(descriptor: d)
     }
 
-    func imageTexture(url: URL) -> MTLTexture? {
-        let key = url.path
+    func imageTexture(url: URL, sourceTime: Double = 0) -> MTLTexture? {
+        let path = url.path
+        var key = path
         cacheLock.lock(); defer { cacheLock.unlock() }
+        var gifFrame: (GIFPlaybackSource, Int)?
+        if url.pathExtension.lowercased() == "gif" {
+            // A loop reuses the very same textures on every pass, including
+            // backward seeks. Never cache an entry per timeline timestamp.
+            let source: GIFPlaybackSource
+            if let hit = gifSources.firstIndex(where: { $0.path == path }) {
+                source = gifSources.remove(at: hit).source
+            } else {
+                guard let opened = GIFPlaybackSource(url: url) else { return nil }
+                source = opened
+                if gifSources.count >= 8 { gifSources.removeFirst() }
+            }
+            gifSources.append((path, source))
+            let index = source.clock.index(at: sourceTime)
+            key += "\0gif\(index)"
+            gifFrame = (source, index)
+        }
         if let t = imageCache[key] {
             imageOrder.removeAll { $0 == key }; imageOrder.append(key)
             return t
         }
-        var t = try? loader.newTexture(URL: url, options: [
+        let options: [MTKTextureLoader.Option: Any] = [
             .SRGB: false,
             .textureStorageMode: MTLStorageMode.private.rawValue,
             .origin: MTKTextureLoader.Origin.topLeft,
             .allocateMipmaps: true,
             .generateMipmaps: true,
-        ])
-        if t == nil, let image = UIImage(contentsOfFile: url.path) {
+        ]
+        var t: MTLTexture?
+        if let (source, index) = gifFrame {
+            guard let frame = source.image(at: index) else { return nil }
+            t = try? loader.newTexture(cgImage: frame, options: options)
+            if t == nil {
+                t = try? loader.newTexture(cgImage: frame, options: [.SRGB: false, .origin: MTKTextureLoader.Origin.topLeft])
+            }
+        } else {
+            t = try? loader.newTexture(URL: url, options: options)
+        }
+        if t == nil, gifFrame == nil, let image = UIImage(contentsOfFile: url.path) {
             let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.preferredRange = .standard
             let pixels = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
             let factor = min(1, 8192 / max(pixels.width, pixels.height))
@@ -685,7 +714,9 @@ final class Renderer {
     }
 
     func clearImageCache() {
-        cacheLock.lock(); imageCache.removeAll(); imageOrder.removeAll(); imageCacheBytes = 0; cacheLock.unlock()
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        gifSources.removeAll()
+        imageCache.removeAll(); imageOrder.removeAll(); imageCacheBytes = 0
     }
 
     // MARK: Transforms
@@ -1609,7 +1640,7 @@ final class Renderer {
         case .shape: return .shape
         case .solid: return .solid
         case .image(let file, _, _):
-            guard let original = imageTexture(url: mediaURL(file)) else { return nil }
+            guard let original = imageTexture(url: mediaURL(file), sourceTime: sourceTime) else { return nil }
             return .image(prepareRelightSource(original, layer: layer, sourceTime: sourceTime, density: density, cb: cb, mediaURL: mediaURL))
         case .video(let file, _, _, _):
             let url = mediaURL(file)

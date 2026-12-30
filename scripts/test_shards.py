@@ -22,7 +22,7 @@ RENDERS = {'ReferenceFragmentAuditTests', 'ReferenceTransitionTests', 'Expansion
 TEXT = {'TextPremadeTests', 'CraftPresets33Tests', 'TextPresetLibraryTests', 'TextStudioTests',
         'TextStudioEngineTests', 'Text3DTests', 'TextTests'}
 SCOPES = {
-    'cat-editor': ['CatBriefPracticeTests', 'CatComparisonTests', 'CatObservationTests', 'LetterBaselineRibbonTests',
+    'cat-editor': ['GIFPlaybackTests', 'GIFTimingTests', 'CatBriefPracticeTests', 'CatComparisonTests', 'CatObservationTests', 'LetterBaselineRibbonTests',
                    'MediaPickerUITests', 'SceneRecipeTests', 'PinBrowserTests', 'BrowserMediaIntakeTests',
                    'RenderPreviewTests', 'DistortTransitionRemakeTests', 'VideoDecodeTests', 'CatFieldworkTests', 'CatWorkshopTests', 'RelightStudioTests', 'Model3DSceneTests', 'Text3DTests',
                    'ShakeBlurRemakeTests', 'NestedAudioTests', 'CharacterPerformanceTests', 'CatProductionTests', 'AssistantNativeControlsTests', 'AssistantMessageUndoTests', 'ExpressionTests',

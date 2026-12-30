@@ -14,6 +14,24 @@ final class PinBrowserTests: XCTestCase {
             XCTAssertFalse(url.absoluteString.contains("+"))
         }
     }
+    func testAnimationBeatsLinkAndPreviewOnPasteAndDrop() {
+        let gif = PinDestination.preferredMedia(in: [[.url], [.png, .movie, .gif]])
+        XCTAssertEqual(gif?.0, 1)
+        XCTAssertEqual(gif?.1, .gif)
+        XCTAssertEqual(PinDestination.preferredMedia(in: [[.jpeg], [.mpeg4Movie]])?.1, .mpeg4Movie)
+        XCTAssertNil(PinDestination.preferredMedia(in: [[.url, .plainText], [.html]]))
+    }
+
+    func testDownloadUsesSuggestedMediaNameOnlyForGenericResponses() throws {
+        let url = try XCTUnwrap(URL(string: "https://i.pinimg.com/upload/3"))
+        let binary = URLResponse(url: url, mimeType: "application/octet-stream", expectedContentLength: 10, textEncodingName: nil)
+        XCTAssertEqual(PinDestination.downloadType(binary, name: "clip.gif"), .gif)
+        XCTAssertEqual(PinDestination.downloadType(binary, name: "movie.mp4"), .mpeg4Movie)
+        XCTAssertEqual(PinDestination.downloadType(binary, name: "download"), .data)
+        let page = URLResponse(url: url, mimeType: "text/html", expectedContentLength: 20, textEncodingName: nil)
+        XCTAssertNil(PinDestination.downloadType(page, name: "movie.gif"))
+    }
+
     func testFirstPartyDestinationsAndTypes() {
         for s in ["https://pinterest.com","https://www.pinterest.com/pin/45/","https://i.pinimg.com/example","https://pin.it/test"] {
             XCTAssertTrue(PinDestination.site(URL(string:s)))

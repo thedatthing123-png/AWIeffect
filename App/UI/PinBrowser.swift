@@ -28,6 +28,33 @@ enum PinDestination {
         type.conforms(to:.image) || type.conforms(to:.movie)
     }
 
+    /// WebKit may vend a drag as a page URL plus a still preview and a movie
+    /// or GIF. Prefer the actual animation, even across separate providers.
+    static func preferredMedia(in groups: [[UTType]]) -> (Int, UTType)? {
+        var best: (Int, UTType)?
+        var rank = Int.max
+        for (index, types) in groups.enumerated() {
+            for type in types where supports(type) {
+                let next = type.conforms(to: .gif) ? 0 : type.conforms(to: .movie) ? 1 : 2
+                if next < rank { best = (index, type); rank = next }
+            }
+        }
+        return best
+    }
+
+    /// A download can arrive as generic binary data, or with a server-supplied
+    /// name. Treat this only as a temporary suffix. Intake verifies the bytes.
+    static func downloadType(_ response: URLResponse, name: String?) -> UTType? {
+        let mime = response.mimeType?.lowercased()
+        if let mime, let type = UTType(mimeType: mime), supports(type) { return type }
+        guard mime == nil || mime == "application/octet-stream" || mime == "binary/octet-stream" else { return nil }
+        let suggested = name ?? response.suggestedFilename
+        for ext in [(suggested as NSString?)?.pathExtension, response.url?.pathExtension].compactMap({ $0 }) {
+            if let type = UTType(filenameExtension: ext), supports(type) { return type }
+        }
+        return mime == nil ? nil : .data
+    }
+
     static func tempURL(_ type: UTType) -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("awi-pin-\(UUID().uuidString)")
             .appendingPathExtension(type.preferredFilenameExtension ?? "data")
@@ -86,8 +113,8 @@ private final class PinSession: NSObject, ObservableObject, WKNavigationDelegate
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         let r = response.response
-        if response.isForMainFrame, let mime = r.mimeType, let type = UTType(mimeType:mime),
-           PinDestination.supports(type), PinDestination.site(r.url) {
+        if response.isForMainFrame, PinDestination.site(r.url),
+           PinDestination.downloadType(r, name:nil) != nil {
             decisionHandler(.download)
         } else if response.canShowMIMEType { decisionHandler(.allow) }
         else { decisionHandler(.cancel); message = "Choose an image or a video file." }
@@ -125,9 +152,7 @@ private final class PinSession: NSObject, ObservableObject, WKNavigationDelegate
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
         guard self.download === download else { completionHandler(nil); return }
-        let preferred = response.mimeType.flatMap { UTType(mimeType:$0) }
-        let fallback = UTType(filenameExtension:(suggestedFilename as NSString).pathExtension)
-        guard active, let type = [preferred,fallback].compactMap({$0}).first(where: PinDestination.supports) else {
+        guard active, let type = PinDestination.downloadType(response, name:suggestedFilename) else {
             completionHandler(nil)
             stop()
             message = "That download isn’t an image or movie."
@@ -163,23 +188,20 @@ private final class PinSession: NSObject, ObservableObject, WKNavigationDelegate
         } else if let discard { try? FileManager.default.removeItem(at:discard) }
     }
 
-    func take(_ items: [NSItemProvider], then insert: @escaping (URL) -> Void) {
+    func take(_ items: [NSItemProvider], then insert: @escaping @MainActor (URL) -> Void) {
         guard !waiting, !working, active, ready == nil else { return }
-        guard let item = items.first, let type = item.registeredTypeIdentifiers.compactMap({ UTType($0) })
-            .first(where: PinDestination.supports) else {
-            message = "That’s a link. Hold the image and choose Copy Image, or use a download offered by the site."
+        let groups = items.map { $0.registeredTypeIdentifiers.compactMap { UTType($0) } }
+        guard let (index, type) = PinDestination.preferredMedia(in: groups) else {
+            message = "That’s a page link. Copy the actual image or GIF, or use Download if the Pin offers a video."
             return
         }
+        let item = items[index]
         message = ""
         waiting = true
         let id = UUID()
         ticket = id
         let copy = PinDestination.tempURL(type)
-        pending = item.loadFileRepresentation(forTypeIdentifier:type.identifier) { [weak self] url, error in
-            let result = Result<Void, Error> {
-                guard let url else { throw error ?? CocoaError(.fileReadUnknown) }
-                try FileManager.default.copyItem(at:url,to:copy)
-            }
+        let finish: @Sendable (Result<Void, Error>) -> Void = { [weak self] result in
             Task { @MainActor [weak self] in
                 guard let self, self.active, self.ticket == id else {
                     try? FileManager.default.removeItem(at:copy)
@@ -193,6 +215,27 @@ private final class PinSession: NSObject, ObservableObject, WKNavigationDelegate
                     try? FileManager.default.removeItem(at:copy)
                     self.message = e.localizedDescription
                 }
+            }
+        }
+        // Drag providers can vend a file only, while pasteboards can offer
+        // GIF bytes only. Ask for the same type on retry, never a still preview.
+        pending = item.loadFileRepresentation(forTypeIdentifier:type.identifier) { [weak self] url, error in
+            if let url {
+                finish(Result { try FileManager.default.copyItem(at: url, to: copy) })
+            } else if type.conforms(to: .gif) {
+                Task { @MainActor [weak self] in
+                    guard let self, self.active, self.ticket == id else { return }
+                    self.pending = item.loadDataRepresentation(forTypeIdentifier:type.identifier) { data, error in
+                        finish(Result {
+                            guard let data, GIFMediaType.looksLikeGIF(data) else {
+                                throw error ?? CocoaError(.fileReadCorruptFile)
+                            }
+                            try data.write(to: copy, options: .atomic)
+                        })
+                    }
+                }
+            } else {
+                finish(.failure(error ?? CocoaError(.fileReadUnknown)))
             }
         }
     }
@@ -306,18 +349,18 @@ struct PinBrowser: View {
             HStack {
                 VStack(alignment:.leading,spacing:3) {
                     Text(targeted ? "Release to add" : "Drop media onto timeline").font(.subheadline.weight(.semibold))
-                    Text("Drag an image here, paste a copy or choose Download on a Pin you can use.")
+                    Text("Drop or paste an image, GIF or video. You can also use Download when a Pin offers it.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 }
                 Spacer()
-                PasteButton(supportedContentTypes:[.image,.movie]) { items in
+                PasteButton(supportedContentTypes:[.gif,.movie,.image]) { items in
                     session.take(items,then:insert)
                 }.labelStyle(.titleAndIcon)
             }
             .padding(12)
             .background(Theme.accent.opacity(targeted ? 0.28 : 0.1),in:RoundedRectangle(cornerRadius:16))
             .overlay { RoundedRectangle(cornerRadius:16).stroke(Theme.accent.opacity(targeted ? 1 : 0.4),style:StrokeStyle(lineWidth:1,dash:[5,4])).allowsHitTesting(false) }
-            .onDrop(of:[UTType.image, UTType.movie, UTType.url], isTargeted:$targeted) { items in
+            .onDrop(of:[UTType.gif, UTType.movie, UTType.image, UTType.url], isTargeted:$targeted) { items in
                 session.take(items,then:insert)
                 return true
             }

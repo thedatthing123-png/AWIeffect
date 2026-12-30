@@ -385,7 +385,8 @@ struct MediaPickerView: View {
     }
 
     private func pick(_ asset: PHAsset, id: UUID) {
-        let title = PHAssetResource.assetResources(for: asset).first.map {
+        let resources = PHAssetResource.assetResources(for: asset)
+        let title = resources.first.map {
             URL(fileURLWithPath: $0.originalFilename).deletingPathExtension().lastPathComponent
         }
         if asset.mediaType == .video {
@@ -406,6 +407,12 @@ struct MediaPickerView: View {
             }
         } else {
             let options = PHImageRequestOptions()
+            let originalGIF = resources.contains { resource in
+                resource.type == .photo && (resource.uniformTypeIdentifier == UTType.gif.identifier ||
+                    (resource.originalFilename as NSString).pathExtension.lowercased() == "gif")
+            }
+            // Ask Photos for the original GIF rather than a flattened adjustment preview.
+            if originalGIF { options.version = .original }
             options.isNetworkAccessAllowed = true
             options.deliveryMode = .highQualityFormat
             requestID = PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, uti, _, _ in
@@ -413,7 +420,12 @@ struct MediaPickerView: View {
                     guard accepts(id) else { return }
                     requestID = nil
                     guard let data else { finish(id, success: false); return }
-                    let ext = uti.flatMap { UTType($0)?.preferredFilenameExtension } ?? "jpg"
+                    let gif = GIFMediaType.looksLikeGIF(data)
+                    if originalGIF && !gif {
+                        finish(id, success: false, error: CocoaError(.fileReadCorruptFile))
+                        return
+                    }
+                    let ext = gif ? "gif" : (uti.flatMap { UTType($0)?.preferredFilenameExtension } ?? "jpg")
                     let result: (Data, String)
                     if ["heic", "heif"].contains(ext), let jpg = UIImage(data: data)?.jpegData(compressionQuality: 0.95) {
                         result = (jpg, "jpg")
@@ -429,7 +441,8 @@ struct MediaPickerView: View {
                             finish(id, success: true)
                         } catch { finish(id, success: false, error: error) }
                     } else {
-                        finish(id, success: state.addImage(data: result.0, ext: result.1, startingAt: insertion?.time ?? 0))
+                        finish(id, success: state.addImage(data: result.0, ext: result.1,
+                                                          startingAt: insertion?.time ?? (gif ? state.currentTime : 0)))
                     }
                 }
             }

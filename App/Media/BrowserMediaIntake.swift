@@ -109,7 +109,9 @@ private enum BrowserMediaIntake {
         guard project.id == projectID, rootProject.id == rootID else { throw BrowserMediaIntake.Failure.changed }
         guard !isLiveGesture, !editGroupOpen else { throw BrowserMediaIntake.Failure.editing }
         let base = file.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = base.hasPrefix("awi-pin-") ? (duration == nil ? "Pinterest image" : "Pinterest video") : base
+        let pinName = copy.storedURL.pathExtension.lowercased() == "gif" ? "Pinterest GIF"
+            : (duration == nil ? "Pinterest image" : "Pinterest video")
+        let title = base.hasPrefix("awi-pin-") ? pinName : base
         guard insertImportedMedia(copy.content, title: title.isEmpty ? "Browser" : title,
                                   duration: duration, startingAt: time),
               let layer = selectedLayer, layer.content == copy.content else {
