@@ -126,7 +126,7 @@ struct EditorView: View {
         let projectID = state.project.id
         CrashReporter.editorStage("Building editor workspace", projectID: projectID)
         let workspace = AnyView(GeometryReader { workspace in
-            workspaceContent(height: workspace.size.height)
+            workspaceContent(height: workspace.size.height, wide: workspace.size.width > workspace.size.height)
         })
         CrashReporter.editorStage("Workspace constructed", projectID: projectID)
         let services = editorServices(workspace)
@@ -146,10 +146,18 @@ struct EditorView: View {
         pen = (target, style)
     }
 
-    private func workspaceContent(height: CGFloat) -> some View {
-        let inspector = min(360, max(168, height * 0.38))
+    private func workspaceContent(height: CGFloat, wide: Bool) -> some View {
         let inspecting = state.panel != .none
         let textFocus = pen == nil && textStudio.expanded && state.panel == .text && state.selectedLayer?.text != nil
+        let compact = focusTimeline && canFocusTimeline
+        let mode = (textFocus ? "textFocus" : state.panel.rawValue) + (wide ? ".wide" : ".portrait")
+        let sizing = WorkspaceSizing(available: height, inspecting: inspecting, focused: compact || textFocus,
+                                     text: textFocus, defaultShare: timelineShare)
+        let saved = panelHeights[mode]
+        let total = sizing.height(saved: saved, translation: resize?.key == mode ? resize?.delta ?? 0 : 0)
+        let lanes = sizing.lanes(total)
+        let inspector = total - lanes
+        let grip = workspaceGrip(sizing, key: mode, saved: saved)
         return VStack(spacing: 0) {
             topBar
             preview
@@ -167,19 +175,19 @@ struct EditorView: View {
                 TypeBar(state: state)
             } else if textFocus {
                 TransportBar(state: state, showHistory: $showHistory, viewZoom: $viewZoom, zoomBase: $zoomBase, viewPan: $viewPan)
+                grip.background(Theme.panel)
                 TimelineView(state: state, compact: true).equatable()
                     .frame(height: 88)
                 TextPanel(state: state, startPen: startPen)
-                    .frame(height: inspector)
+                    .modifier(InspectorViewport(height: inspector))
                     .background(Theme.background)
             } else {
                 TransportBar(state: state, showHistory: $showHistory, viewZoom: $viewZoom, zoomBase: $zoomBase, viewPan: $viewPan)
                     // Tap the empty bar to get out of a selection.
                     .background(Color.black.opacity(0.001).onTapGesture { if state.isMultiSelecting { state.endMultiSelect() } else { state.select(nil) } })
-                timelineControls
-                let compact = focusTimeline && canFocusTimeline
+                timelineControls(grip)
                 TimelineView(state: state, compact: compact).equatable()
-                    .frame(height: compact ? 88 : (inspecting ? min(132, max(88, height * 0.15)) : timelineHeight))
+                    .frame(height: lanes)
                 TrimStrip(state: state, clock: state.clock)
                 if let pen {
                     PenOverlay(state: state, target: pen.target, style: pen.style, fit: penSession.fit,
@@ -377,34 +385,24 @@ struct EditorView: View {
         .onDisappear { state.pause(); state.saveNow(thumbnail: true) })
     }
 
-    /// Timeline grows with layer count, capped so the preview keeps most of the screen.
-    /// Alight Motion-style: the timeline gets a real share of the screen (≈30%, less while a panel is open),
-    /// and the user can drag its top edge to make it taller or shorter.
     @AppStorage("awi.timelineShare") private var timelineShare: Double = 0.30
     @AppStorage("awi.timelineFocus") private var focusTimeline = false
-    @State private var liveTimelineShare: Double?
-    @State private var timelineDragBase: Double?
-    @GestureState private var resizingTimeline = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private struct PanelDrag { let key: String; let delta: CGFloat }
+    @GestureState private var resize: PanelDrag?
+    @State private var panelHeights = UserDefaults.standard.dictionary(forKey: "awi.workspace.heights.v1") as? [String: Double] ?? [:]
 
     private var canFocusTimeline: Bool {
         state.panel != .none && state.panel != .add && state.panel != .addShapes && state.selectedLayerID != nil && !state.isMultiSelecting
     }
 
-    private var timelineHeight: CGFloat {
-        let screen = UIScreen.main.bounds.height
-        let requested = liveTimelineShare ?? timelineShare
-        let isInspecting = state.panel != .none
-        let share = isInspecting ? requested * 0.46 : requested
-        return CGFloat(max(isInspecting ? 106 : 150, min(Double(screen) * 0.5, Double(screen) * share)))
-    }
-
-    private var timelineControls: some View {
+    private func timelineControls<Grip: View>(_ grip: Grip) -> some View {
         HStack(spacing: 0) {
             Label("Timeline", systemImage: "film")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Theme.text)
                 .padding(.leading, 12)
-            if state.panel == .none { timelineGrip } else { Spacer(minLength: 0) }
+            grip
             if canFocusTimeline {
                 Button { focusTimeline.toggle() } label: {
                     Image(systemName: focusTimeline ? "rectangle.stack" : "scope")
@@ -421,35 +419,51 @@ struct EditorView: View {
         .background(Theme.panel)
     }
 
-    private var timelineGrip: some View {
-        Capsule().fill(Theme.textDim.opacity(0.35)).frame(width: 36, height: 4)
-            .frame(maxWidth: .infinity).frame(height: 28)
+    private func workspaceGrip(_ sizing: WorkspaceSizing, key: String, saved: Double?) -> some View {
+        let height = sizing.height(saved: saved)
+        let compact = height <= sizing.minimum + 1
+        let set: (CGFloat) -> Void = { value in
+            guard sizing.available > 0 else { return }
+            let target = sizing.clamp(value)
+            let share = Double(target / sizing.available)
+            let changes: () -> Void = {
+                self.panelHeights[key] = share
+                if target > sizing.minimum + 1 { self.panelHeights[key + ".last"] = share }
+            }
+            withAnimation(self.reduceMotion ? nil : .spring(duration: 0.19, bounce: 0.08), changes)
+            UserDefaults.standard.set(self.panelHeights, forKey: "awi.workspace.heights.v1")
+        }
+        let toggle = {
+            let restored = sizing.height(saved: self.panelHeights[key + ".last"])
+            set(compact ? (restored > sizing.minimum + 1 ? restored : sizing.normal) : sizing.minimum)
+        }
+        return Capsule()
+            .fill(resize?.key == key ? Theme.playhead : Theme.textDim.opacity(0.55))
+            .frame(width: 42, height: 5)
+            .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .global)
-                .updating($resizingTimeline) { _, resizing, _ in resizing = true }
-                .onChanged { g in
-                    if timelineDragBase == nil { timelineDragBase = timelineShare }
-                    let screen = Double(UIScreen.main.bounds.height)
-                    let sensitivity = state.panel == .none ? 1.0 : 0.46
-                    liveTimelineShare = min(0.5, max(0.18, (timelineDragBase ?? 0.3) - Double(g.translation.height) / (screen * sensitivity)))
+                .updating($resize) { value, live, transaction in
+                    transaction.animation = nil
+                    live = PanelDrag(key: key, delta: value.translation.height)
                 }
-                .onEnded { _ in finishTimelineResize() })
-            .onChange(of: resizingTimeline) { _, resizing in if !resizing { finishTimelineResize() } }
+                .onEnded { value in
+                    set(sizing.end(saved: saved, delta: value.translation.height,
+                                   projected: value.predictedEndTranslation.height))
+                }
+                .exclusively(before: TapGesture().onEnded { toggle() }))
             .accessibilityElement()
-            .accessibilityLabel("Resize timeline")
+            .accessibilityIdentifier("workspace-resize")
+            .accessibilityLabel(sizing.inspecting ? "Resize editor panel" : "Resize timeline")
+            .accessibilityValue(compact ? "Compact" : "\(Int(height)) points")
+            .accessibilityAction { toggle() }
             .accessibilityAdjustableAction { direction in
                 switch direction {
-                case .increment: timelineShare = min(0.5, timelineShare + 0.04)
-                case .decrement: timelineShare = max(0.18, timelineShare - 0.04)
+                case .increment: set(height + 44)
+                case .decrement: set(height - 44)
                 @unknown default: break
                 }
             }
-    }
-
-    private func finishTimelineResize() {
-        if let liveTimelineShare { timelineShare = liveTimelineShare }
-        liveTimelineShare = nil
-        timelineDragBase = nil
     }
 
     /// Alight Motion-style: with a layer selected the top bar becomes that layer's bar (name, duplicate, delete, ⋯).

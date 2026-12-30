@@ -17,8 +17,7 @@ struct BottomPanel: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .id(state.panel)                       // swap panels instantly: no overlapping cross-fade
                     .transaction { $0.animation = nil }
-                    .frame(height: inspectorHeight, alignment: .top)
-                    .clipped()
+                    .modifier(InspectorViewport(height: inspectorHeight))
                 Divider().overlay(Theme.stroke)
             }
             NavStrip(state: state, showPhotoPicker: $showPhotoPicker, startPen: startPen)
@@ -656,5 +655,19 @@ struct LayerMenuPanel: View {
             }
             Button("Cancel", role: .cancel) {}
         }
+    }
+}
+
+/// Keep a small inspector usable without recreating its content on a detent change.
+struct InspectorViewport: ViewModifier {
+    let height: CGFloat
+    func body(content: Content) -> some View {
+        ScrollView(.vertical, showsIndicators: height < 196) {
+            content.frame(height: max(196, height), alignment: .top)
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+        .frame(height: height, alignment: .top)
+        .clipped()
+        .contentShape(Rectangle())
     }
 }

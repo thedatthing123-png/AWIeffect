@@ -1641,7 +1641,8 @@ final class AssistantEditor: ObservableObject {
         let video = try await AssistantReferenceVideo.read(url, start: args["start"] as? Double,
                                                            end: args["end"] as? Double, time: args["time"] as? Double,
                                                            samples: args["samples"] as? Int ?? defaultSamples,
-                                                           step: args["step"] as? Double, region: region)
+                                                           step: args["step"] as? Double, region: region,
+                                                           adaptive: args["samples"] == nil && (defaultSamples ?? 9) >= 9)
         return ("\(attachment.name) · \(video.description)", try video.previewPages())
     }
 }

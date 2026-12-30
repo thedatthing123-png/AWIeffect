@@ -14,9 +14,10 @@ struct AssistantReferenceVideo {
     let requestedCount: Int
     let nextSampleTime: Double?
     let frames: [Frame]
+    var scanSummary = ""
 
     static func read(_ url: URL, start: Double? = nil, end: Double? = nil, time: Double? = nil,
-                     samples: Int? = nil, step: Double? = nil, region: CGRect? = nil) async throws -> Self {
+                     samples: Int? = nil, step: Double? = nil, region: CGRect? = nil, adaptive: Bool = false) async throws -> Self {
         if let r = region {
             guard r.origin.x >= 0, r.origin.y >= 0, r.size.width > 0, r.size.height > 0,
                   r.maxX <= 1.000001, r.maxY <= 1.000001 else {
@@ -67,10 +68,21 @@ struct AssistantReferenceVideo {
         let decodeLimit: CGFloat = region == nil ? pixelLimit : (count == 1 ? 4096 : 1536)
         generator.maximumSize = CGSize(width: decodeLimit, height: decodeLimit)
 
+        var targets: [Double]?
+        var evidenceNote = ""
+        // Preserve explicit sample counts and cadence. Bound automatic work for long uploads.
+        if adaptive, step == nil, time == nil, span > 0, span <= 60, count >= 6, region == nil {
+            if let evidence = try? await ReferenceScan.analyze(url, window: window) {
+                targets = evidence.targets(in: window, count: count)
+                evidenceNote = " Scanned \(evidence.scanned) frames locally. Possible changes (s): " +
+                    evidence.cues.prefix(32).map { String(format: "%.3f", $0.time) + " " + $0.kind.rawValue }.joined(separator: ", ") +
+                    (evidence.cues.isEmpty ? "none detected." : ". These are estimates. Inspect a short interval to verify timing.")
+            }
+        }
         var frames: [Frame] = []
         for index in 0..<count {
             try Task.checkCancellation()
-            let seconds = min(lastReadableTime, window.lowerBound + Double(index) * spacing)
+            let seconds = min(lastReadableTime, targets?[index] ?? (window.lowerBound + Double(index) * spacing))
             let target = CMTime(seconds: seconds, preferredTimescale: 60_000)
             generator.requestedTimeToleranceBefore = .zero
             generator.requestedTimeToleranceAfter = .zero
@@ -119,7 +131,7 @@ struct AssistantReferenceVideo {
         guard !frames.isEmpty else {
             throw AssistantFailure.message("No frames were readable in that range. Try a different time range or a supported video file.")
         }
-        return Self(window: window, requestedCount: count, nextSampleTime: nextSampleTime, frames: frames.sorted { CMTimeCompare($0.time, $1.time) < 0 })
+        return Self(window: window, requestedCount: count, nextSampleTime: nextSampleTime, frames: frames.sorted { CMTimeCompare($0.time, $1.time) < 0 }, scanSummary: evidenceNote)
     }
 
     var description: String {
@@ -127,7 +139,7 @@ struct AssistantReferenceVideo {
         let coverage = frames.count < requestedCount ? " Only \(frames.count) of \(requestedCount) requested samples produced distinct timestamps." : ""
         let interval = String(format: "%.3f–%.3f s", window.lowerBound, window.upperBound)
         let continuation = nextSampleTime.map { String(format: " For the next batch at this interval, start at %.6f s.", $0) } ?? ""
-        return "Requested video range \(interval). Actual frame times across pages in reading order: \(times).\(coverage)\(continuation)"
+        return "Requested video range \(interval). Actual frame times across pages in reading order: \(times).\(coverage)\(continuation)\(scanSummary)"
     }
 
     @MainActor

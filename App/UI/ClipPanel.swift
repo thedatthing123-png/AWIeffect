@@ -191,7 +191,10 @@ struct ClipPanel: View {
                         if l.supportsSourceTiming { TimeRemapEditor(state: state) }
                         timing(l)
                         if l.supportsSourceTiming && !l.isGroup { freeze(l) }
-                        if case .video = l.content { twixtor(l) }
+                        if case .video = l.content {
+                            ReferenceMarkers(state: state, layer: l).id(l.id)
+                            twixtor(l)
+                        }
                         if l.hasAudio { sound(l) }
                         if let source = librarySource(l) {
                             Button { librarySelection = source } label: {
