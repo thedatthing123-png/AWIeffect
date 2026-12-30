@@ -668,6 +668,10 @@ final class AssistantEditor: ObservableObject {
                 if staleBatch { expected = AILink.shared.editor?.project; review = CatReview() }
                 repeats = !staleBatch && previousBatch == batch && startedFrom == expected ? repeats + 1 : 0
                 previousBatch = batch
+                if repeats == 1 {
+                    observations.append(["type": "text", "text":
+                        "These identical calls left the timeline unchanged twice. Read their results. If inspection is complete, use the evidence and finish. For a blocked step, check source IDs and revise one assumption. Do not repeat a completed import, drawing, file, export or earlier successful batch steps."])
+                }
                 if repeats >= 3 {
                     throw AssistantFailure.message("The assistant repeated the same actions without making progress. Tell it what to try differently.")
                 }

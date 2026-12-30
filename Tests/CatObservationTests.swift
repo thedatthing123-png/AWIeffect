@@ -104,5 +104,11 @@ final class CatObservationTests: XCTestCase {
         XCTAssertFalse(advice.contains(p.name))
         XCTAssertTrue(advice.lowercased().contains("rotoscope"))
         XCTAssertLessThanOrEqual(advice.count,4200)
+        let color = AssistantEditingKnowledge.forShot("skin turns green halfway through, leave the wall as it was",project:p,media:[.video])
+        XCTAssertTrue(color.lowercased().contains("color correction"))
+        let rig = AssistantEditingKnowledge.forShot("lock both heels during the torso twist",project:p,media:[.illustration])
+        XCTAssertTrue(rig.lowercased().contains("puppet"))
+        let delivery = AssistantEditingKnowledge.forShot("save with alpha, how big is this render",project:p,media:[])
+        XCTAssertTrue(delivery.lowercased().contains("export"))
     }
 }

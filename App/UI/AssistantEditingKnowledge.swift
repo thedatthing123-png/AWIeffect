@@ -88,7 +88,23 @@ enum AssistantEditingKnowledge {
         if media.contains(.image) && !terms.isDisjoint(with: ["ink","hair","matte","manga","redraw","outline"]) {
             hints.append("artwork edge")
         }
-        if terms.count < 5, media.contains(.typography) { hints.append("typography") }
+        if media.contains(.typography), terms.count < 5 || !terms.isDisjoint(with: ["vowel","line","glyph","word","counter","syllable"]) {
+            hints.append("typography letter")
+        }
+        if media.contains(.video) {
+            if !terms.isDisjoint(with: ["skin","complexion","tint","cast","saturation","hue","balance","shifts"]) {
+                hints.append("color correction grade")
+            }
+            if !terms.isDisjoint(with: ["gone","missing","vanish","loses","disappears"]), !terms.isDisjoint(with: ["frame","frames","edge","turn","turns","occlusion"]) {
+                hints.append("tracking occlusion rotoscope")
+            }
+        }
+        if !terms.isDisjoint(with: ["heels","ankle","toe","feet","foot","knees","wrist"]), !terms.isDisjoint(with: ["lock","plant","planted","pin","slide","sliding","twist"]) {
+            hints.append("puppet rig ik")
+        }
+        if !terms.isDisjoint(with: ["render","save","file","output"]), !terms.isDisjoint(with: ["alpha","transparent","size","big","compress","prores","mb"]) {
+            hints.append("export delivery")
+        }
         if terms.count < 5, media.contains(.geometry) { hints.append("3d") }
         var scene = ""
         if let p = project {
@@ -211,7 +227,7 @@ enum AssistantEditingKnowledge {
         (["cutout","fringe","matte","erase","seam","rotoscope","isolate"],["cutout","edge"]),
         (["elbow","wrist","shoulder","limb","hinge","foot","knee","knuckle","unparent","ik","pin","deform","joint"],["rig","puppet"]),
         (["panel","speed","retime","retiming","ramp","remap","cadence","mmv","amv"],["remap","timing"]),
-        (["dolly","truck","lens","parallax","orbit","rack","focus","aperture","planes","focal"],["camera","3d"]),
+        (["dolly","truck","lens","parallax","orbit","rack","focus","aperture","planes","focal","arc","foreground"],["camera","3d"]),
         (["keylight","spot","shadow","light","relight","ambient","specular","normals","diffuse","rim"],["lighting","relight"]),
         (["twitch","kick","recoil","jitter","shake","tremor","vibration","impact"],["shake","timing"]),
         (["transcribe","transcription","dialogue","speech","subtitles","singer","vocal","lyric","caption","silent"],["audio","transcript"]),
