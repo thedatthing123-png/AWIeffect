@@ -18,6 +18,9 @@ assert len(weights) == 7
 adaptive = np.fromstring((Path(__file__).resolve().parents[1] / "App/Media/IllustrationEdgeModel.swift")
                          .read_text().split("adaptive: [Float] = [")[1].split("]")[0], sep=",")
 bank = np.vstack((weights, adaptive.reshape(3,7)))
+ink_residual = np.fromstring((Path(__file__).resolve().parents[1] / "App/Media/IllustrationEdgeModel.swift")
+                             .read_text().split("residual: [Float] = [")[1].split("]")[0], sep=",")
+assert len(ink_residual) == 15
 
 
 def score(rgb, truth, factor):
@@ -31,13 +34,14 @@ def score(rgb, truth, factor):
                      np.count_nonzero((base >= .5) != (value >= .5))])
 
 
-def refine(rgb, coarse, *, baseline=False, preserve_soft=False):
+def refine(rgb, coarse, *, baseline=False, preserve_soft=False, collect=False, residual=ink_residual):
     h, w = coarse.shape
     y, x = np.nonzero((coarse > 6) & (coarse < 249))
     base = coarse[y, x] / 255
     colors = rgb[y, x]
     lo, hi = base.copy(), base.copy()
     midlo, midhi = base.copy(), base.copy()
+    stats = []
     prediction = bank[:,0,None] * (2 * base - 1)
     for i, r in enumerate((1, 3, 6)):
         near, far, mass = [np.zeros_like(base) for _ in range(3)]
@@ -52,6 +56,9 @@ def refine(rgb, coarse, *, baseline=False, preserve_soft=False):
             mass += affinity
             near += affinity * (a - base)
             far += (1 - affinity) * (a - base)
+        if i == 0:
+            contrast = 1 - mass / 8
+        stats.extend((near / (1 + mass), far / (9 - mass)))
         prediction += bank[:,2*i+1,None] * near / (1 + mass) + bank[:,2*i+2,None] * far / (9 - mass)
     close = ((hi-lo-.13)/.36).clip(0,1)
     medium = ((midhi-midlo-.36)/.50).clip(0,1)
@@ -61,6 +68,15 @@ def refine(rgb, coarse, *, baseline=False, preserve_soft=False):
     prediction = prediction[0] if baseline else prediction[0]*(1-trust) + detail*trust
     gate = ((0.65 - hi + lo) / 0.32).clip(0, 1)
     support = ((midhi-midlo-.53)/.32).clip(0,1) if preserve_soft else 1.
+    if not baseline and not preserve_soft and (collect or residual is not None):
+        signed = 2 * base - 1
+        wide = signed * np.abs(signed)
+        features = np.stack([signed, signed*close, signed*medium, signed*trust, wide,
+                             wide*close, wide*medium, wide*trust, signed*contrast, *stats], axis=1)
+        edge = 4 * gate * base * (1 - base)
+        if collect:
+            return y, x, base, prediction, features, edge
+        prediction += (features @ residual).clip(-0.10, 0.10)
     value = base + support * (4 * gate * prediction * base * (1-base)).clip(-0.23, 0.23)
     value = np.where(base >= .5, np.maximum(128/255, value), np.minimum(127/255, value))
     value = np.where(abs(value-base)*255 >= 1, (255*value).round().clip(0, 255)/255, base)

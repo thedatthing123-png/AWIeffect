@@ -18,7 +18,9 @@ private actor CutoutFrameReader {
             let cg: CGImage?
             if video { cg = VideoSources.shared.cgImage(url: url, time: (Double(f) + 0.5) / rate, maxSize: 1024) }
             else { cg = CIImage(contentsOf: url).flatMap { ci in
-                let k = min(1, 1024 / max(ci.extent.width, ci.extent.height))
+                let size = ci.extent.size
+                guard size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite else { return nil }
+                let k = min(1, 2048 / max(size.width, size.height), sqrt(2_400_000 / (size.width*size.height)))
                 let scaled = ci.transformed(by: CGAffineTransform(scaleX: k, y: k))
                 return context.createCGImage(scaled, from: scaled.extent)
             } }
@@ -609,6 +611,29 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         // A transient brush drag or unapplied tap edit is not the saved matte.
         return state.cutoutPreview == nil && source.cutout != nil && bakedFrames.contains(frame) &&
             (tool != .guide || guide == settings.guides?[String(frame)])
+    }
+
+    /// Inspection is frame-bound. Playback can leave a stale decoded image in
+    /// memory, so acquire a fresh source and mask if the cached frame differs.
+    func inspection() async -> CutoutProof? {
+        guard canCopyArtwork else { return nil }
+        let f = frame, preview = guidePreview, stamp = settings, revision = state.geometryRevision
+        let source: CGImage?, mask: MatteFrame?
+        if loadedFrame == f, let pictureCG, let preview {
+            source = pictureCG
+            mask = preview
+        } else {
+            (source, mask) = await reader.read(url: url, video: isVideo, frame: f, rate: rate, saved: path(f),
+                                               existing: nil, renderer: nil)
+        }
+        guard let source, let mask, !Task.isCancelled else { return nil }
+        let task = Task.detached(priority: .userInitiated) {
+            CutoutProof(image: source, matte: mask, inverted: stamp.invert, frame: f)
+        }
+        let result = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
+        guard !Task.isCancelled, canCopyArtwork, frame == f, guidePreview == preview,
+              state.geometryRevision == revision, settings == stamp else { return nil }
+        return result
     }
 
     /// Capture a transparent still, including the current guided preview if present.

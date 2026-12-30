@@ -466,6 +466,10 @@ final class CutoutEngine {
             try? handler.perform([r])
             return r.results?.first?.pixelBuffer
         case .object, .drawn:
+            if mode == .drawn,
+               let paper = PaperMatte.buffer(image, pick: pick, box: box, marks: marks, prior: prior, inkScan: true) {
+                return paper
+            }
             let r = VNGenerateForegroundInstanceMaskRequest()
             try? handler.perform([r])
             guard let obs = r.results?.first, !obs.allInstances.isEmpty else {

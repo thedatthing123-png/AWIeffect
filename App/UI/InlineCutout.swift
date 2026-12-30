@@ -27,6 +27,7 @@ struct InlineCutoutControls: View {
     @ObservedObject var model: CutoutStudioModel
     @EnvironmentObject private var drawLauncher: DrawLauncher
     @State private var copyingArtwork = false
+    @State private var inspecting = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -130,6 +131,9 @@ struct InlineCutoutControls: View {
             }.disabled(model.autoProgress != nil)
         }.foregroundStyle(Theme.text).tint(Theme.accent).disabled(model.autoProgress != nil && model.tool == .box)
             .accessibilityIdentifier("remove-bg-tools")
+            .awiSheet(isPresented: $inspecting, heightFraction: 0.91) {
+                CutoutProofView(model: model, open: $inspecting)
+            }
             .onDisappear {
                 model.endRetarget(cancel: true)
                 if model.state.cutoutPeekOriginal == model.layer.id { model.state.cutoutPeekOriginal = nil }
@@ -138,6 +142,12 @@ struct InlineCutoutControls: View {
 
     private var artworkCopy: some View {
         VStack(alignment: .leading, spacing: 4) {
+            Button { inspecting = true } label: {
+                Label("Inspect edges", systemImage: "viewfinder.circle")
+            }
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("cutout-inspect-edges")
+            .disabled(!model.canCopyArtwork || copyingArtwork)
             Button { copyingArtwork = true } label: {
                 if copyingArtwork {
                     ProgressView("Copying frame")

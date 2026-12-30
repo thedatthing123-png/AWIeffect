@@ -1,9 +1,28 @@
 import XCTest
+import UIKit
 import Metal
 @testable import AWIeffect
 
 final class CutoutStudioTests: XCTestCase {
     private func tempFile() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) }
+
+    func testInspectEdgesFindsTheSameUncertainRegionWhenInverted() throws {
+        var mask = MatteFrame.filled(64, 64, 0)
+        let source = try XCTUnwrap(mask.image()?.cgImage)
+        let clean = try XCTUnwrap(CutoutProof(image: source, matte: mask, inverted: false, frame: 3))
+        XCTAssertTrue(clean.patches.isEmpty)
+        for y in 40..<48 { for x in 24..<31 { mask.bytes[y*64+x] = 107 } }
+        let proof = try XCTUnwrap(CutoutProof(image: source, matte: mask, inverted: false, frame: 3))
+        let inv = try XCTUnwrap(CutoutProof(image: source, matte: mask, inverted: true, frame: 3))
+        XCTAssertEqual(proof.patches, inv.patches)
+        XCTAssertEqual(proof.patches.count, 1)
+        let patch = try XCTUnwrap(proof.patches.first)
+        XCTAssertEqual(patch.x, 27.0/64, accuracy: 0.01)
+        XCTAssertEqual(patch.y, 43.5/64, accuracy: 0.01)
+        XCTAssertEqual(mask.bytes[41*64+29], 107)
+        mask.bytes.removeLast()
+        XCTAssertNil(CutoutProof(image: source, matte: mask, inverted: false, frame: 3))
+    }
 
     func testGuidedBoxHonorsTapsAndRejectsMissesConflictsAndPaddedRows() {
         let labels: [UInt8] = [1,1,1,1,0,2,9,9, 1,1,1,1,0,2,9,9]

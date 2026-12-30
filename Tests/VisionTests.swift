@@ -95,6 +95,29 @@ final class VisionTests: XCTestCase {
         XCTAssertNil(PaperMatte.extract(gradient, width: 20, height: 20))
     }
 
+    func testDrawnPortraitKeepsAnOpenWhiteCollarAndSendsGrayOrColoredFramesToVision() throws {
+        let w = 120, h = 120
+        var pixels = [UInt8](repeating: 255, count: 4*w*h)
+        for y in 0..<h {
+            for x in 0..<w {
+                let hair = y < 35 && x >= 45 && x < 75
+                let shirt = y >= 35 && (x == 0 || x == w-1 || (x > 22 && x < 97))
+                let collar = y >= 60 && x >= 50 && x < 70
+                if hair || (shirt && !collar) {
+                    for c in 0..<3 { pixels[(y*w+x)*4+c] = 0 }
+                }
+            }
+        }
+        XCTAssertNil(PaperMatte.extract(pixels, width: w, height: h))
+        let alpha = try XCTUnwrap(PaperMatte.extract(pixels, width: w, height: h, pick: 103*w+60, inkScan: true))
+        XCTAssertEqual(alpha[5*w+60], 255)
+        XCTAssertEqual(alpha[119*w+59], 255)
+        XCTAssertEqual(alpha[119*w+4], 0)
+        XCTAssertNil(PaperMatte.extract(pixels, width: w, height: h, pick: 33, inkScan: true))
+        for y in 0..<h { for x in 0..<w { pixels[(y*w+x)*4] = UInt8(x*2) } }
+        XCTAssertNil(PaperMatte.extract(pixels, width: w, height: h, inkScan: true))
+    }
+
     func testObjectCutoutProducesMatteWithOrWithoutVision() throws {
         // A bright subject on a flat background (subject lift); people segmentation needs a real person.
         let size = CGSize(width: 256, height: 256)

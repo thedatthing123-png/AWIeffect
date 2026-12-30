@@ -13,6 +13,13 @@ enum IllustrationEdgeModel {
          0.22291598,  0.81781705,  0.39398606, 0.99963507,  0.31849159, 0.17007425,  0.13553090,
          0.82683693,  1.25892009, -1.41077089, 1.06690572,  0.79882402,-0.34361735, -0.66811108
     ]
+    // Fit by scripts/fit_ink_residual.py. Share all taps. The additional
+    // correction is bounded, never flips sides and is off for soft mattes.
+    private static let residual: [Float] = [
+         0.52849021, 1.02240668, 0.31552105, -0.32609840, -0.73607700, -1.99817320,
+        -0.42519209, 0.57214555, 0.04748082, -0.60379465, 0.31961172, -0.53188184,
+        -0.25699070, -0.06221678, 0.10215236
+    ]
     private static let bank: [SIMD4<Float>] = (0..<7).map { i in
         SIMD4(weights[i], adaptive[i], adaptive[i+7], adaptive[i+14])
     }
@@ -52,7 +59,9 @@ enum IllustrationEdgeModel {
                 let base = Float(a) / 255
                 var low = base, high = base
                 let offset = ((y / divisor) * row + x / divisor) * 4
-                var responses = bank[0] * (2 * base - 1)
+                let signed = 2 * base - 1
+                var responses = bank[0] * signed
+                var inkDelta: Float = 0
                 var low3 = base, high3 = base
                 var gate: Float = 1
                 for k in 0..<3 {
@@ -82,8 +91,13 @@ enum IllustrationEdgeModel {
                         gate = 0
                         break
                     }
-                    responses += bank[k*2+1] * (near / (mass + 1))
-                    responses += bank[k*2+2] * (far / (9 - mass))
+                    let same = near / (mass + 1), other = far / (9 - mass)
+                    responses += bank[k*2+1] * same
+                    responses += bank[k*2+2] * other
+                    if !preserveSoft {
+                        inkDelta += same * residual[9+k*2] + other * residual[10+k*2]
+                        if k == 0 { inkDelta += residual[8] * signed * (1 - mass / 8) }
+                    }
                 }
                 if gate == 0 { continue }
                 let close = min(1, max(0, (high - low - 0.13) / 0.36))
@@ -92,7 +106,13 @@ enum IllustrationEdgeModel {
                 let detail = soft + close * (responses.w - soft)
                 // A broad, uncertain boundary lacks evidence for a new contour.
                 let trust = min(1, max(0, (high3 - low3 - 0.51) / 0.25))
-                let correction = responses.x + trust * (detail - responses.x)
+                var correction = responses.x + trust * (detail - responses.x)
+                if !preserveSoft {
+                    let narrow = residual[0] + residual[1]*close + residual[2]*medium + residual[3]*trust
+                    let wide = residual[4] + residual[5]*close + residual[6]*medium + residual[7]*trust
+                    inkDelta += signed * (narrow + abs(signed) * wide)
+                    correction += min(0.10, max(-0.10, inkDelta))
+                }
                 // Without a nearby foreground/background boundary, partial
                 // alpha may be real transmission. Leave that coverage alone.
                 let support: Float = preserveSoft ? min(1, max(0, (high3 - low3 - 0.53) / 0.32)) : 1
