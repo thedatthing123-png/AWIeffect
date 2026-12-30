@@ -18,6 +18,49 @@ import XCTest
         return state
     }
 
+    func testLoopRateAboveOldCapsAndFractionalRatesKeepLayerLength() {
+        let s = editor()
+        let original = s.project.layers[0]
+        for rate in [8.0, 64.125, 2048, 0.05] {
+            s.setLayerSpeed(rate)
+            let updated = s.project.layers[0]
+            XCTAssertEqual(updated.speed, rate)
+            XCTAssertEqual(updated.sourceTime(at: 2), rate, accuracy: 1e-8)
+            XCTAssertEqual(updated.outPoint, original.outPoint)
+            XCTAssertEqual(updated.transform, original.transform)
+        }
+        s.reversePlayback()
+        s.setLayerSpeed(32)
+        s.setLayerSpeed(.infinity)
+        s.setLayerSpeed(.nan)
+        XCTAssertEqual(s.project.layers[0].speed, -32)
+    }
+
+    func testVideoLimitFollowsTrimAndFPSAndPreservesSourceThroughRepeatedRetiming() {
+        let s = editor()
+        s.mutate("Video fixture") { p in
+            p.layers[0].content = .video(fileName: "trim.mov", pixelWidth: 16, pixelHeight: 16, hasAudio: false)
+            p.layers[0].sourceStart = 8
+            p.layers[0].outPoint = 5
+        }
+        let clip = s.project.layers[0]
+        XCTAssertEqual(clip.maximumPlaybackRate(frameDuration: 1.0 / 60), 240, accuracy: 1e-8)
+        XCTAssertEqual(clip.maximumPlaybackRate(frameDuration: 1.0 / 24), 96, accuracy: 1e-8)
+        for requested in [32.0, 9999, 0.5, 1] {
+            s.setLayerSpeed(requested)
+            let updated = s.project.layers[0]
+            XCTAssertEqual(updated.speed, min(requested, 120), accuracy: 1e-7)
+            XCTAssertEqual(updated.outPoint - updated.inPoint, 4 / min(requested, 120), accuracy: 1e-8)
+            XCTAssertEqual(updated.sourceTime(at: updated.outPoint), 12, accuracy: 1e-7)
+            XCTAssertEqual(updated.sourceStart, 8)
+        }
+        s.reversePlayback()
+        s.setLayerSpeed(1000)
+        let reversed = s.project.layers[0]
+        XCTAssertEqual(reversed.speed, -120, accuracy: 1e-7)
+        XCTAssertEqual(reversed.sourceTime(at: reversed.outPoint), 8, accuracy: 1e-7)
+    }
+
     func testLoopSpeedAndDurationStayIndependentDuringLiveScrubAndUndo() throws {
         let s = editor()
         let initial = s.project.layers[0]

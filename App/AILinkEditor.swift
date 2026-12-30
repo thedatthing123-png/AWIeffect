@@ -728,7 +728,7 @@ extension AILink {
                 }
             }
             if l.isGIFImage, let d = set["speed"] as? Double {
-                if !l.isLocked, l.timeRemap == nil, d.isFinite, abs(d) >= 0.05, abs(d) <= 16 {
+                if !l.isLocked, l.timeRemap == nil, d.isFinite, abs(d) >= 0.05, abs(d) <= l.maximumPlaybackRate(frameDuration: proj.frameDuration) {
                     if (l.speed < 0) != (d < 0) {
                         l.sourceStart = l.sourceTime(at: max(l.inPoint, l.outPoint - proj.frameDuration))
                     }

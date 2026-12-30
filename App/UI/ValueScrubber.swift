@@ -30,6 +30,18 @@ struct ValueScrubber: View {
     /// Fixed units per bar width for precision transform controls.
     var precisionTravel: Double? = nil
     var controlHeight: CGFloat = 32
+    var playbackRate = false
+
+    private var formatSpan: Double { playbackRate ? 1 : span }
+
+    // Equal travel doubles the rate at any scale. The GIF bar approaches its
+    // right edge gradually so 1x is still easy to find on a looping clip.
+    private var barPosition: Double {
+        guard playbackRate else { return (shown - range.lowerBound) / span }
+        let steps = log2(max(shown, range.lowerBound) / range.lowerBound)
+        let total = log2(range.upperBound / range.lowerBound)
+        return total > 32 ? steps / (steps + 5) : steps / max(total, 0.001)
+    }
 
     @State private var dragBase: Double?
     @State private var lastTranslation: CGFloat = 0
@@ -56,6 +68,7 @@ struct ValueScrubber: View {
     }
 
     private func quantize(_ v: Double) -> Double {
+        if playbackRate && v >= range.upperBound { return range.upperBound }
         let q = step > 0 ? (v / step).rounded() * step : v
         return min(max(q, hardRange.lowerBound), hardRange.upperBound)
     }
@@ -66,7 +79,7 @@ struct ValueScrubber: View {
 
     var body: some View {
         GeometryReader { geo in
-            let frac = CGFloat(min(max((shown - range.lowerBound) / span, 0), 1))
+            let frac = CGFloat(min(max(barPosition, 0), 1))
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 8).fill(Theme.stage.opacity(0.68))
                 if !editing {
@@ -88,7 +101,7 @@ struct ValueScrubber: View {
                         .onChange(of: focused) { _, f in if !f { commitText() } }
                         .padding(.horizontal, 8)
                 } else {
-                    Text(Self.format(shown, step: step, span: span) + unit)
+                    Text(Self.format(shown, step: step, span: formatSpan) + unit).minimumScaleFactor(0.65).lineLimit(1)
                         .font(.system(size: 13, weight: .semibold, design: .monospaced))
                         .foregroundStyle(Theme.text)
                         .frame(maxWidth: .infinity)
@@ -99,7 +112,7 @@ struct ValueScrubber: View {
             .contentShape(Rectangle())
             .onTapGesture {
                 guard !editing else { return }
-                text = precisionTravel == nil ? Self.format(value, step: step, span: span) : String(value)
+                text = precisionTravel == nil && !playbackRate ? Self.format(value, step: step, span: span) : String(value)
                 editing = true
                 focused = true
             }
@@ -118,7 +131,10 @@ struct ValueScrubber: View {
                     let delta = Double(g.translation.width - lastTranslation)
                     lastTranslation = g.translation.width
                     let current = dragBase ?? value
-                    let next = current + delta / Double(max(geo.size.width, 1)) * dragTravel
+                    let distance = delta / Double(max(geo.size.width, 1))
+                    let next = playbackRate
+                        ? max(current, range.lowerBound) * exp2(4 * distance)
+                        : current + distance * dragTravel
                     let bounds = precisionTravel == nil ? range : hardRange
                     // A saved value outside the usual drag range can move back toward it gradually.
                     let pending = min(max(next, min(current, bounds.lowerBound)), max(current, bounds.upperBound))
@@ -132,7 +148,7 @@ struct ValueScrubber: View {
         }
         .frame(height: controlHeight)
         .accessibilityElement()
-        .accessibilityValue(Self.format(value, step: step, span: span) + unit)
+        .accessibilityValue(Self.format(value, step: step, span: formatSpan) + unit)
         .accessibilityAdjustableAction { dir in
             let d = (step > 0 ? step : span / 100) * (dir == .increment ? 1 : -1)
             let next = quantize(value + d)
@@ -151,7 +167,7 @@ struct ValueScrubber: View {
         editing = false
         let cleaned = text.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)
         guard let v = Double(cleaned), v.isFinite else { return }
-        let accepted = precisionTravel == nil ? quantize(v) : min(max(v, hardRange.lowerBound), hardRange.upperBound)
+        let accepted = precisionTravel == nil && !playbackRate ? quantize(v) : min(max(v, hardRange.lowerBound), hardRange.upperBound)
         guard accepted != value else { return }
         onBegin(); onChange(accepted); onEnd()
     }

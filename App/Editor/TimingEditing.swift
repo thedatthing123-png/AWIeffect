@@ -7,6 +7,18 @@ extension Layer {
         return false
     }
 
+    /// For finite clips the current trim can occupy as little as one project
+    /// frame. A looping GIF has no media end, only a precision bound so its
+    /// hundredth-second clock can still resolve adjacent ticks.
+    func maximumPlaybackRate(frameDuration: Double) -> Double {
+        let span = max(0, outPoint - inPoint)
+        guard span.isFinite, frameDuration.isFinite, frameDuration > 0 else { return 1 }
+        if isGIFImage { return max(1, 0x1p52 / (100 * max(1, span))) }
+        let sourceSpan = span * (abs(speed) > 1e-8 ? abs(speed) : 1)
+        let rate = sourceSpan / frameDuration
+        return rate.isFinite ? max(0.05, rate) : 1
+    }
+
     /// Signed source seconds per composition second, including reversed/remapped segments.
     func playbackRate(at time: Double, step: Double = 1.0 / 600) -> Double {
         let h = max(1e-6, step)
@@ -30,13 +42,14 @@ extension EditorState {
 
     /// GIF speed leaves the visible span and transform keys alone. Other
     /// layers stretch their complete animation inventory around the clip start.
-    func setLayerSpeed(_ magnitude: Double) {
+    func setLayerSpeed(_ requested: Double) {
         let snapshot = live.project ?? project
-        guard magnitude.isFinite, magnitude >= 0.05, magnitude <= 16,
+        guard requested.isFinite, requested >= 0.05,
               let i = selectedIndex, snapshot.layers.indices.contains(i), snapshot.layers[i].timeRemap == nil else { return }
         let layer = snapshot.layers[i]
+        let magnitude = min(requested, layer.maximumPlaybackRate(frameDuration: snapshot.frameDuration))
+        guard !layer.isLocked, layer.speed.isFinite, magnitude != abs(layer.speed) else { return }
         if layer.isGIFImage {
-            guard !layer.isLocked, magnitude != abs(layer.speed) else { return }
             mutate("GIF Speed") { $0.layers[i].speed = layer.speed < 0 ? -magnitude : magnitude }
             return
         }

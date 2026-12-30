@@ -14,7 +14,7 @@ enum SpeedCurve {
         Preset(name: "Hero", speeds: [0.3, 1.4, 2.6, 1.4, 0.3]),
         Preset(name: "Flash Hit", speeds: [3, 3, 0.15, 0.5, 1.2]),
     ]
-    static let minSpeed = 0.1, maxSpeed = 4.0
+    static let minSpeed = 0.1
 
     /// Time Remap keys for `speeds` (≥ 2 weights) spread over `start…end`, mapping `sourceStart…sourceEnd`.
     /// Returns the keys and the real playback speed at each point.
@@ -229,15 +229,21 @@ struct ClipPanel: View {
 
     // MARK: Sections
 
+    private func speedScrubber(_ layer: Layer) -> some View {
+        let maximum = layer.maximumPlaybackRate(frameDuration: state.project.frameDuration)
+        return ValueScrubber(value: abs(layer.speed), range: 0.05...maximum, step: 0.01, unit: "×",
+                             onBegin: { state.beginEdit(layer.isGIFImage ? "GIF Speed" : "Speed") },
+                             onChange: { state.setLayerSpeed($0) },
+                             onEnd: { state.endEdit() }, controlHeight: 44, playbackRate: true)
+            .accessibilityLabel(layer.isGIFImage ? "GIF speed" : "Playback speed")
+    }
+
     private func gifTiming(_ layer: Layer) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionTitle(layer.speed < 0 ? "GIF · LOOPING BACKWARD" : "GIF · LOOPING")
             HStack(spacing: 8) {
                 Text("Speed").font(.system(size: 13)).foregroundStyle(Theme.text)
-                ValueScrubber(value: abs(layer.speed), range: 0.1...4, step: 0.01, unit: "×",
-                              onBegin: { state.beginEdit("GIF Speed") }, onChange: { state.setLayerSpeed($0) },
-                              onEnd: { state.endEdit() }, controlHeight: 44)
-                    .accessibilityLabel("GIF speed")
+                speedScrubber(layer)
                 Button { state.setLayerSpeed(1) } label: {
                     Image(systemName: "arrow.counterclockwise").frame(width: 44, height: 44).contentShape(Rectangle())
                 }
@@ -269,7 +275,10 @@ struct ClipPanel: View {
     @ViewBuilder private func timing(_ l: Layer) -> some View {
         sectionTitle("TIMING")
         if l.timeRemap == nil {
-            row("Speed", value: abs(l.speed), range: 0.05...16, unit: "×") { state.setLayerSpeed($0) }
+            HStack(spacing: 8) {
+                Text("Speed").font(.system(size: 13)).foregroundStyle(Theme.text)
+                speedScrubber(l)
+            }
             if l.isMedia && l.speed > 0 {
                 let media = mediaDuration(l)
                 let clipSource = (l.outPoint - l.inPoint) * l.speed
