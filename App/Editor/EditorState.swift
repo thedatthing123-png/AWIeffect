@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import SwiftUI
 import QuartzCore
 import AVFoundation
@@ -1441,7 +1442,8 @@ extension EditorState {
     func makeDrawEngine(editing layer: Layer?, independentSource: Bool = false) -> DrawEngine? {
         // Work before scene transforms. A small projected layer must not become a tiny bitmap.
         if let layer, independentSource || layer.drawingID == nil,
-           let native = Self.artworkDimensions(layer), layer.isActive(at: currentTime) {
+           let info = Self.artworkSourceInfo(layer, project: project, frameTime: currentTime),
+           let native = info.workingSize, layer.isActive(at: currentTime) {
             let source = Self.artworkSourceProject(project, layer: layer)
             let folder = store.mediaFolder(for: rootProject.id)
             let image: CGImage?
@@ -1449,6 +1451,14 @@ extension EditorState {
                let raw = UIImage(contentsOfFile: folder.appendingPathComponent(file).path),
                raw.imageOrientation == .up, let cg = raw.cgImage, cg.width == native.0, cg.height == native.1 {
                 image = cg
+            } else if case .image(let file, _, _) = layer.content, layer.cutout == nil,
+                      let sourceFile = CGImageSourceCreateWithURL(folder.appendingPathComponent(file) as CFURL, nil),
+                      let oriented = CGImageSourceCreateThumbnailAtIndex(sourceFile, 0, [
+                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceCreateThumbnailWithTransform: true,
+                        kCGImageSourceThumbnailMaxPixelSize: max(native.0, native.1)
+                      ] as CFDictionary) {
+                image = oriented
             } else {
                 image = Renderer.shared?.renderInspectorImage(project: source, time: currentTime, renderScale: 1,
                     mediaURL: { folder.appendingPathComponent($0) })?.cgImage
@@ -1458,6 +1468,7 @@ extension EditorState {
             let bytes = CutoutBake.pixels(of: image, width: native.0, height: native.1)
             guard stride(from: 3, to: bytes.count, by: 4).contains(where: { bytes[$0] > 0 }) else { return nil }
             engine.placementSource = layer.id
+            engine.sourceInfo = info
             art.name = layer.name + " · Source copy"
             engine.setBytes(bytes, of: art)
             if !independentSource {
@@ -1504,19 +1515,27 @@ extension EditorState {
         return e
     }
 
-    nonisolated static func artworkDimensions(_ layer: Layer) -> (Int, Int)? {
+    nonisolated static func artworkSourceInfo(_ layer: Layer, project: Project? = nil, frameTime: Double? = nil) -> DrawSourceInfo? {
         switch layer.content {
-        case .image(_, let w, let h), .video(_, let w, let h, _):
-            guard w > 0, h > 0, max(w,h) <= 8192, w * h <= 12_000_000 else { return nil }
-            return (w,h)
+        case .image(_, let w, let h):
+            return DrawSourceInfo(width: w, height: h, frameTime: nil)
+        case .video(_, let w, let h, _):
+            return DrawSourceInfo(width: w, height: h, frameTime: frameTime)
+        case .precomp(let id):
+            guard let child = project?.precomps.first(where: { $0.id == id }) else { return nil }
+            return DrawSourceInfo(width: child.width, height: child.height, frameTime: frameTime)
         default: return nil
         }
+    }
+
+    nonisolated static func artworkDimensions(_ layer: Layer) -> (Int, Int)? {
+        artworkSourceInfo(layer)?.workingSize
     }
 
     nonisolated static func artworkSourceProject(_ project: Project, layer: Layer) -> Project {
         var solo = project
         solo.background = RGBA(0, 0, 0, 0)
-        if let (w,h) = artworkDimensions(layer) {
+        if let (w,h) = artworkSourceInfo(layer, project: project)?.workingSize {
             solo.width = w
             solo.height = h
             var raw = layer
@@ -1598,7 +1617,7 @@ extension EditorState {
 
     /// Saves the drawing and adds (or live-updates) its image layer so it sits exactly where it was drawn.
     /// Frame-by-frame drawing -> a pre-comp where each frame is an image held 1/fps (loops by extending it).
-    func finishDrawingFrames(_ engine: DrawEngine) throws {
+    func finishDrawingFrames(_ engine: DrawEngine, placement: Layer? = nil) throws {
         let pngs = engine.framePNGs()
         guard !pngs.isEmpty else { throw DrawingOutputError.empty }
         let fps = max(1, engine.fps)
@@ -1606,7 +1625,7 @@ extension EditorState {
         Renderer.shared?.clearImageCache()
         let w = engine.width, h = engine.height
         let dur = Double(files.count) / fps
-        var comp = Project.new(name: "Animation \(project.precomps.count + 1)", width: project.width, height: project.height,
+        var comp = Project.new(name: "Animation \(project.precomps.count + 1)", width: placement == nil ? project.width : w, height: placement == nil ? project.height : h,
                                fps: project.fps, duration: dur, background: RGBA(0, 0, 0, 0))
         for (k, f) in files.enumerated() {
             var l = comp.makeLayer(name: "Frame \(k + 1)", content: .image(fileName: f, pixelWidth: w, pixelHeight: h), size: Vec2(Double(w), Double(h)))
@@ -1620,13 +1639,16 @@ extension EditorState {
         mutate("Add Animation") { p in
             var all = p.precomps; all.append(comp); p.precomps = all
             var pl = p.makeLayer(name: comp.name, content: .precomp(id: comp.id), size: Vec2(Double(p.width), Double(p.height)))
+            if let placement { Self.copyArtPlacement(placement, to: &pl) }
+            // An authored frame sequence gets its own playback clock.
             pl.inPoint = start
-            pl.outPoint = min(max(p.duration, start + dur), start + dur)
+            pl.outPoint = start + dur
             if start + dur > p.duration { p.duration = start + dur }
             pl.sourceStart = 0
             pl.tag = p.nextContainerTag()
             newID = pl.id
-            p.layers.insert(pl, at: 0)
+            let index = placement.flatMap { original in p.layers.firstIndex { $0.id == original.id } }
+            p.layers.insert(pl, at: index ?? 0)
         }
         selectedLayerID = newID
         redrawToken += 1
@@ -1641,13 +1663,18 @@ extension EditorState {
         layer.inPoint = source.inPoint
         layer.outPoint = source.outPoint
         layer.motionBlur = source.motionBlur
+        layer.masks = source.masks
+        layer.trackMatte = source.trackMatte
+        layer.matteSourceID = source.matteSourceID
     }
 
-    func finishDrawing(_ engine: DrawEngine, editing existing: UUID?, output: DrawingOutput) throws {
+    func finishDrawing(_ engine: DrawEngine, editing target: UUID?, output: DrawingOutput) throws {
         let canvas = CGSize(width: engine.width, height: engine.height)
-        let placement = engine.placementSource.flatMap { id in project.layers.first { $0.id == id } }
+        let linked = target.flatMap { id in project.layers.first { $0.id == id && $0.drawingID != nil } }
+        let existing = engine.reducedArtwork && linked == nil ? nil : target
+        let placement = linked ?? engine.placementSource.flatMap { id in project.layers.first { $0.id == id } }
         switch output {
-        case .frames: try finishDrawingFrames(engine); return
+        case .frames: try finishDrawingFrames(engine, placement: placement); return
         case .parts: try finishDrawingParts(engine.partPNGs(), canvas: canvas, placement: placement); return
         case .selected(let id):
             guard let part = engine.partPNG(for: id) else { throw DrawingOutputError.empty }

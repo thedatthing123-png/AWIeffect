@@ -622,7 +622,7 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
         let project = state.project
         let native = EditorState.artworkDimensions(source)
         let (w,h) = native ?? (project.width,project.height)
-        guard w > 0, h > 0, max(w, h) <= 8192, w * h <= 12_000_000 else {
+        guard w > 0, h > 0, max(w, h) <= 8192, w * h <= DrawSourceInfo.pixelBudget else {
             state.recoveryNotice = "Use a canvas up to 12 MP and 8192 pixels per side for an Art Studio copy."
             return nil
         }
@@ -643,7 +643,10 @@ final class CutoutStudioModel: ObservableObject, Identifiable {
             state.recoveryNotice = "Couldn’t copy visible cutout pixels. Check the saved mask and source frame."
             return nil
         }
-        if native != nil { engine.placementSource = source.id }
+        if native != nil {
+            engine.placementSource = source.id
+            engine.sourceInfo = EditorState.artworkSourceInfo(source, project: project, frameTime: time)
+        }
         art.name = source.name + " · Cutout"
         engine.setBytes(pixels, of: art)
         return DrawLauncher.Session(engine: engine, layerID: nil)

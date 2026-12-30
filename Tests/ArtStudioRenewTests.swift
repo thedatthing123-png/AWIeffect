@@ -398,3 +398,128 @@ final class ArtStudioRenewTests: XCTestCase {
         }
     }
 }
+
+extension ArtStudioRenewTests {
+    func testPickingOwnsContactUntilLift() {
+        for offset in [0.0, 0.5, 1.5, 4.0, 7.5] {
+            var hold = DrawContact(at: .zero, picker: false, hold: true, pencil: false)
+            XCTAssertFalse(hold.move(to: CGPoint(x: offset, y: 0)))
+            XCTAssertTrue(hold.hold())
+            XCTAssertFalse(hold.move(to: CGPoint(x: 100, y: 0)))
+            XCTAssertEqual(hold.phase, .sampling)
+        }
+        var tap = DrawContact(at: .zero, picker: true, hold: false, pencil: false)
+        XCTAssertFalse(tap.move(to: CGPoint(x: 180, y: 80)))
+        XCTAssertEqual(tap.phase, .sampling)
+        var real = DrawContact(at: .zero, picker: false, hold: true, pencil: false)
+        XCTAssertTrue(real.move(to: CGPoint(x: 10, y: 0)))
+        XCTAssertFalse(real.hold())
+        XCTAssertEqual(real.phase, .drawing)
+        let pen = DrawContact(at: .zero, picker: false, hold: true, pencil: true)
+        XCTAssertEqual(pen.phase, .drawing)
+        var reader = DrawSampleTicket()
+        let stale = reader.generation
+        reader.invalidate()
+        XCTAssertFalse(reader.accepts(stale))
+        XCTAssertTrue(reader.accepts(reader.generation))
+        XCTAssertNil(DrawSampleTicket.straightRGB(0, 0, 0, 0))
+        XCTAssertEqual(DrawSampleTicket.straightRGB(64, 32, 128, 128), SIMD3(0.5, 0.25, 1))
+    }
+
+    func testNavigationNeverBecomesUndoAfterReversal() {
+        let a = CGPoint(x: 30, y: 82), b = CGPoint(x: 145, y: 34)
+        for gap in [0, 8, 16, 32, 60, 100, 160] {
+            for count in [2,3] {
+                for order in [[1,2,3],[3,2,1]] {
+                    var seq = DrawFingerSequence<Int>()
+                    seq.add(1, at: a, time: 0)
+                    seq.add(2, at: b, time: Double(gap)/1000)
+                    if count == 3 { seq.add(3, at: b, time: 0.16) }
+                    seq.update(2, at: CGPoint(x: b.x + 2, y: b.y))
+                    seq.update(2, at: b)
+                    for id in order where id <= count {
+                        XCTAssertNil(seq.lift(id, at: id == 1 ? a : b, time: 0.19))
+                    }
+                }
+            }
+        }
+        var taps = DrawFingerSequence<Int>()
+        taps.add(1, at: a, time: 0)
+        taps.add(2, at: b, time: 0.02)
+        XCTAssertNil(taps.lift(1, at: a, time: 0.06))
+        XCTAssertEqual(taps.lift(2, at: b, time: 0.08), .undo)
+        for id in 1...3 { taps.add(id, at: .zero, time: 1) }
+        XCTAssertNil(taps.lift(1, at: .zero, time: 1.13))
+        XCTAssertNil(taps.lift(3, at: .zero, time: 1.15))
+        XCTAssertEqual(taps.lift(2, at: .zero, time: 1.19), .redo)
+    }
+
+    func testNavigationKeepsAnchorAtCombinedPinchPanRotation() {
+        let start = DrawViewport(size: CGSize(width: 4032, height: 3024), zoom: 0.19, rotation: .pi/7,
+                                 offset: CGPoint(x: -200, y: -115))
+        let a = CGPoint(x: 100, y: 120), b = CGPoint(x: 220, y: 120)
+        let gesture = DrawNavigation(start: start, a: a, b: b)
+        let anchor = start.canvas(CGPoint(x: 160, y: 120))
+        let result = gesture.view(a: CGPoint(x: 75, y: 35), b: CGPoint(x: 75, y: 275))
+        XCTAssertEqual(result.zoom, 0.38, accuracy: 1e-6)
+        XCTAssertEqual(result.rotation, start.rotation + .pi/2, accuracy: 1e-6)
+        XCTAssertEqual(result.view(anchor).x, 75, accuracy: 1e-6)
+        XCTAssertEqual(result.view(anchor).y, 155, accuracy: 1e-6)
+        XCTAssertEqual(gesture.view(a: a, b: b).offset.x, start.offset.x, accuracy: 1e-6)
+    }
+
+    func testDocumentSizeRetainsPhonePixelsAndBoundsPanorama() throws {
+        for (w,h) in [(4032,3024), (4000,3000), (3024,4032)] {
+            let size = try XCTUnwrap(DrawSourceInfo(width: w, height: h, frameTime: nil).workingSize)
+            XCTAssertEqual(size.0,w)
+            XCTAssertEqual(size.1,h)
+        }
+        let pano = try XCTUnwrap(DrawSourceInfo(width: 32768, height: 2048, frameTime: nil).workingSize)
+        XCTAssertEqual(pano.0,8192)
+        XCTAssertEqual(pano.1,512)
+        XCTAssertNil(DrawSourceInfo(width: 0, height: 12, frameTime: nil).workingSize)
+    }
+
+    func testPickerCropPreservesUndoAndTransparency() throws {
+        let e = try engine()
+        e.brush.color = RGBA(1,0,0)
+        paint(e, y: 20)
+        paint(e, y: 60)
+        e.undo()
+        let layer = try XCTUnwrap(e.activeLayer)
+        let before = e.bytes(of: layer)
+        XCTAssertTrue(e.canRedo)
+        let done = expectation(description: "sample source texels")
+        done.expectedFulfillmentCount = 3
+        for (i,p) in [SIMD2<Double>(36,20), SIMD2(0,0), SIMD2(-1,20)].enumerated() {
+            DrawPixelCrop.read(engine: e, layerOnly: i != 0, point: p) { result in
+                if i == 0 {
+                    XCTAssertEqual(result?.color, RGBA(1,0,0))
+                } else { XCTAssertNil(result?.color) }
+                if i == 2 { XCTAssertNil(result) }
+                done.fulfill()
+            }
+        }
+        wait(for: [done], timeout: 10)
+        XCTAssertEqual(before, e.bytes(of: layer))
+        XCTAssertTrue(e.canRedo)
+    }
+
+    func testAbandonedLiftCannotEraseRedo() throws {
+        let e = try engine()
+        paint(e, y: 24)
+        paint(e, y: 68)
+        e.undo()
+        XCTAssertTrue(e.canRedo)
+        XCTAssertTrue(e.beginFloating())
+        let object = try XCTUnwrap(e.floating)
+        XCTAssertTrue(object.setSize(width: object.box.width * 1.5, height: object.box.height * 2, degrees: 30))
+        XCTAssertEqual(object.scale, SIMD2(1.5, 2))
+        XCTAssertFalse(object.setSize(width: 0, height: 10, degrees: 0))
+        e.updateFloating()
+        e.cancelFloating()
+        XCTAssertTrue(e.canRedo)
+        e.redo()
+        XCTAssertGreaterThan(px(e, 40, 68)[3], 0)
+    }
+}

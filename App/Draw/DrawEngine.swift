@@ -128,11 +128,33 @@ struct DrawingDoc: Codable, Equatable {
     var height: Int
     var layers: [LayerInfo]
     var placementSource: UUID? = nil
+    var sourceInfo: DrawSourceInfo? = nil
+}
+
+/// Original dimensions survive a draft reopen. A reduced working copy must
+/// always be sent separately, never silently substituted for the original.
+struct DrawSourceInfo: Codable, Equatable {
+    let width: Int
+    let height: Int
+    let frameTime: Double?
+    static let pixelBudget = 12_582_912
+
+    var workingSize: (Int, Int)? {
+        guard width > 0, height > 0 else { return nil }
+        let w = Double(width), h = Double(height)
+        let ratio = min(1, 8192 / max(w, h), sqrt(Double(Self.pixelBudget) / (w * h)))
+        return (max(1, Int((w * ratio).rounded(.down))), max(1, Int((h * ratio).rounded(.down))))
+    }
 }
 
 /// Raster painting engine on Metal (ibisPaint-style): brushes, layers, selections, fill, undo.
 final class DrawEngine: ObservableObject {
     var placementSource: UUID?
+    var sourceInfo: DrawSourceInfo?
+    var reducedArtwork: Bool {
+        guard let sourceInfo else { return false }
+        return width != sourceInfo.width || height != sourceInfo.height
+    }
     let device: MTLDevice
     let queue: MTLCommandQueue
     let width: Int, height: Int
@@ -420,6 +442,10 @@ final class DrawEngine: ObservableObject {
         while undoStack.count > 1 && (undoStack.count > Self.maxUndo || undoStack.reduce(0, { $0 + $1.cost }) > Self.historyBudget) { undoStack.removeFirst() }
         redoStack.removeAll(); canUndo = true; canRedo = false
     }
+    func recordTransform(_ lift: FloatingPixels) {
+        record(UndoState(layer: lift.layer.id, bytes: lift.original, selection: lift.mask))
+    }
+
     func pushUndo(_ l: DrawLayer) {
         record(UndoState(layer: l.id, bytes: bytes(of: l), selection: hasSelection ? selectionBytes() : nil))
     }
@@ -464,6 +490,7 @@ final class DrawEngine: ObservableObject {
     }
     func dropLastUndo() { _ = undoStack.popLast(); canUndo = !undoStack.isEmpty }
     func redo() {
+        guard !isFloating else { return }
         while let state = redoStack.popLast() {
             if let inverse = exchange(state) { undoStack.append(inverse); break }
         }
@@ -503,13 +530,21 @@ final class DrawEngine: ObservableObject {
         endStroke(); canUndo = !undoStack.isEmpty; canRedo = !redoStack.isEmpty
     }
 
-    func beginStroke(at p: SIMD2<Double>, pressure: Double) {
+    /// A second contact ends an already deliberate stroke without extrapolating
+    /// a tapered tail or consuming an undo belonging to an earlier operation.
+    func interruptStroke() {
+        guard lastPoint != nil else { return }
+        lastPoint = nil; smoothed = nil; pen = nil; lastRaw = nil; lastDab = nil
+        revision += 1
+    }
+
+    func beginStroke(at p: SIMD2<Double>, pressure: Double, timestamp: TimeInterval? = nil) {
         guard let l = activeLayer else { return }
         pushUndo(l)
         lastPoint = p; smoothed = p; pen = p; lastRaw = p; lastDab = p
         residual = 0
         strokeStart = p; strokeLength = 0; lineDir = nil
-        speed = 0; lastMoveTime = CACurrentMediaTime(); tipFresh = true
+        speed = 0; lastMoveTime = timestamp ?? CACurrentMediaTime(); tipFresh = true
         lastStrokePressure = pressure
         lastRadius = radiusFor(pressure)
         if strokeMode == .paint, let cb = queue.makeCommandBuffer() {
@@ -790,8 +825,8 @@ final class DrawEngine: ObservableObject {
     }
 
     /// Flattens visible layers into `canvas` (transparent background).
-    func encodeComposite(_ cb: MTLCommandBuffer) {
-        if animating { encodeAnimationComposite(cb); return }
+    func encodeComposite(_ cb: MTLCommandBuffer, includeOnion: Bool = true) {
+        if animating { encodeAnimationComposite(cb, includeOnion: includeOnion); return }
         if let enc = cb.makeComputeCommandEncoder() {
             var clear = SIMD4<Float>(0, 0, 0, 0)
             enc.setComputePipelineState(fillPSO)
@@ -1577,7 +1612,7 @@ final class DrawEngine: ObservableObject {
     var frameLayers: [DrawLayer] { layers.filter { $0.id != referenceLayerID } }
 
     /// Animation composite: only the current frame, ghosted neighbours (onion skin) and the reference.
-    private func encodeAnimationComposite(_ cb: MTLCommandBuffer) {
+    private func encodeAnimationComposite(_ cb: MTLCommandBuffer, includeOnion: Bool) {
         if let enc = cb.makeComputeCommandEncoder() {
             var clear = SIMD4<Float>(0, 0, 0, 0)
             enc.setComputePipelineState(fillPSO)
@@ -1594,7 +1629,7 @@ final class DrawEngine: ObservableObject {
             if let a = activeLayer, let i = frames.firstIndex(where: { $0.id == a.id }) { return i }
             return 0
         }()
-        if onionSkin && playFrame == nil {
+        if includeOnion && onionSkin && playFrame == nil {
             for (j, alpha) in [(cur - 1, 0.28), (cur + 1, 0.18)] where frames.indices.contains(j) {
                 let f = frames[j], o = f.opacity
                 f.opacity = alpha
@@ -2136,6 +2171,26 @@ final class DrawEngine: ObservableObject {
 
     /// Imports an image as a new layer, fitted to the canvas.
     func importImage(_ image: UIImage) {
+        // UIImage.draw applies all EXIF rotations and reflections. Normalise
+        // directly into the bounded document rather than allocating a second
+        // full-resolution photograph first.
+        if image.imageOrientation != .up || image.cgImage == nil {
+            guard image.size.width > 0, image.size.height > 0 else { return }
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = false
+            let canvas = CGSize(width: width, height: height)
+            let factor = min(canvas.width / image.size.width, canvas.height / image.size.height)
+            let size = CGSize(width: image.size.width * factor, height: image.size.height * factor)
+            let normal = UIGraphicsImageRenderer(size: canvas, format: format).image { context in
+                context.cgContext.interpolationQuality = .high
+                image.draw(in: CGRect(x: (canvas.width - size.width) / 2, y: (canvas.height - size.height) / 2,
+                                      width: size.width, height: size.height))
+            }
+            guard normal.cgImage != nil, normal.imageOrientation == .up else { return }
+            importImage(normal)
+            return
+        }
         var out = [UInt8](repeating: 0, count: width * height * 4)
         out.withUnsafeMutableBytes { buf in
             guard let ctx = CGContext(data: buf.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
@@ -2162,7 +2217,7 @@ final class DrawEngine: ObservableObject {
             infos.append(.init(id: l.id, name: l.name, opacity: l.opacity, blend: l.blend, visible: l.visible,
                                clipping: l.clipping, alphaLock: l.alphaLock, file: file))
         }
-        let doc = DrawingDoc(id: id, width: width, height: height, layers: infos, placementSource: placementSource)
+        let doc = DrawingDoc(id: id, width: width, height: height, layers: infos, placementSource: placementSource, sourceInfo: sourceInfo)
         try JSONEncoder().encode(doc).write(to: folder.appendingPathComponent("draw-\(id.uuidString).json"), options: .atomic)
         return doc
     }
@@ -2172,6 +2227,7 @@ final class DrawEngine: ObservableObject {
               let doc = try? JSONDecoder().decode(DrawingDoc.self, from: data),
               let e = DrawEngine(width: doc.width, height: doc.height) else { return nil }
         e.placementSource = doc.placementSource
+        e.sourceInfo = doc.sourceInfo
         e.layers.removeAll()
         for info in doc.layers {
             var bytes = [UInt8](repeating: 0, count: doc.width * doc.height * 4)

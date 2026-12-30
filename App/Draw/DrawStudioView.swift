@@ -80,9 +80,22 @@ enum DrawShapeKind: String, CaseIterable, Identifiable {
 final class DrawSession: ObservableObject {
     let engine: DrawEngine
     @Published var selectionLayer = false
-    @Published var holdToPickColor = false
+    @Published var holdToPickColor = (UserDefaults.standard.object(forKey: "art.holdToPick") as? Bool) ?? true {
+        didSet { UserDefaults.standard.set(holdToPickColor, forKey: "art.holdToPick") }
+    }
+    @Published var pencilOnly = UserDefaults.standard.bool(forKey: "art.pencilOnly") {
+        didSet { UserDefaults.standard.set(pencilOnly, forKey: "art.pencilOnly") }
+    }
+    @Published var historyTaps = (UserDefaults.standard.object(forKey: "art.historyTaps") as? Bool) ?? true {
+        didSet { UserDefaults.standard.set(historyTaps, forKey: "art.historyTaps") }
+    }
+    @Published var pickLayerOnly = false
+    private(set) var beforePicker: DrawTool = .brush
+    private(set) var toolEpoch: UInt64 = 0
     @Published var tool: DrawTool = .brush {
         didSet {
+            toolEpoch &+= 1
+            if tool == .eyedropper && oldValue != .eyedropper { beforePicker = oldValue }
             if oldValue == .move, tool != .move { engine.commitFloating() }
             if tool.isSelection { lastSelectionTool = tool }
             engine.strokeMode = tool == .smudge ? .smudge : (tool == .blur ? .blur : .paint)
@@ -99,6 +112,9 @@ final class DrawSession: ObservableObject {
     @Published var shapeFilled = false
     /// Fit the canvas to the screen on the next frame.
     var fitRequested = false
+    var actualPixelsRequested = false
+    var viewingPercent = 100
+    @Published var uniformScale = true
     @Published var brush = Brush() { didSet { if tool == .eraser || tool == .smudge || tool == .blur { return }; engine.brush = brush } }
     /// The eraser keeps its own size / opacity / shape (like ibis Paint).
     @Published var eraser = Brush(kind: .pen, size: 30, opacity: 1, hardness: 0.8, stabilizer: 0.2) { didSet { if tool == .eraser { engine.brush = eraser } } }
@@ -165,7 +181,6 @@ final class DrawCanvasView: MTKView, MTKViewDelegate {
     private var transformStart: (translate: SIMD2<Double>, scale: SIMD2<Double>, rotation: Double, canvas: SIMD2<Double>)?
     /// Hold still on the canvas to pick a color (ibis Paint).
     private var holdPick: DispatchWorkItem?
-    private var holdOrigin: CGPoint = .zero
     private func cancelHoldPick() { holdPick?.cancel(); holdPick = nil }
 
     init(session: DrawSession) {
@@ -177,21 +192,9 @@ final class DrawCanvasView: MTKView, MTKViewDelegate {
         delegate = self
         isMultipleTouchEnabled = true
         preferredFramesPerSecond = 120
-        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(onPinch(_:)))
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(onPan(_:)))
-        pan.minimumNumberOfTouches = 2
-        let rot = UIRotationGestureRecognizer(target: self, action: #selector(onRotate(_:)))
-        for g in [pinch, pan, rot] as [UIGestureRecognizer] {
-            g.delegate = self
-            g.cancelsTouchesInView = true
-            addGestureRecognizer(g)
-        }
-        // ibis Paint gestures: two-finger tap = undo, three-finger tap = redo.
-        let undoTap = UITapGestureRecognizer(target: self, action: #selector(onUndoTap))
-        undoTap.numberOfTouchesRequired = 2
-        let redoTap = UITapGestureRecognizer(target: self, action: #selector(onRedoTap))
-        redoTap.numberOfTouchesRequired = 3
-        for g in [undoTap, redoTap] { g.delegate = self; addGestureRecognizer(g) }
+        NotificationCenter.default.addObserver(self, selector: #selector(resignActive(_:)),
+                                               name: UIApplication.willResignActiveNotification, object: nil)
+        addSubview(loupe)
         outline.fillColor = UIColor.clear.cgColor
         outline.strokeColor = UIColor.white.cgColor
         outline.lineWidth = 1.5
@@ -246,16 +249,16 @@ final class DrawCanvasView: MTKView, MTKViewDelegate {
     private func updateCursor() {
         let usesSize = session.tool.usesBrush && session.tool != .shape && session.tool != .pen
         let recent = CACurrentMediaTime() - session.sizeChangedAt < 0.9
-        guard usesSize, let p = cursorPoint ?? (recent ? CGPoint(x: bounds.midX, y: bounds.midY) : nil) else { cursor.path = nil; return }
+        guard contact?.phase != .sampling, usesSize, let p = cursorPoint ?? (recent ? CGPoint(x: bounds.midX, y: bounds.midY) : nil) else { cursor.path = nil; return }
         let r = max(2, CGFloat(session.activeBrush.size / 2) * zoom)
         CATransaction.begin(); CATransaction.setDisableActions(true)
+        if contact?.phase == .pending && contactTool == .brush && !contactSelection {
+            cursor.fillColor = UIColor(Color(session.brush.color)).withAlphaComponent(session.brush.opacity).cgColor
+        } else { cursor.fillColor = UIColor.clear.cgColor }
         cursor.path = UIBezierPath(ovalIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)).cgPath
         cursor.strokeColor = (session.tool == .eraser ? UIColor.systemPink : UIColor.white).cgColor
         CATransaction.commit()
     }
-
-    @objc private func onUndoTap() { session.engine.undo() }
-    @objc private func onRedoTap() { session.engine.redo() }
 
     /// Live outline while making a lasso / rectangle / ellipse selection (view coordinates).
     private func showOutline(_ pts: [CGPoint], closed: Bool) {
@@ -293,58 +296,277 @@ final class DrawCanvasView: MTKView, MTKViewDelegate {
         t.type == .pencil && t.maximumPossibleForce > 0 ? Double(t.force / t.maximumPossibleForce) : 1
     }
 
+    private struct Sample {
+        let point: CGPoint
+        let pressure: Double
+        let time: TimeInterval
+    }
+
+    private var contact: DrawContact?
+    private var firstSample: Sample?
+    private var provisional: [Sample] = []
+    private var contactTool = DrawTool.brush
+    private var contactLayer: UUID?
+    private var contactEpoch: UInt64 = 0
+    private var contactRevision = 0
+    private var contactSelection = false
+    private var startPath: PenPath?
+    private var fingers = DrawFingerSequence<ObjectIdentifier>()
+    private var contacts: [ObjectIdentifier: UITouch] = [:]
+    private var navigating = false
+    private var navigation: DrawNavigation?
+    private var fingerPan: (CGPoint, CGPoint)?
+    private var freezeFingers = false
+    private var sampleTicket = DrawSampleTicket()
+    private var reading = false
+    private var pendingRead: (CGPoint, Bool)?
+    private let loupe = DrawPixelLoupe()
+
+    private var validContact: Bool {
+        contactTool == session.tool && contactEpoch == session.toolEpoch &&
+        (contact?.phase == .drawing || contactRevision == session.engine.revision) &&
+        contactLayer == session.engine.activeLayer?.id &&
+        contactSelection == session.selectionLayer
+    }
+
+    private func sample(_ t: UITouch) -> Sample {
+        Sample(point: t.location(in: self), pressure: pressure(t), time: t.timestamp)
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard touches.count == 1, (event?.allTouches?.count ?? 1) == 1, let t = touches.first else { return }
+        for t in touches where t.type != .pencil {
+            let id = ObjectIdentifier(t)
+            contacts[id] = t
+            fingers.add(id, at: t.location(in: self), time: t.timestamp)
+        }
+        if drawingTouch?.type == .pencil {
+            freezeFingers = true
+            fingers.disallowHistory()
+            return
+        }
+        if let pencil = touches.first(where: { $0.type == .pencil }) {
+            interruptContact()
+            freezeFingers = true
+            fingers.disallowHistory()
+            navigation = nil
+            startContact(pencil)
+            return
+        }
+        guard !freezeFingers else { return }
+        if contacts.count > 1 || navigating || (session.pencilOnly && session.tool != .eyedropper) {
+            if contact?.phase == .drawing || contact?.phase == .sampling || session.tool == .eyedropper {
+                fingers.disallowHistory()
+            }
+            interruptContact()
+            navigating = true
+            beginNavigation()
+        } else if let t = touches.first {
+            startContact(t)
+        }
+    }
+
+    private func startContact(_ t: UITouch) {
+        resetPicker()
+        fitIfNeeded()
         drawingTouch = t
-        cursorPoint = t.location(in: self)
-        let p = toCanvas(t.location(in: self))
-        let e = session.engine
-        if session.holdToPickColor, t.type == .direct, session.tool == .brush, !session.selectionLayer {
-            holdOrigin = t.location(in: self)
-            let work = DispatchWorkItem { [weak self] in
-                guard let self, self.drawingTouch != nil else { return }
-                self.session.engine.cancelStroke()
-                self.drawingTouch = nil; self.cursorPoint = nil
-                self.pickColor(at: p, returnTool: self.session.tool)
+        contactTool = session.tool
+        contactEpoch = session.toolEpoch
+        contactRevision = session.engine.revision
+        contactLayer = session.engine.activeLayer?.id
+        contactSelection = session.selectionLayer
+        let first = sample(t)
+        firstSample = first
+        contact = DrawContact(at: first.point, picker: contactTool == .eyedropper,
+                              hold: session.holdToPickColor && t.type == .direct && contactTool == .brush && !contactSelection,
+                              pencil: t.type == .pencil)
+        if contact?.phase == .sampling {
+            queuePick(at: first.point, final: false)
+            return
+        }
+        cursorPoint = first.point
+        if contact?.phase == .drawing {
+            beginTool(first)
+        } else if contact?.canHold == true {
+            let work = DispatchWorkItem { [weak self, weak t] in
+                guard let self, let t, self.drawingTouch === t, self.validContact,
+                      self.contact?.hold() == true else { return }
+                self.cursorPoint = nil
+                self.provisional.removeAll(keepingCapacity: true)
+                self.fingers.disallowHistory()
+                self.queuePick(at: t.location(in: self), final: false)
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
             }
             holdPick = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
         }
-        switch session.tool {
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for t in touches where t.type != .pencil {
+            for c in event?.coalescedTouches(for: t) ?? [t] {
+                fingers.update(ObjectIdentifier(t), at: c.location(in: self))
+            }
+        }
+        if navigating && !freezeFingers { updateNavigation(); return }
+        guard let t = touches.first(where: { $0 === drawingTouch }), let first = firstSample else { return }
+        guard validContact else { interruptContact(); return }
+        if contactTool == .fill || contactTool == .wand { return }
+        if contact?.phase == .sampling {
+            queuePick(at: t.location(in: self), final: false)
+            return
+        }
+        cursorPoint = t.location(in: self)
+        for c in event?.coalescedTouches(for: t) ?? [t] {
+            let point = sample(c)
+            if contact?.phase == .pending {
+                if contact?.move(to: point.point) == true {
+                    cancelHoldPick()
+                    fingers.disallowHistory()
+                    beginTool(first)
+                    for previous in provisional { moveTool(previous) }
+                    provisional.removeAll(keepingCapacity: true)
+                } else {
+                    if provisional.count < 128 { provisional.append(point) }
+                    continue
+                }
+            }
+            if contact?.phase == .drawing { moveTool(point) }
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let t = touches.first(where: { $0 === drawingTouch }), let first = firstSample {
+            cancelHoldPick()
+            if validContact {
+                if contact?.phase == .sampling {
+                    queuePick(at: t.location(in: self), final: true)
+                } else {
+                    if contact?.phase == .pending { beginTool(first) }
+                    endTool(sample(t))
+                }
+                clearContact()
+            } else { interruptContact() }
+        }
+        removeContacts(touches, cancelled: false)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if touches.contains(where: { $0 === drawingTouch }) { interruptContact() }
+        removeContacts(touches, cancelled: true)
+    }
+
+    private func removeContacts(_ touches: Set<UITouch>, cancelled: Bool) {
+        if cancelled { fingers.disallowHistory() }
+        for t in touches where t.type != .pencil {
+            let id = ObjectIdentifier(t)
+            contacts.removeValue(forKey: id)
+            let action = fingers.lift(id, at: t.location(in: self), time: t.timestamp)
+            if session.historyTaps && !freezeFingers && navigating {
+                switch action {
+                case .undo: session.engine.undo()
+                case .redo: session.engine.redo()
+                case nil: break
+                }
+            }
+        }
+        if contacts.isEmpty, drawingTouch?.type != .pencil {
+            navigating = false
+            freezeFingers = false
+            navigation = nil
+            fingerPan = nil
+        } else if navigating && !freezeFingers {
+            beginNavigation()
+        }
+    }
+
+    private func clearContact() {
+        cancelHoldPick()
+        drawingTouch = nil
+        cursorPoint = nil
+        contact = nil
+        firstSample = nil
+        startPath = nil
+        provisional.removeAll(keepingCapacity: true)
+    }
+
+    private func interruptContact() {
+        resetPicker()
+        if contact?.phase == .drawing {
+            let engine = session.engine
+            switch contactTool {
+            case .brush, .eraser:
+                if contactSelection { engine.cancelSelectStroke() }
+                else { engine.interruptStroke() }
+            case .smudge, .blur: engine.interruptStroke()
+            case .selectBrush: engine.cancelSelectStroke()
+            case .quickSelect: engine.cancelQuickSelect()
+            case .pen:
+                if let startPath, validContact { session.penPath = startPath }
+                penDrag = nil
+            case .lasso: if !session.polygonLasso { session.lassoPoints = [] }
+            default: break
+            }
+        }
+        clearContact()
+        transformDrag = nil; transformStart = nil
+        outlineView = []; outline.path = nil
+        shapeStart = nil; shapeEnd = nil
+    }
+
+    @objc private func resignActive(_ note: Notification) { cancelCanvasInput() }
+
+    private func cancelCanvasInput() {
+        interruptContact()
+        contacts.removeAll()
+        fingers = DrawFingerSequence()
+        navigation = nil
+        fingerPan = nil
+        navigating = false
+        freezeFingers = false
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { cancelCanvasInput() }
+    }
+
+    private func beginTool(_ input: Sample) {
+        let p = toCanvas(input.point)
+        let e = session.engine
+        switch contactTool {
         case .smudge, .blur:
             e.erasing = false
-            e.beginStroke(at: p, pressure: 1)
+            e.beginStroke(at: p, pressure: 1, timestamp: input.time)
         case .shape:
             shapeStart = p; shapeEnd = p
         case .brush, .eraser:
-            if session.selectionLayer {
+            if contactSelection {
                 e.beginSelectStroke(at: p, radius: session.activeBrush.size / 2, subtract: session.tool == .eraser)
                 return
             }
             e.erasing = session.tool == .eraser
             e.brush = session.tool == .eraser ? session.eraser : session.brush
-            e.beginStroke(at: p, pressure: pressure(t))
+            e.beginStroke(at: p, pressure: input.pressure, timestamp: input.time)
         case .rectSelect, .ellipseSelect:
             shapeStart = p; shapeEnd = p
         case .selectBrush: e.beginSelectStroke(at: p, radius: session.brush.size / 2, subtract: session.selectSubtract)
         case .quickSelect: e.beginQuickSelect(at: p, subtract: session.selectSubtract, reach: 60 / Double(zoom) + 40, radius: session.brush.size / 2)
-        case .pen: penBegan(at: t.location(in: self))
+        case .pen: startPath = session.penPath; penBegan(at: input.point)
         case .lasso:
             if session.polygonLasso {
                 // Polygon lasso: points are added on lift; nothing to start here.
                 break
             }
             session.lassoPoints = [p]
-            outlineView = [t.location(in: self)]
+            outlineView = [input.point]
         case .wand: e.selectWand(at: p, tolerance: session.fillTolerance, contiguous: session.wandContiguous, gapClose: session.gapClose)
         case .fill:
             if session.fillErase { e.eraseFill(at: p, tolerance: session.fillTolerance, gapClose: session.gapClose) }
             else { e.fill(at: p, tolerance: session.fillTolerance, gapClose: session.gapClose) }
-        case .eyedropper: pickColor(at: p)
+        case .eyedropper: break
         case .move:
             guard e.beginFloating(), let f = e.floating else { return }
-            let v = t.location(in: self)
+            let v = input.point
             let corners = f.corners.map(viewport.view)
             let top = CGPoint(x: (corners[0].x + corners[1].x) / 2, y: (corners[0].y + corners[1].y) / 2)
             let center = viewport.view(f.pivot + f.translate)
@@ -357,66 +579,55 @@ final class DrawCanvasView: MTKView, MTKViewDelegate {
         }
     }
 
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let t = touches.first(where: { $0 === drawingTouch }), (event?.allTouches?.count ?? 1) == 1 else { return }
-        cursorPoint = t.location(in: self)
-        let moved = t.location(in: self)
-        if hypot(moved.x - holdOrigin.x, moved.y - holdOrigin.y) > 0.5 { cancelHoldPick() }
-        switch session.tool {
+    private func moveTool(_ input: Sample) {
+        let moved = input.point
+        let p = toCanvas(moved)
+        switch contactTool {
         case .smudge, .blur:
-            for c in event?.coalescedTouches(for: t) ?? [t] { session.engine.continueStroke(to: toCanvas(c.location(in: self)), pressure: 1) }
+            session.engine.continueStroke(to: p, pressure: 1, timestamp: input.time)
         case .shape:
-            shapeEnd = toCanvas(moved)
+            shapeEnd = p
             showShapePreview()
         case .move:
-            updateTransform(to: toCanvas(moved))
+            updateTransform(to: p)
         case .pen:
             penMoved(to: moved)
         case .brush, .eraser:
-            if session.selectionLayer {
-                for c in event?.coalescedTouches(for: t) ?? [t] { session.engine.continueSelectStroke(to: toCanvas(c.location(in: self))) }
-                return
-            }
-            for c in event?.coalescedTouches(for: t) ?? [t] {
-                session.engine.continueStroke(to: toCanvas(c.location(in: self)), pressure: pressure(c), timestamp: c.timestamp)
-            }
+            if contactSelection { session.engine.continueSelectStroke(to: p) }
+            else { session.engine.continueStroke(to: p, pressure: input.pressure, timestamp: input.time) }
         case .lasso where !session.polygonLasso:
-            session.lassoPoints.append(toCanvas(t.location(in: self)))
-            outlineView.append(t.location(in: self))
+            session.lassoPoints.append(p)
+            outlineView.append(moved)
             showOutline(outlineView, closed: false)
         case .quickSelect:
-            for c in event?.coalescedTouches(for: t) ?? [t] { session.engine.continueQuickSelect(to: toCanvas(c.location(in: self))) }
+            session.engine.continueQuickSelect(to: p)
         case .rectSelect, .ellipseSelect:
-            shapeEnd = toCanvas(t.location(in: self))
+            shapeEnd = p
             updateShapeOutline()
         case .selectBrush:
-            for c in event?.coalescedTouches(for: t) ?? [t] { session.engine.continueSelectStroke(to: toCanvas(c.location(in: self))) }
+            session.engine.continueSelectStroke(to: p)
         default: break
         }
     }
 
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let t = touches.first(where: { $0 === drawingTouch }) else { return }
-        drawingTouch = nil
-        cursorPoint = nil
-        cancelHoldPick()
-        switch session.tool {
-        case .smudge, .blur: session.engine.endStroke(at: toCanvas(t.location(in: self)), pressure: 1, timestamp: t.timestamp)
+    private func endTool(_ input: Sample) {
+        switch contactTool {
+        case .smudge, .blur: session.engine.endStroke(at: toCanvas(input.point), pressure: 1, timestamp: input.time)
         case .shape:
             if let a = shapeStart {
                 session.engine.brush = session.brush
                 session.engine.erasing = false
-                session.engine.drawShape(shapePoints(a, toCanvas(t.location(in: self))), filled: session.shapeFilled)
+                session.engine.drawShape(shapePoints(a, toCanvas(input.point)), filled: session.shapeFilled)
             }
             shapeStart = nil; shapeEnd = nil; outline.path = nil
         case .brush, .eraser:
-            if session.selectionLayer { session.engine.endSelectStroke(snapToSubject: false) }
-            else { session.engine.endStroke(at: toCanvas(t.location(in: self)), pressure: pressure(t), timestamp: t.timestamp) }
+            if contactSelection { session.engine.endSelectStroke(snapToSubject: false) }
+            else { session.engine.endStroke(at: toCanvas(input.point), pressure: input.pressure, timestamp: input.time) }
         case .selectBrush:
             let snap = session.selectSnap.resolved(subtract: session.selectSubtract)
             session.engine.endSelectStroke(snapToSubject: snap == .subject, snapToEdges: snap == .edges)
         case .lasso where session.polygonLasso:
-            let v = t.location(in: self)
+            let v = input.point
             // Tap near the first point (or with 2+ points, a quick second tap there) closes the shape.
             if let first = session.lassoPoints.first.map(viewport.view), session.lassoPoints.count >= 3, hypot(v.x - first.x, v.y - first.y) < 24 {
                 finishLasso()
@@ -429,7 +640,7 @@ final class DrawCanvasView: MTKView, MTKViewDelegate {
         case .quickSelect: session.engine.endQuickSelect()
         case .rectSelect, .ellipseSelect:
             if let a = shapeStart {
-                let end = toCanvas(t.location(in: self))
+                let end = toCanvas(input.point)
                 if session.tool == .rectSelect && session.partBox { session.engine.selectPart(a, end) }
                 else { session.engine.selectShape(a, end, ellipse: session.tool == .ellipseSelect) }
             }
@@ -439,21 +650,6 @@ final class DrawCanvasView: MTKView, MTKViewDelegate {
         case .pen: penDrag = nil
         default: break
         }
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard touches.contains(where: { $0 === drawingTouch }) else { return }
-        drawingTouch = nil
-        cancelHoldPick()
-        transformDrag = nil; transformStart = nil
-        if session.tool == .smudge || session.tool == .blur { session.engine.cancelStroke() }
-        if session.tool == .brush || session.tool == .eraser { if session.selectionLayer { session.engine.cancelSelectStroke() } else { session.engine.cancelStroke() } }
-        if session.tool == .selectBrush { session.engine.cancelSelectStroke() }
-        if session.tool == .quickSelect { session.engine.cancelQuickSelect() }
-        // Polygon points are committed taps and survive navigation gestures; their overlay is reprojected.
-        if !session.polygonLasso { session.lassoPoints = [] }
-        outlineView = []; outline.path = nil
-        shapeStart = nil; shapeEnd = nil
     }
 
     // MARK: Vector path (tap for a corner, tap and pull for a curve, drag a point or handle to reshape)
@@ -523,7 +719,23 @@ final class DrawCanvasView: MTKView, MTKViewDelegate {
         case .move: f.translate = start.translate + (p - start.canvas)
         case .scale:
             let from = simd_length(start.canvas - pivot), to = simd_length(p - pivot)
-            if from > 1 { f.scale = start.scale * max(0.02, to / from) }
+            if session.uniformScale {
+                if from > 1 { f.scale = start.scale * max(0.02, to / from) }
+            } else {
+                let c = cos(start.rotation), s = sin(start.rotation)
+                func local(_ point: SIMD2<Double>) -> SIMD2<Double> {
+                    let v = point - pivot
+                    return SIMD2(v.x * c + v.y * s, -v.x * s + v.y * c)
+                }
+                let initial = local(start.canvas), current = local(p)
+                for axis in 0..<2 where abs(initial[axis]) > 0.5 {
+                    f.scale[axis] = start.scale[axis] * max(0.02, current[axis] / initial[axis])
+                }
+            }
+            for axis in 0..<2 {
+                let sign = f.scale[axis] < 0 ? -1.0 : 1.0
+                f.scale[axis] = sign * min(64, max(0.01, abs(f.scale[axis])))
+            }
         case .rotate:
             let a = p - pivot, b = start.canvas - pivot
             f.rotation = start.rotation + atan2(a.y, a.x) - atan2(b.y, b.x)
@@ -543,6 +755,7 @@ final class DrawCanvasView: MTKView, MTKViewDelegate {
         path.move(to: top); path.addLine(to: knob)
         for q in c { path.append(UIBezierPath(rect: CGRect(x: q.x - 6, y: q.y - 6, width: 12, height: 12))) }
         path.append(UIBezierPath(ovalIn: CGRect(x: knob.x - 7, y: knob.y - 7, width: 14, height: 14)))
+        path.append(UIBezierPath(ovalIn: CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8)))
         CATransaction.begin(); CATransaction.setDisableActions(true)
         handles.path = path.cgPath
         CATransaction.commit()
@@ -566,54 +779,80 @@ final class DrawCanvasView: MTKView, MTKViewDelegate {
         showOutline(shapePoints(a, b).map(viewport.view), closed: false)
     }
 
-    private func pickColor(at p: SIMD2<Double>, returnTool: DrawTool = .brush) {
-        let e = session.engine
-        guard let cb = e.queue.makeCommandBuffer() else { return }
-        e.encodeComposite(cb)
-        let x = min(max(Int(p.x), 0), e.width - 1), y = min(max(Int(p.y), 0), e.height - 1)
-        let canvas = e.canvas
-        // Read the pixel when the GPU is done instead of blocking the main thread on it.
-        cb.addCompletedHandler { _ in
-            var px = [UInt8](repeating: 0, count: 4)
-            canvas.getBytes(&px, bytesPerRow: 4, from: MTLRegionMake2D(x, y, 1, 1), mipmapLevel: 0)
-            let a = Double(px[3]) / 255
-            guard a > 0 else { return }
-            let picked = RGBA(Double(px[0]) / 255 / a, Double(px[1]) / 255 / a, Double(px[2]) / 255 / a)
-            DispatchQueue.main.async {
-                self.session.brush.color = picked
-                self.session.tool = returnTool == .eraser ? .brush : returnTool
+    private func resetPicker() {
+        sampleTicket.invalidate()
+        pendingRead = nil
+        loupe.isHidden = true
+    }
+
+    private func queuePick(at location: CGPoint, final: Bool) {
+        pendingRead = (location, final)
+        runPick()
+    }
+
+    private func runPick() {
+        guard !reading, let (location, final) = pendingRead else { return }
+        pendingRead = nil
+        reading = true
+        let ticket = sampleTicket.generation
+        let layer = session.engine.activeLayer?.id
+        let revision = session.engine.revision
+        let tool = session.tool
+        let old = session.brush.color
+        let toolEpoch = session.toolEpoch
+        let layerOnly = session.pickLayerOnly
+        DrawPixelCrop.read(engine: session.engine, layerOnly: layerOnly, point: toCanvas(location)) { [weak self] crop in
+            guard let self else { return }
+            self.reading = false
+            defer { self.runPick() }
+            guard self.sampleTicket.accepts(ticket), self.session.tool == tool, self.session.toolEpoch == toolEpoch,
+                  self.session.engine.activeLayer?.id == layer, self.session.engine.revision == revision,
+                  self.session.brush.color == old, self.session.pickLayerOnly == layerOnly else {
+                if self.sampleTicket.accepts(ticket) { self.resetPicker() }
+                return
+            }
+            self.loupe.display(crop, oldColor: old, at: location, in: self.bounds)
+            if final {
+                if let color = crop?.color {
+                    self.session.brush.color = color
+                    self.loupe.isHidden = true
+                } else {
+                    UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
+                        guard let self, self.sampleTicket.accepts(ticket) else { return }
+                        self.loupe.isHidden = true
+                    }
+                }
+                if tool == .eyedropper { self.session.tool = self.session.beforePicker }
             }
         }
-        cb.commit()
     }
 
     // MARK: Navigation gestures
 
-    @objc private func onPinch(_ g: UIPinchGestureRecognizer) {
-        userNavigated = true
-        let loc = g.location(in: self)
-        let before = toCanvas(loc)
-        zoom = min(max(zoom * g.scale, 0.05), 40)
-        g.scale = 1
-        // Keep the pinch point fixed.
-        let projected = viewport.view(before)
-        offset.x += loc.x - projected.x
-        offset.y += loc.y - projected.y
+    private func beginNavigation() {
+        navigation = nil
+        fingerPan = nil
+        let points = fingers.ids.compactMap { contacts[$0]?.location(in: self) }
+        if points.count >= 2 {
+            navigation = DrawNavigation(start: viewport, a: points[0], b: points[1])
+        } else if let point = points.first, session.pencilOnly {
+            fingerPan = (point, offset)
+        }
     }
 
-    @objc private func onPan(_ g: UIPanGestureRecognizer) {
-        userNavigated = true
-        let t = g.translation(in: self)
-        offset.x += t.x; offset.y += t.y
-        g.setTranslation(.zero, in: self)
-    }
-
-    @objc private func onRotate(_ g: UIRotationGestureRecognizer) {
-        let location = g.location(in: self), anchor = toCanvas(g.location(in: self))
-        rotation += g.rotation
-        g.rotation = 0
-        let projected = viewport.view(anchor)
-        offset.x += location.x - projected.x; offset.y += location.y - projected.y
+    private func updateNavigation() {
+        let points = fingers.ids.compactMap { contacts[$0]?.location(in: self) }
+        if let navigation, points.count >= 2 {
+            let state = navigation.view(a: points[0], b: points[1])
+            zoom = state.zoom
+            rotation = state.rotation
+            offset = state.offset
+            userNavigated = true
+        } else if let (from, base) = fingerPan, let point = points.first {
+            offset = CGPoint(x: base.x + point.x - from.x, y: base.y + point.y - from.y)
+            userNavigated = true
+        }
     }
 
     // MARK: Rendering
@@ -623,6 +862,18 @@ final class DrawCanvasView: MTKView, MTKViewDelegate {
     func draw(in view: MTKView) {
         if session.fitRequested { fitted = false; userNavigated = false; rotation = 0; session.fitRequested = false }
         fitIfNeeded()
+        if session.actualPixelsRequested {
+            let mid = CGPoint(x: bounds.midX, y: bounds.midY)
+            let anchor = toCanvas(mid)
+            zoom = 1 / max(1, contentScaleFactor)
+            let mapped = viewport.view(anchor)
+            offset.x += mid.x - mapped.x
+            offset.y += mid.y - mapped.y
+            session.actualPixelsRequested = false
+            userNavigated = true
+        }
+        session.viewingPercent = Int((zoom * contentScaleFactor * 100).rounded())
+        if drawingTouch != nil && !validContact { interruptContact() }
         updateCursor()
         updateTransformBox()
         updatePenOverlay()
@@ -656,10 +907,6 @@ final class DrawCanvasView: MTKView, MTKViewDelegate {
     }
 }
 
-extension DrawCanvasView: UIGestureRecognizerDelegate {
-    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
-}
-
 struct DrawCanvas: UIViewRepresentable {
     let session: DrawSession
     func makeUIView(context: Context) -> DrawCanvasView { DrawCanvasView(session: session) }
@@ -679,6 +926,12 @@ struct DrawStudioView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var exportedLayer: SharedFile?
     @State private var outputError: String?
+    @State private var canvasInfo: String?
+    @State private var reviewSourceSize = false
+    @State private var showDimensions = false
+    @State private var objectWidth = ""
+    @State private var objectHeight = ""
+    @State private var objectAngle = ""
     @State private var showLayers = false
     @State private var showBrushes = false
     @State private var photo: PhotosPickerItem?
@@ -730,7 +983,16 @@ struct DrawStudioView: View {
             dock
         }
         .background(Theme.shell.ignoresSafeArea())
-        .onAppear { onToolsReady(session) }
+        .onAppear {
+            onToolsReady(session)
+            reviewSourceSize = engine.reducedArtwork
+        }
+        .alert("Use a smaller working copy?", isPresented: $reviewSourceSize) {
+            Button("Edit Copy") {}
+            Button("Close", role: .cancel) { onCancel() }
+        } message: {
+            Text(resolutionSummary + "\nSending this working copy keeps the original source intact.")
+        }
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: showLayers)
         .awiSheet(isPresented: $showBrushes) { BrushPicker(session: session).presentationDetents([.medium, .large]) }
         .awiSheet(isPresented: $showRefine) { SelectionRefineSheet(session: session).presentationDetents([.medium, .large]) }
@@ -745,6 +1007,9 @@ struct DrawStudioView: View {
         .alert("Drawing Output", isPresented: Binding(get: { outputError != nil }, set: { if !$0 { outputError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(outputError ?? "") }
+        .alert("Art Studio", isPresented: Binding(get: { canvasInfo != nil }, set: { if !$0 { canvasInfo = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(canvasInfo ?? "") }
         .photosPicker(isPresented: $showPhotos, selection: $photo, matching: .images)
         .onChange(of: photo) { _, item in
             guard let item else { return }
@@ -788,8 +1053,8 @@ struct DrawStudioView: View {
     private var topBar: some View {
         HStack(spacing: 2) {
             iconButton("xmark") { engine.commitFloating(); onCancel() }.accessibilityLabel("Close Art Studio")
-            iconButton("arrow.uturn.backward", enabled: engine.canUndo) { engine.undo() }.accessibilityLabel("Undo")
-            iconButton("arrow.uturn.forward", enabled: engine.canRedo) { engine.redo() }.accessibilityLabel("Redo")
+            iconButton("arrow.uturn.backward", enabled: engine.canUndo || engine.isFloating) { engine.undo() }.accessibilityLabel("Undo")
+            iconButton("arrow.uturn.forward", enabled: engine.canRedo && !engine.isFloating) { engine.redo() }.accessibilityLabel("Redo")
             Spacer(minLength: 2)
             iconButton("folder", onFiles).accessibilityLabel("Art Studio Files")
             Spacer(minLength: 2)
@@ -826,11 +1091,28 @@ struct DrawStudioView: View {
         .padding(.horizontal, 6).frame(height: 44)
     }
 
+    private var resolutionSummary: String {
+        var result = "Canvas  \(engine.width) × \(engine.height) px"
+        if let source = engine.sourceInfo {
+            result = "Source  \(source.width) × \(source.height) px\n" + result
+            if let time = source.frameTime { result += String(format: "\nSource at %.3f s", time) }
+        }
+        return result
+    }
+
     private var moreMenu: some View {
         Menu {
             Button { showPhotos = true } label: { Label("Import Photo", systemImage: "photo.badge.plus") }
             Button { session.fitRequested = true } label: { Label("Fit Canvas to Screen", systemImage: "arrow.up.left.and.down.right.magnifyingglass") }
+            Button { session.actualPixelsRequested = true } label: { Label("Actual Pixels · 100%", systemImage: "1.magnifyingglass") }
+            Button {
+                canvasInfo = resolutionSummary + "\nViewing at \(session.viewingPercent)%"
+            } label: { Label("Canvas Info", systemImage: "info.circle") }
             Toggle("Hold Brush to Pick Color", isOn: $session.holdToPickColor)
+            Toggle("Two-Finger Undo / Three-Finger Redo", isOn: $session.historyTaps)
+            if UIDevice.current.userInterfaceIdiom == .pad || session.pencilOnly {
+                Toggle("Pencil Only · Fingers Navigate", isOn: $session.pencilOnly)
+            }
             Toggle(isOn: Binding(get: { engine.animating }, set: { engine.commitFloating(); engine.animating = $0; engine.touch() })) { Label("Frame Animation", systemImage: "film.stack") }
             Menu {
                 Picker("Symmetry", selection: Binding(get: { engine.symmetry }, set: { engine.symmetry = $0; engine.touch() })) {
@@ -951,6 +1233,8 @@ struct DrawStudioView: View {
                         .padding(.horizontal, 12).padding(.vertical, 7).background(Capsule().fill(Theme.raised)).foregroundStyle(Theme.text)
                 }
                 .accessibilityLabel("Choose Brush")
+                iconButton("eyedropper") { session.tool = .eyedropper }
+                    .accessibilityLabel("Pick Artwork Color")
                 optionSlider("Stabilizer", value: Binding(get: { session.brush.stabilizer * 10 }, set: { session.brush.stabilizer = $0 / 10 }), range: 0...10)
             }
             .padding(.horizontal, 10)
@@ -1051,8 +1335,15 @@ struct DrawStudioView: View {
         case .move:
             transformBar.onAppear { _ = engine.beginFloating() }
         case .eyedropper:
-            Text("Tap the canvas to pick a color.")
-                .font(.system(size: 12)).foregroundStyle(Theme.textDim).padding(.horizontal, 10)
+            HStack {
+                Text("Drag to sample").font(.caption).foregroundStyle(Theme.textDim)
+                labeledPicker($session.pickLayerOnly, [("Visible", false), ("Layer", true)])
+                    .frame(width: 144)
+                Spacer(minLength: 0)
+                iconButton("xmark") { session.tool = session.beforePicker }
+                    .accessibilityLabel("Cancel Picker")
+            }
+            .padding(.horizontal, 10)
         }
     }
 
@@ -1133,6 +1424,30 @@ struct DrawStudioView: View {
                     }
                     Button("Cancel",role: .cancel) {}
                 } message: { Text("X and Y offsets in pixels, then scale in percent.") }
+                chip(session.uniformScale ? "Uniform" : "Free", session.uniformScale ? "link" : "link.badge.plus") {
+                    session.uniformScale.toggle()
+                }
+                chip("Size", "ruler") {
+                    guard let f = engine.floating else { return }
+                    objectWidth = String(format: "%.3f", Double(f.box.width) * abs(f.scale.x))
+                    objectHeight = String(format: "%.3f", Double(f.box.height) * abs(f.scale.y))
+                    objectAngle = String(format: "%.3f", f.rotation * 180 / .pi)
+                    showDimensions = true
+                }
+                .alert("Object dimensions", isPresented: $showDimensions) {
+                    TextField("Width (px)", text: $objectWidth).keyboardType(.numbersAndPunctuation)
+                    TextField("Height (px)", text: $objectHeight).keyboardType(.numbersAndPunctuation)
+                    TextField("Angle (°)", text: $objectAngle).keyboardType(.numbersAndPunctuation)
+                    Button("Apply") {
+                        guard let f = engine.floating, let w = Double(objectWidth), let h = Double(objectHeight),
+                              let degrees = Double(objectAngle), f.setSize(width: w, height: h, degrees: degrees) else {
+                            outputError = "Use positive dimensions between 1% and 6400% of the original and a valid angle."
+                            return
+                        }
+                        engine.updateFloating()
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: { Text("Width and height of the art before rotation, then angle in degrees.") }
                 chip("Fit", "arrow.up.left.and.arrow.down.right") {
                     guard let f = engine.floating else { return }
                     let scale = min(Double(engine.width)/Double(f.box.width), Double(engine.height)/Double(f.box.height))
@@ -1300,7 +1615,8 @@ struct DrawStudioView: View {
                 .foregroundStyle([.smudge, .blur, .shape, .pen, .eyedropper].contains(session.tool) ? Theme.accentGlow : Theme.text)
             }
             .accessibilityLabel("More Tools")
-            AWIColorWell("", selection: Binding(get: { Color(session.brush.color) }, set: { session.brush.color = $0.rgba }), supportsOpacity: false)
+            AWIColorWell("", selection: Binding(get: { Color(session.brush.color) }, set: { session.brush.color = $0.rgba }),
+                         supportsOpacity: false, sampleArtwork: { session.tool = .eyedropper })
                 .labelsHidden().frame(width: 44)
         }
         .padding(.horizontal, 6).padding(.vertical, 4)

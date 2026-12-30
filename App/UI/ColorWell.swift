@@ -18,11 +18,13 @@ struct AWIColorWell: View {
     let title: String
     @Binding var selection: Color
     var supportsOpacity = true
+    let sampleArtwork: (() -> Void)?
     @State private var open = false
     @State private var picking = false
     @State private var shot: UIImage?
 
-    init(_ title: String, selection: Binding<Color>, supportsOpacity: Bool = true) {
+    init(_ title: String, selection: Binding<Color>, supportsOpacity: Bool = true, sampleArtwork: (() -> Void)? = nil) {
+        self.sampleArtwork = sampleArtwork
         self.title = title
         _selection = selection
         self.supportsOpacity = supportsOpacity
@@ -49,6 +51,9 @@ struct AWIColorWell: View {
                 ColorEditor(title: title.isEmpty ? "Color" : title, color: $selection, supportsOpacity: supportsOpacity, onClose: { open = false }, onEyedropper: {
                     // The picker steps out of the way first, so you pick from the real screen (canvas, clips…).
                     open = false
+                    // Art Studio owns the foreground canvas. The editor's scene
+                    // picker is behind its full-screen presentation.
+                    if let sampleArtwork { sampleArtwork(); return }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                         if CanvasColorPicker.shared.available { CanvasColorPicker.shared.begin { picked in
                             let alpha = UIColor(selection).cgColor.alpha

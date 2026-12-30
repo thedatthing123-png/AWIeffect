@@ -35,6 +35,16 @@ final class FloatingPixels {
     }
 
     /// Corners on the canvas, clockwise from top left.
+    @discardableResult
+    func setSize(width: Double, height: Double, degrees: Double) -> Bool {
+        guard box.width > 0, box.height > 0, degrees.isFinite else { return false }
+        let x = width / Double(box.width), y = height / Double(box.height)
+        guard (0.01...64).contains(x), (0.01...64).contains(y) else { return false }
+        scale = SIMD2(scale.x < 0 ? -x : x, scale.y < 0 ? -y : y)
+        rotation = degrees.truncatingRemainder(dividingBy: 360) * .pi / 180
+        return true
+    }
+
     var corners: [SIMD2<Double>] {
         let x0 = Double(box.minX), y0 = Double(box.minY), x1 = Double(box.maxX), y1 = Double(box.maxY)
         return [SIMD2(x0, y0), SIMD2(x1, y0), SIMD2(x1, y1), SIMD2(x0, y1)].map(forward)
@@ -67,7 +77,6 @@ extension DrawEngine {
         let region = MTLRegionMake2D(0, 0, width, height)
         base.replace(region: region, mipmapLevel: 0, withBytes: rest, bytesPerRow: width * 4)
         pixels.replace(region: region, mipmapLevel: 0, withBytes: moving, bytesPerRow: width * 4)
-        pushUndo(l)
         floating = FloatingPixels(layer: l, base: base, pixels: pixels, original: original, mask: mask,
                                   box: CGRect(x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1))
         isFloating = true
@@ -90,6 +99,13 @@ extension DrawEngine {
     /// Keeps the result. The selection follows the pixels.
     func commitFloating() {
         guard let f = floating else { return }
+        if f.scale == SIMD2<Double>(1, 1) && f.translate == .zero && f.rotation == 0 {
+            // A fractional selection cannot be split and composited back
+            // without quantization. Restore the bytes for an identity edit.
+            cancelFloating()
+            return
+        }
+        recordTransform(f)
         updateFloating()
         if let mask = f.mask {
             var moved = [UInt8](repeating: 0, count: width * height)
@@ -108,7 +124,6 @@ extension DrawEngine {
     func cancelFloating() {
         guard let f = floating else { return }
         setBytes(f.original, of: f.layer)
-        dropLastUndo()
         floating = nil; isFloating = false
         revision += 1
     }
