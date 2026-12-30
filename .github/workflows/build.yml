@@ -164,7 +164,8 @@ jobs:
     if: inputs.validation != 'quick'
     strategy:
       fail-fast: false
-      max-parallel: 4
+      # Oversubscribing hosted Mac slots caused whole test groups to expire before pickup.
+      max-parallel: 2
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 85

@@ -27,7 +27,7 @@ enum SceneRecipe {
     static let schema = """
     Build editable layers atomically. args layers bottom to top [{id unique alias,kind rectangle|ellipse|polygon|star|path|text|solid|adjustment|camera|light|media,
     name?,source? existing media layer UUID for media,parent? earlier alias or existing UUID,position? [x,y],size? [w,h],scale? [x,y] percent,anchor? [x,y],rotation?,opacity?,z?,rotationX?,rotationY?,is3D?,color? #RRGGBB,corner?,start?,end?,text?,font?,fontSize?,tracking?,points? path local [[x,y] or [x,y,inX,inY,outX,outY]],closed?,stroke? px, blend? e.g. screen, lightType? point|spot|parallel|ambient, shadows?, dof?, ease? [outX,outY,inX,inY],
-    keys? {position:[[seconds,x,y],...],opacity:[[seconds,value],...]}, interpolation? bezier|linear|hold, drive? {rotation:"time*12"}, effects? [{type,params}]}]. Keys and drive accept position/scale/anchor/size/rotation/rotationX/rotationY/opacity/positionZ/cornerRadius, text tracking, shape stroke, camera zoom/focusDistance/aperture, light intensity/coneAngle/coneFeather, camera or light target [x,y] and targetZ. Extended numeric channels also take static values. Effects accept drive with parameter ID to expression mappings. Use @{alias}.position or @{alias}.sourceRectAtTime(time,false) in drive expressions to link by permanent ID, including forward references. Bounds give left/top/width/height of shaped text (true includes animation and style) or the local layer size. Values reflect pre-expression state. Times absolute. Optional previewOnly true for validation. Returns layers by alias. Use real media IDs and find_effects for standalone effects.
+    keys? {position:[[seconds,x,y],...],opacity:[[seconds,value],...]}, interpolation? bezier|linear|hold, drive? {rotation:"time*12"}, effects? [{type,params,guide? earlier visual layer alias or UUID,drive?}]}]. Keys and drive accept position/scale/anchor/size/rotation/rotationX/rotationY/opacity/positionZ/cornerRadius, text tracking, shape stroke, camera zoom/focusDistance/aperture, light intensity/coneAngle/coneFeather, camera or light target [x,y] and targetZ. Extended numeric channels also take static values. Effects accept drive with parameter ID to expression mappings. Use @{alias}.position or @{alias}.sourceRectAtTime(time,false) in drive expressions to link by permanent ID, including forward references. Bounds give left/top/width/height of shaped text (true includes animation and style) or the local layer size. Values reflect pre-expression state. Times absolute. Optional previewOnly true for validation. Returns layers by alias. Use real media IDs and find_effects for standalone effects.
     """
 
     static func prepare(_ input: Fields, in original: Project) throws -> Draft {
@@ -224,7 +224,13 @@ enum SceneRecipe {
             if let rawFX = row["effects"] {
                 guard let fx = rawFX as? [Fields] else { throw error("Expected a list of effects.") }
                 if !fx.isEmpty {
-                    p = try AssistantEditor.audition(p,["layer":l.id.uuidString,"add":fx])
+                    let linked = fx.map { entry -> Fields in
+                        guard let key = entry["guide"] as? String, let uuid = ids[key] else { return entry }
+                        var row = entry
+                        row["guide"] = uuid.uuidString
+                        return row
+                    }
+                    p = try AssistantEditor.audition(p,["layer":l.id.uuidString,"add":linked])
                     try driveEffects(fx, layer: &p.layers[0], tag: tag, ids: reserved)
                 }
             }

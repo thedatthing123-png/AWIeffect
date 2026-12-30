@@ -338,16 +338,16 @@ extension EffectRegistry {
 
     static let beam10 = EffectDefinition(
         id: "awi10.volumetricBeam", name: "Volumetric Light Beam", category: .generate, aeMatchNames: [],
-        summary: "Shape a cone of haze through a moving blocker. Assign a layer for shafts through cutouts or dark blinds. Dust is optional.",
+        summary: "Cast shafts through the artwork or a linked layer. Choose alpha, dark areas or light areas as blockers. Set Blocking Strength to zero for open air.",
         params: [.point("source", "Source", Vec2(0.5, 0.0)), .angle("direction", "Direction", 90),
                  .number("spread", "Spread", 25, 2, 90, unit: "°"), .number("length", "Length", 720, 20, 6000, unit: "px"),
                  .number("intensity", "Intensity", 0.8, 0, 3, step: 0.01), .number("dust", "Dust", 0, 0, 1, step: 0.01),
                  .number("dustScale", "Dust Scale", 14, 2, 100, unit: "px"),
                  .number("softness", "Edge Softness", 0.62, 0, 1, step: 0.01),
                  .number("density", "Air Density", 0.45, 0, 1, step: 0.01),
-                 .number("occlusion", "Blocking Strength", 0.94, 0, 1, step: 0.01), .color("color", "Color", RGBA(1, 0.92, 0.75)),
+                 .number("occlusion", "Blocking Strength", 0.5, 0, 1, step: 0.01), .color("color", "Color", RGBA(1, 0.92, 0.75)),
                  .choice("integrator", "Shaft Quality", ["Legacy", "Balanced", "Fine"], 1),
-                 .choice("blocker", "Block With", ["Linked Alpha", "Linked Dark Areas", "Linked Light Areas", "Artwork Alpha"], 0)],
+                 .choice("blocker", "Block With", ["Alpha", "Dark Areas", "Light Areas", "Always Artwork Alpha"], 0)],
         stage: .pixels { ctx in
             let mode = ctx.effect.choice("integrator")
             let source = ctx.effect.point("source", ctx.time)
@@ -356,8 +356,10 @@ extension EffectRegistry {
                 : SIMD2(rect.x + rect.z * Float(source.x), rect.y + rect.w * Float(source.y))
             let blocking = ctx.effect.choice("blocker")
             var field: MTLTexture?
-            if mode > 0, ctx.num("occlusion") > 0, ctx.num("intensity") > 0, ctx.num("density") > 0,
-               let guide = blocking == 3 ? ctx.input : ctx.reference {
+            if mode > 0, ctx.num("occlusion") > 0, ctx.num("intensity") > 0, ctx.num("density") > 0 {
+                // A guide overrides the artwork only while linked. When none
+                // is available the selected channel still reads the source.
+                let guide = blocking == 3 ? ctx.input : (ctx.reference ?? ctx.input)
                 let cap = mode == 2 ? 1024.0 : 640.0
                 let scale = min(1, cap / Double(max(ctx.width, ctx.height)))
                 let width = max(1, Int(ceil(Double(ctx.width) * scale)))

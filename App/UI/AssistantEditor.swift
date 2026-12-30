@@ -958,7 +958,7 @@ final class AssistantEditor: ObservableObject {
     private static let tools: [[String: Any]] = (routes.map { ($0.key, $0.value.2) } + [
         ("read_layer", "Read native layer data. Args layer and field (can be a dotted path, e.g. effects.0.params). For paged arrays pass offset and limit. Use fields for patchable fields, shapeContents for editable paths, and expressionProperties for expression targets."),
         ("build_scene", SceneRecipe.schema),
-        ("audition_stack", "Read-only A/B on the current composition. Args layer UUID, time in seconds, optional bypass [existing effect UUIDs], optional add [{type: installed effect ID,params:{...}}]. Returns current on left and trial on right. Supports numeric, angle, choice, toggle, point and color parameters. Use find_effects for exact fields. Setup-dependent effects need existing layers. Apply a keeper separately."),
+        ("audition_stack", "Read-only A/B on the current composition. Args layer UUID, time in seconds, optional bypass [existing effect UUIDs], optional add [{type: installed effect ID,params:{...}}]. Returns current on left and trial on right. Supports numeric, angle, choice, toggle, point and color parameters. Use find_effects for exact fields. Set guide to an existing visual layer UUID per linked effect. A beam can also use its own artwork. Apply a keeper separately."),
         ("review_cut", "Render a dense transition strip around time in composition seconds, default playhead. Shows neighboring frames and wider spacing. Read only."),
         ("playback_report", "Read actual recent preview frame rate, frame gaps and cache use if measured, plus thermal pressure. No settings changes."),
         ("find_effects", "Search installed effects by name, purpose or control name. Args query?, category?, offset?, limit?, details? or exact id for the complete settings schema. Page through results with nextOffset."),
@@ -1417,12 +1417,23 @@ final class AssistantEditor: ObservableObject {
         }
         for item in added {
             guard let type = item["type"] as? String, let definition = EffectRegistry.definition(type),
-                  !EffectRegistry.layerRefIDs.contains(type), type != "awi20.softBody",
+                  type != "awi20.softBody", type != LandmarkMorph.id,
                   definition.isPixelEffect || definition.isTransformEffect,
                   let params = (item["params"] ?? [String:Any]()) as? [String:Any] else {
                 throw AssistantFailure.message("Use a standalone visual effect ID and its registered controls.")
             }
             var instance = definition.makeInstance()
+            if item["guide"] != nil || EffectRegistry.requiredLayerRefIDs.contains(type) {
+                guard type != ImportedEffectRenderers.setMatteID, EffectRegistry.layerRefIDs.contains(type), let token = item["guide"] as? String,
+                      let ref = UUID(uuidString:token), ref != id,
+                      let guide = current.layers.first(where:{ $0.id == ref }), !guide.isAudioOnly,
+                      guide.light == nil, guide.camera == nil else {
+                    throw AssistantFailure.message("Use a different visual layer ID for guide.")
+                }
+                var settings = instance.text ?? [:]
+                settings["layer"] = ref.uuidString
+                instance.text = settings
+            }
             for (key, value) in params {
                 let invalid = AssistantFailure.message("Check the name, type and range of \(key) with find_effects.")
                 guard let param = definition.params.first(where: { $0.id == key }) else { throw invalid }
@@ -1479,7 +1490,16 @@ final class AssistantEditor: ObservableObject {
         let details = args["details"] as? Bool == true
         let count = min(details ? 12 : 60, max(1, args["limit"] as? Int ?? 12))
         let end = min(matches.count, offset + count)
-        let page = matches[offset..<end].map { effect in details ? effect : effect.filter { $0.key != "params" } }
+        let page = matches[offset..<end].map { effect -> [String:Any] in
+            var entry = details ? effect : effect.filter { $0.key != "params" }
+            if let type = entry["id"] as? String, EffectRegistry.layerRefIDs.contains(type) {
+                entry["guide"] = EffectRegistry.requiredLayerRefIDs.contains(type) ? "required" : "optional"
+                if type == LandmarkMorph.id || type == ImportedEffectRenderers.setMatteID {
+                    entry["guide"] = "use native setup"
+                }
+            }
+            return entry
+        }
         return try AssistantEditBatch.json(["total": matches.count, "effects": page,
                                             "categories": Set(effects.compactMap { $0["category"] as? String }).sorted(),
                                             "nextOffset": end < matches.count ? end as Any : NSNull()])

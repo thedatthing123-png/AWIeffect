@@ -62,7 +62,10 @@ kernel void fxShaftVisibility(texture2d<half, access::sample> guide [[texture(0)
         cap = max(cap, density);
     }
     // Keep a thin opaque slat visible even when the rest of the ray is clear.
-    float transmission = exp(-p.b.y * (optical * invCount * reach * 22.0 + cap * 3.8));
+    // Blend the visibility, rather than scaling the extinction exponent.
+    // A halfway slider must still leave light on a solid backing.
+    float visibility = exp(-(optical * invCount * reach * 22.0 + cap * 3.8));
+    float transmission = mix(1.0, visibility, saturate(p.b.y));
     dst.write(half4(half(transmission),0,0,0), gid);
 }
 

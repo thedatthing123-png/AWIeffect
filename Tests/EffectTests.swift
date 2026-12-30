@@ -1073,7 +1073,7 @@ final class EffectTests: XCTestCase {
     func testEveryEffectChangesTheImage() throws {
         let r = try renderer()
         let base = try render(r, scene(effect: nil))
-        for d in EffectRegistry.all where !EffectRegistry.layerRefIDs.contains(d.id) && d.id != "awi20.softBody" && d.id != "awi11.unmultiply" {
+        for d in EffectRegistry.all where !EffectRegistry.requiredLayerRefIDs.contains(d.id) && d.id != "awi20.softBody" && d.id != "awi11.unmultiply" {
             let out = try render(r, scene(effect: visible(d), onAdjustment: !d.isTransformEffect && !Self.alphaShaped.contains(d.id)))
             let expected = try specialPlate(d.id, effect: nil).map { try render(r, $0) } ?? base
             XCTAssertGreaterThan(diff(expected, out), 0.5, "\(d.name) did not visibly change the image")
@@ -1084,7 +1084,7 @@ final class EffectTests: XCTestCase {
     func testEveryEffectWorksOnAdjustmentLayer() throws {
         let r = try renderer()
         let base = try render(r, scene(effect: nil))
-        for d in EffectRegistry.all where !d.isTransformEffect && !Self.alphaShaped.contains(d.id) && !EffectRegistry.layerRefIDs.contains(d.id) && d.id != "awi20.softBody" && d.id != "awi11.unmultiply" {
+        for d in EffectRegistry.all where !d.isTransformEffect && !Self.alphaShaped.contains(d.id) && !EffectRegistry.requiredLayerRefIDs.contains(d.id) && d.id != "awi20.softBody" && d.id != "awi11.unmultiply" {
             let out = try render(r, scene(effect: visible(d), onAdjustment: true))
             let expected = try specialPlate(d.id, effect: nil).map { try render(r, $0) } ?? base
             XCTAssertGreaterThan(diff(expected, out), 0.5, "\(d.name) did nothing on an adjustment layer")
@@ -1160,7 +1160,7 @@ final class EffectTests: XCTestCase {
                                    "awi11.colorRangeKey/softness", "awi11.colorRangeKey/spill",
                                    // Burst and floor controls only act with Burst / Floor switched on.
                                    "awi18.particles/burstTime", "awi18.particles/burstCount", "awi18.particles/floorY", "awi18.particles/bounce"]
-        for (index,d) in EffectRegistry.all.enumerated() where index%8==shard && !EffectRegistry.layerRefIDs.contains(d.id) && d.id != "awi20.softBody" && d.id != "awi11.unmultiply" {
+        for (index,d) in EffectRegistry.all.enumerated() where index%8==shard && !EffectRegistry.requiredLayerRefIDs.contains(d.id) && d.id != "awi20.softBody" && d.id != "awi11.unmultiply" {
             for pd in d.params {
                 guard case .number(let lo, let hi, _, _) = pd.kind, !modal.contains("\(d.id)/\(pd.id)"),
                       // Hue-vs curves and their qualifiers (softness, sat/luma range) only move pixels of their own hue (checked on a color wheel in the R4 grade tests).
@@ -1244,6 +1244,7 @@ final class EffectTests: XCTestCase {
                     a.params[pd.id] = .number(Animated(low)); b.params[pd.id] = .number(Animated(high))
                 }
                 switch (d.id,pd.id) {
+                case ("awi10.volumetricBeam","dustScale"): both("dust",1)
                 case ("awi14.elasticBounce","attack"): both("hit",0.46)
                 case ("awi14.elasticBounce","hit"): compare(0.4,1.0)
                 case ("awi14.elasticBounce","release"): compare(0.13,1.3)

@@ -73,6 +73,40 @@ final class GlowLightRemakeTests: XCTestCase {
         XCTAssertEqual(fast, fine, accuracy: 2)
     }
 
+    func testStandaloneBeamUsesSourceChannelsAndLinkedGuideCanBeOverridden() throws {
+        let r = try renderer()
+        for quality in [1,2] {
+            var p = try scene("awi10.volumetricBeam",color: .black,square: 128) { e in
+                e.params["integrator"] = .choice(quality)
+                num(&e,"length",180)
+            }
+            let partial = px(try pixels(r,p),64,68).r
+            p.layers[0].effects[0].params["occlusion"] = .number(Animated(0))
+            let clear = px(try pixels(r,p),64,68).r
+            XCTAssertGreaterThan(partial,12)
+            XCTAssertGreaterThan(clear,partial+10)
+            p.layers[0].effects[0].params["occlusion"] = .number(Animated(1))
+            let blocked = px(try pixels(r,p),64,68).r
+            XCTAssertLessThan(blocked,clear - 10)
+            func read(_ channel: Int, _ project: Project) throws -> Double {
+                var sample = project
+                sample.layers[0].effects[0].params["blocker"] = .choice(channel)
+                return px(try pixels(r,sample),64,68).r
+            }
+            XCTAssertEqual(try read(1,p),blocked,accuracy: 2)
+            XCTAssertEqual(try read(2,p),clear,accuracy: 2)
+            var guide = p.makeLayer(name: "Clear shaft",content: .solid,size: Vec2(18,24))
+            guide.transform.position = Animated(Vec2(20,30))
+            guide.isVisible = false
+            p.layers.append(guide)
+            p.layers[0].effects[0].text = ["layer":guide.id.uuidString]
+            XCTAssertEqual(try read(0,p),clear,accuracy: 2)
+            XCTAssertEqual(try read(3,p),blocked,accuracy: 2)
+            p.layers.removeLast()
+            XCTAssertEqual(try read(0,p),blocked,accuracy: 2)
+        }
+    }
+
     func testAnimatedHiddenBeamBlockerSurvivesReopenAndSeek() throws {
         let r = try renderer()
         var p = try scene("awi10.volumetricBeam", color: .black, square: 128) { e in

@@ -204,6 +204,30 @@ final class CatFieldworkTests: XCTestCase {
         }
     }
 
+    @MainActor func testTrialAcceptsAnOptionalBeamAndValidatesRequiredGuides() throws {
+        var p = Project.new(name:"Beams",width:128,height:128,fps:30,duration:1)
+        let base = p.makeLayer(name:"Back",content:.solid,size:Vec2(128,128))
+        let ref = p.makeLayer(name:"Edge",content:.shape(.ellipse),size:Vec2(48,48))
+        p.layers = [base,ref]
+        func trial(_ type: String, _ guide: UUID?) throws -> EffectInstance {
+            var args: [String:Any] = ["type":type]
+            if let guide { args["guide"] = guide.uuidString }
+            let result = try AssistantEditor.audition(p,["layer":base.id.uuidString,"add":[args]])
+            return try XCTUnwrap(result.layers.first?.effects.first)
+        }
+        let beam = EffectRegistry.beam10.id
+        XCTAssertTrue(EffectRegistry.layerRefIDs.contains(beam))
+        XCTAssertFalse(EffectRegistry.requiredLayerRefIDs.contains(beam))
+        XCTAssertNil(try trial(beam,nil).text?["layer"])
+        XCTAssertEqual(try trial(beam,ref.id).text?["layer"],ref.id.uuidString)
+        XCTAssertThrowsError(try trial(beam,base.id))
+        XCTAssertThrowsError(try trial(beam,UUID()))
+        let map = "awi18.displacementMap"
+        XCTAssertThrowsError(try trial(map,nil))
+        XCTAssertEqual(try trial(map,ref.id).text?["layer"],ref.id.uuidString)
+        XCTAssertTrue(p.layers.allSatisfy { $0.effects.isEmpty })
+    }
+
     @MainActor func testCatalogueAgainstEveryTrialAndRecordSetupRequirements() throws {
         var p = Project.new(name:"Lab",width:128,height:128,fps:30,duration:2)
         let l = p.makeLayer(name:"Ink",content:.shape(.ellipse),size:Vec2(80,80))
@@ -216,7 +240,7 @@ final class CatFieldworkTests: XCTestCase {
             XCTAssertEqual(entry["id"] as? String, d.id)
             let fields = try XCTUnwrap(entry["params"] as? [[String:Any]])
             XCTAssertEqual(fields.compactMap { $0["id"] as? String }, d.params.map(\.id), d.id)
-            let needsSetup = EffectRegistry.layerRefIDs.contains(d.id) || d.id == "awi20.softBody" || !(d.isPixelEffect || d.isTransformEffect)
+            let needsSetup = (EffectRegistry.layerRefIDs.contains(d.id) && d.id != "awi10.volumetricBeam") || d.id == "awi20.softBody" || !(d.isPixelEffect || d.isTransformEffect)
             let q = try? AssistantEditor.audition(p,["layer":l.id.uuidString,"add":[["type":d.id]]])
             XCTAssertEqual(q == nil,needsSetup,d.id)
             if let fx = q?.layers.first?.effects.first {

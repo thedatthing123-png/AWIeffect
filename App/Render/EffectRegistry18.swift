@@ -425,6 +425,9 @@ extension EffectRegistry {
     static let guideEffectIDs = compLabReferenceIDs.union(spatialBenchReferenceIDs).union(mapBenchReferenceIDs)
         .union(matteBenchReferenceIDs).union(lightBenchReferenceIDs).union(["awi10.volumetricBeam"])
     static let layerRefIDs: Set<String> = Set([LandmarkMorph.id, "awi.cleanPlateKey", "awi.shadowExtract", "awi.projectedLight", "awi.fogBank", "awi18.displacementMap", "awi18.setMatte"] + ReferenceFragmentCatalog.promoted.filter { $0.referenceBinding != nil }.map(\.id)).union(guideEffectIDs)
+    /// The beam can fall back to the artwork itself. Keep it discoverable
+    /// in the guide picker without requiring another layer for a trial.
+    static let requiredLayerRefIDs = layerRefIDs.subtracting(["awi10.volumetricBeam"])
     /// Effects that can use another layer's picture as their sprite (the layer itself, uncropped by position).
     static let spriteRefIDs: Set<String> = ["awi18.particles"]
 
