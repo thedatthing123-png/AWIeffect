@@ -1,4 +1,5 @@
 import AVFoundation
+import WebKit
 import ImageIO
 import UniformTypeIdentifiers
 import UIKit
@@ -40,6 +41,80 @@ final class BrowserMediaIntakeTests: XCTestCase {
         }
         XCTAssertTrue(CGImageDestinationFinalize(writer))
         return bytes as Data
+    }
+
+    @MainActor func testPinPreviewSavesAndAddsAtCapturedTimeWithoutSecondFetch() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let state = try editor(in: dir)
+        let before = state.project
+        let root = state.project.id
+        let library = dir.appendingPathComponent("Library")
+        let bytes = try movingGIF()
+        let source = dir.appendingPathComponent("awi-pin-temp.jpg")
+        let asset = "https://i.pinimg.com/originals/example.gif"
+        var requests = 0
+        let session = PinSession(library: library) { url in
+            XCTAssertEqual(url.absoluteString, asset)
+            requests += 1
+            try bytes.write(to: source)
+            return source
+        }
+        defer { session.close() }
+        XCTAssertTrue(session.page.configuration.websiteDataStore.isPersistent)
+        let link = "https://www.pinterest.com/pin/431/"
+        let html = """
+        <meta property="og:url" content="\(link)"><meta property="og:image" content="\(asset)">
+        <main><button id="pin" onclick="history.pushState({},'', '/pin/431/')">Open Pin</button></main>
+        """
+        session.page.loadHTMLString(html, baseURL: PinDestination.search("ink"))
+        for _ in 0..<150 {
+            if !session.page.isLoading && session.page.url != nil { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertNil(session.openPin)
+        _ = try await session.page.evaluateJavaScript("document.getElementById('pin').click(); true")
+        for _ in 0..<100 {
+            if session.openPin == "431" { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(session.openPin, "431")
+        session.addCurrentPin(saveOnly: true) { _ in XCTFail("Save must not insert") }
+        session.addCurrentPin { _ in XCTFail("Ignore double tap while loading") }
+        for _ in 0..<150 {
+            if !session.waiting { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let item = try XCTUnwrap(session.currentSaved, session.message)
+        XCTAssertEqual(state.project, before)
+        XCTAssertEqual(item.url.pathExtension, "gif")
+        XCTAssertEqual(try Data(contentsOf: item.url), bytes)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
+        var file: URL?
+        session.addCurrentPin { file = $0 }
+        XCTAssertEqual(requests, 1)
+        XCTAssertEqual(try UserLibrary.snapshot(in: library).items.count, 1)
+        state.currentTime = 4
+        try await state.insertBrowserMedia(file: XCTUnwrap(file), at: 1.25, projectID: root, rootID: root, libraryTitle: item.name)
+        XCTAssertEqual(state.selectedLayer?.inPoint, 1.25)
+        XCTAssertEqual(state.selectedLayer?.name, item.name)
+        state.undo()
+        XCTAssertEqual(state.project, before)
+        XCTAssertEqual(try Data(contentsOf: item.url), bytes)
+    }
+
+    @MainActor func testSavePinRejectsHTMLBeforeWritingLibraryItem() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("fake.jpg")
+        try Data("<html>Login</html>".utf8).write(to: file)
+        let library = dir.appendingPathComponent("Library")
+        do {
+            _ = try await EditorState.savePinOverlay(file: file, pin: "22", library: library)
+            XCTFail("HTML cannot be stored as an overlay")
+        } catch { XCTAssertFalse(FileManager.default.fileExists(atPath: library.path)) }
     }
 
     @MainActor func testGIFBytesSurviveBrowserPhotosFilesAndLibraryWithProxyNames() async throws {

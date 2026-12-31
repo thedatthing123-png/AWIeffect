@@ -19,7 +19,7 @@ private enum BrowserMediaIntake {
         }
     }
 
-    private static func fileExtension(_ file: URL) throws -> String {
+    static func fileExtension(_ file: URL) throws -> String {
         let metadata = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard metadata.isRegularFile == true, metadata.isSymbolicLink != true,
               let size = metadata.fileSize, size > 0 else { throw Failure.unsupported }
@@ -90,10 +90,44 @@ private enum BrowserMediaIntake {
 }
 
 @MainActor extension EditorState {
+    /// Validate the actual bytes before creating a reusable overlay. The
+    /// project's copy is independent, so removing a library item later is safe.
+    static func savePinOverlay(file: URL, pin: String, library: URL = UserLibrary.folder) async throws -> UserLibrary.Item {
+        let worker = Task.detached(priority: .userInitiated) { () throws -> UserLibrary.Item in
+            try Task.checkCancellation()
+            guard file.isFileURL else { throw BrowserMediaIntake.Failure.unsupported }
+            let ext = try BrowserMediaIntake.fileExtension(file)
+            let fm = FileManager.default
+            let named = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+            do { try fm.linkItem(at: file, to: named) }
+            catch { try fm.copyItem(at: file, to: named) }
+            defer { try? fm.removeItem(at: named) }
+            let video = UserLibrary.isVideo(named)
+            if video {
+                let asset = AVURLAsset(url: named)
+                let (duration, playable) = try await asset.load(.duration, .isPlayable)
+                guard playable, duration.seconds.isFinite, duration.seconds > 0 else { throw BrowserMediaIntake.Failure.unsupported }
+                let probe = AVAssetImageGenerator(asset: asset)
+                probe.maximumSize = CGSize(width: 64, height: 64)
+                _ = try await probe.image(at: .zero)
+            } else {
+                let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 64]
+                guard let source = CGImageSourceCreateWithURL(named as CFURL, nil),
+                      CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) != nil else {
+                    throw BrowserMediaIntake.Failure.unsupported
+                }
+            }
+            let kind = video ? "video" : (ext == "gif" ? "GIF" : "image")
+            try Task.checkCancellation()
+            return try UserLibrary.save(file: named, name: "Pinterest \(kind) · \(pin)", to: nil, in: library)
+        }
+        return try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+    }
+
     /// Commit to the captured composition using its latest layers and undo
     /// stack. A download may finish after other edits or a playhead move.
     @discardableResult
-    func insertBrowserMedia(file: URL, at time: Double, projectID: UUID, rootID: UUID) async throws -> UUID {
+    func insertBrowserMedia(file: URL, at time: Double, projectID: UUID, rootID: UUID, libraryTitle: String? = nil) async throws -> UUID {
         try Task.checkCancellation()
         guard project.id == projectID, rootProject.id == rootID else { throw BrowserMediaIntake.Failure.changed }
         guard time.isFinite else { throw BrowserMediaIntake.Failure.invalidTime }
@@ -111,7 +145,7 @@ private enum BrowserMediaIntake {
         let base = file.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
         let pinName = copy.storedURL.pathExtension.lowercased() == "gif" ? "Pinterest GIF"
             : (duration == nil ? "Pinterest image" : "Pinterest video")
-        let title = base.hasPrefix("awi-pin-") ? pinName : base
+        let title = libraryTitle ?? (base.hasPrefix("awi-pin-") ? pinName : base)
         guard insertImportedMedia(copy.content, title: title.isEmpty ? "Browser" : title,
                                   duration: duration, startingAt: time),
               let layer = selectedLayer, layer.content == copy.content else {

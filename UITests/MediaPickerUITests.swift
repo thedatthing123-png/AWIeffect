@@ -23,7 +23,8 @@ final class MediaPickerUITests: XCTestCase {
         XCTAssertTrue(close.isHittable)
         XCTAssertGreaterThanOrEqual(close.frame.height, 44)
         XCTAssertTrue(app.buttons["Open in Safari"].firstMatch.exists)
-        let signIn = app.buttons["pin-google-login"].firstMatch
+        let signIn = app.buttons["pin-login-here"].firstMatch
+        XCTAssertEqual(signIn.label, "Pinterest sign-in")
         XCTAssertTrue(signIn.isHittable)
         XCTAssertGreaterThanOrEqual(signIn.frame.height, 44)
         XCTAssertFalse(app.buttons["pin-add-current"].firstMatch.exists)

@@ -5,6 +5,12 @@ import WebKit
 extension PinDestination {
     static let login = URL(string: "https://www.pinterest.com/login/")!
 
+    static func searchOrPin(_ raw: String) -> URL {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = URL(string: text), site(url), pinID(url) != nil || url.host?.lowercased() == "pin.it" { return url }
+        return search(text)
+    }
+
     /// Only a Pin detail URL identifies an asset. Board, search and account
     /// pages contain many images and must never pick a candidate automatically.
     static func pinID(_ url: URL?) -> String? {
@@ -46,17 +52,22 @@ extension PinDestination {
     static let detailScript = #"""
     const read = s => document.querySelector(s)?.content || "";
     const canonical = document.querySelector('link[rel="canonical"]')?.href || "";
-    const detail = document.querySelector('[data-test-id="pin-closeup-image"], [data-test-id="closeup-image"], [data-test-id="pin-closeup"]');
+    const detail = document.querySelector('[data-test-id="pin-closeup-video"], [data-test-id="pin-closeup-image"], [data-test-id="closeup-image"], [data-test-id="pin-closeup"], [data-test-id="closeup-body"], [data-test-id="main-pin"]');
     const image = detail?.matches("img") ? detail : detail?.querySelector('img[src*="pinimg.com"]');
     const media = detail?.querySelector('a[download][href]');
+    const player = detail?.matches("video") ? detail : detail?.querySelector("video");
+    const blocked = player?.hasAttribute("data-protected") || player?.controlsList?.contains("nodownload") ||
+                    player?.getAttribute("controlslist")?.toLowerCase().includes("nodownload") || player?.mediaKeys;
+    const published = read('meta[property="og:video:secure_url"]') || read('meta[property="og:video:url"]') || read('meta[property="og:video"]');
+    const direct = player?.currentSrc || player?.src || player?.querySelector('source[type="video/mp4"]')?.src || "";
     return {
         page: location.href, canonical, shared: read('meta[property="og:url"]'),
         cover: read('meta[property="og:image"]') || read('meta[name="twitter:image"]'),
         primary: image?.currentSrc || image?.src || "",
         file: media?.href || "",
-        video: (read('meta[property="og:type"]').startsWith("video") ||
-               read('meta[property="og:video"]') || read('meta[property="og:video:url"]') ||
-               detail?.querySelector("video") || document.querySelector('[data-test-id="pin-closeup-video"]')) ? "yes" : ""
+        player: blocked ? "" : direct, published: blocked ? "" : published,
+        video: (read('meta[property="og:type"]').startsWith("video") || published || player ||
+               document.querySelector('[data-test-id="pin-closeup-video"]')) ? "yes" : ""
     };
     """#
 
@@ -72,7 +83,14 @@ extension PinDestination {
         if let file = source("file"), fields["video"] != "yes" || movie.contains(file.pathExtension.lowercased()) {
             return file
         }
-        guard fields["video"] != "yes" else { throw DetailError.video }
+        if fields["video"] == "yes" {
+            // Accept a published, directly playable file only. Never infer a
+            // movie from the poster or reconstruct a playlist from segments.
+            let candidates = [source("player"), ids.isEmpty ? nil : source("published")]
+            guard let direct = candidates.compactMap({ $0 }).first(where: { movie.contains($0.pathExtension.lowercased()) })
+            else { throw DetailError.video }
+            return direct
+        }
         let cover = ids.isEmpty ? nil : source("cover")
         let primary = source("primary")
         let choices = [cover, primary].compactMap { $0 }.filter { !movie.contains($0.pathExtension.lowercased()) }
@@ -115,12 +133,13 @@ final class PinFileTransfer: NSObject, URLSessionTaskDelegate, @unchecked Sendab
 /// Pinterest owns the Google callback. Safari keeps that session separate from
 /// WebKit. The share action conveys a selected public Pin URL, never cookies.
 struct PinAccountBrowser: UIViewControllerRepresentable {
+    var start: URL = PinDestination.login
     let add: (URL) -> Void
     let close: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIViewController(context: Context) -> SFSafariViewController {
-        let browser = SFSafariViewController(url: PinDestination.login)
+        let browser = SFSafariViewController(url: start)
         browser.delegate = context.coordinator
         return browser
     }

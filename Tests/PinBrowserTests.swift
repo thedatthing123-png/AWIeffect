@@ -82,6 +82,27 @@ final class PinBrowserTests: XCTestCase {
             XCTAssertFalse(url.absoluteString.contains("+"))
         }
     }
+    func testSearchAndPinLinksHaveDistinctDestinations() {
+        let link = "https://www.pinterest.com/pin/123/"
+        XCTAssertEqual(PinDestination.searchOrPin(link).absoluteString, link)
+        XCTAssertEqual(PinDestination.searchOrPin("https://pin.it/example").host, "pin.it")
+        XCTAssertEqual(PinDestination.searchOrPin("https://unrelated.example/pin/123"), PinDestination.search("https://unrelated.example/pin/123"))
+        XCTAssertEqual(PinDestination.searchOrPin("ink and gold"), PinDestination.search("ink and gold"))
+    }
+
+    func testDirectPinMovieRequiresRealCDNFileAndRejectsStreams() throws {
+        let link = "https://www.pinterest.com/pin/123/"
+        var fields = ["page":link, "canonical":link, "video":"yes", "player":"https://v.pinimg.com/test.mp4?size=720"]
+        XCTAssertEqual(try PinDestination.selectedMedia(fields, pin: "123").pathExtension, "mp4")
+        fields["player"] = "blob:https://www.pinterest.com/stream"
+        fields["published"] = "https://v.pinimg.com/master.m3u8"
+        XCTAssertThrowsError(try PinDestination.selectedMedia(fields, pin: "123"))
+        fields["published"] = "https://v.pinimg.com/test.mov"
+        XCTAssertEqual(try PinDestination.selectedMedia(fields, pin: "123").pathExtension, "mov")
+        fields["canonical"] = "https://www.pinterest.com/pin/999/"
+        XCTAssertThrowsError(try PinDestination.selectedMedia(fields, pin: "123"))
+    }
+
     func testAnimationBeatsLinkAndPreviewOnPasteAndDrop() {
         let gif = PinDestination.preferredMedia(in: [[.url], [.png, .movie, .gif]])
         XCTAssertEqual(gif?.0, 1)
